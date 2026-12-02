@@ -10,7 +10,7 @@ flowchart LR
     S1 --> S4["M12-S4: Qt Widgets & Dialogs (Wrap, Closable Tabs, Spinner, Breadcrumbs, Modals, DatePicker)"]
     S1 --> S5["M12-S5: Qt-Grade begin_table! / table_row! / end_table! v2 (Multi-Select, Ellipsis+Tip, Col Menu, Inline Edit)"]
     S3["M12-S3: Pure-Julia load_png, 64+ Vector Icons & ui_markdown!"] --> S4
-    S2 --> S7["M12-S7: Gallery/Showcase Upgrades, e2e-ui, Manual Guides, ADR-0013 & Validator"]
+    S2 --> S7["M12-S7: Gallery/Showcase Upgrades, e2e-ui, Manual Guides, ADR-0013 & Review"]
     S4 --> S7
     S5 --> S7
     S6["M12-S6: ShmBridge v2 (Table/Prop Channels, Async RPC+Progress/Cancel, Auto-Restart, shm-sysimage)"] --> S7
@@ -78,10 +78,10 @@ flowchart LR
 
 ---
 
-## Slice `M12-S7`: Gallery/Showcase Upgrades, `e2e-ui`, User Manual Guides, `ADR-0013` & Validator
+## Slice `M12-S7`: Gallery/Showcase Upgrades, `e2e-ui`, User Manual Guides, `ADR-0013` & Review
 
-- **Vertical Goal:** Showcase all M12 widgets (`begin_wrap!`, `ui_spinner!`, `ui_markdown!`, `load_png`, Table v2 inline edit, `Ctrl+F/H`) in `examples/gallery/` and `examples/shm_workbench/`, expand `scripts/e2e_ui_replay.jl`, add `gallery-trim` to `.github/workflows/ci.yml`, update User Manual guides (`layout_and_widgets.md`, `plots_and_data.md`, `aot_and_shm_bridge.md`), author `ADR-0013`, regenerate docs/assets, and pass independent `validator`.
+- **Vertical Goal:** Showcase all M12 widgets (`begin_wrap!`, `ui_spinner!`, `ui_markdown!`, `load_png`, Table v2 inline edit, `Ctrl+F/H`) in `examples/gallery/` and `examples/shm_workbench/`, expand `scripts/e2e_ui_replay.jl`, add `gallery-trim` to `.github/workflows/ci.yml`, update User Manual guides (`layout_and_widgets.md`, `plots_and_data.md`, `aot_and_shm_bridge.md`), author `ADR-0013`, regenerate docs/assets, and pass independent review.
 - **Pre-Agreed Public Seam:** `docs/adr/0013-qt-ergonomics-assets-and-shm-v2.md`, `./run.sh e2e-ui`, `./run.sh docs`.
 - **Depends On:** `M12-S2`, `M12-S4`, `M12-S5`, `M12-S6`.
-- **File Ownership:** `examples/gallery/**`, `examples/shm_workbench/**`, `scripts/e2e_ui_replay.jl`, `.github/workflows/ci.yml`, `docs/adr/0013-qt-ergonomics-assets-and-shm-v2.md`, `docs/src/**`, `docs/ONTOLOGY.md`, `CHANGELOG.md`, `.agents/rules/test-map.md`.
-- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + all 9 `*-trim` builds + independent `validator` **`APPROVED`** (`exit 0`).
+- **File Ownership:** `examples/gallery/**`, `examples/shm_workbench/**`, `scripts/e2e_ui_replay.jl`, `.github/workflows/ci.yml`, `docs/adr/0013-qt-ergonomics-assets-and-shm-v2.md`, `docs/src/**`, `docs/ONTOLOGY.md`, `CHANGELOG.md`, `docs/src/dev/invariants_and_testing.md`.
+- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + all 9 `*-trim` builds + independent review approved.

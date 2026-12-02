@@ -54,10 +54,10 @@ flowchart LR
 
 ---
 
-## Slice `M8-S5`: Upgrade `StaticGfx Studio` + `ADR-0009` + Docs/CI Sync + Validator
+## Slice `M8-S5`: Upgrade `StaticGfx Studio` + `ADR-0009` + Docs/CI Sync & Review
 
-- **Vertical Goal:** Upgrade `StaticGfx Studio / Inspector` with full `DockSpace` (4 dockable/tabbed/splittable panes), secondary OS window Pop-Out & Re-Dock, `ui_file_dialog!` file loading, and INI layout save/load, plus `ADR-0009`, ontology/docs/CI sync, and independent `validator` approval.
+- **Vertical Goal:** Upgrade `StaticGfx Studio / Inspector` with full `DockSpace` (4 dockable/tabbed/splittable panes), secondary OS window Pop-Out & Re-Dock, `ui_file_dialog!` file loading, and INI layout save/load, plus `ADR-0009`, ontology/docs/CI sync, and independent review.
 - **Pre-Agreed Public Seam:** Upgraded `StudioInspectorAppState`, `build_studio_frame!`, `build_studio_detached_pane_frame!`, `./run.sh studio`, `./run.sh studio-trim`, `docs/adr/0009-docking-multiwindow-crossplatform.md`.
 - **Depends On:** `M8-S3`, `M8-S4`.
-- **File Ownership:** `examples/studio_inspector.jl`, `examples/studio_inspector/studio_app.jl`, `test/test_studio_example.jl`, `docs/adr/0009-docking-multiwindow-crossplatform.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`.
-- **Exact Verification Oracle:** `./run.sh test && julia --startup-file=no --project=. test/test_studio_example.jl && ./run.sh app && ./run.sh crap` and all 7 `*-trim` builds (`studio-trim`, `trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`), plus independent `validator` `APPROVED` (`exit 0`).
+- **File Ownership:** `examples/studio_inspector.jl`, `examples/studio_inspector/studio_app.jl`, `test/test_studio_example.jl`, `docs/adr/0009-docking-multiwindow-crossplatform.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`.
+- **Exact Verification Oracle:** `./run.sh test && julia --startup-file=no --project=. test/test_studio_example.jl && ./run.sh app && ./run.sh crap` and all 7 `*-trim` builds (`studio-trim`, `trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`), plus independent review approved.

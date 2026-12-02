@@ -22,7 +22,7 @@
 4. **`M12-S4` — Everyday Qt Widgets & Standard Dialogs:** `begin_wrap!` (`FlowLayout`), closable/reorderable `ui_tab_bar!`, `ui_spinner!`, `ui_breadcrumbs!`, `ui_confirm_dialog!`, `ui_input_dialog!`, `ui_date_picker!`, and `SplitPane` double-click reset.
 5. **`M12-S5` — Qt-Grade `begin_table! / table_row! / end_table!` v2:** `Shift+Click` / `Ctrl+Click` multi-row selection, automatic cell `…` ellipsis + hover tooltip, column visibility toggle menu, and double-click inline cell editing.
 6. **`M12-S6` — `ShmBridge v2`:** Backward-compatible structured table/property channels over `/dev/shm`, typed async RPC with progress & cancellation, worker crash auto-restart + `stdout`/`stderr` capture into `LogRing`, and `./run.sh shm-sysimage` Model 2 fast worker boot.
-7. **`M12-S7` — Gallery/Showcase Upgrades, User Manual & Release Prep:** `e2e-ui` coverage for all M12 workflows, `gallery-trim` in CI, updated User Manual guides (`layout_and_widgets.md`, `plots_and_data.md`, `aot_and_shm_bridge.md`), `ADR-0013`, docs/assets rebuild, and independent `validator` approval.
+7. **`M12-S7` — Gallery/Showcase Upgrades, User Manual & Release Prep:** `e2e-ui` coverage for all M12 workflows, `gallery-trim` in CI, updated User Manual guides (`layout_and_widgets.md`, `plots_and_data.md`, `aot_and_shm_bridge.md`), `ADR-0013`, docs/assets rebuild, and independent review.
 
 ---
 
@@ -43,32 +43,22 @@
 
 ---
 
-## Ready-to-Use Overnight `/goal` Prompt (Full M12 + M13)
+## Exit checks (Milestones 12 and 13)
 
-Paste this directly after `/goal` when ready to run:
-
-```text
-/goal Execute Milestones 12 and 13 strictly according to docs/ROADMAP.md,
-docs/specs/milestone-12-qt-ergonomics-assets-shm-v2.md, docs/specs/milestone-12-slices.md,
-docs/specs/milestone-13-crossplatform-unicode-packaging.md, and
-docs/specs/milestone-13-slices.md (slices M12-S1 through M12-S7, then M13-S1 through M13-S4).
+Execute Milestones 12 and 13 according to this roadmap and
+`docs/specs/milestone-12-qt-ergonomics-assets-shm-v2.md`,
+`docs/specs/milestone-12-slices.md`,
+`docs/specs/milestone-13-crossplatform-unicode-packaging.md`, and
+`docs/specs/milestone-13-slices.md` (slices `M12-S1` through `M12-S7`, then `M13-S1` through `M13-S4`).
 Do not tag or publish a release to GitHub.
 
-## Execution Rules
-1. Work slice-by-slice in DAG order (`M12-S1`..`M12-S7`, then `M13-S1`..`M13-S4`) using
-   red-first TDD (`tdd` skill) and running each slice's Verification Oracle before advancing.
-2. Keep every Core method at `CRAP <= 30.0` (`CC <= 12`, `./run.sh crap`),
-   `sizeof(DrawCommand) == 36`, `Project.toml` zero-dependency, Clean Architecture
-   Dependency Rule green, `0 B/frame` steady-state allocations (`@allocated == 0`), and
-   `code_typed` zero dynamic dispatch.
-3. Visually inspect regenerated PNGs (`read_file`) after `M12-S7` and `M13-S4` to confirm
-   crisp rendering and zero text overlap or clipping across all gallery/example apps.
-4. Commit cleanly per milestone (never stage `FEASIBILITY_FINDINGS.md`,
-   `docs/LAUNCH_PLAN_v0.1.0.md`, or `build/`).
+1. Work slice-by-slice in DAG order (`M12-S1` through `M12-S7`, then `M13-S1` through `M13-S4`). Write tests first and run each slice's Verification Oracle before advancing.
+2. Keep every Core method at `CRAP <= 30.0` (`CC <= 12`, `./run.sh crap`), `sizeof(DrawCommand) == 36`, `Project.toml` zero-dependency, the Clean Architecture dependency rule green, `0 B/frame` steady-state allocations (`@allocated == 0`), and `code_typed` zero dynamic dispatch.
+3. Inspect regenerated PNGs after `M12-S7` and `M13-S4` for crisp rendering and no text overlap or clipping across the gallery and example apps.
+4. Commit per milestone. Do not stage `build/`.
 
-## Quantitative Exit Oracle
-Do not stop until ALL of the following pass with verbatim command + exit-code evidence
-and an independent `validator` verdict of `APPROVED`:
+The milestone is done when every command below exits 0 and an independent review approves the result:
+
 - `./run.sh test`
 - `./run.sh app`
 - `./run.sh e2e-ui`
@@ -76,4 +66,3 @@ and an independent `validator` verdict of `APPROVED`:
 - `./run.sh crap` (`Core hotspots(>30.0)=0`)
 - `./run.sh docs-assets && ./run.sh docs`
 - `./run.sh trim && ./run.sh gallery-trim && ./run.sh rga-trim && ./run.sh vacuum-trim && ./run.sh vtools-trim && ./run.sh plife-trim && ./run.sh hmi-trim && ./run.sh studio-trim && ./run.sh shm-lab-trim`
-```

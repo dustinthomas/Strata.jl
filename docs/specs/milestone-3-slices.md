@@ -78,10 +78,10 @@ flowchart LR
 
 ## `M3-S6`: Scene 4 Upgrade, `ADR-0004`, Docs/CI Sync & M3 Release Gate
 
-- **Vertical Goal:** Showcase Light/Dark theme toggle, `begin_table! / table_row! / end_table!`, context menu, tooltip, monospace numbers, and `PlotMarker` in Demo Scene 4 (`examples/demo.jl` using `run_app!`), lock `docs/adr/0004-app-shell-themes-tables.md`, sync `README.md` / `AGENTS.md` / `.agents/rules/test-map.md` / `.github/workflows/ci.yml` / `docs/ONTOLOGY.md`, and pass the full Test Gauntlet + independent `validator`.
+- **Vertical Goal:** Showcase Light/Dark theme toggle, `begin_table! / table_row! / end_table!`, context menu, tooltip, monospace numbers, and `PlotMarker` in Demo Scene 4 (`examples/demo.jl` using `run_app!`), lock `docs/adr/0004-app-shell-themes-tables.md`, sync `README.md` / `AGENTS.md` / `docs/src/dev/invariants_and_testing.md` / `.github/workflows/ci.yml` / `docs/ONTOLOGY.md`, and pass the full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** Scene 4 Milestone 3 showcase + `ADR-0004`.
 - **Depends On:** `M3-S5` (`Parallel Lane: Main`)
-- **File Ownership:** `src/demo_scenes.jl`, `examples/demo.jl`, `docs/adr/0004-app-shell-themes-tables.md` (new), `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`, `docs/ONTOLOGY.md`
+- **File Ownership:** `src/demo_scenes.jl`, `examples/demo.jl`, `docs/adr/0004-app-shell-themes-tables.md` (new), `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`, `docs/ONTOLOGY.md`
 - **Verification Oracle:**
   - `./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh crap && ./run.sh bench-backends && ./run.sh rga-trim && ./run.sh vacuum-trim && ./run.sh vtools-trim` (all exit `0`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved
