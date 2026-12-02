@@ -1955,6 +1955,16 @@ function _platform_read_nonblock!(fd::Cint, buf::Vector{UInt8}, len::Int, cap::I
     return (len, false)
 end
 
+# When true, the helper memfd is created but mode 0644, so exec fails the way
+# vm.memfd_noexec does. The probe must retry plain /bin/sh.
+const _platform_test_fail_helper = Ref(false)
+# Return code of the helper posix_spawn. 0 means that spawn ran the helper.
+const _platform_test_helper_spawn_rc = Ref(Cint(0))
+const _platform_test_spawn_n = Ref(0)
+
+# SYS_memfd_create on x86_64. libc's memfd_create needs glibc >= 2.27.
+const _PLATFORM_SYS_MEMFD_CREATE = Clong(319)
+
 # x86_64 ELF: prctl(PR_SET_CHILD_SUBREAPER, 1) then execve("/bin/sh", argv, envp).
 # The `1` immediate is the byte after `mov $36, %edi` (`191, 36, 0, 0, 0, 190`).
 # Passing 0 there leaves orphans with the session subreaper.
@@ -1976,8 +1986,10 @@ const _PLATFORM_SUBREAPER_ELF = UInt8[
 
 @noinline function _platform_open_subreaper_helper()::Cint
     (Sys.islinux() && Sys.ARCH === :x86_64) || return Cint(-1)
-    fd = ccall(:memfd_create, Cint, (Cstring, Cuint), "strata-probe", Cuint(1))
-    fd < Cint(0) && return Cint(-1)
+    raw = ccall(:syscall, Clong, (Clong, Cstring, Clong),
+                _PLATFORM_SYS_MEMFD_CREATE, "strata-probe", Clong(1))
+    raw < Clong(0) && return Cint(-1)
+    fd = Cint(raw)
     elf = _PLATFORM_SUBREAPER_ELF
     off = 0
     nelf = length(elf)
@@ -2037,7 +2049,11 @@ function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_byt
     end
 
     helper_fd = _platform_open_subreaper_helper()
-    spawn_path = helper_fd < Cint(0) ? sh_path : string("/proc/self/fd/", Int(helper_fd))
+    attempted_helper = helper_fd >= Cint(0)
+    spawn_path = attempted_helper ? string("/proc/self/fd/", Int(helper_fd)) : sh_path
+    if attempted_helper && _platform_test_fail_helper[]
+        ccall(:fchmod, Cint, (Cint, Cuint), helper_fd, Cuint(0o644))
+    end
 
     spawn_rc = Cint(-1)
     GC.@preserve fa attr pid_buf sh_path sh_flag shell_cmd argv tag_buf envp spawn_path begin
@@ -2078,6 +2094,18 @@ function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_byt
             spawn_rc = ccall(:posix_spawn, Cint,
                              (Ptr{Cint}, Cstring, Ptr{UInt64}, Ptr{UInt64}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
                              pointer(pid_buf), spawn_path, pfa, pattr, pointer(argv), env_ptr)
+            _platform_test_spawn_n[] = _platform_test_spawn_n[] + 1
+            if attempted_helper
+                _platform_test_helper_spawn_rc[] = spawn_rc
+            end
+            # The helper fd exists, but exec was denied (memfd_noexec, policy,
+            # or no /proc). Retry the plain /bin/sh path.
+            if spawn_rc != Cint(0) && attempted_helper
+                spawn_rc = ccall(:posix_spawn, Cint,
+                                 (Ptr{Cint}, Cstring, Ptr{UInt64}, Ptr{UInt64}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
+                                 pointer(pid_buf), sh_path, pfa, pattr, pointer(argv), env_ptr)
+                _platform_test_spawn_n[] = _platform_test_spawn_n[] + 1
+            end
         end
         ccall(:posix_spawnattr_destroy, Cint, (Ptr{UInt64},), pattr)
         ccall(:posix_spawn_file_actions_destroy, Cint, (Ptr{UInt64},), pfa)
@@ -2211,7 +2239,8 @@ Known limits on timeout cleanup:
 - On Linux, the probe is a child subreaper. A grandchild that double-forks after
   `setsid()` is reparented to the probe and killed with that children list, even
   when it has cleared `_STRATA_PROBE_TAG`. If the subreaper helper cannot be
-  created, an `env -i` double-fork still cannot be reached.
+  created or executed, the probe runs `/bin/sh` directly. An `env -i`
+  double-fork then still cannot be reached.
 - On macOS, timeout cleanup signals only the probe's process group (no `/proc` scan for
   `setsid()` escapees).
 - If the host process itself runs as PID 1, reparented grandchildren adopted directly by PID 1

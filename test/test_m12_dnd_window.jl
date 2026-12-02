@@ -571,14 +571,43 @@ end
                     @test isfile(pidfile_2c)
                     pid_2c = parse(Int32, strip(read(pidfile_2c, String)))
                     @test pid_2c > Int32(1)
-                    @test isfile(pidfile_2c * ".cmd")
-                    @test occursin(stub, read(pidfile_2c * ".cmd", String))
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        @test isfile(pidfile_2c * ".cmd")
+                        @test occursin(stub, read(pidfile_2c * ".cmd", String))
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
                     dead_2c = false
                     try
                         dead_2c = _wait_pid_dead(pid_2c)
                         @test dead_2c
                     finally
                         dead_2c || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2c), Cint(9))
+                    end
+
+                    # Helper created but not executable. Retry /bin/sh and keep the stub output.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
+                        chmod(stub, 0o755)
+                        Strata._platform_test_fail_helper[] = true
+                        Strata._platform_test_spawn_n[] = 0
+                        Strata._platform_test_helper_spawn_rc[] = Cint(0)
+                        try
+                            withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing) do
+                                out = Strata._platform_popen_read_timeout(
+                                    "gsettings get org.gnome.desktop.interface color-scheme", 200)
+                                @test occursin("prefer-dark", out)
+                                @test Strata._platform_test_helper_spawn_rc[] != Cint(0)
+                                @test Strata._platform_test_spawn_n[] == 2
+                                @test platform_is_dark_mode() == true
+                            end
+                        finally
+                            Strata._platform_test_fail_helper[] = false
+                            Strata._platform_test_spawn_n[] = 0
+                            Strata._platform_test_helper_spawn_rc[] = Cint(0)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
                     end
 
                     # 2d: setsid grandchild holding stdout pipe open after wrapper exits immediately
