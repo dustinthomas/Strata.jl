@@ -1961,6 +1961,8 @@ const _platform_test_fail_helper = Ref(false)
 # Return code of the helper posix_spawn. 0 means that spawn ran the helper.
 const _platform_test_helper_spawn_rc = Ref(Cint(0))
 const _platform_test_spawn_n = Ref(0)
+# True when this probe opened the subreaper helper. False when memfd is absent.
+const _platform_test_helper_opened = Ref(false)
 
 # SYS_memfd_create on x86_64. libc's memfd_create needs glibc >= 2.27.
 const _PLATFORM_SYS_MEMFD_CREATE = Clong(319)
@@ -2013,6 +2015,7 @@ const _PLATFORM_SUBREAPER_ELF = UInt8[
 end
 
 function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_bytes::Int = 512)::String
+    _platform_test_helper_opened[] = false
     (Sys.iswindows() || isempty(exec_cmd) || timeout_ms <= 0 || _platform_has_nul(exec_cmd)) && return ""
     _platform_reap_pending!()
     cap = clamp(max_bytes, 64, 4096)
@@ -2050,6 +2053,7 @@ function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_byt
 
     helper_fd = _platform_open_subreaper_helper()
     attempted_helper = helper_fd >= Cint(0)
+    _platform_test_helper_opened[] = attempted_helper
     spawn_path = attempted_helper ? string("/proc/self/fd/", Int(helper_fd)) : sh_path
     if attempted_helper && _platform_test_fail_helper[]
         ccall(:fchmod, Cint, (Cint, Cuint), helper_fd, Cuint(0o644))
