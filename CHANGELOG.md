@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
 ### Added
+- ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`.
 - Local Windows tooling: `run.ps1`, `scripts/setup_windows_deps.ps1`, and `scripts/windows_gauntlet.ps1`.
 - Standard Julia package formalization: `LICENSE` (Apache-2.0), `CONTRIBUTING.md`, `CHANGELOG.md`, `test/Project.toml` (`Pkg.test()` support), and `docs/Project.toml`.
 - Complete standard Julia docstrings with `jldoctest` examples for the `Strata` module and all exported symbols.
