@@ -382,7 +382,55 @@ end
     build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
     @test app.sim == Int32(1)
 
-    # Worker refused the load and published the wave.
+    sent0 = app.sim_sent_frame
+    # The first acquired frame after the send can still carry the old sim.
+    shm_writer_scalars(worker)[8] = 0.0
+    shm_publish!(worker)
+    step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+    build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
+    @test app.frames_received == sent0 + Int64(1)
+    @test app.sim == Int32(1)
+    @test app.freq == 10.0f0
+    @test app.damping == 28.0f0
+    @test app.sim_await
+    @test !occursin("examples/shm_worker_env", app.status_msg)
+
+    # The second acquired frame is the worker's answer: still the wave.
+    shm_writer_scalars(worker)[8] = 0.0
+    shm_publish!(worker)
+    step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+    build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
+    @test app.frames_received == sent0 + Int64(2)
+    @test app.sim == Int32(0)
+    @test app.freq == 2.5f0
+    @test app.damping == 0.08f0
+    @test app.amplitude == 1.0f0
+    @test !app.sim_pending
+    @test !app.sim_await
+    @test occursin("examples/shm_worker_env", app.status_msg)
+
+    # Two frames of the requested sim clear the wait and keep the dropdown.
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test app.sim_await
+    sent1 = app.sim_sent_frame
+    shm_writer_scalars(worker)[8] = 1.0
+    shm_publish!(worker)
+    step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+    build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
+    @test app.sim == Int32(1)
+    @test app.freq == 10.0f0
+    @test app.frames_received == sent1 + Int64(1)
+    shm_writer_scalars(worker)[8] = 1.0
+    shm_publish!(worker)
+    step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+    build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
+    @test app.sim == Int32(1)
+    @test app.freq == 10.0f0
+    @test !app.sim_await
+    @test app.frames_received == sent1 + Int64(2)
+
+    # A later worker-side fallback to the wave updates the dropdown.
     shm_writer_scalars(worker)[8] = 0.0
     shm_publish!(worker)
     step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)

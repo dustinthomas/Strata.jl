@@ -202,8 +202,14 @@ end
 
 function wb_reconcile_worker_sim!(app::ShmWorkbenchAppState)::Nothing
     app.sim_pending && return nothing
-    app.sim_await || return nothing
-    app.frames_received <= app.sim_sent_frame && return nothing
+    # The frame in flight at send time, and the next one, can still name the
+    # previous sim. After that window, keep following the worker so a later
+    # fallback still moves the dropdown.
+    if app.sim_await
+        app.frames_received < app.sim_sent_frame + Int64(2) && return nothing
+    elseif app.frames_received <= Int64(0)
+        return nothing
+    end
     reported = wb_reported_sim(shm_reader_scalars(app.host))
     (reported < Int32(0) || reported > Int32(3)) && return nothing
     if reported == app.sim
