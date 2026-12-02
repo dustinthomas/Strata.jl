@@ -1955,6 +1955,51 @@ function _platform_read_nonblock!(fd::Cint, buf::Vector{UInt8}, len::Int, cap::I
     return (len, false)
 end
 
+# x86_64 ELF: prctl(PR_SET_CHILD_SUBREAPER, 1) then execve("/bin/sh", argv, envp).
+# The `1` immediate is the byte after `mov $36, %edi` (`191, 36, 0, 0, 0, 190`).
+# Passing 0 there leaves orphans with the session subreaper.
+const _PLATFORM_SUBREAPER_ELF = UInt8[
+    127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 0, 62, 0, 1, 0, 0, 0, 120, 0, 64, 0, 0, 0, 0, 0,
+    64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 64, 0, 56, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0,
+    199, 0, 0, 0, 0, 0, 0, 0, 199, 0, 0, 0, 0, 0, 0, 0,
+    0, 16, 0, 0, 0, 0, 0, 0, 72, 139, 4, 36, 72, 141, 92, 36,
+    8, 76, 141, 100, 195, 8, 184, 157, 0, 0, 0, 191, 36, 0, 0, 0,
+    190, 1, 0, 0, 0, 49, 210, 69, 49, 210, 69, 49, 192, 15, 5, 72,
+    141, 61, 25, 0, 0, 0, 72, 137, 222, 76, 137, 226, 184, 59, 0, 0,
+    0, 15, 5, 184, 60, 0, 0, 0, 191, 127, 0, 0, 0, 15, 5, 47,
+    98, 105, 110, 47, 115, 104, 0,
+]
+
+@noinline function _platform_open_subreaper_helper()::Cint
+    (Sys.islinux() && Sys.ARCH === :x86_64) || return Cint(-1)
+    fd = ccall(:memfd_create, Cint, (Cstring, Cuint), "strata-probe", Cuint(1))
+    fd < Cint(0) && return Cint(-1)
+    elf = _PLATFORM_SUBREAPER_ELF
+    off = 0
+    nelf = length(elf)
+    while off < nelf
+        n = GC.@preserve elf ccall(:write, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                   fd, pointer(elf) + off, Csize_t(nelf - off))
+        if n < Cssize_t(0)
+            if Libc.errno() == PLATFORM_EINTR
+                continue
+            end
+            ccall(:close, Cint, (Cint,), fd)
+            return Cint(-1)
+        end
+        off += Int(n)
+    end
+    if ccall(:lseek, Int64, (Cint, Int64, Cint), fd, Int64(0), Cint(0)) != Int64(0)
+        ccall(:close, Cint, (Cint,), fd)
+        return Cint(-1)
+    end
+    return fd
+end
+
 function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_bytes::Int = 512)::String
     (Sys.iswindows() || isempty(exec_cmd) || timeout_ms <= 0 || _platform_has_nul(exec_cmd)) && return ""
     _platform_reap_pending!()
@@ -1991,8 +2036,11 @@ function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_byt
         return ""
     end
 
+    helper_fd = _platform_open_subreaper_helper()
+    spawn_path = helper_fd < Cint(0) ? sh_path : string("/proc/self/fd/", Int(helper_fd))
+
     spawn_rc = Cint(-1)
-    GC.@preserve fa attr pid_buf sh_path sh_flag shell_cmd argv tag_buf envp begin
+    GC.@preserve fa attr pid_buf sh_path sh_flag shell_cmd argv tag_buf envp spawn_path begin
         pfa = pointer(fa)
         pattr = pointer(attr)
         ok = ccall(:posix_spawn_file_actions_adddup2, Cint, (Ptr{UInt64}, Cint, Cint), pfa, write_fd, Cint(1)) == Cint(0)
@@ -2029,11 +2077,12 @@ function _platform_popen_read_timeout(exec_cmd::String, timeout_ms::Int; max_byt
             end
             spawn_rc = ccall(:posix_spawn, Cint,
                              (Ptr{Cint}, Cstring, Ptr{UInt64}, Ptr{UInt64}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
-                             pointer(pid_buf), sh_path, pfa, pattr, pointer(argv), env_ptr)
+                             pointer(pid_buf), spawn_path, pfa, pattr, pointer(argv), env_ptr)
         end
         ccall(:posix_spawnattr_destroy, Cint, (Ptr{UInt64},), pattr)
         ccall(:posix_spawn_file_actions_destroy, Cint, (Ptr{UInt64},), pfa)
     end
+    helper_fd >= Cint(0) && ccall(:close, Cint, (Cint,), helper_fd)
     ccall(:close, Cint, (Cint,), write_fd)
 
     if spawn_rc != Cint(0)
@@ -2150,17 +2199,19 @@ Known limits on timeout cleanup:
   the scan deadline and does not cancel the sweep of its children. They are
   then `SIGKILL`ed even when the directory scan
   hits its budget, so a `setsid()` forker that is still a child of the probe
-  cannot keep forking after that sweep. A descendant that double-forks is
-  reparented and drops out of those children files; if it has also cleared
-  `_STRATA_PROBE_TAG`, this sweep cannot see it.
-  If the budget expires, the remaining full-directory and `environ` reads (including
-  pass 2) are skipped. A grandchild that was already reparented, and can be identified
-  only by `_STRATA_PROBE_TAG`, may survive that truncated scan.
+  cannot keep forking after that sweep. The probe process is a child
+  subreaper, so a double-fork is reparented back to the probe and stays in
+  that children list. If the budget expires, the remaining full-directory and
+  `environ` reads (including pass 2) are skipped. A grandchild that was
+  reparented outside the probe, and can be identified only by
+  `_STRATA_PROBE_TAG`, may survive that truncated scan.
 - On Linux, the probe command and its descendants inherit `_STRATA_PROBE_TAG`; on timeout, any
   process that inherited it (including a daemon auto-launched directly by the probe command) is
   `SIGKILL`ed.
-- On Linux, a grandchild that both clears its environment (`env -i`) and double-forks after
-  `setsid()` loses both its `/proc` parent link and `_STRATA_PROBE_TAG` and cannot be reached.
+- On Linux, the probe is a child subreaper. A grandchild that double-forks after
+  `setsid()` is reparented to the probe and killed with that children list, even
+  when it has cleared `_STRATA_PROBE_TAG`. If the subreaper helper cannot be
+  created, an `env -i` double-fork still cannot be reached.
 - On macOS, timeout cleanup signals only the probe's process group (no `/proc` scan for
   `setsid()` escapees).
 - If the host process itself runs as PID 1, reparented grandchildren adopted directly by PID 1

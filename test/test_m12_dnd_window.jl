@@ -555,9 +555,10 @@ end
                         dead_2b || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2b), Cint(9))
                     end
 
-                    # 2c: double-forked setsid grandchild reparented to PID 1 / subreaper with stdout closed
+                    # 2c: double-forked setsid grandchild. The probe is a child subreaper,
+                    # so the grandchild's parent is the stub, not the session manager.
                     pidfile_2c = joinpath(td, "setsid_2c.pid")
-                    write(stub, "#!/bin/sh\n(setsid sleep 10 >/dev/null 2>&1 & echo \$! > \"\$STRATA_TEST_GCPID_FILE\")\nsleep 10\n")
+                    write(stub, "#!/bin/sh\n(setsid sleep 10 >/dev/null 2>&1 & echo \$! > \"\$STRATA_TEST_GCPID_FILE\")\npid=\$(cat \"\$STRATA_TEST_GCPID_FILE\")\nppid=\$(awk '/^PPid:/{print \$2}' /proc/\$pid/status)\ntr '\\0' ' ' < /proc/\$ppid/cmdline > \"\$STRATA_TEST_GCPID_FILE.cmd\"\nsleep 10\n")
                     chmod(stub, 0o755)
                     withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing,
                             "STRATA_TEST_GCPID_FILE" => pidfile_2c) do
@@ -570,6 +571,8 @@ end
                     @test isfile(pidfile_2c)
                     pid_2c = parse(Int32, strip(read(pidfile_2c, String)))
                     @test pid_2c > Int32(1)
+                    @test isfile(pidfile_2c * ".cmd")
+                    @test occursin(stub, read(pidfile_2c * ".cmd", String))
                     dead_2c = false
                     try
                         dead_2c = _wait_pid_dead(pid_2c)
