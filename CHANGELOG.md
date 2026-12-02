@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 - Local Windows tooling: `run.ps1`, `scripts/setup_windows_deps.ps1`, and `scripts/windows_gauntlet.ps1`.
 - Standard Julia package formalization: `LICENSE` (Apache-2.0), `CONTRIBUTING.md`, `CHANGELOG.md`, `test/Project.toml` (`Pkg.test()` support), and `docs/Project.toml`.
