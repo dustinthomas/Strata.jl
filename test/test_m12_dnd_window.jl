@@ -578,7 +578,9 @@ end
                     write(stub, "#!/bin/sh\n(setsid sleep 10 >/dev/null 2>&1 & echo \$! > \"\$STRATA_TEST_GCPID_FILE\")\npid=\$(cat \"\$STRATA_TEST_GCPID_FILE\")\nppid=\$(awk '/^PPid:/{print \$2}' /proc/\$pid/status)\ncat /proc/\$ppid/cmdline > \"\$STRATA_TEST_GCPID_FILE.cmd\"\nsleep 10\n")
                     chmod(stub, 0o755)
                     kernwatch = joinpath(td, "kernwatch.sh")
-                    write(kernwatch, "#!/bin/sh\npidf=\"\$1\"\nout=\"\$2\"\ni=0\nwhile [ ! -s \"\$pidf\" ] && [ \"\$i\" -lt 200000 ]; do\n  i=\$((i+1))\ndone\npid=\$(cat \"\$pidf\" 2>/dev/null || true)\nppid=\$(awk '/^PPid:/{print \$2}' \"/proc/\$pid/status\" 2>/dev/null || true)\nif [ -n \"\$ppid\" ] && [ -r \"/proc/\$ppid/cmdline\" ]; then\n  cat \"/proc/\$ppid/cmdline\" > \"\$out\"\n  exit 0\nfi\nexit 1\n")
+                    # Deadline is a loop bound only. The inner spin notices the
+                    # pidfile; the clock check stops the wait if it never appears.
+                    write(kernwatch, "#!/bin/sh\npidf=\"\$1\"\nout=\"\$2\"\ndeadline=\$((\$(date +%s) + 5))\nwhile [ ! -s \"\$pidf\" ]; do\n  i=0\n  while [ \"\$i\" -lt 10000 ] && [ ! -s \"\$pidf\" ]; do\n    i=\$((i+1))\n  done\n  [ -s \"\$pidf\" ] && break\n  now=\$(date +%s) || break\n  [ -n \"\$now\" ] && [ \"\$now\" -ge \"\$deadline\" ] && break\ndone\npid=\$(cat \"\$pidf\" 2>/dev/null || true)\nppid=\$(awk '/^PPid:/{print \$2}' \"/proc/\$pid/status\" 2>/dev/null || true)\nif [ -n \"\$ppid\" ] && [ -r \"/proc/\$ppid/cmdline\" ]; then\n  cat \"/proc/\$ppid/cmdline\" > \"\$out\"\n  exit 0\nfi\nexit 1\n")
                     chmod(kernwatch, 0o755)
                     kernproc = run(`$kernwatch $pidfile_2c $kernfile_2c`; wait = false)
                     withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing,
@@ -596,9 +598,13 @@ end
                     @test pid_2c > Int32(1)
                     if !(Sys.islinux() && Sys.ARCH === :x86_64)
                         @test_skip "child subreaper helper requires x86_64"
-                    elseif !helper_opened_2c
-                        @test_skip "child subreaper helper requires memfd"
                     else
+                        @test helper_opened_2c
+                        # timeout_ms <= 0 returns on the line after the entry
+                        # reset, before the helper store overwrites the flag.
+                        Strata._platform_popen_read_timeout(
+                            "gsettings get org.gnome.desktop.interface color-scheme", 0)
+                        @test Strata._platform_test_helper_opened[] == false
                         @test isfile(pidfile_2c * ".cmd")
                         @test isfile(kernfile_2c)
                         stub_cmd_2c = read(pidfile_2c * ".cmd")
