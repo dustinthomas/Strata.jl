@@ -15,4 +15,4 @@ Strata = {path = "../.."}
 julia = "1.12"
 DifferentialEquations = "7"
 FFTW = "1"
-Strata = "0.1"
+Strata = "0.2"

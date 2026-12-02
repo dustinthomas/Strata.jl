@@ -81,12 +81,12 @@ julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate()'
 ./run.sh shm-lab
 ```
 
-Pick **Wave**, **Lorenz**, **Gray-Scott**, or **Spectrum** in the dropdown. The first time you pick Lorenz or Gray-Scott, the worker compiles DifferentialEquations. The first time you pick Spectrum, it compiles FFTW. The UI keeps drawing; the worker heartbeat continues during that compile. Later switches reuse the loaded packages. Lorenz then integrates 12 000 RK4 steps, and Gray-Scott 32 000 Euler steps, before the first painted frame, so the heatmap opens on the attractor and the worm field. The spectrum PNG is one full 128-row waterfall.
+Pick **Wave**, **Lorenz**, **Gray-Scott**, or **Spectrum** in the dropdown. The first time you pick Lorenz or Gray-Scott, the worker compiles DifferentialEquations. The first time you pick Spectrum, it compiles FFTW. The UI keeps drawing; the worker heartbeat continues during that compile. Later switches reuse the loaded packages. If that environment is not instantiated, or the package fails to load, the worker stays on the wave and the dropdown follows it. The status line says to instantiate `examples/shm_worker_env`. Lorenz then integrates 12 000 RK4 steps, and Gray-Scott 32 000 Euler steps, before the first painted frame, so the heatmap opens on the attractor and the worm field. The spectrum PNG is one full 128-row waterfall.
 
 Headless runs of the trimmed binary can select a simulation without the mouse. Give a heavy simulation a long `--sim-timeout-s` so the first compile can finish, and `--min-steps` so the worker has time to fill the picture before exit. `--dump` must be an absolute path made of letters, digits, `/`, `.`, `_`, and `-`. The worker writes one heatmap PNG.
 
 ```bash
-./run.sh shm-lab-trim   # builds build/strata_shm_workbench and checks the default wave
+./run.sh shm-lab-trim   # builds build/strata_shm_workbench, checks the wave IPC path, and checks 0 B/frame for each simulation dropdown
 ./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=30 --sim=wave
 ./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=20 \
     --sim=lorenz --sim-timeout-s=900 --min-steps=300 --dump=/tmp/shm-lorenz.png

@@ -82,6 +82,10 @@ end
 
 function wb_sim_from_f64(x::Float64)::Int32
     isfinite(x) || return Int32(-1)
+    # `round(Int, x)` throws InexactError when `x` is outside `typemax(Int)`.
+    # Values that round into -128..128 are kept; everything else is rejected.
+    x > 128.5 && return Int32(-1)
+    x < -128.5 && return Int32(-1)
     r = round(Int, x)
     r < -128 && return Int32(-1)
     r > 128 && return Int32(-1)
@@ -814,6 +818,7 @@ function _parse_worker_args(args::Vector{String})
     shm_name = ""
     max_steps = Int64(0)
     dump_path = ""
+    parent_pid = Int32(0)
     for a in args
         if startswith(a, "--shm=")
             shm_name = String(SubString(a, 7))
@@ -822,17 +827,29 @@ function _parse_worker_args(args::Vector{String})
             v !== nothing && (max_steps = max(v, Int64(0)))
         elseif startswith(a, "--dump=")
             dump_path = String(SubString(a, 8))
+        elseif startswith(a, "--parent-pid=")
+            v = tryparse(Int32, SubString(a, 14))
+            v !== nothing && (parent_pid = v)
         end
     end
-    return (shm_name, max_steps, dump_path)
+    return (shm_name, max_steps, dump_path, parent_pid)
 end
 
-function run_shm_worker!(shm_name::String; max_steps::Int64 = Int64(0), dump_path::String = "")::Cint
+# `0` means unsupervised. Otherwise the host pid is checked every this many steps.
+const WB_PARENT_CHECK_EVERY = Int64(32)
+
+function wb_parent_expired(parent_pid::Int32, step_i::Int64)::Bool
+    parent_pid > Int32(0) || return false
+    step_i % WB_PARENT_CHECK_EVERY == Int64(0) || return false
+    return !Strata._shm_pid_alive(parent_pid)
+end
+
+function run_shm_worker!(shm_name::String; max_steps::Int64 = Int64(0), dump_path::String = "", parent_pid::Int32 = Int32(0))::Cint
     isempty(shm_name) && error("--shm=<name> is required")
     b = shm_attach(shm_name)
     try
         shm_worker_heartbeat!(b, SHM_STATUS_READY)
-        shm_push_log!(b, "Worker attached (pid=$(getpid()), grid=$(b.spec.tex_w)x$(b.spec.tex_h))")
+        shm_push_log!(b, "Worker attached (pid=$(getpid()), parent=$(parent_pid), grid=$(b.spec.tex_w)x$(b.spec.tex_h))")
         st = wb_new_state()
         running = true
         t_last = time_ns()
@@ -841,8 +858,16 @@ function run_shm_worker!(shm_name::String; max_steps::Int64 = Int64(0), dump_pat
         worker_rss_mib = Float64(app_sample_rss_mib!(statm_buf))
         rss_acc = 0.0
         slen = Int(b.spec.series_len)
+        # Counts loop turns, not published steps, so a paused worker still notices a dead host.
+        parent_tick = Int64(0)
 
         while running
+            if wb_parent_expired(parent_pid, parent_tick)
+                shm_push_log!(b, "Parent pid $(parent_pid) is gone. Worker exiting.")
+                running = false
+                break
+            end
+            parent_tick += Int64(1)
             while true
                 ok, cmd = shm_poll_cmd!(b)
                 ok || break
@@ -898,6 +923,6 @@ function run_shm_worker!(shm_name::String; max_steps::Int64 = Int64(0), dump_pat
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    name, msteps, dump = _parse_worker_args(ARGS)
-    run_shm_worker!(name; max_steps = msteps, dump_path = dump)
+    name, msteps, dump, parent_pid = _parse_worker_args(ARGS)
+    run_shm_worker!(name; max_steps = msteps, dump_path = dump, parent_pid = parent_pid)
 end

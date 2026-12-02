@@ -25,7 +25,12 @@ mutable struct ShmWorkbenchAppState
     sim_opts::Vector{String}
     plot_cfgs::Vector{PlotConfig}
     sim_pending::Bool
+    sim_await::Bool
+    sim_sent_frame::Int64
 end
+
+# Shown when the worker refuses a heavy sim and stays on the wave.
+const WB_UI_NEED_ENV = "Sim unavailable. Instantiate examples/shm_worker_env and stay on the wave."
 
 function ShmWorkbenchAppState(host::ShmBridge; owns_host::Bool = true)
     lb = LogBuffer(256)
@@ -42,7 +47,8 @@ function ShmWorkbenchAppState(host::ShmBridge; owns_host::Bool = true)
         2.5f0, 0.08f0, 1.0f0, false, Int64(0),
         SHM_STATUS_BOOTING, false, false,
         "Waiting for stock-Julia worker...", AppMetrics(),
-        Int32(0), String["Wave", "Lorenz", "Gray-Scott", "Spectrum"], cfgs, false
+        Int32(0), String["Wave", "Lorenz", "Gray-Scott", "Spectrum"], cfgs,
+        false, false, Int64(0),
     )
 end
 
@@ -157,7 +163,7 @@ function wb_plot_title(sim::Int32)::String
     return "Wave Cross-Section"
 end
 
-function wb_apply_ui_sim!(app::ShmWorkbenchAppState, sim::Int32)::Nothing
+function wb_apply_ui_sim!(app::ShmWorkbenchAppState, sim::Int32; queue::Bool = true)::Nothing
     (sim < Int32(0) || sim > Int32(3)) && return nothing
     app.sim = sim
     _, _, d1 = wb_ui_knob(sim, Int32(1))
@@ -167,18 +173,48 @@ function wb_apply_ui_sim!(app::ShmWorkbenchAppState, sim::Int32)::Nothing
     app.damping = d2
     app.amplitude = d3
     app.plot_cfg = app.plot_cfgs[Int(sim) + 1]
-    app.sim_pending = true
+    app.sim_pending = queue
+    app.sim_await = false
     return nothing
 end
 
 function wb_flush_sim_cmds!(app::ShmWorkbenchAppState)::Nothing
     app.sim_pending || return nothing
-    app.sim_pending = false
     host = app.host
-    shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(4), arg_f64 = Float64(app.sim)))
-    shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(1), arg_f64 = Float64(app.freq)))
-    shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(2), arg_f64 = Float64(app.damping)))
-    shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(3), arg_f64 = Float64(app.amplitude)))
+    ok = shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(4), arg_f64 = Float64(app.sim)))
+    ok = shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(1), arg_f64 = Float64(app.freq))) && ok
+    ok = shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(2), arg_f64 = Float64(app.damping))) && ok
+    ok = shm_send_cmd!(host, ShmCommand(SHM_CMD_SET_PARAM; param_id = Int32(3), arg_f64 = Float64(app.amplitude))) && ok
+    ok || return nothing
+    app.sim_pending = false
+    app.sim_await = true
+    app.sim_sent_frame = app.frames_received
+    return nothing
+end
+
+function wb_reported_sim(sc)::Int32
+    length(sc) < 8 && return Int32(-1)
+    raw = @inbounds sc[8]
+    isfinite(raw) || return Int32(-1)
+    (raw < -0.5 || raw > 3.5) && return Int32(-1)
+    return unsafe_trunc(Int32, round(raw))
+end
+
+function wb_reconcile_worker_sim!(app::ShmWorkbenchAppState)::Nothing
+    app.sim_pending && return nothing
+    app.sim_await || return nothing
+    app.frames_received <= app.sim_sent_frame && return nothing
+    reported = wb_reported_sim(shm_reader_scalars(app.host))
+    (reported < Int32(0) || reported > Int32(3)) && return nothing
+    if reported == app.sim
+        app.sim_await = false
+        return nothing
+    end
+    wanted = app.sim
+    wb_apply_ui_sim!(app, reported; queue = false)
+    if wanted != Int32(0) && reported == Int32(0)
+        app.status_msg = WB_UI_NEED_ENV
+    end
     return nothing
 end
 
@@ -256,6 +292,7 @@ function build_shm_workbench_frame!(list::DrawList, app::ShmWorkbenchAppState, u
     ui_led!(ui, w_lbl, w_st)
     ui_metric!(ui, "Worker PID:", Float32(shm_worker_pid(app.host)); is_int = true, size_px = 13.0f0, value_color = th.accent_hover)
 
+    wb_reconcile_worker_sim!(app)
     ui_label!(ui, "Simulation"; size_px = 13.0f0, color = th.text_muted)
     shown = app.sim + Int32(1)
     picked = ui_dropdown!(ui, widget_id("wb_sim"), shown, app.sim_opts; width = 220.0f0, height = 36.0f0)
