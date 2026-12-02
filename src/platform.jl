@@ -908,9 +908,657 @@ function _platform_pid_in_marked(target::Cint, pids::Vector{Cint}, marked::Vecto
     return false
 end
 
+function _platform_push_pid_if_ok!(out::Vector{Cint}, carry::Int64, carry_digits::Int)::Nothing
+    if carry_digits > 0 && carry_digits <= 10 && carry > Int64(1) && carry <= Int64(typemax(Cint))
+        push!(out, Cint(carry))
+    end
+    return nothing
+end
+
+function _platform_consume_pid_chunk!(buf::Vector{UInt8}, len::Int, out::Vector{Cint},
+                                      carry::Int64, carry_digits::Int)::Tuple{Int64, Int}
+    i = 1
+    @inbounds while i <= len
+        b = buf[i]
+        if b >= UInt8('0') && b <= UInt8('9')
+            # 11th digit cannot be a Cint pid; stop shifting so the value cannot wrap.
+            if carry_digits < 10
+                carry = carry * Int64(10) + Int64(b - UInt8('0'))
+                carry_digits += 1
+            else
+                carry_digits = 11
+            end
+        else
+            _platform_push_pid_if_ok!(out, carry, carry_digits)
+            carry = Int64(0)
+            carry_digits = 0
+        end
+        i += 1
+    end
+    return (carry, carry_digits)
+end
+
+# Test seams for the Linux descendant freeze. Defaults are the production path.
+# Not @inline: their time_ns/kill must not move the scan's first hrtime or its kill CFG.
+const _PLATFORM_CHILD_READ_CAP = 256
+const _PLATFORM_FREEZE_PASS_CAP = 16
+const _platform_test_child_read_cap = Ref(_PLATFORM_CHILD_READ_CAP)
+const _platform_test_freeze_pass_cap = Ref(_PLATFORM_FREEZE_PASS_CAP)
+const _platform_test_hide_children = Ref(false)
+const _PLATFORM_TEST_EXPIRE_AFTER_FREEZE = Ref(false)
+const _PLATFORM_TEST_THROW_AFTER_FREEZE = Ref(false)
+const _platform_test_clock_script = Ref{Vector{UInt64}}(UInt64[])
+const _platform_test_clock_i = Ref(1)
+const _platform_last_freeze_ok = Ref(false)
+const _platform_last_child_read_n = Ref(0)
+# 0 reads /proc. Any other byte is the state the wait loop observes.
+const _platform_test_force_state = Ref{UInt8}(UInt8(0))
+# When non-empty, sample i (1-based, already counted) reads this byte instead
+# of `_platform_test_force_state`. The last byte sticks. Empty keeps the scalar.
+const _platform_test_force_script = Ref{Vector{UInt8}}(UInt8[])
+const _platform_last_stop_wait_ok = Ref(true)
+const _platform_test_yield_n = Ref(0)
+# Last `sched_yield` result. -1 means the call did not run.
+const _platform_test_yield_rc = Ref(Cint(-1))
+# Entries to `_platform_sigkill_pids!`. The tail calls it twice.
+const _platform_test_sigkill_n = Ref(0)
+# 0 leaves the pass loop bounded only by the deadline. A test sets a cap so
+# deleting that check returns instead of spinning. The counter is per call.
+const _platform_test_loop_cap = Ref(0)
+const _platform_test_loop_n = Ref(0)
+# Copied at load, before any test writes the Refs. Ref(64) or Ref(1) is copied
+# here, and a later store does not change it.
+const _platform_test_loop_cap_init = _platform_test_loop_cap[]
+const _platform_test_loop_n_init = _platform_test_loop_n[]
+# Every wait increments wait_n. When watch_pid is non-zero, that pid also sets watch_seen.
+const _platform_test_wait_n = Ref(0)
+const _platform_test_watch_pid = Ref(Cint(0))
+const _platform_test_watch_seen = Ref(false)
+# Opens of `_platform_test_watch_pid`'s children file. A second open of a
+# settled pid, or no second open of a pending pid, is the re-read pair.
+const _platform_test_watch_opens = Ref(0)
+# Pushed into that pid's children list on the second open. 0 disables it.
+const _platform_test_extra_child = Ref(Cint(0))
+# Pass 1 still walks. The group SIGKILL and `killed_child = true` are skipped,
+# so the scan's return can be told from `freeze_ok` alone.
+const _PLATFORM_TEST_SKIP_PASS1_KILL = Ref(false)
+const _platform_test_seen_scan_start = Ref(UInt64(0))
+const _platform_test_seen_freeze_deadline = Ref(UInt64(0))
+# Set when a wait sees 'D' and returns without blocking. Cleared on every wait entry.
+const _platform_last_wait_pending = Ref(false)
+# Set only after the /proc tag scan passes its deadline check and starts a pass.
+const _platform_test_scan_entered = Ref(false)
+
+function _platform_build_tid_children_path!(path::Vector{UInt8}, pid::Cint, tid::Cint)::Nothing
+    empty!(path)
+    push!(path, UInt8('/'), UInt8('p'), UInt8('r'), UInt8('o'), UInt8('c'), UInt8('/'))
+    _platform_append_u64!(path, UInt64(max(Int64(pid), Int64(0))))
+    push!(path, UInt8('/'), UInt8('t'), UInt8('a'), UInt8('s'), UInt8('k'), UInt8('/'))
+    _platform_append_u64!(path, UInt64(max(Int64(tid), Int64(0))))
+    push!(path, UInt8('/'), UInt8('c'), UInt8('h'), UInt8('i'), UInt8('l'), UInt8('d'),
+          UInt8('r'), UInt8('e'), UInt8('n'), UInt8('\0'))
+    return nothing
+end
+
+function _platform_build_task_dir!(path::Vector{UInt8}, pid::Cint)::Nothing
+    empty!(path)
+    push!(path, UInt8('/'), UInt8('p'), UInt8('r'), UInt8('o'), UInt8('c'), UInt8('/'))
+    _platform_append_u64!(path, UInt64(max(Int64(pid), Int64(0))))
+    push!(path, UInt8('/'), UInt8('t'), UInt8('a'), UInt8('s'), UInt8('k'), UInt8('\0'))
+    return nothing
+end
+
+function _platform_take_child_read!(buf::Vector{UInt8}, nr::Int, err::Cint, out::Vector{Cint},
+                                    carry::Int64, carry_digits::Int)::Tuple{Bool, Int64, Int}
+    # stop=true ends the loop. EOF flushes a pending pid. EINTR keeps the carry and retries.
+    # A hard error stops without turning a partial token into a pid.
+    if nr > 0
+        carry, carry_digits = _platform_consume_pid_chunk!(buf, nr, out, carry, carry_digits)
+        return (false, carry, carry_digits)
+    elseif nr == 0
+        _platform_push_pid_if_ok!(out, carry, carry_digits)
+        return (true, Int64(0), 0)
+    elseif err == PLATFORM_EINTR
+        return (false, carry, carry_digits)
+    else
+        return (true, carry, carry_digits)
+    end
+end
+
+# True only when this file ended on EOF or a hard error before the read cap.
+# Hitting the cap is false, so an EOF that never stops cannot spin or look successful.
+@noinline function _platform_read_one_children_file!(path::Vector{UInt8}, buf::Vector{UInt8},
+                                                     out::Vector{Cint})::Bool
+    fd = GC.@preserve path ccall(:open, Cint, (Ptr{UInt8}, Cint, Cuint...),
+                                 pointer(path), _PLATFORM_O_RDONLY | _PLATFORM_O_CLOEXEC, Cuint(0))
+    if fd < Cint(0)
+        _platform_last_child_read_n[] = 0
+        return true
+    end
+    carry = Int64(0)
+    carry_digits = 0
+    nread = 0
+    cap = _platform_test_child_read_cap[]
+    try
+        for _ in 1:cap
+            nread += 1
+            nr = GC.@preserve buf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                        fd, pointer(buf), Csize_t(length(buf)))
+            err = Cint(0)
+            if nr < Cssize_t(0)
+                err = Libc.errno()
+            end
+            stop, carry, carry_digits = _platform_take_child_read!(buf, Int(nr), err, out, carry, carry_digits)
+            if stop
+                _platform_last_child_read_n[] = nread
+                return true
+            end
+        end
+    finally
+        ccall(:close, Cint, (Cint,), fd)
+    end
+    _platform_last_child_read_n[] = nread
+    return false
+end
+
+# /proc/<pid>/task/<tid>/children lists only children forked by that thread.
+# A missing children file is an empty result, not an error: the /proc scan still runs.
+@noinline function _platform_read_child_pids!(path::Vector{UInt8}, buf::Vector{UInt8},
+                                              out::Vector{Cint}, pid::Cint)::Bool
+    empty!(out)
+    _platform_last_child_read_n[] = 0
+    _kill_tree_pid_ok(pid) || return false
+    if pid == _platform_test_watch_pid[] && pid != Cint(0)
+        nopen = _platform_test_watch_opens[] + 1
+        _platform_test_watch_opens[] = nopen
+        extra = _platform_test_extra_child[]
+        if nopen > 1 && extra > Cint(1)
+            push!(out, extra)
+        end
+    end
+    if _platform_test_hide_children[]
+        return true
+    end
+    _platform_build_tid_children_path!(path, pid, pid)
+    clean = _platform_read_one_children_file!(path, buf, out)
+    _platform_build_task_dir!(path, pid)
+    dir = GC.@preserve path ccall(:opendir, Ptr{Cvoid}, (Ptr{UInt8},), pointer(path))
+    dir == C_NULL && return clean
+    try
+        while true
+            ent = ccall(:readdir, Ptr{UInt8}, (Ptr{Cvoid},), dir)
+            ent == C_NULL && break
+            tid = _platform_parse_dirent_pid(ent)
+            if tid == Cint(0)
+                continue
+            end
+            if tid == pid
+                continue
+            end
+            _platform_build_tid_children_path!(path, pid, tid)
+            one = _platform_read_one_children_file!(path, buf, out)
+            clean = clean && one
+        end
+    finally
+        ccall(:closedir, Cint, (Ptr{Cvoid},), dir)
+    end
+    return clean
+end
+
+function _platform_pid_in_list(target::Cint, pids::Vector{Cint})::Bool
+    @inbounds for i in 1:length(pids)
+        pids[i] == target && return true
+    end
+    return false
+end
+
+# Scripted clock so a deadline equal to "now" is observable. Empty script is time_ns().
+@noinline function _platform_now_ns()::UInt64
+    script = _platform_test_clock_script[]
+    if isempty(script)
+        return time_ns()
+    end
+    i = _platform_test_clock_i[]
+    _platform_test_clock_i[] = i + 1
+    return script[min(i, length(script))]
+end
+
+# State byte from a `/proc/<pid>/stat` buffer. 0 means gone or unreadable.
+# The comm field can contain spaces, so the last ')' is the one that counts.
+@noinline function _platform_proc_state_byte(buf::Vector{UInt8}, n::Int)::UInt8
+    n <= 0 && return UInt8(0)
+    rp = 0
+    @inbounds for i in 1:n
+        buf[i] == UInt8(')') && (rp = i)
+    end
+    (rp == 0 || rp + 2 > n) && return UInt8(0)
+    return buf[rp + 2]
+end
+
+# Scalar force, or one byte of the script per sample. `wait_n` is already
+# incremented for this sample. A 0 byte falls through to the real read.
+@noinline function _platform_forced_state()::UInt8
+    script = _platform_test_force_script[]
+    if !isempty(script)
+        i = _platform_test_wait_n[]
+        i < 1 && return script[1]
+        return script[min(i, length(script))]
+    end
+    return _platform_test_force_state[]
+end
+
+# /proc state byte, or 0 when the pid is already gone. A non-zero force hook
+# skips the read so a test can hold the wait on 'R'. `path` and `buf` are
+# reused across the sweep: one stat per pid must not allocate its own.
+@noinline function _platform_proc_state!(pid::Cint, path::Vector{UInt8}, buf::Vector{UInt8})::UInt8
+    forced = _platform_forced_state()
+    forced == UInt8(0) || return forced
+    _platform_build_proc_path!(path, pid, "stat")
+    n = _platform_read_proc_file!(path, buf)
+    return _platform_proc_state_byte(buf, n)
+end
+
+@noinline function _platform_proc_state(pid::Cint)::UInt8
+    path = Vector{UInt8}(undef, 64)
+    buf = Vector{UInt8}(undef, 512)
+    return _platform_proc_state!(pid, path, buf)
+end
+
+# One yield between unsettled sweeps. The counter moves only when this call runs,
+# so a test can see that the yield was not deleted.
+@noinline function _platform_wait_yield!()::Nothing
+    _platform_test_yield_n[] = _platform_test_yield_n[] + 1
+    _platform_test_yield_rc[] = ccall(:sched_yield, Cint, ())
+    return nothing
+end
+
+@noinline function _platform_note_wait!(pid::Cint)::Nothing
+    _platform_test_wait_n[] = _platform_test_wait_n[] + 1
+    if pid == _platform_test_watch_pid[]
+        _platform_test_watch_seen[] = true
+    end
+    return nothing
+end
+
+# One sample. Settled is 'T' or 't', or the pid can no longer fork ('Z', 'X',
+# or already gone). 'D', 'R', 'S', and anything else stay pending: the caller
+# reads children and tries again on a later sweep. There is no yield. The
+# deadline is checked first, so an equal timestamp is not settled and not pending.
+@noinline function _platform_wait_until_stopped!(pid::Cint, deadline_ns::UInt64,
+                                                 path::Vector{UInt8}, buf::Vector{UInt8})::Bool
+    _platform_note_wait!(pid)
+    _platform_last_wait_pending[] = false
+    if _platform_now_ns() >= deadline_ns
+        return false
+    end
+    st = _platform_proc_state!(pid, path, buf)
+    # The sample above is the only read. A second poll of this pid is off:
+    # an R or S child that ignores SIGSTOP must not hold the sweep.
+    st = _platform_repoll_unsettled!(pid, st)
+    if st == UInt8('T') || st == UInt8('t') || st == UInt8('Z') || st == UInt8('X') || st == UInt8(0)
+        return true
+    end
+    _platform_last_wait_pending[] = true
+    return false
+end
+
+@noinline function _platform_wait_until_stopped!(pid::Cint, deadline_ns::UInt64)::Bool
+    path = Vector{UInt8}(undef, 64)
+    buf = Vector{UInt8}(undef, 512)
+    return _platform_wait_until_stopped!(pid, deadline_ns, path, buf)
+end
+
+# The first sample stands. Polling this same pid again is off, so an R or S
+# child cannot hold the sweep past the freeze deadline.
+@noinline function _platform_repoll_unsettled!(pid::Cint, st::UInt8)::UInt8
+    if false
+        _platform_wait_yield!()
+        return _platform_proc_state(pid)
+    end
+    return st
+end
+
+# `settled` is the one-sample return. Not-yet-stopped stays pending so a later
+# sweep can read that pid's children and try again. A deadline miss is not pending.
+@noinline function _platform_record_child_wait!(pending::Vector{UInt8}, i::Int, settled::Bool)::Nothing
+    pending[i] = ifelse(_platform_last_wait_pending[], UInt8(1), UInt8(0))
+    if settled
+        return nothing
+    end
+    if _platform_last_wait_pending[]
+        return nothing
+    end
+    _platform_last_stop_wait_ok[] = false
+    return nothing
+end
+
+# Open-address set of pids. Empty slot is 0. Sized by how many pids are stored,
+# not by the pid value: a bitmap indexed by pid is megabytes once pids are high,
+# and the GC pause from that blows the 20 ms scan before the tag pass runs.
+@noinline function _platform_seen_rehash!(slots::Vector{Cint}, cap::Int)::Nothing
+    fresh = fill(Cint(0), cap)
+    mask = cap - 1
+    @inbounds for i in 1:length(slots)
+        p = slots[i]
+        p == Cint(0) && continue
+        h = Int(p) & mask
+        while fresh[h + 1] != Cint(0)
+            h = (h + 1) & mask
+        end
+        fresh[h + 1] = p
+    end
+    empty!(slots)
+    append!(slots, fresh)
+    return nothing
+end
+
+# True when `pid` is already marked. The first sight marks it and returns false.
+@noinline function _platform_mark_seen!(slots::Vector{Cint}, nseen::Base.RefValue{Int}, pid::Cint)::Bool
+    pid < Cint(1) && return true
+    if length(slots) == 0 || nseen[] * 2 >= length(slots)
+        cap = length(slots) == 0 ? 16 : length(slots) * 2
+        _platform_seen_rehash!(slots, cap)
+    end
+    mask = length(slots) - 1
+    h = Int(pid) & mask
+    @inbounds while true
+        s = slots[h + 1]
+        if s == Cint(0)
+            slots[h + 1] = pid
+            nseen[] = nseen[] + 1
+            return false
+        elseif s == pid
+            return true
+        end
+        h = (h + 1) & mask
+    end
+end
+
+@noinline function _platform_absorb_new_children!(my_pid::Cint, root::Cint, kids::Vector{Cint},
+                                                  stopped::Vector{Cint}, pending::Vector{UInt8},
+                                                  walked::Vector{UInt8}, seen::Vector{Cint},
+                                                  nseen::Base.RefValue{Int})::Bool
+    found = false
+    @inbounds for i in 1:length(kids)
+        c = kids[i]
+        _kill_tree_pid_ok(c) || continue
+        (c == my_pid || c == root) && continue
+        _platform_mark_seen!(seen, nseen, c) && continue
+        ccall(:kill, Cint, (Cint, Cint), c, _PLATFORM_SIGSTOP)
+        push!(stopped, c)
+        push!(pending, UInt8(1))
+        push!(walked, UInt8(0))
+        found = true
+    end
+    return found
+end
+
+@noinline function _platform_stop_unseen_children!(root::Cint, my_pid::Cint, deadline_ns::UInt64,
+                                                   stopped::Vector{Cint}, path::Vector{UInt8},
+                                                   buf::Vector{UInt8}, kids::Vector{Cint},
+                                                   pending::Vector{UInt8},
+                                                   walked::Vector{UInt8}=UInt8[])::Bool
+    if _platform_now_ns() >= deadline_ns
+        return false
+    end
+    found = false
+    n_prev = length(stopped)
+    while length(walked) < n_prev
+        push!(walked, UInt8(0))
+    end
+    seen = Cint[]
+    nseen = Ref(0)
+    @inbounds for i in 1:n_prev
+        _platform_mark_seen!(seen, nseen, stopped[i])
+    end
+    for slot in 0:n_prev
+        if _platform_now_ns() >= deadline_ns
+            return found
+        end
+        parent = slot == 0 ? root : stopped[slot]
+        # A settled pid whose children file was already read cannot fork.
+        # Slot 0 is the root and is read every pass: SIGSTOP can land one
+        # fork after the previous read. The clock sample above is the one
+        # the scripted deadlines count; do not add another before this skip.
+        if slot != 0 && slot <= length(pending) && slot <= length(walked) &&
+           pending[slot] == UInt8(0) && walked[slot] != UInt8(0)
+            continue
+        end
+        # Children of a pending pid are listed here too, including a parent in
+        # 'D'. One pass reads them and moves on. It does not wait.
+        _platform_read_child_pids!(path, buf, kids, parent)
+        if slot == 0
+            @inbounds for i in 1:length(stopped)
+                if stopped[i] == root
+                    walked[i] = UInt8(1)
+                    break
+                end
+            end
+        else
+            walked[slot] = UInt8(1)
+        end
+        if _platform_absorb_new_children!(my_pid, root, kids, stopped, pending, walked, seen, nseen)
+            found = true
+        end
+    end
+    # Pids discovered above are past n_prev, so the slot loop did not read
+    # them. Read each once now. A later pass then skips a settled leaf instead
+    # of opening thousands of children files again. No clock sample in here.
+    cursor = n_prev + 1
+    while cursor <= length(stopped)
+        # The first new pid is not clocked: the shell tests have exactly one
+        # child, and an extra sample here would move their scripted deadline.
+        if cursor > n_prev + 1 && _platform_now_ns() >= deadline_ns
+            return found
+        end
+        if walked[cursor] == UInt8(0)
+            parent = stopped[cursor]
+            _platform_read_child_pids!(path, buf, kids, parent)
+            walked[cursor] = UInt8(1)
+            if _platform_absorb_new_children!(my_pid, root, kids, stopped, pending, walked, seen, nseen)
+                found = true
+            end
+        end
+        cursor += 1
+    end
+    # One sample of every pid that is still pending. A pid already observed
+    # settled is not statted again: redoing that under load spends the
+    # deadline before the two empty passes.
+    while length(walked) < length(stopped)
+        push!(walked, UInt8(0))
+    end
+    @inbounds for i in 1:length(stopped)
+        i <= length(pending) && pending[i] == UInt8(0) && continue
+        if _platform_now_ns() >= deadline_ns
+            return found
+        end
+        settled = _platform_wait_until_stopped!(stopped[i], deadline_ns, path, buf)
+        _platform_record_child_wait!(pending, i, settled)
+        # Not settled means it may still fork. Read its children again.
+        if !settled && i <= length(walked)
+            walked[i] = UInt8(0)
+        end
+    end
+    return found
+end
+
+# True only after the root has been observed stopped and two later passes add
+# nobody, and every pid sampled this call is 'T', 't', 'Z', 'X', or gone.
+# A pid is sampled once, while it is pending. Later passes re-read the root
+# and any pid that is still pending. They do not stat a settled pid, and they
+# do not open that pid's children file again. 'D', 'R', and 'S' stay pending.
+# A pending pid does not stop at the pass cap; sweeps continue until the
+# deadline. Anything else returns false and leaves the partial set in
+# `stopped` to SIGKILL.
+# Settled pids are not restatted. An external SIGCONT after a settled sample
+# is caught only by the next sweep's SIGSTOP. A continued pid that forks a
+# child which evades both the tag scan and the ppid-closure scan before the
+# budget expires is not handled.
+@noinline function _platform_freeze_descendants!(root::Cint, my_pid::Cint, deadline_ns::UInt64,
+                                                 stopped::Vector{Cint})::Bool
+    # The argument this call received, not the caller's local.
+    _platform_test_seen_freeze_deadline[] = deadline_ns
+    _platform_last_stop_wait_ok[] = true
+    _platform_test_loop_n[] = 0
+    if _platform_now_ns() >= deadline_ns
+        _platform_last_freeze_ok[] = false
+        return false
+    end
+    if root != my_pid && _kill_tree_pid_ok(root) && !_platform_pid_in_list(root, stopped)
+        push!(stopped, root)
+    end
+    pending = UInt8[]
+    for _ in 1:length(stopped)
+        push!(pending, UInt8(1))
+    end
+    path = Vector{UInt8}(undef, 96)
+    buf = Vector{UInt8}(undef, 1024)
+    kids = Cint[]
+    walked = UInt8[]
+    cap = _platform_test_freeze_pass_cap[]
+    stable = 0
+    passes = 0
+    # The caller is not in the set, so the two later empty passes can start
+    # immediately. Any other root has to be observed stopped first.
+    root_seen = root == my_pid
+    while true
+        # A pid that stays pending never reaches the pass cap, and a deadline
+        # miss clears stop_ok, so neither return below can end the loop.
+        # This check is off unless a test arms it. It does not read the clock.
+        nloop = _platform_test_loop_n[] + 1
+        _platform_test_loop_n[] = nloop
+        loop_cap = _platform_test_loop_cap[]
+        if loop_cap > 0 && nloop > loop_cap
+            _platform_last_freeze_ok[] = false
+            return false
+        end
+        if _platform_now_ns() >= deadline_ns
+            _platform_last_freeze_ok[] = false
+            return false
+        end
+        passes += 1
+        n_before = length(stopped)
+        # Every sweep signals every pid already known. A listed pid left in
+        # 'S' stays pending until the deadline, because the sample only
+        # observes the signal. Do not push that pid again.
+        @inbounds for i in 1:length(stopped)
+            p = stopped[i]
+            _kill_tree_pid_ok(p) || continue
+            p == my_pid && continue
+            ccall(:kill, Cint, (Cint, Cint), p, _PLATFORM_SIGSTOP)
+        end
+        _platform_stop_unseen_children!(root, my_pid, deadline_ns, stopped, path, buf, kids, pending, walked)
+        pending_n = 0
+        root_index = 0
+        # `pending` is paired with `stopped`: one push, same length.
+        @inbounds for i in 1:length(stopped)
+            if pending[i] != UInt8(0)
+                pending_n += 1
+            end
+            if stopped[i] == root
+                root_index = i
+            end
+        end
+        if length(stopped) == n_before
+            stable += 1
+        else
+            stable = 0
+        end
+        if root_index != 0 && pending[root_index] == UInt8(0) && !root_seen
+            # The pass that first sees the root stopped does not count.
+            # Two later empty passes do. Passes spent waiting for that
+            # observation do not consume the cap: SIGSTOP can stay invisible
+            # for many sweeps under load, and the cap must still leave room
+            # for those two passes. This pass is pass 1, so a cap of 1 or 2
+            # still fails.
+            root_seen = true
+            stable = 0
+            passes = 1
+        end
+        if root_seen && stable >= 2 && _platform_last_stop_wait_ok[] && pending_n == 0
+            _platform_last_freeze_ok[] = true
+            return true
+        end
+        if passes >= cap && _platform_last_stop_wait_ok[] && pending_n == 0 && root_seen
+            break
+        end
+        _platform_wait_yield!()
+    end
+    _platform_last_freeze_ok[] = false
+    return false
+end
+
+@noinline function _platform_sigkill_pids!(pids::Vector{Cint}, my_pid::Cint)::Nothing
+    _platform_test_sigkill_n[] = _platform_test_sigkill_n[] + 1
+    @inbounds for i in 1:length(pids)
+        p = pids[i]
+        _kill_tree_pid_ok(p) || continue
+        p == my_pid && continue
+        ccall(:kill, Cint, (Cint, Cint), p, _PLATFORM_SIGKILL)
+    end
+    return nothing
+end
+
 @inline _kill_tree_pid_ok(pid::Cint)::Bool = pid > Cint(1)
 
 const _PLATFORM_PROC_SCAN_BUDGET_NS = UInt64(20_000_000) # 20 ms cap on Linux /proc timeout scan
+# Tail of the scan budget that freeze cannot use. 25% of the budget, at least
+# 4 ms, and never more than the budget. The tag scan and the SIGKILL of the
+# frozen set both run in that tail, whether freeze succeeded or failed.
+const _PLATFORM_SCAN_TAIL_FLOOR_NS = UInt64(4_000_000)
+
+# min(max(budget / 4, floor), budget). A budget under the floor reserves the
+# whole budget, so the freeze window is 0 and the scan goes straight to the
+# tag scan and SIGKILL.
+@noinline function _platform_scan_tail_ns(scan_budget_ns::UInt64)::UInt64
+    quarter = scan_budget_ns ÷ UInt64(4)
+    raised = quarter >= _PLATFORM_SCAN_TAIL_FLOOR_NS ? quarter : _PLATFORM_SCAN_TAIL_FLOOR_NS
+    return raised <= scan_budget_ns ? raised : scan_budget_ns
+end
+
+# budget - tail. The tail is clamped to the budget, so this does not wrap.
+@noinline function _platform_freeze_budget_ns(scan_budget_ns::UInt64)::UInt64
+    return scan_budget_ns - _platform_scan_tail_ns(scan_budget_ns)
+end
+
+@noinline function _platform_freeze_deadline(scan_deadline_ns::UInt64, scan_budget_ns::UInt64)::UInt64
+    tail = scan_budget_ns - _platform_freeze_budget_ns(scan_budget_ns)
+    # Raw subtraction wraps when the deadline is already inside the tail.
+    saturate = true
+    if saturate && scan_deadline_ns < tail
+        return UInt64(0)
+    end
+    return scan_deadline_ns - tail
+end
+
+# Freeze stops at the reserved tail. Dropping the reserve polls until the
+# scan deadline and can consume the tag scan.
+@noinline function _platform_freeze_limit(scan_deadline_ns::UInt64, scan_budget_ns::UInt64)::UInt64
+    reserve_tail = true
+    if reserve_tail
+        return _platform_freeze_deadline(scan_deadline_ns, scan_budget_ns)
+    end
+    return scan_deadline_ns
+end
+
+# Pass 1 always runs, even when the deadline has already passed. Later passes
+# stop. The SIGKILL of that first pass still runs.
+@noinline function _platform_scan_pass_runs(pass::Int, past::Bool)::Bool
+    if pass == 1
+        return true
+    end
+    return !past
+end
+
+@noinline function _platform_clear_scan_entered!()::Nothing
+    _platform_test_scan_entered[] = false
+    return nothing
+end
+
+@noinline function _platform_note_scan_entered!()::Nothing
+    _platform_test_scan_entered[] = true
+    return nothing
+end
 
 @inline function _platform_kill_tree_linux_scan!(child_pid::Cint, tag_buf::Vector{UInt8},
                                                  scan_budget_ns::UInt64)::Bool
@@ -923,140 +1571,178 @@ const _PLATFORM_PROC_SCAN_BUDGET_NS = UInt64(20_000_000) # 20 ms cap on Linux /p
     my_pid = ccall(:getpid, Cint, ())
     my_pgrp = ccall(:getpgrp, Cint, ())
 
-    # Freeze the probe's own process group immediately to narrow any fork race.
-    ccall(:kill, Cint, (Cint, Cint), -child_pid, _PLATFORM_SIGSTOP)
-
-    path_buf = Vector{UInt8}(undef, 64)
-    stat_buf = Vector{UInt8}(undef, 512)
-    env_buf = Vector{UInt8}(undef, 4096)
-
-    _platform_build_proc_path!(path_buf, child_pid, "stat")
-    slen = _platform_read_proc_file!(path_buf, stat_buf)
-    ok_c, _, _, _, child_start_time = _platform_parse_proc_stat(stat_buf, slen)
-    if !ok_c
-        _platform_build_proc_path!(path_buf, my_pid, "stat")
-        mlen = _platform_read_proc_file!(path_buf, stat_buf)
-        ok_m, _, _, _, m_start = _platform_parse_proc_stat(stat_buf, mlen)
-        child_start_time = ok_m ? m_start : UInt64(0)
-    end
-    min_start = child_start_time > UInt64(2) ? child_start_time - UInt64(2) : UInt64(0)
-
-    pids = Cint[]
-    ppids = Cint[]
-    pgrps = Cint[]
-    sids = Cint[]
-    marked = Bool[]
+    # Stop setsid() descendants while they are still children. The directory
+    # scan below is capped by scan_deadline_ns and may return before it reaches
+    # them. SIGKILL of this list lives in `finally`, including when a later
+    # step throws, so a SIGSTOP'd pid is not left in state T.
+    stopped = Cint[]
     killed_child = false
-    budget_expired = false
+    freeze_ok = false
+    _platform_clear_scan_entered!()
+    try
+        # Freeze the probe's own process group immediately to narrow any fork race.
+        # Freeze stops at scan_deadline minus the tail. A pending pid holds the
+        # freeze open until that earlier deadline, so the tail is still left.
+        ccall(:kill, Cint, (Cint, Cint), -child_pid, _PLATFORM_SIGSTOP)
+        freeze_deadline_ns = _platform_freeze_limit(scan_deadline_ns, scan_budget_ns)
+        _platform_test_seen_scan_start[] = scan_start_ns
+        freeze_ok = _platform_freeze_descendants!(child_pid, my_pid, freeze_deadline_ns, stopped)
+        # Before the tail SIGKILL. killed_child is still false. A setsid pid
+        # in `stopped` is reaped by the finally SIGKILL, not by this one.
+        if _PLATFORM_TEST_THROW_AFTER_FREEZE[]
+            error("platform-scan-throw")
+        end
+        # SIGKILL the frozen set at the start of the tail, then scan. Both run
+        # when freeze succeeded and when it did not.
+        _platform_sigkill_pids!(stopped, my_pid)
+        if _PLATFORM_TEST_EXPIRE_AFTER_FREEZE[]
+            scan_deadline_ns = UInt64(0)
+        end
 
-    for pass in 1:2
-        if time_ns() >= scan_deadline_ns
-            budget_expired = true
-            break
+        path_buf = Vector{UInt8}(undef, 64)
+        stat_buf = Vector{UInt8}(undef, 512)
+        env_buf = Vector{UInt8}(undef, 4096)
+
+        _platform_build_proc_path!(path_buf, child_pid, "stat")
+        slen = _platform_read_proc_file!(path_buf, stat_buf)
+        ok_c, _, _, _, child_start_time = _platform_parse_proc_stat(stat_buf, slen)
+        if !ok_c
+            _platform_build_proc_path!(path_buf, my_pid, "stat")
+            mlen = _platform_read_proc_file!(path_buf, stat_buf)
+            ok_m, _, _, _, m_start = _platform_parse_proc_stat(stat_buf, mlen)
+            child_start_time = ok_m ? m_start : UInt64(0)
         end
-        dir = ccall(:opendir, Ptr{Cvoid}, (Cstring,), "/proc")
-        if dir == C_NULL
-            break
-        end
-        empty!(pids)
-        empty!(ppids)
-        empty!(pgrps)
-        empty!(sids)
-        empty!(marked)
-        try
-            while true
+        min_start = child_start_time > UInt64(2) ? child_start_time - UInt64(2) : UInt64(0)
+
+        pids = Cint[]
+        ppids = Cint[]
+        pgrps = Cint[]
+        sids = Cint[]
+        marked = Bool[]
+        budget_expired = false
+
+        for pass in 1:2
+            # Pass 1 still enters when freeze already used the budget. The
+            # directory walk below keeps its own deadline checks.
+            past = time_ns() >= scan_deadline_ns
+            if !_platform_scan_pass_runs(pass, past)
+                budget_expired = true
+                break
+            end
+            _platform_note_scan_entered!()
+            dir = ccall(:opendir, Ptr{Cvoid}, (Cstring,), "/proc")
+            if dir == C_NULL
+                break
+            end
+            empty!(pids)
+            empty!(ppids)
+            empty!(pgrps)
+            empty!(sids)
+            empty!(marked)
+            try
+                while true
+                    if time_ns() >= scan_deadline_ns
+                        budget_expired = true
+                        break
+                    end
+                    ent = ccall(:readdir, Ptr{UInt8}, (Ptr{Cvoid},), dir)
+                    ent == C_NULL && break
+                    pid = _platform_parse_dirent_pid(ent)
+                    (pid <= Cint(1) || pid == my_pid) && continue
+                    _platform_build_proc_path!(path_buf, pid, "stat")
+                    n = _platform_read_proc_file!(path_buf, stat_buf)
+                    ok_s, ppid, pgrp, sid, st = _platform_parse_proc_stat(stat_buf, n)
+                    !ok_s && continue
+                    if pid == child_pid || ppid == child_pid || pgrp == child_pid || sid == child_pid || st >= min_start
+                        push!(pids, pid)
+                        push!(ppids, ppid)
+                        push!(pgrps, pgrp)
+                        push!(sids, sid)
+                        push!(marked, false)
+                    end
+                end
+            finally
+                ccall(:closedir, Cint, (Ptr{Cvoid},), dir)
+            end
+
+            n_proc = length(pids)
+            @inbounds for i in 1:n_proc
+                pid = pids[i]
+                if pid == child_pid || ppids[i] == child_pid || pgrps[i] == child_pid || sids[i] == child_pid
+                    marked[i] = true
+                elseif !budget_expired && !isempty(tag_buf)
+                    if time_ns() >= scan_deadline_ns
+                        budget_expired = true
+                    elseif _platform_proc_has_tag(pid, tag_buf, path_buf, env_buf)
+                        marked[i] = true
+                    end
+                end
+            end
+
+            # Transitive closure catches env-cleared setsid descendants of already-marked escapees.
+            changed = !budget_expired
+            @inbounds while changed
                 if time_ns() >= scan_deadline_ns
                     budget_expired = true
                     break
                 end
-                ent = ccall(:readdir, Ptr{UInt8}, (Ptr{Cvoid},), dir)
-                ent == C_NULL && break
-                pid = _platform_parse_dirent_pid(ent)
-                (pid <= Cint(1) || pid == my_pid) && continue
-                _platform_build_proc_path!(path_buf, pid, "stat")
-                n = _platform_read_proc_file!(path_buf, stat_buf)
-                ok_s, ppid, pgrp, sid, st = _platform_parse_proc_stat(stat_buf, n)
-                !ok_s && continue
-                if pid == child_pid || ppid == child_pid || pgrp == child_pid || sid == child_pid || st >= min_start
-                    push!(pids, pid)
-                    push!(ppids, ppid)
-                    push!(pgrps, pgrp)
-                    push!(sids, sid)
-                    push!(marked, false)
+                changed = false
+                for i in 1:n_proc
+                    marked[i] && continue
+                    if _platform_pid_in_marked(ppids[i], pids, marked) ||
+                       _platform_pid_in_marked(pgrps[i], pids, marked) ||
+                       _platform_pid_in_marked(sids[i], pids, marked)
+                        marked[i] = true
+                        changed = true
+                    end
                 end
             end
-        finally
-            ccall(:closedir, Cint, (Ptr{Cvoid},), dir)
-        end
 
-        n_proc = length(pids)
-        @inbounds for i in 1:n_proc
-            pid = pids[i]
-            if pid == child_pid || ppids[i] == child_pid || pgrps[i] == child_pid || sids[i] == child_pid
-                marked[i] = true
-            elseif !budget_expired && !isempty(tag_buf)
-                if time_ns() >= scan_deadline_ns
-                    budget_expired = true
-                elseif _platform_proc_has_tag(pid, tag_buf, path_buf, env_buf)
-                    marked[i] = true
-                end
-            end
-        end
-
-        # Transitive closure catches env-cleared setsid descendants of already-marked escapees.
-        changed = !budget_expired
-        @inbounds while changed
-            if time_ns() >= scan_deadline_ns
-                budget_expired = true
-                break
-            end
-            changed = false
-            for i in 1:n_proc
-                marked[i] && continue
-                if _platform_pid_in_marked(ppids[i], pids, marked) ||
-                   _platform_pid_in_marked(pgrps[i], pids, marked) ||
-                   _platform_pid_in_marked(sids[i], pids, marked)
-                    marked[i] = true
-                    changed = true
-                end
-            end
-        end
-
-        found_escapee = false
-        @inbounds for i in 1:n_proc
-            marked[i] || continue
-            p = pids[i]
-            (p <= Cint(1) || p == my_pid) && continue
-            pg = pgrps[i]
-            if pg > Cint(1) && pg != my_pgrp && pg != child_pid && _platform_pid_in_marked(pg, pids, marked)
-                ccall(:kill, Cint, (Cint, Cint), -pg, _PLATFORM_SIGKILL)
-                found_escapee = true
-            end
-            # Signal individual marked escapees too: their setsid pgrp leader may have already exited.
-            if p != child_pid
-                ccall(:kill, Cint, (Cint, Cint), p, _PLATFORM_SIGKILL)
-                if pg != child_pid
+            found_escapee = false
+            @inbounds for i in 1:n_proc
+                marked[i] || continue
+                p = pids[i]
+                (p <= Cint(1) || p == my_pid) && continue
+                pg = pgrps[i]
+                if pg > Cint(1) && pg != my_pgrp && pg != child_pid && _platform_pid_in_marked(pg, pids, marked)
+                    ccall(:kill, Cint, (Cint, Cint), -pg, _PLATFORM_SIGKILL)
                     found_escapee = true
                 end
+                # Signal individual marked escapees too: their setsid pgrp leader may have already exited.
+                if p != child_pid
+                    ccall(:kill, Cint, (Cint, Cint), p, _PLATFORM_SIGKILL)
+                    if pg != child_pid
+                        found_escapee = true
+                    end
+                end
+            end
+
+            if pass == 1 && !_PLATFORM_TEST_SKIP_PASS1_KILL[]
+                if ccall(:kill, Cint, (Cint, Cint), -child_pid, _PLATFORM_SIGKILL) != Cint(0)
+                    ccall(:kill, Cint, (Cint, Cint), child_pid, _PLATFORM_SIGKILL)
+                end
+                killed_child = true
+            end
+
+            (!found_escapee || budget_expired) && break
+            if pass == 1
+                now_ns = time_ns()
+                (now_ns >= scan_deadline_ns || (scan_deadline_ns - now_ns) <= UInt64(1_000_000)) && break
+                ccall(:usleep, Cint, (UInt32,), UInt32(1_000))
             end
         end
-
-        if pass == 1
+    finally
+        _platform_sigkill_pids!(stopped, my_pid)
+        # Pass 1 did not run (a throw before it). The process group was
+        # SIGSTOP'd above and must not stay in state T.
+        if !killed_child
             if ccall(:kill, Cint, (Cint, Cint), -child_pid, _PLATFORM_SIGKILL) != Cint(0)
                 ccall(:kill, Cint, (Cint, Cint), child_pid, _PLATFORM_SIGKILL)
             end
-            killed_child = true
-        end
-
-        (!found_escapee || budget_expired) && break
-        if pass == 1
-            now_ns = time_ns()
-            (now_ns >= scan_deadline_ns || (scan_deadline_ns - now_ns) <= UInt64(1_000_000)) && break
-            ccall(:usleep, Cint, (UInt32,), UInt32(1_000))
         end
     end
-
-    return killed_child
+    # A failed freeze stays a failure after the tail has run.
+    return freeze_ok && killed_child
 end
 
 @inline function _platform_kill_tree_linux!(child_pid::Cint, tag_buf::Vector{UInt8},
@@ -1458,9 +2144,18 @@ Known limits on timeout cleanup:
   (`_PLATFORM_PENDING_REAP_CAP = 64`) and reaped non-blockingly via `waitpid(WNOHANG)` on later
   polls, frames, and shutdown. When all 64 slots still hold unreaped PIDs, the new PID is dropped
   and is not recorded. A foreign `waitpid(-1)` followed by PID reuse cannot be detected.
-  If the scan budget expires on a busy host, remaining `/proc` and `environ` reads
-  (including pass 2) are skipped and cleanup falls back to `SIGKILL` on the probe's process
-  group only, so undiscovered `setsid()` escapees may survive.
+  Descendants still listed under `/proc/<pid>/task/*/children` (every thread)
+  are stopped, and each stop is waited out until `/proc` shows state `T` or `t`,
+  the pid is `Z` or `X`, or it is already gone. State `D` keeps waiting until
+  the scan deadline and does not cancel the sweep of its children. They are
+  then `SIGKILL`ed even when the directory scan
+  hits its budget, so a `setsid()` forker that is still a child of the probe
+  cannot keep forking after that sweep. A descendant that double-forks is
+  reparented and drops out of those children files; if it has also cleared
+  `_STRATA_PROBE_TAG`, this sweep cannot see it.
+  If the budget expires, the remaining full-directory and `environ` reads (including
+  pass 2) are skipped. A grandchild that was already reparented, and can be identified
+  only by `_STRATA_PROBE_TAG`, may survive that truncated scan.
 - On Linux, the probe command and its descendants inherit `_STRATA_PROBE_TAG`; on timeout, any
   process that inherited it (including a daemon auto-launched directly by the probe command) is
   `SIGKILL`ed.
