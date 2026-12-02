@@ -540,6 +540,8 @@ end
     end
 
     # A paused worker does not publish steps, so the parent check must not wait on step_i.
+    # Freeze on a step that is not a multiple of the check period. A step-keyed
+    # check then never runs, and the exit assert below fails every time.
     sleeper = run(`$jexe --startup-file=no -e "sleep(60)"`; wait = false)
     spid = Int32(getpid(sleeper))
     shm_pause = "/strata_wb_ppause_$(getpid())_$(time_ns())"
@@ -557,19 +559,56 @@ end
             sleep(0.05)
         end
         @test stepped
-        @test shm_send_cmd!(host_pause, ShmCommand(SHM_CMD_ACTION))
-        t_pause = time()
-        saw_pause = false
-        while (time() - t_pause) < 10.0
-            lb_pause = LogBuffer(16)
-            shm_drain_logs!(host_pause, lb_pause)
-            for i in 1:log_line_count(lb_pause)
-                occursin("simulation paused", log_get_line(lb_pause, i)) && (saw_pause = true)
+        off_boundary = false
+        frozen = Int64(0)
+        t_seek = time()
+        while (time() - t_seek) < 20.0
+            shm_send_cmd!(host_pause, ShmCommand(SHM_CMD_ACTION)) || break
+            t_log = time()
+            saw_pause = false
+            while (time() - t_log) < 5.0
+                lb_pause = LogBuffer(16)
+                shm_drain_logs!(host_pause, lb_pause)
+                for i in 1:log_line_count(lb_pause)
+                    occursin("simulation paused", log_get_line(lb_pause, i)) && (saw_pause = true)
+                end
+                saw_pause && break
+                sleep(0.05)
             end
-            saw_pause && break
-            sleep(0.05)
+            saw_pause || break
+            shm_acquire!(host_pause)
+            frozen = shm_reader_meta(host_pause).step_count
+            if frozen % WB_PARENT_CHECK_EVERY != Int64(0)
+                off_boundary = true
+                break
+            end
+            shm_send_cmd!(host_pause, ShmCommand(SHM_CMD_ACTION)) || break
+            t_log = time()
+            saw_resume = false
+            while (time() - t_log) < 5.0
+                lb_pause = LogBuffer(16)
+                shm_drain_logs!(host_pause, lb_pause)
+                for i in 1:log_line_count(lb_pause)
+                    occursin("simulation resumed", log_get_line(lb_pause, i)) && (saw_resume = true)
+                end
+                saw_resume && break
+                sleep(0.05)
+            end
+            saw_resume || break
+            t_move = time()
+            moved = false
+            while (time() - t_move) < 5.0
+                shm_acquire!(host_pause)
+                if shm_reader_meta(host_pause).step_count % WB_PARENT_CHECK_EVERY != Int64(0)
+                    moved = true
+                    break
+                end
+                sleep(0.05)
+            end
+            moved || break
         end
-        @test saw_pause
+        @test off_boundary
+        @test frozen % WB_PARENT_CHECK_EVERY != Int64(0)
         kill(sleeper, Base.SIGKILL)
         wait(sleeper)
         t_pause = time()
