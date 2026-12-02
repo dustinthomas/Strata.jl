@@ -134,9 +134,23 @@ function _live_cap_stop_expired(elapsed_s::Float64)::Bool
     return elapsed_s >= _LIVE_CAP_STOP_S
 end
 
+# `launch_s` is when the wait was asked for. `frame1_s` is the first frame.
+# A frame that has not happened is any `frame1_s` before `launch_s`.
+# The bound starts at the frame, so a long compile before it is not a stop.
+function _live_cap_stop_due(launch_s::Float64, frame1_s::Float64, now_s::Float64)::Bool
+    frame1_s >= launch_s || return false
+    return _live_cap_stop_expired(now_s - frame1_s)
+end
+
 function _live_stop_after_first_frame!(h::LiveHandle)::Bool
+    launch_s = time()
     saw_frame = timedwait(() -> h.frame[] >= 1, 30.0; pollint = 0.01) === :ok
+    frame1_s = time()
     saw_frame && _live_mark!("first_frame")
+    # Due at this instant means the clock was started at launch, not at the frame.
+    if _live_cap_stop_due(launch_s, frame1_s, frame1_s)
+        return false
+    end
     return saw_frame && timedwait(() -> istaskdone(h.task), _LIVE_CAP_STOP_S; pollint = 0.01) === :ok
 end
 
@@ -388,6 +402,35 @@ function _live_foreign_args(ci, sym::Symbol)
     end
 end
 
+# Slot names of the `_live_cap_stop_due(launch, frame1, now)` call.
+# A throw or a missing call is an empty list, so `@test ==` fails instead of erroring.
+function _live_cap_stop_call_slots(ci)::Vector{Symbol}
+    try
+        ci isa Core.CodeInfo || return Symbol[]
+        for ex in ci.code
+            call = ex isa Expr && ex.head === :(=) && length(ex.args) >= 2 ? ex.args[2] : ex
+            call isa Expr && call.head === :call && length(call.args) >= 4 || continue
+            callee = call.args[1]
+            cname = _live_trace_origin(ci, callee, Set{Int}())
+            if cname === nothing && callee isa Core.SSAValue &&
+                    1 <= callee.id <= length(ci.code) && ci.code[callee.id] isa GlobalRef
+                cname = ci.code[callee.id].name
+            end
+            cname === :_live_cap_stop_due || continue
+            names = Symbol[]
+            for a in call.args[2:4]
+                origin = _live_trace_origin(ci, a, Set{Int}())
+                origin isa Symbol || return Symbol[]
+                push!(names, origin)
+            end
+            return names
+        end
+        return Symbol[]
+    catch
+        return Symbol[]
+    end
+end
+
 # Windows-only. A throw is a failed assert, not an error in the testset.
 function _live_sdl_hint(name::String)::Tuple{Any,String}
     try
@@ -459,9 +502,20 @@ if !_STRATA_LIVE_INNER
         # At the bound the wait is over. One float earlier it is not.
         @test _live_cap_stop_expired(2.0)
         @test !_live_cap_stop_expired(prevfloat(2.0))
+        # Ten seconds of compile, checked at the first frame, is not the stop.
+        @test !_live_cap_stop_due(0.0, 10.0, 10.0)
+        @test !_live_cap_stop_due(100.0, 130.0, 130.0)
+        # One bound after that frame is the stop. One float earlier is not.
+        @test _live_cap_stop_due(0.0, 10.0, 12.0)
+        @test !_live_cap_stop_due(0.0, 10.0, prevfloat(12.0))
+        # No frame yet, however long the launch has been running.
+        @test !_live_cap_stop_due(0.0, -1.0, 100.0)
         body = string(code_lowered(_live_stop_after_first_frame!, (LiveHandle,))[1])
         @test occursin("_LIVE_CAP_STOP_S", body)
+        @test occursin("_live_cap_stop_due", body)
         @test !occursin("typemax", body)
+        @test _live_cap_stop_call_slots(code_lowered(_live_stop_after_first_frame!, (LiveHandle,))[1]) ==
+            [:launch_s, :frame1_s, :frame1_s]
     end
 
     # A loop that already produced a frame and then never exits must fail
