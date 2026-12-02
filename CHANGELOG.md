@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ShmBridge` now works on Windows (#91).
 - `shm_rpc_call!` sends a shared-memory RPC and waits for its reply. `shm_send_rpc!` now refuses a new request on a slot until the previous reply has been read or cancelled, unless you pass `supersede = true`. Both are safe to call from several tasks or threads at once on the same bridge (#100).
 - `SpriteQuad` and audio loading (`load_audio`); FIFOs and other non-regular files are refused, as are files over 64 MiB.
+- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
 
 ### Changed
 - Interactive demo helpers (`DemoState`, `init_particles`, `step_demo!`, `build_demo_list!`, `render_demo!`, `render_demo_tiled!`, `record_frame_time!`) are no longer exported. Call them as `Strata.name` (#134).

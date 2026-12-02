@@ -402,7 +402,7 @@ include("test_showcase_example.jl")
         @test !occursin(r"\bFramebuffer\b", strip_comments_and_docstrings("\"\"\"Does not touch Framebuffer.\"\"\"\n#= SDL_Init =#\nx = 1"))
 
         src_dir = normpath(joinpath(@__DIR__, "..", "src"))
-        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl")
+        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
         core_forbidden = (
             ("LIBSDL2", r"\bLIBSDL2\b"),
             ("SDLWindow", r"\bSDLWindow\b"),
@@ -469,4 +469,5 @@ include("test_showcase_example.jl")
     # finish() throws on the outer @testset line when anything failed, so an
     # include after `end` never runs. Keep later suites inside the testset.
     include("test_sprites_audio.jl")
+    include("test_live_edit.jl")
 end

@@ -23,6 +23,7 @@ makedocs(
         "Home" => "index.md",
         "User Manual" => [
             "Getting Started" => "getting_started.md",
+            "Live Editing from the REPL" => "guides/live_editing.md",
             "Windows Setup" => "windows_setup.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",

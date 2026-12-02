@@ -1,6 +1,6 @@
 # Strata (`Strata.jl`) — Agent Harness
 
-Zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispatch over `isbits` primitives with zero steady-state frame allocations and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
+Zero hard-dependency Julia `1.12+` GUI & 2D graphics library (Revise is a weakdep only) combining multiple dispatch over `isbits` primitives with zero steady-state frame allocations and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
 
 ## Working in an Issue Tab (#N)
 
@@ -16,7 +16,7 @@ Zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispa
 ## Clean Architecture Layers (Dependency Rule: Inward Only)
 
 - **Core (zero I/O, zero C/FFI, zero `Framebuffer`):**
-  `src/types.jl`, `src/snapshot.jl`, `src/font.jl`, `src/font_atlas.jl`, `src/drawlist.jl`, `src/widgets.jl`, `src/ui_state.jl`, `src/ui_overlays.jl`, `src/ui_plots.jl`, `src/ui_heatmap.jl`, `src/ui_icons.jl`, `src/ui_dock.jl`, `src/dev_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_widgets.jl`, `src/ui_table.jl`, `src/ui_controls.jl`, `src/ui_chrome.jl`, `src/ui_desktop.jl`, `src/ui_code_editor.jl`, `src/ui_file_dialog.jl`, `src/ui_dev.jl`, `src/ui_designer.jl`, `src/sgui_format.jl`, `src/sgui_codegen.jl`, `src/dev_protocol.jl`, `src/shm_protocol.jl`
+  `src/types.jl`, `src/snapshot.jl`, `src/font.jl`, `src/font_atlas.jl`, `src/drawlist.jl`, `src/widgets.jl`, `src/ui_state.jl`, `src/ui_overlays.jl`, `src/ui_plots.jl`, `src/ui_heatmap.jl`, `src/ui_icons.jl`, `src/ui_dock.jl`, `src/dev_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_widgets.jl`, `src/ui_table.jl`, `src/ui_controls.jl`, `src/ui_chrome.jl`, `src/ui_desktop.jl`, `src/ui_code_editor.jl`, `src/ui_file_dialog.jl`, `src/ui_dev.jl`, `src/ui_designer.jl`, `src/sgui_format.jl`, `src/sgui_codegen.jl`, `src/dev_protocol.jl`, `src/shm_protocol.jl`, `src/live_edit.jl`
 - **Adapters (Font & Rendering Backends):**
   `src/platform.jl`, `src/ttf_atlas.jl` (FreeType SDF atlas + cache), `src/rasterizer.jl` (single-thread CPU), `src/tiled_rasterizer.jl` (tiled multi-thread CPU), `src/gl_backend.jl` (OpenGL 3.3 Core), `src/png_export.jl` (PNG writer), `src/png_decode.jl` (PNG decoder)
 - **Platform Shell & App:**
@@ -28,7 +28,7 @@ Zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispa
 1. **Concrete `isbits` Types**: Coordinates are `Float32`, colors are packed ARGB8888 `UInt32`; primitives, glyph metrics, vertices, batches, and 36-byte `DrawCommand` structs stay `isbits`.
 2. **Zero Steady-State Allocations**: `step_demo!`, `begin_frame!`, `end_frame!`, `tessellate!`, `execute!`, and `render_demo!` allocate `0` bytes per frame (`@allocated == 0`).
 3. **Zero Dynamic Dispatch**: Hot paths remain statically dispatched (`code_typed` audit in `test/runtests.jl`).
-4. **AOT & Dependency Discipline**: `Project.toml` stays zero-dependency; changes must compile cleanly under `juliac --experimental --trim=safe`.
+4. **AOT & Dependency Discipline**: `Project.toml` stays zero hard-dependency; changes must compile cleanly under `juliac --experimental --trim=safe`. Revise is a weakdep only, loaded via `ext/StrataReviseExt.jl`, never by the core package or the trimmed binary.
 
 ## Verification Gates
 

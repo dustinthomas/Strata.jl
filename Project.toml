@@ -4,5 +4,12 @@ authors = ["Dustin Hess <strata.jl.dev@gmail.com>"]
 version = "0.1.0"
 license = "Apache-2.0"
 
+[weakdeps]
+Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
+
+[extensions]
+StrataReviseExt = "Revise"
+
 [compat]
 julia = "1.12"
+Revise = "3"
