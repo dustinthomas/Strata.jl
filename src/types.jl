@@ -1,0 +1,759 @@
+# Core concrete `isbits` types for Strata.
+# All coordinates are Float32 and colors are packed ARGB8888 UInt32 so every
+# primitive, style, and command is stack-allocated with zero heap boxing.
+
+"""
+    Vec2(x::Float32, y::Float32)
+
+Immutable 2D `Float32` vector (`isbits`). Supports `+`, `-`, scalar `*`, [`dot2`](@ref), and [`len2`](@ref).
+"""
+struct Vec2
+    x::Float32
+    y::Float32
+end
+
+@inline Base.:+(a::Vec2, b::Vec2) = Vec2(a.x + b.x, a.y + b.y)
+@inline Base.:-(a::Vec2, b::Vec2) = Vec2(a.x - b.x, a.y - b.y)
+@inline Base.:*(a::Vec2, s::Float32) = Vec2(a.x * s, a.y * s)
+@inline Base.:*(s::Float32, a::Vec2) = Vec2(a.x * s, a.y * s)
+
+"""
+    dot2(a::Vec2, b::Vec2) -> Float32
+
+Compute the 2D Euclidean dot product `a.x * b.x + a.y * b.y` (`0 B` allocation).
+"""
+@inline dot2(a::Vec2, b::Vec2)::Float32 = a.x * b.x + a.y * b.y
+
+"""
+    len2(a::Vec2) -> Float32
+
+Compute the Euclidean length `sqrt(a.x^2 + a.y^2)` of vector `a` (`0 B` allocation).
+"""
+@inline len2(a::Vec2)::Float32 = sqrt(a.x * a.x + a.y * a.y)
+
+"""
+    ColorRGBA(argb::UInt32)
+
+Packed ARGB8888 color (`isbits`, matching `SDL_PIXELFORMAT_ARGB8888` on little-endian).
+Construct with [`rgba`](@ref) and inspect channels via [`color_r`](@ref), [`color_g`](@ref),
+[`color_b`](@ref), [`color_a`](@ref), or [`with_alpha`](@ref).
+"""
+struct ColorRGBA
+    argb::UInt32
+end
+
+"""
+    rgba(r, g, b, a = 255) -> ColorRGBA
+
+Pack 8-bit red, green, blue, and alpha channels into a [`ColorRGBA`](@ref).
+`Int` arguments are clamped to `0..255`.
+
+# Examples
+```jldoctest
+julia> c = rgba(255, 128, 0); (color_r(c), color_g(c), color_b(c), color_a(c))
+(0x000000ff, 0x00000080, 0x00000000, 0x000000ff)
+```
+"""
+@inline function rgba(r::UInt8, g::UInt8, b::UInt8, a::UInt8 = 0xff)::ColorRGBA
+    ColorRGBA((UInt32(a) << 24) | (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b))
+end
+
+@inline function rgba(r::Int, g::Int, b::Int, a::Int = 255)::ColorRGBA
+    rgba(UInt8(clamp(r, 0, 255)), UInt8(clamp(g, 0, 255)),
+         UInt8(clamp(b, 0, 255)), UInt8(clamp(a, 0, 255)))
+end
+
+"""
+    color_a(c::ColorRGBA) -> UInt32
+
+Extract the 8-bit alpha channel (`0..255`) from `c` as `UInt32`.
+"""
+@inline color_a(c::ColorRGBA)::UInt32 = (c.argb >> 24) & 0x000000ff
+
+"""
+    color_r(c::ColorRGBA) -> UInt32
+
+Extract the 8-bit red channel (`0..255`) from `c` as `UInt32`.
+"""
+@inline color_r(c::ColorRGBA)::UInt32 = (c.argb >> 16) & 0x000000ff
+
+"""
+    color_g(c::ColorRGBA) -> UInt32
+
+Extract the 8-bit green channel (`0..255`) from `c` as `UInt32`.
+"""
+@inline color_g(c::ColorRGBA)::UInt32 = (c.argb >> 8) & 0x000000ff
+
+"""
+    color_b(c::ColorRGBA) -> UInt32
+
+Extract the 8-bit blue channel (`0..255`) from `c` as `UInt32`.
+"""
+@inline color_b(c::ColorRGBA)::UInt32 = c.argb & 0x000000ff
+
+"""
+    with_alpha(c::ColorRGBA, a::UInt8) -> ColorRGBA
+
+Return a copy of `c` with its alpha channel replaced by `a`.
+"""
+@inline function with_alpha(c::ColorRGBA, a::UInt8)::ColorRGBA
+    ColorRGBA((c.argb & 0x00ffffff) | (UInt32(a) << 24))
+end
+
+"""
+    ClipRect(x0::Int32, y0::Int32, x1::Int32, y1::Int32)
+
+Integer scissor rectangle (`isbits`) with inclusive top-left `(x0, y0)` and exclusive bottom-right `(x1, y1)`.
+"""
+struct ClipRect
+    x0::Int32
+    y0::Int32
+    x1::Int32 # exclusive
+    y1::Int32 # exclusive
+end
+
+# ---------------------------------------------------------------------------
+# Concrete Styles (multiple-dispatch second axis)
+# ---------------------------------------------------------------------------
+
+"""
+    AbstractStyle
+
+Abstract supertype for concrete `isbits` drawing styles ([`Fill`](@ref), [`Stroke`](@ref),
+[`PanelStyle`](@ref), [`ButtonStyle`](@ref), [`ProgressBarStyle`](@ref)).
+"""
+abstract type AbstractStyle end
+
+"""
+    Fill(color::ColorRGBA)
+
+Solid-fill style (`isbits`, [`AbstractStyle`](@ref)) passed to [`draw!`](@ref).
+"""
+struct Fill <: AbstractStyle
+    color::ColorRGBA
+end
+
+"""
+    Stroke(color::ColorRGBA, width::Float32 = 1.0f0)
+
+Outline stroke style (`isbits`, [`AbstractStyle`](@ref)) passed to [`draw!`](@ref).
+"""
+struct Stroke <: AbstractStyle
+    color::ColorRGBA
+    width::Float32
+end
+
+@inline Stroke(color::ColorRGBA) = Stroke(color, 1.0f0)
+
+# ---------------------------------------------------------------------------
+# Concrete Graphics Primitives (all `isbits`, Float32)
+# ---------------------------------------------------------------------------
+
+"""
+    AbstractPrimitive
+
+Abstract supertype for concrete `isbits` 2D graphics primitives dispatched by [`draw!`](@ref).
+"""
+abstract type AbstractPrimitive end
+
+"""
+    Rect(x::Float32, y::Float32, w::Float32, h::Float32)
+
+Axis-aligned rectangle primitive (`isbits`) at `(x, y)` with size `(w, h)`.
+"""
+struct Rect <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+end
+
+"""
+    RoundedRect(x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
+
+Axis-aligned rectangle with uniform corner `radius` (`isbits`).
+"""
+struct RoundedRect <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    radius::Float32
+end
+
+"""
+    Circle(cx::Float32, cy::Float32, radius::Float32)
+
+Circle primitive (`isbits`) centered at `(cx, cy)` with `radius`.
+"""
+struct Circle <: AbstractPrimitive
+    cx::Float32
+    cy::Float32
+    radius::Float32
+end
+
+"""
+    Line(p0::Vec2, p1::Vec2)
+    Line(x0::Float32, y0::Float32, x1::Float32, y1::Float32)
+
+Line segment primitive (`isbits`) from `p0` to `p1`.
+"""
+struct Line <: AbstractPrimitive
+    p0::Vec2
+    p1::Vec2
+end
+
+@inline Line(x0::Float32, y0::Float32, x1::Float32, y1::Float32) =
+    Line(Vec2(x0, y0), Vec2(x1, y1))
+
+"""
+    Triangle(p0::Vec2, p1::Vec2, p2::Vec2)
+
+Triangle primitive (`isbits`) with vertices `p0`, `p1`, `p2`.
+"""
+struct Triangle <: AbstractPrimitive
+    p0::Vec2
+    p1::Vec2
+    p2::Vec2
+end
+
+"""
+    Glyph(x::Float32, y::Float32, scale::Float32, code::UInt8)
+
+Built-in 5×7 bitmap ASCII glyph primitive (`isbits`) at `(x, y)` with integer `scale`.
+"""
+struct Glyph <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    scale::Float32
+    code::UInt8
+end
+
+@enum FontSlot::UInt8 begin
+    FONT_REGULAR = 0x00
+    FONT_MONO    = 0x01
+    FONT_BOLD    = 0x02
+end
+"""
+    FontSlot
+    FONT_REGULAR
+    FONT_MONO
+    FONT_BOLD
+
+Font slot selector (`UInt8` enum) for [`SDFGlyph`](@ref) and [`SDFFontAtlas`](@ref).
+"""
+FontSlot, FONT_REGULAR, FONT_MONO, FONT_BOLD
+
+"""
+    SDFGlyph(x::Float32, y::Float32, size_px::Float32, code::UInt8, slot::UInt8 = UInt8(FONT_REGULAR))
+
+Signed-distance-field glyph primitive (`isbits`) referencing glyph index `code` in [`FontSlot`](@ref) `slot`.
+"""
+struct SDFGlyph <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    size_px::Float32
+    code::UInt8
+    slot::UInt8
+end
+
+@inline SDFGlyph(x::Float32, y::Float32, size_px::Float32, code::UInt8) =
+    SDFGlyph(x, y, size_px, code, UInt8(FONT_REGULAR))
+
+"""
+    Texture2D(w::Int, h::Int)
+
+Mutable 2D ARGB8888 pixel buffer (`Vector{UInt32}`) with monotonic `version` counter for GPU upload caching.
+Call [`texture_mark_dirty!`](@ref) after writing pixels via [`texture_set_pixel!`](@ref) or directly into `pixels`.
+"""
+mutable struct Texture2D
+    pixels::Vector{UInt32}
+    width::Int32
+    height::Int32
+    version::UInt64
+end
+
+function Texture2D(w::Int, h::Int)
+    iw = max(w, 1)
+    ih = max(h, 1)
+    return Texture2D(zeros(UInt32, iw * ih), Int32(iw), Int32(ih), UInt64(1))
+end
+
+"""
+    texture_mark_dirty!(t::Texture2D)
+
+Increment `t.version` so rendering backends re-upload modified pixel data (`0 B` allocation).
+"""
+@inline function texture_mark_dirty!(t::Texture2D)::Nothing
+    t.version += UInt64(1)
+    return nothing
+end
+
+"""
+    texture_set_pixel!(t::Texture2D, x::Int, y::Int, c::ColorRGBA)
+
+Set 1-based pixel `(x, y)` of `t` to `c` (out-of-bounds writes are safely ignored, `0 B` allocation).
+"""
+@inline function texture_set_pixel!(t::Texture2D, x::Int, y::Int, c::ColorRGBA)::Nothing
+    (x < 1 || x > Int(t.width) || y < 1 || y > Int(t.height)) && return nothing
+    @inbounds t.pixels[(y - 1) * Int(t.width) + x] = c.argb
+    return nothing
+end
+
+"""
+    ImageQuad(x::Float32, y::Float32, w::Float32, h::Float32, tex_slot::UInt16)
+
+Textured quad primitive (`isbits`) referencing texture slot `tex_slot` in a [`DrawList`](@ref).
+"""
+struct ImageQuad <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    tex_slot::UInt16
+end
+
+"""
+    SpriteQuad(x::Float32, y::Float32, w::Float32, h::Float32, tex_slot::UInt16, u0::Float32, v0::Float32, u1::Float32, v1::Float32, angle::Float32)
+
+Rotated, UV-subrect textured quad primitive (`isbits`) referencing texture slot `tex_slot` in a [`DrawList`](@ref).
+Supports horizontal/vertical flipping via `u0 > u1` or `v0 > v1`, and rotation in radians around its center.
+"""
+struct SpriteQuad <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    tex_slot::UInt16
+    u0::Float32
+    v0::Float32
+    u1::Float32
+    v1::Float32
+    angle::Float32
+end
+
+@inline function _pack_uv_pair(u::Float32, v::Float32)::Float32
+    uq = UInt32(clamp(unsafe_trunc(Int32, floor(u * 8192.0f0 + 0.5f0)), Int32(0), Int32(8192)))
+    vq = UInt32(clamp(unsafe_trunc(Int32, floor(v * 8192.0f0 + 0.5f0)), Int32(0), Int32(8192)))
+    return reinterpret(Float32, UInt32(0x3000_0000) | (vq << 14) | uq)
+end
+
+@inline function _unpack_uv_pair(packed::Float32)::Tuple{Float32, Float32}
+    bits = reinterpret(UInt32, packed)
+    u = Float32(bits & UInt32(0x3fff)) * (1.0f0 / 8192.0f0)
+    v = Float32((bits >> 14) & UInt32(0x3fff)) * (1.0f0 / 8192.0f0)
+    return (u, v)
+end
+
+# ---------------------------------------------------------------------------
+# Flat Reusable Command Buffer (Dear ImGui / Skia style)
+# Eliminates heterogeneous Vector{AbstractPrimitive} boxing & dynamic dispatch.
+# ---------------------------------------------------------------------------
+
+@enum CmdKind::UInt8 begin
+    CMD_FILL_RECT = 0x01
+    CMD_STROKE_RECT = 0x02
+    CMD_FILL_ROUNDED_RECT = 0x03
+    CMD_STROKE_ROUNDED_RECT = 0x04
+    CMD_FILL_CIRCLE = 0x05
+    CMD_STROKE_CIRCLE = 0x06
+    CMD_STROKE_LINE = 0x07
+    CMD_FILL_TRIANGLE = 0x08
+    CMD_STROKE_TRIANGLE = 0x09
+    CMD_GLYPH = 0x0a
+    CMD_SET_CLIP = 0x0b
+    CMD_RESET_CLIP = 0x0c
+    CMD_SDF_GLYPH = 0x0d
+    CMD_IMAGE_QUAD = 0x0e
+    CMD_SPRITE_QUAD = 0x0f
+end
+"""
+    CmdKind
+    CMD_IMAGE_QUAD
+    CMD_SPRITE_QUAD
+
+Tagged command opcode (`UInt8` enum) stored inside [`DrawCommand`](@ref).
+"""
+CmdKind, CMD_IMAGE_QUAD, CMD_SPRITE_QUAD
+
+"""
+    DrawCommand
+
+Fixed-size 36-byte `isbits` tagged command storing any primitive without heap boxing or dynamic dispatch.
+"""
+struct DrawCommand
+    p0::Float32
+    p1::Float32
+    p2::Float32
+    p3::Float32
+    p4::Float32
+    p5::Float32
+    aux::Float32      # radius or stroke width or scale
+    color::ColorRGBA
+    kind::CmdKind
+    extra::UInt8      # glyph ASCII code
+    _pad1::UInt8
+    _pad2::UInt8
+end
+
+"""
+    DrawList(capacity::Int = 4096)
+
+Reusable flat command buffer storing [`DrawCommand`](@ref)s and referenced [`Texture2D`](@ref) slots
+for zero-allocation frame rendering across CPU, Tiled CPU, and OpenGL backends.
+"""
+mutable struct DrawList
+    commands::Vector{DrawCommand}
+    count::Int32
+    textures::Vector{Texture2D}
+    tex_count::Int32
+end
+
+function DrawList(capacity::Int = 4096)
+    cmds = Vector{DrawCommand}(undef, capacity)
+    texs = Texture2D[]
+    sizehint!(texs, 16)
+    return DrawList(cmds, Int32(0), texs, Int32(0))
+end
+
+"""
+    reset!(list::DrawList)
+
+Reset `list` command and texture counts to zero without freeing capacity (`0 B` allocation).
+"""
+@inline function reset!(list::DrawList)::Nothing
+    list.count = Int32(0)
+    list.tex_count = Int32(0)
+    return nothing
+end
+
+"""
+    push_texture!(list::DrawList, tex::Texture2D) -> UInt16
+
+Register `tex` in `list` (deduplicating by identity) and return its 1-based texture slot index.
+"""
+function push_texture!(list::DrawList, tex::Texture2D)::UInt16
+    nt = Int(list.tex_count)
+    @inbounds for i in 1:nt
+        if list.textures[i] === tex
+            return UInt16(i)
+        end
+    end
+    idx = nt + 1
+    if idx > length(list.textures)
+        push!(list.textures, tex)
+    else
+        @inbounds list.textures[idx] = tex
+    end
+    list.tex_count = Int32(idx)
+    return UInt16(idx)
+end
+
+"""
+    push_cmd!(list::DrawList, cmd::DrawCommand)
+
+Append a raw [`DrawCommand`](@ref) to `list` (`0 B` allocation when within capacity).
+"""
+@inline function push_cmd!(list::DrawList, cmd::DrawCommand)::Nothing
+    idx = Int(list.count) + 1
+    if idx > length(list.commands)
+        # Grow geometrically if capacity is exceeded; in steady state, zero allocs.
+        resize!(list.commands, max(idx, length(list.commands) * 2))
+    end
+    @inbounds list.commands[idx] = cmd
+    list.count = Int32(idx)
+    return nothing
+end
+
+@inline Base.length(list::DrawList)::Int = Int(list.count)
+
+# Platform-agnostic keycodes & modifier masks (matching SDL2 Linux x86_64 values)
+const KEY_TAB       = Int32(9)
+const KEY_RETURN    = Int32(13)
+const KEY_ESCAPE    = Int32(27)
+const KEY_SPACE     = Int32(32)
+const KEY_BACKSPACE = Int32(8)
+const KEY_DELETE    = Int32(127)
+const KEY_PLUS      = Int32(Int('='))
+const KEY_MINUS     = Int32(Int('-'))
+const KEY_0         = Int32(Int('0'))
+const KEY_1         = Int32(Int('1'))
+const KEY_2         = Int32(Int('2'))
+const KEY_3         = Int32(Int('3'))
+const KEY_4         = Int32(Int('4'))
+const KEY_A         = Int32(97)
+const KEY_C         = Int32(99)
+const KEY_D         = Int32(Int('d'))
+const KEY_E         = Int32(Int('e'))
+const KEY_F         = Int32(Int('f'))
+const KEY_G         = Int32(Int('g'))
+const KEY_H         = Int32(Int('h'))
+const KEY_I         = Int32(Int('i'))
+const KEY_K         = Int32(Int('k'))
+const KEY_M         = Int32(Int('m'))
+const KEY_O         = Int32(Int('o'))
+const KEY_P         = Int32(Int('p'))
+const KEY_R         = Int32(Int('r'))
+const KEY_S         = Int32(Int('s'))
+const KEY_T         = Int32(Int('t'))
+const KEY_V         = Int32(118)
+const KEY_X         = Int32(120)
+const KEY_Y         = Int32(Int('y'))
+const KEY_Z         = Int32(Int('z'))
+const KEY_RIGHT     = Int32(1073741903)
+const KEY_LEFT      = Int32(1073741904)
+const KEY_DOWN      = Int32(1073741905)
+const KEY_UP        = Int32(1073741906)
+const KEY_HOME      = Int32(1073741898)
+const KEY_END       = Int32(1073741901)
+const KEY_F12       = Int32(1073741893)
+"""
+    KEY_TAB
+    KEY_RETURN
+    KEY_ESCAPE
+    KEY_SPACE
+    KEY_BACKSPACE
+    KEY_DELETE
+    KEY_PLUS
+    KEY_MINUS
+    KEY_0
+    KEY_1
+    KEY_2
+    KEY_3
+    KEY_4
+    KEY_A
+    KEY_C
+    KEY_D
+    KEY_E
+    KEY_F
+    KEY_G
+    KEY_H
+    KEY_I
+    KEY_K
+    KEY_M
+    KEY_O
+    KEY_P
+    KEY_R
+    KEY_S
+    KEY_T
+    KEY_V
+    KEY_X
+    KEY_Y
+    KEY_Z
+    KEY_RIGHT
+    KEY_LEFT
+    KEY_DOWN
+    KEY_UP
+    KEY_HOME
+    KEY_END
+    KEY_F12
+
+Platform-agnostic `Int32` virtual keycodes stored in [`InputState`](@ref) `.last_key`.
+"""
+KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
+KEY_PLUS, KEY_MINUS, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_A, KEY_C, KEY_D, KEY_E,
+KEY_F, KEY_G, KEY_H, KEY_I, KEY_K, KEY_M, KEY_O, KEY_P, KEY_R, KEY_S, KEY_T, KEY_V, KEY_X,
+KEY_Y, KEY_Z, KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_F12
+
+@enum CursorKind::UInt8 begin
+    CURSOR_ARROW     = 0x00
+    CURSOR_IBEAM     = 0x01
+    CURSOR_HAND      = 0x02
+    CURSOR_HRESIZE   = 0x03
+    CURSOR_VRESIZE   = 0x04
+    CURSOR_CROSSHAIR = 0x05
+    CURSOR_NESW      = 0x06
+    CURSOR_NWSE      = 0x07
+end
+"""
+    CursorKind
+    CURSOR_ARROW
+    CURSOR_IBEAM
+    CURSOR_HAND
+    CURSOR_HRESIZE
+    CURSOR_VRESIZE
+    CURSOR_CROSSHAIR
+    CURSOR_NESW
+    CURSOR_NWSE
+
+OS mouse cursor shape (`UInt8` enum) requested by Core widgets via [`ui_set_cursor!`](@ref)
+and applied by the SDL2 shell.
+"""
+CursorKind, CURSOR_ARROW, CURSOR_IBEAM, CURSOR_HAND, CURSOR_HRESIZE, CURSOR_VRESIZE,
+CURSOR_CROSSHAIR, CURSOR_NESW, CURSOR_NWSE
+
+const MOD_NONE  = UInt16(0x0000)
+const MOD_SHIFT = UInt16(0x0003)
+const MOD_CTRL  = UInt16(0x00c0)
+const MOD_ALT   = UInt16(0x0300)
+"""
+    MOD_NONE
+    MOD_SHIFT
+    MOD_CTRL
+    MOD_ALT
+
+Keyboard modifier bitmasks (`UInt16`) stored in [`InputState`](@ref) `.key_mod` and passed to [`shortcut_pressed`](@ref).
+"""
+MOD_NONE, MOD_SHIFT, MOD_CTRL, MOD_ALT
+
+"""
+    InputState()
+
+Platform-agnostic per-frame input snapshot (mouse, keyboard, wheel, UTF-8 text input,
+clipboard, dropped file path, HiDPI `dpi_scale`, and window focus/close flags).
+"""
+mutable struct InputState
+    quit::Bool
+    mouse_x::Float32
+    mouse_y::Float32
+    mouse_down::Bool
+    mouse_clicked::Bool
+    last_key::Int32
+    resized::Bool
+    new_width::Int32
+    new_height::Int32
+    key_mod::UInt16
+    wheel_x::Float32
+    wheel_y::Float32
+    text_buf::Vector{UInt8}
+    text_len::Int32
+    clipboard_buf::Vector{UInt8}
+    clipboard_len::Int32
+    clipboard_dirty::Bool
+    mouse_right_down::Bool
+    mouse_right_clicked::Bool
+    mouse_double_clicked::Bool
+    mouse_triple_clicked::Bool
+    dropped_path_buf::Vector{UInt8}
+    dropped_len::Int32
+    dpi_scale::Float32
+    close_requested::Bool
+    window_focused::Bool
+    display_changed::Bool
+end
+
+function InputState()
+    return InputState(
+        false, 0.0f0, 0.0f0, false, false, Int32(0), false, Int32(0), Int32(0),
+        UInt16(0), 0.0f0, 0.0f0,
+        zeros(UInt8, 64), Int32(0),
+        zeros(UInt8, 256), Int32(0), false,
+        false, false, false, false,
+        zeros(UInt8, 512), Int32(0), 1.0f0,
+        false, true, false
+    )
+end
+
+"""
+    reset_frame_input!(input::InputState)
+
+Clear per-frame edge-triggered input flags (clicks, `last_key`, wheel deltas, text buffer,
+and dropped path) at the start of a new frame (`0 B` allocation).
+"""
+@inline function reset_frame_input!(input::InputState)::Nothing
+    input.mouse_clicked = false
+    input.mouse_right_clicked = false
+    input.mouse_double_clicked = false
+    input.mouse_triple_clicked = false
+    input.last_key = Int32(0)
+    input.resized = false
+    input.display_changed = false
+    input.close_requested = false
+    input.wheel_x = 0.0f0
+    input.wheel_y = 0.0f0
+    input.text_len = Int32(0)
+    input.dropped_len = Int32(0)
+    return nothing
+end
+
+"""
+    input_push_text!(input::InputState, s::String)
+
+Append UTF-8 bytes of `s` into `input.text_buf` for consumption by text widgets.
+"""
+function input_push_text!(input::InputState, s::String)::Nothing
+    n = ncodeunits(s)
+    n <= 0 && return nothing
+    need = Int(input.text_len) + n
+    if need > length(input.text_buf)
+        resize!(input.text_buf, max(need, length(input.text_buf) * 2))
+    end
+    off = Int(input.text_len)
+    @inbounds for i in 1:n
+        input.text_buf[off + i] = codeunit(s, i)
+    end
+    input.text_len = Int32(need)
+    return nothing
+end
+
+"""
+    input_set_clipboard!(input::InputState, s::String)
+
+Store UTF-8 string `s` in `input.clipboard_buf` and mark `clipboard_dirty = true`.
+"""
+function input_set_clipboard!(input::InputState, s::String)::Nothing
+    n = ncodeunits(s)
+    if n > length(input.clipboard_buf)
+        resize!(input.clipboard_buf, max(n, length(input.clipboard_buf) * 2))
+    end
+    @inbounds for i in 1:n
+        input.clipboard_buf[i] = codeunit(s, i)
+    end
+    input.clipboard_len = Int32(n)
+    input.clipboard_dirty = true
+    return nothing
+end
+
+"""
+    input_clipboard_string(input::InputState) -> String
+
+Return the current clipboard buffer contents as a `String` (or `""` if empty).
+"""
+function input_clipboard_string(input::InputState)::String
+    n = Int(input.clipboard_len)
+    n <= 0 && return ""
+    buf = Vector{UInt8}(undef, n)
+    @inbounds for i in 1:n
+        buf[i] = input.clipboard_buf[i]
+    end
+    return String(buf)
+end
+
+"""
+    input_has_dropped_file(input::InputState) -> Bool
+
+Return `true` if a file path was dropped onto the window during the current frame (`0 B` allocation).
+"""
+@inline input_has_dropped_file(input::InputState)::Bool = input.dropped_len > Int32(0)
+
+"""
+    input_set_dropped_path!(input::InputState, s::String)
+
+Store a dropped file path `s` in `input.dropped_path_buf`.
+"""
+function input_set_dropped_path!(input::InputState, s::String)::Nothing
+    n = ncodeunits(s)
+    if n > length(input.dropped_path_buf)
+        resize!(input.dropped_path_buf, max(n, length(input.dropped_path_buf) * 2))
+    end
+    @inbounds for i in 1:n
+        input.dropped_path_buf[i] = codeunit(s, i)
+    end
+    input.dropped_len = Int32(n)
+    return nothing
+end
+
+"""
+    input_dropped_path(input::InputState) -> String
+
+Return the dropped file path from `input` as a `String` (or `""` if none).
+"""
+function input_dropped_path(input::InputState)::String
+    n = Int(input.dropped_len)
+    n <= 0 && return ""
+    buf = Vector{UInt8}(undef, n)
+    @inbounds for i in 1:n
+        buf[i] = input.dropped_path_buf[i]
+    end
+    return String(buf)
+end

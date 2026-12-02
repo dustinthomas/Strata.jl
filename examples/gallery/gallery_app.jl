@@ -1,0 +1,460 @@
+# Interactive, zero-allocation (0 B/frame), --trim=safe Strata Widget & Milestone 11 Gallery.
+
+mutable struct GalleryAppState
+    theme_idx::Int32
+    ui_scale::Float32
+    locked::Bool
+    active_tab::Int32
+    radio_sel::Int32
+    plot_kind_idx::Int32
+    show_err_band::Bool
+    chk_val::Bool
+    tog_val::Bool
+    slider_val::Float32
+    range_lo::Float32
+    range_hi::Float32
+    knob_gain::Float32
+    knob_freq::Float32
+    spin_st::SpinBoxState
+    spin_val::Float64
+    dd_sel::Int32
+    cb_st::ComboBoxState
+    cb_sel::Int32
+    pop_open::Bool
+    show_about::Bool
+    show_confirm::Bool
+    picked_date::DateValue
+    bc_parts::Vector{String}
+    md_doc::String
+    toasts::ToastQueue
+    plot_state::PlotState
+    series_err::Vector{PlotSeriesView}
+    series_plain::Vector{PlotSeriesView}
+    plot_cfgs::Vector{PlotConfig}
+    g_temp::GaugeConfig
+    g_speed::GaugeConfig
+    g_power::GaugeConfig
+    table_st::TableState
+    table_cols::Vector{TableColumn}
+    table_rows::Vector{Vector{String}}
+    cp_st::ColorPickerState
+    hm_st::HeatmapState
+    hm_data::Matrix{Float64}
+    tb_single::TextBuffer
+    tb_find::TextBuffer
+    find_case::Bool
+    code_buf::CodeBuffer
+    status_msg::String
+    tab_labels::Vector{String}
+    theme_labels::Vector{String}
+    radio_opts::Vector{String}
+    plot_kind_opts::Vector{String}
+    dd_opts::Vector{String}
+    cb_opts::Vector{String}
+end
+
+function GalleryAppState()
+    xs = collect(0.0:0.5:10.0)
+    n = length(xs)
+    ys1 = [1.5 + 1.2 * sin(0.7 * x) + 0.15 * x for x in xs]
+    ys2 = [0.9 + 0.8 * cos(0.55 * x) + 0.10 * x for x in xs]
+    ys3 = [0.4 + 0.08 * x * x * 0.1 for x in xs]
+    yerr = fill(0.32, n)
+
+    series_err = [
+        PlotSeriesView(xs, ys1, rgba(56, 189, 248); label = "Signal A (y ± σ)", y_err = yerr),
+        PlotSeriesView(xs, ys2, rgba(52, 211, 153); label = "Reference B"),
+        PlotSeriesView(xs, ys3, rgba(251, 191, 36); label = "Baseline C"),
+    ]
+    series_plain = [
+        PlotSeriesView(xs, ys1, rgba(56, 189, 248); label = "Signal A"),
+        PlotSeriesView(xs, ys2, rgba(52, 211, 153); label = "Reference B"),
+        PlotSeriesView(xs, ys3, rgba(251, 191, 36); label = "Baseline C"),
+    ]
+    plot_cfgs = [
+        PlotConfig(; title = "Plot v4 — Line Mode (Click Legend to Toggle Series)", x_label = "Time [s]", y_label = "Amplitude [V]", kind = PLOT_LINE),
+        PlotConfig(; title = "Plot v4 — Area Mode (Click Legend to Toggle Series)", x_label = "Time [s]", y_label = "Amplitude [V]", kind = PLOT_AREA),
+        PlotConfig(; title = "Plot v4 — Step Mode (Click Legend to Toggle Series)", x_label = "Time [s]", y_label = "Amplitude [V]", kind = PLOT_STEP),
+        PlotConfig(; title = "Plot v4 — Bar Mode (Click Legend to Toggle Series)", x_label = "Time [s]", y_label = "Amplitude [V]", kind = PLOT_BAR),
+        PlotConfig(; title = "Plot v4 — Scatter Mode (Click Legend to Toggle Series)", x_label = "Time [s]", y_label = "Amplitude [V]", kind = PLOT_SCATTER),
+    ]
+
+    table_cols = [
+        TableColumn("Widget"; width = 170.0f0),
+        TableColumn("Category"; width = 120.0f0),
+        TableColumn("Status"; width = 110.0f0),
+        TableColumn("Alloc"; width = 90.0f0, align = ALIGN_END, mono = true),
+    ]
+    table_rows = [
+        ["ui_knob!", "Engineering", "Ready", "0 B"],
+        ["ui_range_slider!", "Controls", "Ready", "0 B"],
+        ["ui_radio_group!", "Controls", "Ready", "0 B"],
+        ["begin_popover!", "Overlay", "Ready", "0 B"],
+        ["ui_badge!", "Chrome", "Ready", "0 B"],
+        ["ui_separator!", "Layout", "Ready", "0 B"],
+        ["ui_text_wrapped!", "Typography", "Ready", "0 B"],
+        ["PLOT_AREA / STEP", "Plot v4", "Ready", "0 B"],
+        ["EditHistory", "Buffers", "Ready", "0 B"],
+        ["2D ScrollArea", "Containers", "Ready", "0 B"],
+    ]
+
+    hm_data = [sin(0.25 * r) * cos(0.25 * c) + 0.1 * sin(0.6 * (r + c)) for r in 1:24, c in 1:32]
+    hm_st = HeatmapState(; cmap = CMAP_VIRIDIS)
+    update_heatmap!(hm_st, hm_data)
+
+    sample_code = """# Strata Milestone 11 Showcase
+function render_toolbar!(ui, state)
+    ui_badge!(ui, "LIVE"; color = ui.theme.success)
+    ui_separator!(ui; label = "Controls")
+    begin_disabled!(ui, state.locked)
+    state.gain = ui_knob!(ui, widget_id("gain"), state.gain, 0.0f0, 100.0f0; units = "%")
+    end_disabled!(ui)
+    return nothing
+end"""
+
+    return GalleryAppState(
+        Int32(1), 1.0f0, false, Int32(1), Int32(2), Int32(2), true,
+        true, true, 0.62f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
+        SpinBoxState(25.0; scientific = false), 25.0,
+        Int32(1), ComboBoxState(), Int32(2), false, false, false,
+        DateValue(Int32(2026), Int32(11), Int32(26)),
+        ["Strata", "Gallery", "M12 Qt Parity"],
+        "## Markdown Viewer (`0 B/frame`)\n- **Bold**, `inline code`, and [Docs Link](https://strata.dev)",
+        ToastQueue(), PlotState(), series_err, series_plain, plot_cfgs,
+        GaugeConfig(0.0, 200.0, 140.0, 175.0, "°C", "Chamber Temp", false),
+        GaugeConfig(0.0, 60.0, 48.0, 56.0, "kRPM", "Turbo Speed", false),
+        GaugeConfig(0.0, 100.0, 75.0, 90.0, "%", "Heater Power", false),
+        TableState(), table_cols, table_rows,
+        ColorPickerState(rgba(59, 130, 246)), hm_st, hm_data,
+        TextBuffer("Try typing here, then Ctrl+Z / Ctrl+Y"; capacity = 256),
+        TextBuffer("ui_knob!"; capacity = 128), true,
+        CodeBuffer(sample_code; capacity = 8192),
+        "Ready — hover, drag knobs/ranges/dividers, click legend rows, or test Ctrl+Z/Y",
+        ["Controls & Widgets", "Plot v4 & Gauges", "Data, Tree & 2D Scroll", "Code & Text Undo"],
+        ["Dark", "Light", "Dense", "AAA"],
+        ["Option Alpha", "Option Beta", "Option Gamma"],
+        ["Line", "Area", "Step", "Bar", "Scatter"],
+        ["Turbo Pump", "Roughing Pump", "Ion Gauge", "RGA Head"],
+        ["Dark Cobalt", "Light Slate", "Compact Density", "High Contrast AAA", "Solarized"],
+    )
+end
+
+@inline function _gallery_cursor_label(c::CursorKind)::String
+    c == CURSOR_HAND && return "CURSOR_HAND"
+    c == CURSOR_IBEAM && return "CURSOR_IBEAM"
+    c == CURSOR_HRESIZE && return "CURSOR_HRESIZE"
+    c == CURSOR_VRESIZE && return "CURSOR_VRESIZE"
+    c == CURSOR_CROSSHAIR && return "CURSOR_CROSSHAIR"
+    c == CURSOR_NWSE && return "CURSOR_NWSE"
+    c == CURSOR_NESW && return "CURSOR_NESW"
+    return "CURSOR_ARROW"
+end
+
+function _gallery_base_theme(idx::Int32)::Theme
+    idx == Int32(2) && return light_theme()
+    idx == Int32(3) && return compact_theme()
+    idx == Int32(4) && return high_contrast_theme()
+    return dark_theme()
+end
+
+function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    th = ui.theme
+    begin_menu_bar!(ui)
+    if begin_menu!(ui, widget_id("gal_m_file"), "File")
+        if ui_menu_item!(ui, widget_id("gal_mi_save_th"), "Save Theme INI")
+            p = joinpath(platform_temp_dir(), "strata_gallery_theme.ini")
+            ok = save_theme_ini(p, th)
+            app.status_msg = ok ? "Saved theme INI to temp dir" : "Theme INI save failed"
+            push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
+        end
+        if ui_menu_item!(ui, widget_id("gal_mi_load_th"), "Load Theme INI")
+            p = joinpath(platform_temp_dir(), "strata_gallery_theme.ini")
+            loaded = load_theme_ini(p; base = th)
+            set_theme!(ui, loaded)
+            app.status_msg = "Loaded theme INI (or base fallback)"
+            push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+        end
+        if ui_menu_item!(ui, widget_id("gal_mi_exp_png"), "Export Plot PNG")
+            p = joinpath(platform_temp_dir(), "strata_gallery_plot.png")
+            svec = app.show_err_band ? app.series_err : app.series_plain
+            cfg = @inbounds app.plot_cfgs[clamp(app.plot_kind_idx, Int32(1), Int32(5))]
+            ok = export_plot_png!(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
+            app.status_msg = ok ? "Exported Plot PNG to temp dir" : "Plot PNG export failed"
+            push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
+        end
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id("gal_m_view"), "Theme")
+        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark") && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light") && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact") && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("gal_mi_rstz"), "Reset Zoom (100%)") && (app.ui_scale = 1.0f0)
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id("gal_m_help"), "Help")
+        ui_menu_item!(ui, widget_id("gal_mi_about"), "About Gallery") && (app.show_about = true)
+        end_menu!(ui)
+    end
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_app_metrics!(ui, metrics; size_px = 13.5f0)
+    end_menu_bar!(ui)
+    return nothing
+end
+
+function _gallery_header!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 36.0f0)
+    ui_icon!(ui, ICON_SETTINGS; size = 18.0f0, color = th.accent)
+    ui_label!(ui, "Strata Widget Gallery"; size_px = th.font_md, color = th.text, bold = true)
+    ui_badge!(ui, "M11"; color = th.accent)
+    ui_badge!(ui, app.locked ? "LOCKED" : "INTERACTIVE"; color = app.locked ? th.warning : th.success)
+    ui_spacer!(ui; weight = 1.0f0)
+    app.theme_idx = ui_segmented!(ui, widget_id("gal_th_seg"), app.theme_labels, app.theme_idx; height = 28.0f0)
+    if ui_button!(ui, widget_id("gal_zm_dn"), "-"; min_w = 32.0f0, height = 28.0f0)
+        app.ui_scale = clamp(app.ui_scale - 0.1f0, 0.75f0, 1.5f0)
+    end
+    if ui_button!(ui, widget_id("gal_zm_up"), "+"; min_w = 32.0f0, height = 28.0f0)
+        app.ui_scale = clamp(app.ui_scale + 0.1f0, 0.75f0, 1.5f0)
+    end
+    app.locked = ui_toggle!(ui, widget_id("gal_lock_tog"), "Disable Lock", app.locked)
+    end_container!(ui)
+    return nothing
+end
+
+function _gallery_tab_controls!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_hstack!(ui; gap = 12.0f0, weight = 1.0f0)
+
+    begin_panel!(ui, "Buttons, Selection & Disabled Scope"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+    begin_hstack!(ui; gap = 8.0f0, height = 34.0f0)
+    if ui_button!(ui, widget_id("gal_tip_btn"), "Hover for Dwell Tooltip"; height = 32.0f0, weight = 1.0f0)
+        app.status_msg = "Clicked hover-animated primary button"
+    end
+    ui_tooltip!(ui, widget_id("gal_tip_btn"), "Shown after 0.35s hover dwell with layered shadow"; delay_s = 0.35f0)
+    if ui_icon_button!(ui, widget_id("gal_play_btn"), ICON_PLAY, "Trigger"; height = 32.0f0)
+        push_toast!(app.toasts, "Action triggered from IconButton"; severity = TOAST_INFO)
+    end
+    end_container!(ui)
+
+    ui_separator!(ui; label = "begin_disabled! Scope")
+    begin_disabled!(ui, app.locked)
+    begin_hstack!(ui; gap = 10.0f0, height = 30.0f0)
+    app.chk_val = ui_checkbox!(ui, widget_id("gal_chk"), "Interlock Ready", app.chk_val)
+    app.tog_val = ui_toggle!(ui, widget_id("gal_tog"), "Auto-Animate", app.tog_val)
+    end_container!(ui)
+    ui_separator!(ui; label = "Radio Group (Click or Arrows)")
+    app.radio_sel = ui_radio_group!(ui, widget_id("gal_radio"), app.radio_opts, app.radio_sel; horizontal = true)
+    begin_hstack!(ui; gap = 10.0f0, height = 38.0f0)
+    app.dd_sel = ui_dropdown!(ui, widget_id("gal_dd"), app.dd_sel, app.dd_opts; width = 180.0f0)
+    app.cb_sel = ui_combobox!(ui, widget_id("gal_cb"), app.cb_st, app.cb_opts, app.cb_sel; width = 200.0f0)
+    end_container!(ui)
+    end_disabled!(ui)
+
+    ui_separator!(ui; label = "M12 Wrap, Spinner & Markdown (0 B)")
+    begin_wrap!(ui; gap = 6.0f0, row_gap = 4.0f0)
+    ui_spinner!(ui; size = 18.0f0)
+    ui_breadcrumbs!(ui, widget_id("gal_bc"), app.bc_parts; height = 24.0f0)
+    ui_badge!(ui, "64+ Icons"; color = th.accent)
+    ui_badge!(ui, "load_png"; color = th.accent_alt)
+    end_wrap!(ui)
+    clicked_md = ui_markdown!(ui, widget_id("gal_md"), app.md_doc; width = 460.0f0)
+    !isempty(clicked_md) && (app.status_msg = "Clicked Markdown link")
+    end_container!(ui)
+
+    begin_panel!(ui, "Knobs, Range Slider, Badges & Popover"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+    begin_disabled!(ui, app.locked)
+    app.slider_val = ui_slider!(ui, widget_id("gal_sld"), "Scalar Gain", app.slider_val, 0.0f0, 1.0f0)
+    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("gal_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Dual-Thumb Band [0..100]")
+    begin_hstack!(ui; gap = 22.0f0, height = 108.0f0)
+    app.knob_gain = ui_knob!(ui, widget_id("gal_k1"), app.knob_gain, 0.0f0, 100.0f0; label = "Gain", units = "%", size = 64.0f0, color = th.accent)
+    app.knob_freq = ui_knob!(ui, widget_id("gal_k2"), app.knob_freq, 10.0f0, 200.0f0; label = "Frequency", units = "Hz", size = 64.0f0, color = th.accent_alt)
+    begin_vstack!(ui; gap = 6.0f0, weight = 1.0f0)
+    app.spin_val, _ = ui_spinbox!(ui, widget_id("gal_spin"), app.spin_st, app.spin_val, 0.0, 500.0; step = 1.0, units = "°C")
+    ui_progress!(ui, app.slider_val; height = 16.0f0)
+    end_container!(ui)
+    end_container!(ui)
+    end_disabled!(ui)
+
+    ui_separator!(ui; label = "LEDs & Status Badges")
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER, height = 28.0f0)
+    ui_led!(ui, "Online", STATUS_OK)
+    ui_led!(ui, "Warmup", STATUS_WARN)
+    ui_led!(ui, app.locked ? "Locked" : "Standby", app.locked ? STATUS_LOCKED : STATUS_OFF)
+    ui_badge!(ui, "OK"; color = th.success)
+    ui_badge!(ui, "WARN"; color = th.warning)
+    ui_badge!(ui, "CRIT"; color = th.danger)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 10.0f0, height = 34.0f0)
+    if ui_button!(ui, widget_id("gal_pop_btn"), "Open Popover"; height = 32.0f0, weight = 1.0f0)
+        app.pop_open = !app.pop_open
+    end
+    if ui_button!(ui, widget_id("gal_toast_btn"), "Confirm Modal"; height = 32.0f0, weight = 1.0f0)
+        app.show_confirm = true
+    end
+    end_container!(ui)
+    end_container!(ui)
+
+    end_container!(ui)
+    return nothing
+end
+
+function _gallery_tab_plots!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_vstack!(ui; gap = 8.0f0, weight = 1.0f0)
+    begin_hstack!(ui; gap = 10.0f0, height = 112.0f0)
+    ui_gauge!(ui, widget_id("gal_g1"), 118.4, app.g_temp; weight = 1.0f0, height = 110.0f0)
+    ui_gauge!(ui, widget_id("gal_g2"), 42.6, app.g_speed; weight = 1.0f0, height = 110.0f0)
+    ui_gauge!(ui, widget_id("gal_g3"), Float64(app.knob_gain), app.g_power; weight = 1.0f0, height = 110.0f0)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER, height = 32.0f0)
+    ui_label!(ui, "Plot Mode:"; size_px = th.font_sm, color = th.text_muted)
+    app.plot_kind_idx = ui_segmented!(ui, widget_id("gal_pk_seg"), app.plot_kind_opts, app.plot_kind_idx; height = 28.0f0)
+    app.show_err_band = ui_checkbox!(ui, widget_id("gal_err_chk"), "Error Band (y ± σ)", app.show_err_band)
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_button!(ui, widget_id("gal_plt_rst"), "Reset Zoom"; height = 28.0f0) && reset_plot_zoom!(app.plot_state)
+    end_container!(ui)
+
+    svec = app.show_err_band ? app.series_err : app.series_plain
+    cfg = @inbounds app.plot_cfgs[clamp(app.plot_kind_idx, Int32(1), Int32(5))]
+    ui_plot!(ui, widget_id("gal_plot"), app.plot_state, svec, cfg; weight = 1.0f0, height = 320.0f0)
+    end_container!(ui)
+    return nothing
+end
+
+function _gallery_tab_data!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_hstack!(ui; gap = 12.0f0, weight = 1.0f0)
+    begin_panel!(ui, "Resizable Table & Keyboard Tree"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+    vis = begin_table!(ui, widget_id("gal_tbl"), app.table_st, app.table_cols, length(app.table_rows); height = 250.0f0)
+    @inbounds for r in vis
+        table_row!(ui, widget_id("gal_tbl"), app.table_st, r, app.table_rows[r], app.table_cols; editable = true)
+    end
+    end_table!(ui, length(app.table_rows), vis)
+
+    ui_separator!(ui; label = "Tree (Arrow Keys / Enter)")
+    op1, _ = begin_tree_node!(ui, widget_id("gal_tr1"), "Strata Core"; default_open = true, icon = ICON_FOLDER)
+    if op1
+        ui_tree_leaf!(ui, widget_id("gal_trl1"), "layout_engine.jl"; icon = ICON_SETTINGS)
+        ui_tree_leaf!(ui, widget_id("gal_trl2"), "ui_plots.jl"; icon = ICON_GAUGE)
+        end_tree_node!(ui)
+    end
+    end_container!(ui)
+
+    begin_panel!(ui, "2D ScrollArea, Color Picker & Heatmap"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+    begin_scroll!(ui, widget_id("gal_s2d"); height = 160.0f0, content_height = 300.0f0, content_width = 760.0f0, horizontal = true)
+    ui_label!(ui, "Wide 2D Scrollable Content (Shift+Wheel or drag bottom/right scrollbars)"; size_px = th.font_sm, color = th.text)
+    ui_badge!(ui, "760px wide × 300px tall"; color = th.accent)
+    ui_spacer!(ui; min_px = 120.0f0)
+    ui_label!(ui, "Bottom of 2D ScrollArea"; size_px = th.font_sm, color = th.text_muted)
+    end_scroll!(ui)
+
+    begin_hstack!(ui; gap = 10.0f0, weight = 1.0f0)
+    ui_color_picker!(ui, widget_id("gal_cp"), app.cp_st; width = 200.0f0, height = 180.0f0)
+    ui_heatmap!(ui, widget_id("gal_hm"), app.hm_st, app.hm_data; title = "2D Field", width = 240.0f0, height = 180.0f0, weight = 1.0f0)
+    end_container!(ui)
+    end_container!(ui)
+    end_container!(ui)
+    return nothing
+end
+
+function _gallery_tab_editor!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_panel!(ui, "Zero-Alloc EditHistory (Ctrl+Z / Ctrl+Y) & Code Search"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 34.0f0)
+    ui_label!(ui, "Single-Line:"; size_px = th.font_sm, color = th.text_muted)
+    ui_text_input!(ui, widget_id("gal_tb_s"), app.tb_single; weight = 1.0f0)
+    ui_button!(ui, widget_id("gal_tb_u"), "Undo"; height = 30.0f0) && text_buffer_undo!(app.tb_single)
+    ui_button!(ui, widget_id("gal_tb_r"), "Redo"; height = 30.0f0) && text_buffer_redo!(app.tb_single)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 34.0f0)
+    ui_label!(ui, "Find in Code:"; size_px = th.font_sm, color = th.text_muted)
+    ui_text_input!(ui, widget_id("gal_tb_f"), app.tb_find; width = 240.0f0)
+    app.find_case = ui_checkbox!(ui, widget_id("gal_fcase"), "Match Case", app.find_case)
+    if ui_button!(ui, widget_id("gal_fnext"), "Find Next"; height = 30.0f0)
+        needle = text_buffer_string(app.tb_find)
+        ok = code_buffer_find_next!(app.code_buf, needle; case_sensitive = app.find_case)
+        app.status_msg = ok ? "Matched query in CodeBuffer" : "No match found"
+    end
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_button!(ui, widget_id("gal_cb_u"), "Code Undo"; height = 30.0f0) && code_buffer_undo!(app.code_buf)
+    ui_button!(ui, widget_id("gal_cb_r"), "Code Redo"; height = 30.0f0) && code_buffer_redo!(app.code_buf)
+    end_container!(ui)
+
+    ui_code_editor!(ui, widget_id("gal_code"), app.code_buf; syntax = SYNTAX_JULIA, weight = 1.0f0)
+    end_container!(ui)
+    return nothing
+end
+
+function _gallery_overlays!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    anchor = widget_rect(ui, widget_id("gal_pop_btn"))
+    app.pop_open = begin_popover!(ui, widget_id("gal_popover"), anchor, app.pop_open; width = 250.0f0, height = 128.0f0)
+    if app.pop_open
+        ui_label!(ui, "Floating Z_POPUP Popover"; size_px = th.font_sm, color = th.text, bold = true)
+        ui_separator!(ui)
+        ui_text_wrapped!(ui, "Click outside or press Esc to dismiss."; width = 224.0f0)
+        if ui_button!(ui, widget_id("gal_pop_close"), "Close"; height = 28.0f0)
+            app.pop_open = false
+        end
+        end_popover!(ui)
+    end
+
+    if app.show_about
+        dismiss = begin_modal!(ui, widget_id("gal_about_modal"), "Strata Widget Gallery"; width = 440.0f0, height = 210.0f0)
+        ui_text_wrapped!(ui, "Showcasing Milestone 11 desktop polish: OS cursors, disabled scopes, animations, shadows, themes, desktop widgets, Plot v4, EditHistory undo/redo, 2D scroll, and resizable tables."; width = 400.0f0)
+        ui_spacer!(ui; weight = 1.0f0)
+        close_btn = ui_button!(ui, widget_id("gal_about_ok"), "Close"; height = 32.0f0)
+        end_modal!(ui)
+        (dismiss || close_btn) && (app.show_about = false)
+    end
+
+    dlg_res = ui_confirm_dialog!(ui, widget_id("gal_confirm_dlg"), app.show_confirm,
+                                 "Confirm Action", "Milestone 12 modal dialog with Esc/Return shortcuts."; danger = false)
+    if dlg_res != Int32(0)
+        app.show_confirm = false
+        push_toast!(app.toasts, dlg_res > Int32(0) ? "Confirmed!" : "Cancelled"; severity = dlg_res > Int32(0) ? TOAST_SUCCESS : TOAST_INFO)
+    end
+
+    step_toasts!(app.toasts, 0.016f0)
+    ui_toasts!(ui, app.toasts)
+    return nothing
+end
+
+function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
+                              w::Float32, h::Float32, metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+
+    begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
+    _gallery_menu_bar!(app, ui, metrics)
+
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+    _gallery_header!(app, ui)
+    app.active_tab = ui_tab_bar!(ui, widget_id("gal_tabs"), app.active_tab, app.tab_labels; height = 32.0f0)
+
+    if app.active_tab == Int32(1)
+        _gallery_tab_controls!(app, ui)
+    elseif app.active_tab == Int32(2)
+        _gallery_tab_plots!(app, ui)
+    elseif app.active_tab == Int32(3)
+        _gallery_tab_data!(app, ui)
+    else
+        _gallery_tab_editor!(app, ui)
+    end
+    end_container!(ui)
+
+    begin_status_bar!(ui)
+    ui_status_item!(ui, _gallery_cursor_label(ui_cursor(ui)); mono = true)
+    ui_status_item!(ui, app.status_msg; weight = 1.0f0)
+    end_status_bar!(ui)
+    end_container!(ui)
+
+    _gallery_overlays!(app, ui)
+    end_frame!(ui, list)
+    return nothing
+end

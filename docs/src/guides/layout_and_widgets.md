@@ -1,0 +1,196 @@
+```@meta
+CurrentModule = Strata
+```
+
+# Layout & Widgets Cookbook
+
+Strata uses a **flat 2-pass immediate-mode layout engine** (`measure` → `arrange`) paired with a retained `WidgetID` state store (`WidgetStateStore`), achieving `0 B/frame` steady-state allocations.
+
+---
+
+## 1. Layout Containers
+
+**Concept:** Compose responsive interfaces with [`begin_hstack!`](@ref), [`begin_vstack!`](@ref), [`begin_grid!`](@ref), [`begin_form!`](@ref), [`begin_split!`](@ref), and virtualized [`begin_scroll!`](@ref) (`10,000+` rows via [`scroll_visible_range`](@ref)).
+
+```julia
+begin_vstack!(ui; gap = 8.0f0, padding = Edges(12.0f0), weight = 1.0f0)
+    begin_split!(ui, widget_id("gc_split"); vertical = false, default_ratio = 0.46f0, weight = 1.0f0)
+        begin_panel!(ui, "Form & 2-Column Grid"; weight = 1.0f0)
+            begin_form!(ui; label_width = 110.0f0)
+                begin_form_row!(ui, "Host")
+                    ui_label!(ui, "127.0.0.1:9449"; mono = true)
+                end_form_row!(ui)
+                begin_form_row!(ui, "Sampling")
+                    ui_slider!(ui, widget_id("gc_rate"), "", 60.0f0, 10.0f0, 120.0f0; width = 180.0f0)
+                end_form_row!(ui)
+            end_form!(ui)
+            begin_grid!(ui, 2; gap = 8.0f0)
+                ui_button!(ui, widget_id("gc_b1"), "Connect")
+                ui_button!(ui, widget_id("gc_b2"), "Calibrate")
+                ui_button!(ui, widget_id("gc_b3"), "Snapshot")
+                ui_button!(ui, widget_id("gc_b4"), "Reset")
+            end_container!(ui)
+        end_container!(ui)
+    split_second!(ui)
+        begin_panel!(ui, "Virtualized ScrollArea (10,000 Rows @ 0 B/frame)"; weight = 1.0f0)
+            vis = scroll_visible_range(ui, widget_id("gc_scroll"), 10_000, 24.0f0)
+            begin_scroll!(ui, widget_id("gc_scroll"); weight = 1.0f0)
+                first(vis) > 1 && ui_spacer!(ui; weight = 0.0f0, min_px = Float32(first(vis) - 1) * 24.0f0)
+                for row in vis
+                    push_id!(ui, Int32(row))
+                    ui_label!(ui, "Row #" * string(row) * " — Telemetry Packet OK"; mono = true)
+                    pop_id!(ui)
+                end
+                last(vis) < 10_000 && ui_spacer!(ui; weight = 0.0f0, min_px = Float32(10_000 - last(vis)) * 24.0f0)
+            end_scroll!(ui)
+        end_container!(ui)
+    end_split!(ui)
+end_container!(ui)
+```
+
+![Layout Containers Screenshot](../assets/manual/guide_containers.png)
+
+**Key Takeaways:**
+- [`scroll_visible_range`](@ref) restricts widget emission to only the visible viewport rows, keeping `10,000+` item lists at `0 B/frame`.
+- `weight = 1.0f0` distributes remaining flex space along the parent container's main axis.
+
+---
+
+## 2. Interactive Widget Gallery
+
+**Concept:** Strata includes buttons (with [`IconKind`](@ref) vector icons), checkboxes, toggles, sliders, text inputs, dropdowns, tab bars, segmented controls, spinboxes, rotary gauges, and status LEDs.
+
+```julia
+tb = TextBuffer("Channel-04 Ready")
+sb = SpinBoxState(1.25e-6; scientific = true)
+gcfg = GaugeConfig(; min_val = 0.0, max_val = 100.0, warn_val = 70.0, fault_val = 88.0, units = "C", label = "Heater")
+
+ui_tab_bar!(ui, widget_id("gw_tabs"), Int32(1), ["Controls", "Instrumentation", "Diagnostics"])
+ui_button!(ui, widget_id("gw_btn"), "Primary Action")
+ui_checkbox!(ui, widget_id("gw_chk"), "Enable Interlock", true)
+ui_toggle!(ui, widget_id("gw_tog"), "Auto-Zero", true)
+ui_slider!(ui, widget_id("gw_sld"), "Gain", 0.68f0, 0.0f0, 1.0f0; width = 260.0f0)
+ui_text_input!(ui, widget_id("gw_txt"), tb; width = 260.0f0)
+ui_dropdown!(ui, widget_id("gw_dd"), Int32(2), ["Linear", "Log10", "Normalized"]; width = 220.0f0)
+ui_segmented!(ui, widget_id("gw_seg"), ["OFF", "IDLE", "RUN", "AUTO"], Int32(3))
+ui_spinbox!(ui, widget_id("gw_sb"), sb, 1.25e-6, 1e-9, 1e-3; step = 1e-7, units = "Torr", scientific = true, width = 240.0f0)
+ui_gauge!(ui, widget_id("gw_g1"), 62.4, gcfg; width = 160.0f0, height = 130.0f0)
+ui_led!(ui, "TURBO OK", STATUS_OK)
+ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
+```
+
+![Interactive Widget Gallery](../assets/manual/guide_widgets_gallery.png)
+
+**Key Takeaways:**
+- All vector icons (`ICON_PLAY`, `ICON_PAUSE`, `ICON_GEAR`, `ICON_FOLDER`, etc.) are drawn directly from SDF/geometric primitives with zero external icon fonts.
+
+---
+
+## 3. Themes & Scoped Styling
+
+**Concept:** Switch globally between [`dark_theme`](@ref) and [`light_theme`](@ref) (or custom [`Theme`](@ref) presets), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref).
+
+```julia
+ui_button!(ui, widget_id("gt_b1"), "Default Accent")
+push_style!(ui; accent = ui.theme.danger, accent_hover = ui.theme.danger)
+ui_button!(ui, widget_id("gt_b2"), "Danger Override")
+pop_style!(ui)
+```
+
+<div class="sg-grid-2">
+
+![Dark Theme Preview](../assets/manual/guide_theme_dark.png)
+
+![Light Theme Preview](../assets/manual/guide_theme_light.png)
+
+</div>
+
+**Key Takeaways:**
+- [`push_style!`](@ref) / [`pop_style!`](@ref) operates on a preallocated stack inside `UIContext` (`0 B/frame`).
+
+---
+
+## 3b. Flow Wrap, Drag-and-Drop, Markdown & Standard Dialogs
+
+**Concept:** Strata supports flow-wrapping layouts ([`begin_wrap!`](@ref) / [`end_wrap!`](@ref)), zero-alloc widget drag-and-drop ([`begin_drag_source!`](@ref) / [`begin_drop_target!`](@ref)), [`ui_markdown!`](@ref) rich text with clickable links, [`ui_spinner!`](@ref), [`ui_breadcrumbs!`](@ref), [`ui_date_picker!`](@ref), and standard modals ([`ui_confirm_dialog!`](@ref), [`ui_input_dialog!`](@ref)).
+
+```julia
+begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0)
+ui_spinner!(ui; size = 18.0f0)
+ui_breadcrumbs!(ui, widget_id("bc"), ["Workspace", "src", "Strata.jl"])
+end_wrap!(ui)
+url = ui_markdown!(ui, widget_id("md"), "## Notes\n- **Bold**, `code`, [Docs](https://strata.dev)")
+```
+
+---
+
+## 4. Chrome, Overlays & Command Palette
+
+**Concept:** Build desktop application chrome with [`begin_menu_bar!`](@ref), [`begin_status_bar!`](@ref), collapsible [`begin_section!`](@ref), modal dialogs (`Z_MODAL`), [`ToastQueue`](@ref), and the `Ctrl+K` [`CommandPaletteState`](@ref).
+
+```julia
+begin_menu_bar!(ui)
+    begin_menu!(ui, widget_id("gm_f"), "File") && end_menu!(ui)
+    begin_menu!(ui, widget_id("gm_v"), "View") && end_menu!(ui)
+    begin_menu!(ui, widget_id("gm_h"), "Help") && end_menu!(ui)
+end_menu_bar!(ui)
+
+if begin_section!(ui, widget_id("gm_sec1"), "Vacuum Chamber Parameters"; default_open = true)
+    ui_label!(ui, "Base Pressure: 1.4e-7 Torr"; mono = true)
+    end_section!(ui)
+end
+
+begin_status_bar!(ui)
+    ui_status_item!(ui, "READY")
+    ui_status_item!(ui, "0 B/frame"; mono = true)
+end_status_bar!(ui)
+
+if begin_modal!(ui, widget_id("gm_modal"), "Confirm Bakeout Cycle"; width = 420.0f0, height = 200.0f0)
+    ui_label!(ui, "Start 150 C thermal bakeout for 4 hours?")
+    ui_button!(ui, widget_id("gm_ok"), "Confirm"; min_w = 90.0f0)
+    end_modal!(ui)
+end
+ui_toasts!(ui, tq)
+```
+
+<div class="sg-grid-2">
+
+![Menu Bar, Modal & Toast Overlay](../assets/manual/guide_chrome_modal.png)
+
+![Command Palette (Ctrl+K)](../assets/manual/guide_command_palette.png)
+
+</div>
+
+**Key Takeaways:**
+- Overlays (`Z_POPUP`, `Z_MODAL`, `Z_TOOLTIP`) render into the [`OverlayQueue`](@ref) so they always composite cleanly above scrolled panels.
+
+---
+
+## 5. Custom 2D Canvas Drawing
+
+**Concept:** Reserve a layout region with [`ui_canvas!`](@ref) and issue clipped immediate-mode 2D primitives (`draw!(list, Shape, Fill(...)/Stroke(...))`) inside [`begin_canvas!`](@ref) / [`end_canvas!`](@ref) after `end_base!`.
+
+```julia
+begin_panel!(ui, "Custom 2D Canvas (begin_canvas! / end_canvas!)"; weight = 1.0f0)
+    ui_canvas!(ui, widget_id("gcv_id"); width = 680.0f0, height = 300.0f0, weight = 1.0f0)
+end_container!(ui)
+end_base!(ui, list)
+
+r, _ = begin_canvas!(ui, list, widget_id("gcv_id"))
+if r.w > 0.0f0
+    draw!(list, Rect(r.x, r.y, r.w, r.h), Fill(rgba(15, 23, 42)))
+    draw!(list, RoundedRect(r.x + 24.0f0, r.y + 24.0f0, 180.0f0, 110.0f0, 12.0f0), Fill(rgba(30, 58, 138)))
+    draw!(list, RoundedRect(r.x + 24.0f0, r.y + 24.0f0, 180.0f0, 110.0f0, 12.0f0), Stroke(rgba(96, 165, 250), 2.0f0))
+    draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
+    draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
+    draw!(list, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
+    draw!(list, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+    end_canvas!(ui, list)
+end
+end_overlays!(ui, list)
+```
+
+![Custom 2D Canvas Primitives](../assets/manual/guide_canvas_2d.png)
+
+**Key Takeaways:**
+- [`begin_canvas!`](@ref) automatically pushes the widget's clip rectangle so shapes never bleed into adjacent panels.

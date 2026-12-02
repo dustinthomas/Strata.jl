@@ -1,0 +1,12 @@
+build/
+scripts/sysimage_env/
+Manifest.toml
+*.ppm
+*.png
+!docs/src/assets/**/*.png
+*.cov
+*.lcov
+docs/build/
+docs/Manifest.toml
+test/Manifest.toml
+.env

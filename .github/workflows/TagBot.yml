@@ -1,0 +1,33 @@
+name: TagBot
+
+on:
+  issue_comment:
+    types:
+      - created
+  workflow_dispatch:
+    inputs:
+      lookback:
+        description: "[DEPRECATED] No longer has any effect"
+        default: "3"
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: read
+
+jobs:
+  TagBot:
+    if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'
+    concurrency:
+      group: tagbot
+      cancel-in-progress: false
+    # ubuntu-slim does not support the TagBot container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: JuliaRegistries/TagBot@a761b867f05e7e410011ab16b244f2fffec16c85 # v1.26.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # SSH key lets TagBot tag commits that touch workflow files.
+          # A PAT with workflow scope is required for those commits to also publish a release.
+          ssh: ${{ secrets.DOCUMENTER_KEY }}

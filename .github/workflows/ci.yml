@@ -1,0 +1,68 @@
+name: Strata Test Gauntlet
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gauntlet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install native SDL2, FreeType, and TrueType fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Precompile Strata
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run full test & invariant suite
+        run: |
+          julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+          ./run.sh test
+          ./run.sh test-png-bounds
+
+      - name: Build and verify Documenter.jl documentation
+        run: ./run.sh docs
+
+      - name: Run RGA, Vacuum, Vacuum Tools, ParticleLife & Process HMI example test suites
+        run: |
+          julia --startup-file=no --project=. test/test_rga_example.jl
+          julia -t 4 --startup-file=no --project=. test/test_vacuum_example.jl
+          julia --startup-file=no --project=. test/test_vtools_example.jl
+          julia -t 4 --startup-file=no --project=. test/test_plife_example.jl
+          julia --startup-file=no --project=. test/test_hmi_example.jl
+          julia --startup-file=no --project=. test/test_studio_example.jl
+          julia --startup-file=no --project=. test/test_shm_example.jl
+          if [ -f test/test_showcase_example.jl ]; then julia --startup-file=no --project=. test/test_showcase_example.jl; fi
+
+      - name: Run golden visual & headless zero-alloc app gate
+        run: ./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only
+
+      - name: Build and smoke-check juliac --trim=safe binaries
+        run: |
+          ./run.sh trim
+          ./run.sh gallery-trim
+          if [ -f scripts/build_showcase_trimmed.jl ]; then ./run.sh showcase-trim; fi
+          ./run.sh rga-trim
+          ./run.sh vacuum-trim
+          ./run.sh vtools-trim
+          ./run.sh plife-trim
+          ./run.sh hmi-trim
+          ./run.sh studio-trim
+          ./run.sh shm-lab-trim
+
+      - name: Enforce Core CRAP score <= 30
+        run: ./run.sh crap

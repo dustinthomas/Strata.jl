@@ -1,0 +1,182 @@
+# Multithreaded Tile-Based Software Rasterizer.
+#
+# Divides the framebuffer into horizontal cache-friendly tiles (disjoint scanlines)
+# so multiple worker threads write to non-overlapping pixel slices in parallel with
+# ZERO lock contention, ZERO per-frame allocations, and pixel-for-pixel exact parity
+# with single-threaded `execute!(fb, list, atlas)`.
+
+"""
+    TileWork(fb::Framebuffer; ntiles = max(Threads.nthreads() * 2, 8))
+
+Preallocated horizontal tile workspace for [`execute_tiled!`](@ref) (`0 B/frame` steady-state).
+"""
+struct TileWork
+    # Per-tile view of the shared pixel buffer with its own ClipRect!
+    fb_views::Vector{Framebuffer}
+    cmd_y0::Vector{Int32}
+    cmd_y1::Vector{Int32}
+    ntiles::Int32
+end
+
+function TileWork(fb::Framebuffer; ntiles::Int = max(Threads.nthreads() * 2, 8))
+    nt = Int32(max(ntiles, 1))
+    views = Vector{Framebuffer}(undef, Int(nt))
+    for i in 1:Int(nt)
+        views[i] = Framebuffer(fb.pixels, fb.width, fb.height, fb.clip)
+    end
+    return TileWork(views, Vector{Int32}(undef, 4096), Vector{Int32}(undef, 4096), nt)
+end
+
+@inline function _cmd_y_bounds(cmd::DrawCommand, atlas::SDFFontAtlas, fb_h::Int32)::Tuple{Int32, Int32}
+    k = cmd.kind
+    if k == CMD_FILL_RECT || k == CMD_STROKE_RECT || k == CMD_FILL_ROUNDED_RECT || k == CMD_IMAGE_QUAD
+        y0 = unsafe_trunc(Int32, floor(cmd.p1 - 1.0f0))
+        y1 = unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3 + 1.0f0))
+        return (y0, y1)
+    elseif k == CMD_SPRITE_QUAD
+        if cmd.aux == 0.0f0
+            return (unsafe_trunc(Int32, floor(cmd.p1 - 1.0f0)), unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3 + 1.0f0)))
+        end
+        hw = cmd.p2 * 0.5f0
+        hh = cmd.p3 * 0.5f0
+        cy = cmd.p1 + hh
+        ry = abs(sin(cmd.aux)) * hw + abs(cos(cmd.aux)) * hh + 1.5f0
+        return (unsafe_trunc(Int32, floor(cy - ry)), unsafe_trunc(Int32, ceil(cy + ry)))
+    elseif k == CMD_STROKE_ROUNDED_RECT
+        pad = cmd.aux * 0.5f0 + 1.5f0
+        y0 = unsafe_trunc(Int32, floor(cmd.p1 - pad))
+        y1 = unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3 + pad))
+        return (y0, y1)
+    elseif k == CMD_FILL_CIRCLE
+        r = cmd.p2 + 1.5f0
+        return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))
+    elseif k == CMD_STROKE_CIRCLE
+        r = cmd.p2 + cmd.aux * 0.5f0 + 1.5f0
+        return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))
+    elseif k == CMD_STROKE_LINE
+        pad = cmd.aux * 0.5f0 + 1.5f0
+        return (unsafe_trunc(Int32, floor(min(cmd.p1, cmd.p3) - pad)),
+                unsafe_trunc(Int32, ceil(max(cmd.p1, cmd.p3) + pad)))
+    elseif k == CMD_FILL_TRIANGLE || k == CMD_STROKE_TRIANGLE
+        pad = (k == CMD_STROKE_TRIANGLE ? cmd.aux * 0.5f0 : 0.0f0) + 1.5f0
+        ymin = min(cmd.p1, min(cmd.p3, cmd.p5))
+        ymax = max(cmd.p1, max(cmd.p3, cmd.p5))
+        return (unsafe_trunc(Int32, floor(ymin - pad)), unsafe_trunc(Int32, ceil(ymax + pad)))
+    elseif k == CMD_GLYPH
+        sc = max(unsafe_trunc(Int32, floor(cmd.aux + 0.5f0)), Int32(1))
+        by = unsafe_trunc(Int32, floor(cmd.p1 + 0.5f0))
+        return (by, by + Int32(7) * sc)
+    elseif k == CMD_SDF_GLYPH
+        if !atlas.loaded
+            return (Int32(0), Int32(0))
+        end
+        m = glyph_metric(atlas, cmd.extra, cmd._pad1)
+        !m.valid && return (Int32(0), Int32(0))
+        sc = cmd.aux / atlas.base_px
+        gy0 = cmd.p1 - m.bearing_y * sc
+        gh = Float32(m.ph) * sc
+        return (unsafe_trunc(Int32, floor(gy0)), unsafe_trunc(Int32, ceil(gy0 + gh)))
+    else
+        # Clip commands affect all tiles
+        return (Int32(0), fb_h)
+    end
+end
+
+@inline function _intersect_clip(a::ClipRect, b::ClipRect)::ClipRect
+    x0 = max(a.x0, b.x0)
+    y0 = max(a.y0, b.y0)
+    x1 = max(min(a.x1, b.x1), x0)
+    y1 = max(min(a.y1, b.y1), y0)
+    return ClipRect(x0, y0, x1, y1)
+end
+
+function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
+                          cmd_y0::Vector{Int32}, cmd_y1::Vector{Int32},
+                          n::Int, ty0::Int32, ty1::Int32, atlas::SDFFontAtlas,
+                          textures::Vector{Texture2D}, tex_count::Int32)::Nothing
+    tile_clip = ClipRect(Int32(0), ty0, vfb.width, ty1)
+    user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    vfb.clip = tile_clip
+
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        k = cmd.kind
+        if k == CMD_SET_CLIP
+            x0 = clamp(unsafe_trunc(Int32, floor(cmd.p0)), Int32(0), vfb.width)
+            y0 = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), vfb.height)
+            x1 = clamp(unsafe_trunc(Int32, ceil(cmd.p0 + cmd.p2)), x0, vfb.width)
+            y1 = clamp(unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3)), y0, vfb.height)
+            user_clip = ClipRect(x0, y0, x1, y1)
+            vfb.clip = _intersect_clip(user_clip, tile_clip)
+        elseif k == CMD_RESET_CLIP
+            user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+            vfb.clip = tile_clip
+        else
+            # Fast vertical tile-cull! Skips commands that don't touch this tile.
+            if cmd_y1[i] <= ty0 || cmd_y0[i] >= ty1
+                continue
+            end
+            vfb.clip.y0 >= vfb.clip.y1 && continue
+            _dispatch_cmd!(vfb, cmd, atlas, textures, tex_count)
+        end
+    end
+    return nothing
+end
+
+"""
+    execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork)
+
+Execute `list` into `fb` using horizontal cache tiles in `work` (`0 B/frame`).
+When Julia runs with multiple threads (`-t auto`), tiles execute in parallel with
+zero locks and pixel-for-pixel parity with [`execute!`](@ref).
+"""
+function execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork)::Nothing
+    n = Int(list.count)
+    if length(work.cmd_y0) < n
+        resize!(work.cmd_y0, max(n, length(work.cmd_y0) * 2))
+        resize!(work.cmd_y1, length(work.cmd_y0))
+    end
+
+    cmds = list.commands
+    cy0 = work.cmd_y0
+    cy1 = work.cmd_y1
+    fb_h = fb.height
+    @inbounds for i in 1:n
+        y0, y1 = _cmd_y_bounds(cmds[i], atlas, fb_h)
+        cy0[i] = y0
+        cy1[i] = y1
+    end
+
+    nt = Int(work.ntiles)
+    views = work.fb_views
+    # Ensure views point to current pixel buffer & dimensions (handles window resize)
+    @inbounds for t in 1:nt
+        v = views[t]
+        v.pixels = fb.pixels
+        v.width = fb.width
+        v.height = fb.height
+    end
+
+    texs = list.textures
+    tc = list.tex_count
+    tile_h = cld(Int(fb_h), nt)
+    if Threads.nthreads() > 1
+        Threads.@threads :static for t in 1:nt
+            ty0 = Int32((t - 1) * tile_h)
+            ty1 = Int32(min(t * tile_h, Int(fb_h)))
+            if ty0 < ty1
+                @inbounds _rasterize_tile!(views[t], cmds, cy0, cy1, n, ty0, ty1, atlas, texs, tc)
+            end
+        end
+    else
+        for t in 1:nt
+            ty0 = Int32((t - 1) * tile_h)
+            ty1 = Int32(min(t * tile_h, Int(fb_h)))
+            if ty0 < ty1
+                @inbounds _rasterize_tile!(views[t], cmds, cy0, cy1, n, ty0, ty1, atlas, texs, tc)
+            end
+        end
+    end
+    reset_clip!(fb)
+    return nothing
+end

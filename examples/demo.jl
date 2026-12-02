@@ -1,0 +1,488 @@
+# Strata interactive demo & headless benchmark entrypoint.
+# Supports 3 backends on the EXACT SAME DrawList:
+#   --backend=cpu    (pure-Julia single-threaded SDF software rasterizer)
+#   --backend=tiled  (pure-Julia tile-based software rasterizer; -t auto for multi-core)
+#   --backend=gl     (OpenGL 3.3 Core GPU backend with 4x MSAA & fwidth SDF font shader)
+#
+# Works identically across:
+#   1. Stock Julia:      julia --project=. examples/demo.jl [--backend=gl] [--scene=4]
+#   2. Multi-threaded:   julia -t auto --project=. examples/demo.jl --backend=tiled
+#   3. Sysimage:         julia --project=. -J build/strata_sysimage.so examples/demo.jl
+#   4. Trimmed binary:   ./build/strata_demo [--backend=gl] [--scene=4]
+
+using Strata
+
+# Trim-safe concrete stdout helpers (proper x86_64 varargs ABI)
+@inline _cputs(s::String)::Nothing = (ccall(:puts, Cint, (Cstring,), s); nothing)
+@inline _cprint_kv_i(k::String, v::Int64)::Nothing = (@ccall printf("%s%lld\n"::Cstring; k::Cstring, Clonglong(v)::Clonglong)::Cint; nothing)
+@inline _cprint_kv_f(k::String, v::Float64)::Nothing = (@ccall printf("%s%.3f\n"::Cstring; k::Cstring, Cdouble(v)::Cdouble)::Cint; nothing)
+
+function _parse_int_after(arg::String, prefix_len::Int, default_val::Int)::Int
+    n = ncodeunits(arg)
+    n <= prefix_len && return default_val
+    val = 0
+    @inbounds for i in (prefix_len + 1):n
+        b = codeunit(arg, i)
+        if b >= UInt8('0') && b <= UInt8('9')
+            val = val * 10 + Int(b - UInt8('0'))
+        else
+            return default_val
+        end
+    end
+    return val
+end
+
+function _startswith(s::String, prefix::String)::Bool
+    ns = ncodeunits(s)
+    np = ncodeunits(prefix)
+    ns < np && return false
+    @inbounds for i in 1:np
+        codeunit(s, i) != codeunit(prefix, i) && return false
+    end
+    return true
+end
+
+function _substr_after(s::String, prefix_len::Int)::String
+    n = ncodeunits(s)
+    n <= prefix_len && return ""
+    buf = Vector{UInt8}(undef, n - prefix_len)
+    @inbounds for i in 1:(n - prefix_len)
+        buf[i] = codeunit(s, prefix_len + i)
+    end
+    return String(buf)
+end
+
+function _insertion_sort!(a::Vector{Float64})::Nothing
+    n = length(a)
+    @inbounds for i in 2:n
+        key = a[i]
+        j = i - 1
+        while j >= 1 && a[j] > key
+            a[j + 1] = a[j]
+            j -= 1
+        end
+        a[j + 1] = key
+    end
+    return nothing
+end
+
+function _load_default_atlas()::SDFFontAtlas
+    fpath = default_system_font_path()
+    mpath = default_system_mono_font_path()
+    return ncodeunits(fpath) > 0 ? load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath) : empty_sdf_atlas()
+end
+
+function run_headless_cpu(width::Int, height::Int, scene::Int, stress_count::Int,
+                          frames::Int, ppm_path::String, use_tiled::Bool)::Cint
+    t_start = time_ns()
+    atlas = _load_default_atlas()
+    fb = Framebuffer(width, height)
+    list = DrawList(max(stress_count * 2 + 2048, 8192))
+    input = InputState()
+    input.mouse_x = Float32(width) * 0.5f0
+    input.mouse_y = Float32(height) * 0.5f0
+    ctx = UIContext(atlas, input)
+    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
+    st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
+
+    # First frame (TTFF inside process)
+    Strata.step_demo!(st, input, 0.016f0, Float32(width), Float32(height))
+    if use_tiled
+        Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
+    else
+        Strata.render_demo!(fb, list, st, input, ctx)
+    end
+    t_first = time_ns()
+    first_frame_ms = Float64(t_first - t_start) * 1e-6
+
+    n_bench = max(frames, 1)
+    times_ms = Vector{Float64}(undef, n_bench)
+    max_alloc = Int64(0)
+    @inbounds for i in 1:n_bench
+        Strata.step_demo!(st, input, 0.016f0, Float32(width), Float32(height))
+        t0 = time_ns()
+        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
+                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
+        t1 = time_ns()
+        dt_ms = Float64(t1 - t0) * 1e-6
+        times_ms[i] = dt_ms
+        if Int64(bytes) > max_alloc
+            max_alloc = Int64(bytes)
+        end
+        Strata.record_frame_time!(st, Float32(dt_ms), 0.016f0, Int32(bytes))
+    end
+
+    if ncodeunits(ppm_path) > 0
+        write_ppm(ppm_path, fb)
+    end
+
+    _insertion_sort!(times_ms)
+    p50 = times_ms[max(1, div(n_bench, 2))]
+    p99 = times_ms[max(1, min(n_bench, div(n_bench * 99 + 99, 100)))]
+    pmax = times_ms[n_bench]
+
+    _cprint_kv_i("scene=", Int64(scene))
+    _cprint_kv_i("frames=", Int64(n_bench))
+    _cprint_kv_i("threads=", Int64(Threads.nthreads()))
+    _cprint_kv_i("commands_per_frame=", Int64(length(list)))
+    _cprint_kv_f("in_process_first_frame_ms=", first_frame_ms)
+    _cprint_kv_f("p50_ms=", p50)
+    _cprint_kv_f("p99_ms=", p99)
+    _cprint_kv_f("max_ms=", pmax)
+    _cprint_kv_f("fps_p50=", p50 > 0.0 ? (1000.0 / p50) : 0.0)
+    _cprint_kv_i("max_frame_alloc_bytes=", max_alloc)
+    return Cint(0)
+end
+
+function run_headless_gl(width::Int, height::Int, scene::Int, stress_count::Int, frames::Int)::Cint
+    t_start = time_ns()
+    atlas = _load_default_atlas()
+    list = DrawList(max(stress_count * 2 + 2048, 8192))
+    input = InputState()
+    input.mouse_x = Float32(width) * 0.5f0
+    input.mouse_y = Float32(height) * 0.5f0
+    ctx = UIContext(atlas, input)
+    st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
+
+    gl = gl_create_backend("Strata GL Bench", width, height, atlas; vsync = false, hidden = true)
+
+    # First frame warmup
+    Strata.step_demo!(st, input, 0.016f0, Float32(width), Float32(height))
+    Strata.build_demo_list!(list, st, input, ctx, Float32(width), Float32(height))
+    execute!(gl, list)
+    gl_finish!(gl)
+    t_first = time_ns()
+    first_frame_ms = Float64(t_first - t_start) * 1e-6
+
+    n_bench = max(frames, 1)
+    times_ms = Vector{Float64}(undef, n_bench)
+    max_alloc = Int64(0)
+    @inbounds for i in 1:n_bench
+        Strata.step_demo!(st, input, 0.016f0, Float32(width), Float32(height))
+        t0 = time_ns()
+        b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(width), Float32(height))
+        b2 = @allocated execute!(gl, list)
+        gl_finish!(gl)
+        t1 = time_ns()
+        dt_ms = Float64(t1 - t0) * 1e-6
+        times_ms[i] = dt_ms
+        tot_b = Int64(b1) + Int64(b2)
+        if tot_b > max_alloc
+            max_alloc = tot_b
+        end
+        Strata.record_frame_time!(st, Float32(dt_ms), 0.016f0, Int32(tot_b))
+    end
+
+    verts = Int64(gl.mesh.vcount)
+    tris = Int64(div(gl.mesh.icount, Int32(3)))
+    draws = Int64(gl.mesh.bcount)
+    gl_destroy!(gl)
+
+    _insertion_sort!(times_ms)
+    p50 = times_ms[max(1, div(n_bench, 2))]
+    p99 = times_ms[max(1, min(n_bench, div(n_bench * 99 + 99, 100)))]
+    pmax = times_ms[n_bench]
+
+    _cprint_kv_i("scene=", Int64(scene))
+    _cprint_kv_i("frames=", Int64(n_bench))
+    _cprint_kv_i("commands_per_frame=", Int64(length(list)))
+    _cprint_kv_i("gpu_vertices=", verts)
+    _cprint_kv_i("gpu_triangles=", tris)
+    _cprint_kv_i("gpu_draw_calls=", draws)
+    _cprint_kv_f("in_process_first_frame_ms=", first_frame_ms)
+    _cprint_kv_f("p50_ms=", p50)
+    _cprint_kv_f("p99_ms=", p99)
+    _cprint_kv_f("max_ms=", pmax)
+    _cprint_kv_f("fps_p50=", p50 > 0.0 ? (1000.0 / p50) : 0.0)
+    _cprint_kv_i("max_frame_alloc_bytes=", max_alloc)
+    return Cint(0)
+end
+
+function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::Int,
+                             vsync::Bool, use_tiled::Bool, idle_wait::Bool)::Cint
+    atlas = _load_default_atlas()
+    fb = Framebuffer(width, height)
+    list = DrawList(max(stress_count * 2 + 2048, 8192))
+    input = InputState()
+    ctx = UIContext(atlas, input)
+    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
+    st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
+    title = use_tiled ? "Strata — Tiled CPU Rasterizer (Zero-JIT)" : "Strata — CPU Rasterizer (Zero-JIT)"
+    sw = sdl_create_window(title, width, height; vsync = vsync)
+
+    if use_tiled
+        Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
+    else
+        Strata.render_demo!(fb, list, st, input, ctx)
+    end
+    t_prev = time_ns()
+
+    while !input.quit
+        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        sdl_wait_or_poll_events!(sw, input, wait_ms)
+        if input.resized
+            resize_framebuffer!(fb, Int(input.new_width), Int(input.new_height))
+            sdl_resize_texture!(sw, input.new_width, input.new_height)
+        end
+
+        t_now = time_ns()
+        frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
+        t_prev = t_now
+
+        Strata.step_demo!(st, input, frame_dt, Float32(fb.width), Float32(fb.height))
+
+        tr0 = time_ns()
+        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
+                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
+        tr1 = time_ns()
+        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
+
+        sdl_present!(sw, fb)
+    end
+
+    sdl_destroy!(sw)
+    return Cint(0)
+end
+
+function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::Int, vsync::Bool, idle_wait::Bool)::Cint
+    atlas = _load_default_atlas()
+    list = DrawList(max(stress_count * 2 + 2048, 8192))
+    input = InputState()
+    ctx = UIContext(atlas, input)
+    st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
+    gl = gl_create_backend("Strata — OpenGL 3.3 GPU Backend (Zero-JIT)", width, height, atlas; vsync = vsync)
+
+    # Warmup frame
+    Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+    execute!(gl, list)
+    gl_present!(gl)
+    t_prev = time_ns()
+
+    while !input.quit
+        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        sdl_wait_or_poll_events!(gl, input, wait_ms)
+        if input.resized
+            gl_resize!(gl, input.new_width, input.new_height)
+        end
+
+        t_now = time_ns()
+        frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
+        t_prev = t_now
+
+        Strata.step_demo!(st, input, frame_dt, Float32(gl.width), Float32(gl.height))
+
+        tr0 = time_ns()
+        b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+        b2 = @allocated execute!(gl, list)
+        tr1 = time_ns()
+        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
+
+        gl_present!(gl)
+    end
+
+    gl_destroy!(gl)
+    return Cint(0)
+end
+
+function run_trim_probe(probe_wav::String = "")::Cint
+    _k = KEY_H
+    _k == Int32(0) && return Cint(1)
+    cb = CodeBuffer("alpha foo beta foo gamma")
+    cb.cursor = Int32(0)
+    code_buffer_replace_next!(cb, "foo", "qux") || return Cint(2)
+    code_buffer_string(cb) == "alpha qux beta foo gamma" || return Cint(3)
+    code_buffer_undo!(cb) || return Cint(4)
+    code_buffer_string(cb) == "alpha foo beta foo gamma" || return Cint(5)
+    code_buffer_redo!(cb) || return Cint(6)
+    code_buffer_string(cb) == "alpha qux beta foo gamma" || return Cint(7)
+    cnt = code_buffer_replace_all!(cb, "foo", "Z")
+    cnt == 1 || return Cint(8)
+    code_buffer_string(cb) == "alpha qux beta Z gamma" || return Cint(9)
+    code_buffer_undo!(cb) || return Cint(10)
+    code_buffer_string(cb) == "alpha qux beta foo gamma" || return Cint(11)
+    code_buffer_redo!(cb) || return Cint(12)
+    code_buffer_string(cb) == "alpha qux beta Z gamma" || return Cint(13)
+    t_atlas = empty_sdf_atlas()
+    t_inp = InputState()
+    t_ui = UIContext(t_atlas, t_inp; node_cap = 128)
+    t_list = DrawList(512)
+    t_cols = TableColumn[TableColumn("K"; width = 80.0f0), TableColumn("V"; width = 80.0f0)]
+    t_rows = Vector{String}[["a", "1"], ["b", "2"]]
+    t_st = TableState()
+    t_vp = Rect(0.0f0, 0.0f0, 300.0f0, 200.0f0)
+    t_id = widget_id("trim_tbl_filter")
+    for fi in 1:3
+        flt = fi <= 2 ? "a" : "b"
+        reset!(t_list)
+        begin_frame!(t_ui, t_vp, 0.016f0)
+        t_rng = begin_table!(t_ui, t_id, t_st, t_cols, 2; height = 120.0f0, filter = flt)
+        for r in t_rng
+            table_row!(t_ui, t_id, t_st, r, t_rows[r], t_cols; editable = true)
+        end
+        end_table!(t_ui, 2, t_rng)
+        end_frame!(t_ui, t_list)
+        if fi == 1
+            t_st.editing_row = Int32(1)
+            t_st.editing_col = Int32(1)
+        elseif fi == 2
+            t_st.editing_row == Int32(1) || return Cint(14)
+        else
+            t_st.editing_row == Int32(0) || return Cint(15)
+        end
+    end
+
+    tabs = String["A", "B", "C", "D"]
+    ui_tab_reorder_apply!(tabs, Int32(1), Int32(4)) || return Cint(16)
+    (tabs[1] == "B" && tabs[4] == "A") || return Cint(17)
+
+    # ShmBridge v2 --trim=safe probe: header validation, table channel, single-writer atomic RPC & supervision
+    spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8,
+                   table_rows = 2, table_cols = 2, table_cell_bytes = 24, rpc_slots = 2)
+    lay = compute_shm_layout(spec)
+    shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(lay.total_bytes), spec) || return Cint(18)
+    host, worker = shm_create_inmemory(spec)
+    cells = ["K" "V"; "T" "300"]
+    shm_publish_table!(worker, cells) || (shm_close!(worker); shm_close!(host); return Cint(19))
+    scratch = zeros(UInt8, 24)
+    nb = shm_reader_table_cell!(scratch, host, 1, 2)
+    nb == Int32(1) || (shm_close!(worker); shm_close!(host); return Cint(20))
+    rid1 = shm_send_rpc!(host, 1, UInt16(7); arg0 = 1.5f0, arg1 = 2.5f0)
+    rid2 = shm_send_rpc!(host, 2, UInt16(8); arg0 = 3.0f0)
+    (rid1 != UInt32(0) && rid2 != UInt32(0) && rid2 != rid1) || (shm_close!(worker); shm_close!(host); return Cint(21))
+    shm_worker_update_rpc!(worker, 1, UInt8(RPC_DONE), 1.0f0; result0 = 4.0f0, req_id = rid1) ||
+        (shm_close!(worker); shm_close!(host); return Cint(22))
+    shm_rpc_cancel!(host, 1) || (shm_close!(worker); shm_close!(host); return Cint(23))
+    st = shm_rpc_progress(host, 1)
+    st.status == UInt8(RPC_DONE) || (shm_close!(worker); shm_close!(host); return Cint(24))
+    st_to = shm_rpc_call!(host, 1, UInt16(9); arg0 = 1.0f0, timeout_ms = 0.0)
+    (st_to.status == UInt8(RPC_FAILED) && !islocked(host.rpc_lock)) || (shm_close!(worker); shm_close!(host); return Cint(31))
+    wp = ShmWorkerProcess(""; pid = Int32(0), log_path = "")
+    lb = LogBuffer(8)
+    shm_check_and_restart!(wp, lb; max_restarts = 0)
+    shm_close!(worker)
+    shm_close!(host)
+
+    t_st2 = TableState()
+    t_keys = UInt64[101, 102]
+    for ki in 1:4
+        if ki == 3
+            t_keys[1], t_keys[2] = t_keys[2], t_keys[1]
+            t_rows[1], t_rows[2] = t_rows[2], t_rows[1]
+        elseif ki == 4
+            t_keys[2] = UInt64(999)
+        end
+        reset!(t_list)
+        begin_frame!(t_ui, t_vp, 0.016f0)
+        t_rng2 = begin_table!(t_ui, t_id, t_st2, t_cols, 2; height = 120.0f0, row_key = t_keys)
+        for r in t_rng2
+            table_row!(t_ui, t_id, t_st2, r, t_rows[r], t_cols; editable = true)
+        end
+        end_table!(t_ui, 2, t_rng2)
+        end_frame!(t_ui, t_list)
+        if ki == 1
+            t_st2.editing_row = Int32(1)
+            t_st2.editing_col = Int32(1)
+        elseif ki == 2
+            (t_st2.edit_has_row_key && t_st2.edit_row_key == UInt64(101)) || return Cint(28)
+        elseif ki == 3
+            t_st2.editing_row == Int32(2) || return Cint(29)
+        else
+            t_st2.editing_row == Int32(0) || return Cint(30)
+        end
+    end
+
+    # Layer 08 --trim=safe probe: parse_wav_pcm16, audio_*, sdl_key_down (c19/ pattern)
+    wav = UInt8[
+        0x52, 0x49, 0x46, 0x46, 0x2c, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45,
+        0x66, 0x6d, 0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x44, 0xac, 0x00, 0x00, 0x88, 0x58, 0x01, 0x00, 0x02, 0x00, 0x10, 0x00,
+        0x64, 0x61, 0x74, 0x61, 0x08, 0x00, 0x00, 0x00,
+        0xe8, 0x03, 0x18, 0xfc, 0xd0, 0x07, 0x30, 0xf8
+    ]
+    pcm = parse_wav_pcm16(wav)
+    length(pcm) == 4 || return Cint(25)
+    eng = audio_init!(; headless = true)
+    audio_load_wav!(eng, "") == Int32(0) || return Cint(26)
+    if !isempty(probe_wav)
+        cid_probe = audio_load_wav!(eng, probe_wav)
+        _cputs(cid_probe > Int32(0) ? "trim_probe_wav=loaded" : "trim_probe_wav=rejected")
+    end
+    push!(eng.clips, pcm)
+    audio_play!(eng, Int32(1); gain = 0.5f0)
+    audio_update!(eng, 0.016f0)
+    audio_shutdown!(eng)
+    _kd1 = sdl_key_down(SDL_SCANCODE_A)
+    _kd2 = sdl_key_down(Int32(9999))
+    (_kd1 && _kd2) && return Cint(27)
+    _cputs("trim_probe=ok")
+    return Cint(0)
+end
+
+function (@main)(args::Vector{String})::Cint
+    headless = false
+    trim_probe = false
+    vsync = true
+    idle_wait = false
+    width = 1280
+    height = 720
+    scene = 4
+    stress_count = 1500
+    frames = 60
+    ppm_path = ""
+    probe_wav = ""
+    backend = Int32(0) # 0=cpu, 1=tiled, 2=gl
+
+    for i in 1:length(args)
+        a = @inbounds args[i]
+        if a == "--headless"
+            headless = true
+        elseif a == "--trim-probe"
+            trim_probe = true
+        elseif _startswith(a, "--trim-probe-wav=")
+            probe_wav = _substr_after(a, 17)
+        elseif a == "--no-vsync"
+            vsync = false
+        elseif a == "--idle-wait"
+            idle_wait = true
+        elseif a == "--backend=cpu"
+            backend = Int32(0)
+        elseif a == "--backend=tiled"
+            backend = Int32(1)
+        elseif a == "--backend=gl"
+            backend = Int32(2)
+        elseif _startswith(a, "--scene=")
+            scene = _parse_int_after(a, 8, scene)
+        elseif _startswith(a, "--count=")
+            stress_count = _parse_int_after(a, 8, stress_count)
+        elseif _startswith(a, "--frames=")
+            frames = _parse_int_after(a, 9, frames)
+        elseif _startswith(a, "--width=")
+            width = _parse_int_after(a, 8, width)
+        elseif _startswith(a, "--height=")
+            height = _parse_int_after(a, 9, height)
+        elseif _startswith(a, "--ppm=")
+            ppm_path = _substr_after(a, 6)
+        elseif a == "--help" || a == "-h"
+            _cputs("Usage: demo [--backend=cpu|tiled|gl] [--headless] [--no-vsync] [--idle-wait] [--scene=1|2|3|4] [--count=1500] [--frames=60] [--width=1280] [--height=720] [--ppm=out.ppm]")
+            return Cint(0)
+        end
+    end
+
+    if trim_probe
+        return run_trim_probe(probe_wav)
+    elseif headless
+        if backend == Int32(2)
+            return run_headless_gl(width, height, scene, stress_count, frames)
+        else
+            return run_headless_cpu(width, height, scene, stress_count, frames, ppm_path, backend == Int32(1))
+        end
+    else
+        if backend == Int32(2)
+            return run_interactive_gl(width, height, scene, stress_count, vsync, idle_wait)
+        else
+            return run_interactive_cpu(width, height, scene, stress_count, vsync, backend == Int32(1), idle_wait)
+        end
+    end
+end

@@ -1,0 +1,111 @@
+```@meta
+CurrentModule = Strata
+```
+
+# Strata.jl
+
+**Strata** is a zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispatch over `isbits` primitives with **zero steady-state frame allocations (`0 B/frame`)** and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
+
+![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
+
+## Architecture at a Glance
+
+Strata separates pure UI/layout logic from rendering and windowing across three strict layers:
+
+| Layer | Responsibility | Key Types & Functions |
+| :--- | :--- | :--- |
+| **Core** (zero I/O, zero FFI) | Immediate-mode 2-pass layout, retained `WidgetID` state, draw commands | [`UIContext`](@ref), [`DrawList`](@ref), [`Theme`](@ref), [`PlotConfig`](@ref), [`DockSpace`](@ref) |
+| **Adapters** | Font atlas & rendering backends (CPU, Tiled CPU, OpenGL 3.3 Core, PNG) | [`SDFFontAtlas`](@ref), [`Framebuffer`](@ref), [`execute!`](@ref), [`export_png`](@ref) |
+| **Platform Shell** | SDL2 windowing, input dispatch, multi-window, SHM worker & Dev Mode | [`AppConfig`](@ref), [`run_app!`](@ref), [`WindowManager`](@ref), [`ShmBridge`](@ref) |
+
+## Hello Strata
+
+`run_app!` calls `render_fn(list, state, ui, width, height, metrics)` once per frame. This opens a 640×360 window on the default OpenGL backend:
+
+```julia
+using Strata
+
+mutable struct HelloState
+    clicks::Int32
+end
+
+function render_hello!(list::DrawList, st::HelloState, ui::UIContext,
+                       w::Float32, h::Float32, metrics::AppMetrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 12.0f0, padding = Edges(20.0f0), weight = 1.0f0)
+        begin_panel!(ui, "Hello Strata"; weight = 1.0f0)
+            ui_label!(ui, "Zero-dependency Julia GUI with 0 B/frame steady-state rendering.")
+            ui_metric!(ui, "Clicks", Float32(st.clicks); is_int = true)
+            ui_progress!(ui, 0.65f0)
+            if ui_button!(ui, widget_id("hello_btn"), "Click Me"; min_w = 140.0f0)
+                st.clicks += Int32(1)
+            end
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return nothing
+end
+
+cfg = AppConfig(; title = "Hello Strata", width = 640, height = 360)
+run_app!(HelloState(Int32(3)), render_hello!; config = cfg)
+```
+
+![Hello Strata Rendered Output](assets/manual/hello_strata.png)
+
+## Prerequisites & Installation
+
+- **Julia:** `1.12+` (with `juliac` support for `--trim=safe` AOT binaries).
+- **Linux System Libraries:** `libSDL2-2.0.so.0` (`sdl2` / `sdl2-compat`), `libfreetype.so.6`, OpenGL 3.3 Core (`libGL`), and `gcc` for AOT builds; CPU headless rendering (`Framebuffer` + [`export_png`](@ref)) works without a display server.
+- **Windows:** See [Windows Setup](windows_setup.md) for `freetype.dll` (tested with FreeType `2.13.3` and `2.15.0`) placement and `STRATA_LIBFREETYPE` configuration.
+
+```bash
+# Ubuntu / Debian
+sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc
+
+# Fedora
+sudo dnf install -y SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc
+
+# Rocky Linux / RHEL 9
+sudo dnf install -y dnf-plugins-core epel-release && sudo dnf config-manager --set-enabled crb
+sudo dnf install -y SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc
+
+# Arch Linux
+sudo pacman -S sdl2 freetype2 ttf-dejavu gcc
+
+# openSUSE Tumbleweed
+sudo zypper install -y SDL2-devel freetype2-devel dejavu-fonts gcc
+```
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/dustinthomas/Strata.jl")
+# or for local development:
+Pkg.develop(path = "/path/to/Strata.jl")
+```
+
+Run the test suite or regenerate every screenshot and video in this manual locally:
+
+```bash
+./run.sh test         # Core, Adapter, Dependency Rule & 0 B/frame tests
+./run.sh docs-assets  # Regenerate all User Manual PNGs & MP4s
+./run.sh docs         # Build Documenter HTML + run doctests
+./run.sh distro-test  # Verify across 6 Linux distros in Docker
+```
+
+## Where to Go Next
+
+- **[Getting Started](getting_started.md):** Build your first interactive app in 3 incremental steps, toggle themes, and verify `0 B/frame` headlessly.
+- **[Windows Setup](windows_setup.md):** Install FreeType (tested with `2.13.3` and `2.15.0`) on Windows, configure `STRATA_LIBFREETYPE`, co-locate dependency DLLs, and troubleshoot load errors.
+- **[Layout & Widgets](guides/layout_and_widgets.md):** Master containers, retained widgets, scoped styling, overlays, and custom 2D canvases.
+- **[Plots, Heatmaps & Data](guides/plots_and_data.md):** Build Dual-Y plots, streaming `StripBuffer` charts, colormapped heatmaps, tables, and editors.
+- **[Docking & Multi-Window](guides/docking_and_multiwindow.md):** Split-tree `DockSpace` layouts, persistence, and `WindowManager`.
+- **[AOT & SHM Worker Bridge](guides/aot_and_shm_bridge.md):** Compile `~3–4 MiB` `--trim=safe` binaries and stream stock-Julia workers over shared memory.
+- **[Dev Mode, Designer & Studio](guides/dev_mode_and_studio.md):** Inspect live layout trees (`F12`), edit `.sgui` designs, and attach remotely.
+- **[Examples Gallery](examples.md):** Explore all 10 reference applications shipped with Strata.
+
+## Module Reference
+
+```@docs
+Strata
+```

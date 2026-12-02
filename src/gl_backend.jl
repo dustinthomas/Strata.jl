@@ -1,0 +1,1154 @@
+# OpenGL 3.3 Core GPU Backend dispatching on the EXACT SAME DrawList & SDFFontAtlas.
+#
+# Zero external Julia packages: loads OpenGL 3.3 function pointers once via
+# SDL_GL_GetProcAddress into a concrete `GLProcs` struct, tessellates DrawList
+# commands into a flat reusable `MeshBuffer` (0 heap allocs/frame), and submits
+# 1–3 batched draw calls with real hardware MSAA, glScissor, and fwidth SDF text.
+
+const SDL_WINDOW_OPENGL               = UInt32(0x00000002)
+const SDL_WINDOW_HIDDEN               = UInt32(0x00000008)
+const SDL_GL_RED_SIZE                 = Cint(0)
+const SDL_GL_GREEN_SIZE               = Cint(1)
+const SDL_GL_BLUE_SIZE                = Cint(2)
+const SDL_GL_ALPHA_SIZE               = Cint(3)
+const SDL_GL_DOUBLEBUFFER             = Cint(5)
+const SDL_GL_MULTISAMPLEBUFFERS       = Cint(13)
+const SDL_GL_MULTISAMPLESAMPLES       = Cint(14)
+const SDL_GL_CONTEXT_MAJOR_VERSION    = Cint(17)
+const SDL_GL_CONTEXT_MINOR_VERSION    = Cint(18)
+const SDL_GL_CONTEXT_PROFILE_MASK     = Cint(21)
+const SDL_GL_CONTEXT_PROFILE_CORE     = Cint(1)
+
+const GL_TRIANGLES           = UInt32(0x0004)
+const GL_UNSIGNED_BYTE       = UInt32(0x1401)
+const GL_UNSIGNED_INT        = UInt32(0x1405)
+const GL_FLOAT               = UInt32(0x1406)
+const GL_ARRAY_BUFFER        = UInt32(0x8892)
+const GL_ELEMENT_ARRAY_BUFFER = UInt32(0x8893)
+const GL_STREAM_DRAW         = UInt32(0x88e0)
+const GL_VERTEX_SHADER       = UInt32(0x8b31)
+const GL_FRAGMENT_SHADER     = UInt32(0x8b30)
+const GL_COMPILE_STATUS      = UInt32(0x8b81)
+const GL_LINK_STATUS         = UInt32(0x8b82)
+const GL_BLEND               = UInt32(0x0be2)
+const GL_SRC_ALPHA           = UInt32(0x0302)
+const GL_ONE_MINUS_SRC_ALPHA = UInt32(0x0303)
+const GL_SCISSOR_TEST        = UInt32(0x0c11)
+const GL_MULTISAMPLE         = UInt32(0x809d)
+const GL_COLOR_BUFFER_BIT    = UInt32(0x4000)
+const GL_TEXTURE_2D          = UInt32(0x0de1)
+const GL_TEXTURE0            = UInt32(0x84c0)
+const GL_TEXTURE1            = UInt32(0x84c1)
+const GL_RED                 = UInt32(0x1903)
+const GL_R8                  = UInt32(0x8229)
+const GL_RGBA8               = UInt32(0x8058)
+const GL_BGRA                = UInt32(0x80e1)
+const GL_UNSIGNED_INT_8_8_8_8_REV = UInt32(0x8367)
+const GL_TEXTURE_MIN_FILTER  = UInt32(0x2801)
+const GL_TEXTURE_MAG_FILTER  = UInt32(0x2800)
+const GL_NEAREST             = Cint(0x2600)
+const GL_LINEAR              = Cint(0x2601)
+const GL_CLAMP_TO_EDGE       = Cint(0x812f)
+const GL_TEXTURE_WRAP_S      = UInt32(0x2802)
+const GL_TEXTURE_WRAP_T      = UInt32(0x2803)
+const GL_UNPACK_ALIGNMENT    = UInt32(0x0cf5)
+const GL_FALSE               = UInt8(0)
+const GL_TRUE                = UInt8(1)
+
+# ---------------------------------------------------------------------------
+# Flat Reusable Tessellation Buffer (24-byte `isbits` Vertex, 0 allocs/frame)
+# ---------------------------------------------------------------------------
+
+"""
+    Vertex(x, y, u, v, color, mode)
+
+24-byte `isbits` GPU vertex emitted by [`tessellate!`](@ref) into [`MeshBuffer`](@ref).
+"""
+struct Vertex
+    x::Float32
+    y::Float32
+    u::Float32
+    v::Float32
+    color::UInt32 # packed ARGB8888 (swizzled .bgra in vertex shader)
+    mode::Float32 # 0.0 = solid primitive, 1.0 = SDF atlas glyph
+end
+
+"""
+    BatchCmd
+
+Concrete `isbits` OpenGL draw-batch descriptor storing index range, scissor clip, and texture slot.
+"""
+struct BatchCmd
+    index_offset::Int32
+    index_count::Int32
+    clip_x::Int32
+    clip_y::Int32
+    clip_w::Int32
+    clip_h::Int32
+    tex_slot::UInt16
+    has_clip::Bool
+    _p1::UInt8
+end
+
+"""
+    MeshBuffer(vcap = 65536, icap = 196608, bcap = 128)
+
+Reusable flat vertex/index/batch buffer for zero-allocation OpenGL tessellation via [`tessellate!`](@ref).
+"""
+mutable struct MeshBuffer
+    vertices::Vector{Vertex}
+    vcount::Int32
+    indices::Vector{UInt32}
+    icount::Int32
+    batches::Vector{BatchCmd}
+    bcount::Int32
+    cur_clip_x::Int32
+    cur_clip_y::Int32
+    cur_clip_w::Int32
+    cur_clip_h::Int32
+    cur_has_clip::Bool
+    cur_tex_slot::UInt16
+    batch_start_idx::Int32
+end
+
+function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128)
+    MeshBuffer(
+        Vector{Vertex}(undef, vcap), Int32(0),
+        Vector{UInt32}(undef, icap), Int32(0),
+        Vector{BatchCmd}(undef, bcap), Int32(0),
+        Int32(0), Int32(0), Int32(0), Int32(0), false, UInt16(0), Int32(0)
+    )
+end
+
+"""
+    reset_mesh!(m::MeshBuffer)
+
+Reset vertex, index, and batch counts in `m` to zero without freeing capacity (`0 B` allocation).
+"""
+@inline function reset_mesh!(m::MeshBuffer)::Nothing
+    m.vcount = Int32(0)
+    m.icount = Int32(0)
+    m.bcount = Int32(0)
+    m.cur_has_clip = false
+    m.cur_tex_slot = UInt16(0)
+    m.batch_start_idx = Int32(0)
+    return nothing
+end
+
+@inline function _ensure_verts!(m::MeshBuffer, extra::Int)::Nothing
+    need = Int(m.vcount) + extra
+    if need > length(m.vertices)
+        resize!(m.vertices, max(need, length(m.vertices) * 2))
+    end
+    return nothing
+end
+
+@inline function _ensure_indices!(m::MeshBuffer, extra::Int)::Nothing
+    need = Int(m.icount) + extra
+    if need > length(m.indices)
+        resize!(m.indices, max(need, length(m.indices) * 2))
+    end
+    return nothing
+end
+
+@inline function _push_v!(m::MeshBuffer, x::Float32, y::Float32, u::Float32, v::Float32, col::UInt32, mode::Float32)::UInt32
+    idx = Int(m.vcount)
+    @inbounds m.vertices[idx + 1] = Vertex(x, y, u, v, col, mode)
+    m.vcount = Int32(idx + 1)
+    return UInt32(idx)
+end
+
+@inline function _push_tri!(m::MeshBuffer, i0::UInt32, i1::UInt32, i2::UInt32)::Nothing
+    c = Int(m.icount)
+    @inbounds begin
+        m.indices[c + 1] = i0
+        m.indices[c + 2] = i1
+        m.indices[c + 3] = i2
+    end
+    m.icount = Int32(c + 3)
+    return nothing
+end
+
+@inline function _flush_batch!(m::MeshBuffer)::Nothing
+    cnt = m.icount - m.batch_start_idx
+    cnt <= Int32(0) && return nothing
+    b = Int(m.bcount) + 1
+    if b > length(m.batches)
+        resize!(m.batches, max(b, length(m.batches) * 2))
+    end
+    @inbounds m.batches[b] = BatchCmd(
+        m.batch_start_idx, cnt,
+        m.cur_clip_x, m.cur_clip_y, m.cur_clip_w, m.cur_clip_h,
+        m.cur_tex_slot, m.cur_has_clip, 0x00
+    )
+    m.bcount = Int32(b)
+    m.batch_start_idx = m.icount
+    return nothing
+end
+
+@inline function _tess_quad!(m::MeshBuffer, x0::Float32, y0::Float32, x1::Float32, y1::Float32,
+                             u0::Float32, v0::Float32, u1::Float32, v1::Float32,
+                             col::UInt32, mode::Float32)::Nothing
+    _ensure_verts!(m, 4)
+    _ensure_indices!(m, 6)
+    a = _push_v!(m, x0, y0, u0, v0, col, mode)
+    b = _push_v!(m, x1, y0, u1, v0, col, mode)
+    c = _push_v!(m, x1, y1, u1, v1, col, mode)
+    d = _push_v!(m, x0, y1, u0, v1, col, mode)
+    _push_tri!(m, a, b, c)
+    _push_tri!(m, a, c, d)
+    return nothing
+end
+
+@inline function _tess_rot_quad!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                 u0::Float32, v0::Float32, u1::Float32, v1::Float32,
+                                 angle::Float32, col::UInt32, mode::Float32)::Nothing
+    if angle == 0.0f0
+        return _tess_quad!(m, x, y, x + w, y + h, u0, v0, u1, v1, col, mode)
+    end
+    hw = w * 0.5f0
+    hh = h * 0.5f0
+    cx = x + hw
+    cy = y + hh
+    c = cos(angle)
+    s = sin(angle)
+    dx0 = -hw * c + hh * s
+    dy0 = -hw * s - hh * c
+    dx1 =  hw * c + hh * s
+    dy1 =  hw * s - hh * c
+    _ensure_verts!(m, 4)
+    _ensure_indices!(m, 6)
+    va = _push_v!(m, cx + dx0, cy + dy0, u0, v0, col, mode)
+    vb = _push_v!(m, cx + dx1, cy + dy1, u1, v0, col, mode)
+    vc = _push_v!(m, cx - dx0, cy - dy0, u1, v1, col, mode)
+    vd = _push_v!(m, cx - dx1, cy - dy1, u0, v1, col, mode)
+    _push_tri!(m, va, vb, vc)
+    _push_tri!(m, va, vc, vd)
+    return nothing
+end
+
+@inline function _tess_line!(m::MeshBuffer, x0::Float32, y0::Float32, x1::Float32, y1::Float32,
+                             width::Float32, col::UInt32)::Nothing
+    width <= 0.0f0 && return nothing
+    dx = x1 - x0
+    dy = y1 - y0
+    len = sqrt(dx * dx + dy * dy)
+    len < 1.0f-5 && return nothing
+    hw = width * 0.5f0
+    nx = (-dy / len) * hw
+    ny = (dx / len) * hw
+    _ensure_verts!(m, 4)
+    _ensure_indices!(m, 6)
+    a = _push_v!(m, x0 + nx, y0 + ny, 0.0f0, 0.0f0, col, 0.0f0)
+    b = _push_v!(m, x1 + nx, y1 + ny, 0.0f0, 0.0f0, col, 0.0f0)
+    c = _push_v!(m, x1 - nx, y1 - ny, 0.0f0, 0.0f0, col, 0.0f0)
+    d = _push_v!(m, x0 - nx, y0 - ny, 0.0f0, 0.0f0, col, 0.0f0)
+    _push_tri!(m, a, b, c)
+    _push_tri!(m, a, c, d)
+    return nothing
+end
+
+function _tess_fill_circle!(m::MeshBuffer, cx::Float32, cy::Float32, r::Float32, col::UInt32)::Nothing
+    r <= 0.0f0 && return nothing
+    segs = clamp(unsafe_trunc(Int, floor(r * 0.85f0)) + 12, 14, 48)
+    _ensure_verts!(m, segs + 1)
+    _ensure_indices!(m, segs * 3)
+    center = _push_v!(m, cx, cy, 0.0f0, 0.0f0, col, 0.0f0)
+    dtheta = 6.2831853f0 / Float32(segs)
+    first_v = UInt32(m.vcount)
+    for i in 0:(segs - 1)
+        th = Float32(i) * dtheta
+        _push_v!(m, cx + cos(th) * r, cy + sin(th) * r, 0.0f0, 0.0f0, col, 0.0f0)
+    end
+    for i in 0:(segs - 1)
+        v0 = first_v + UInt32(i)
+        v1 = first_v + UInt32(i + 1 == segs ? 0 : i + 1)
+        _push_tri!(m, center, v0, v1)
+    end
+    return nothing
+end
+
+function _tess_stroke_circle!(m::MeshBuffer, cx::Float32, cy::Float32, r::Float32, width::Float32, col::UInt32)::Nothing
+    (r <= 0.0f0 || width <= 0.0f0) && return nothing
+    hw = width * 0.5f0
+    r_in = max(r - hw, 0.0f0)
+    r_out = r + hw
+    segs = clamp(unsafe_trunc(Int, floor(r_out * 0.9f0)) + 16, 18, 64)
+    _ensure_verts!(m, segs * 2)
+    _ensure_indices!(m, segs * 6)
+    dtheta = 6.2831853f0 / Float32(segs)
+    base = UInt32(m.vcount)
+    for i in 0:(segs - 1)
+        th = Float32(i) * dtheta
+        ct = cos(th); st = sin(th)
+        _push_v!(m, cx + ct * r_in, cy + st * r_in, 0.0f0, 0.0f0, col, 0.0f0)
+        _push_v!(m, cx + ct * r_out, cy + st * r_out, 0.0f0, 0.0f0, col, 0.0f0)
+    end
+    for i in 0:(segs - 1)
+        j = (i + 1 == segs) ? 0 : (i + 1)
+        in0  = base + UInt32(2 * i)
+        out0 = base + UInt32(2 * i + 1)
+        in1  = base + UInt32(2 * j)
+        out1 = base + UInt32(2 * j + 1)
+        _push_tri!(m, in0, out0, out1)
+        _push_tri!(m, in0, out1, in1)
+    end
+    return nothing
+end
+
+function _tess_fill_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32, rad::Float32, col::UInt32)::Nothing
+    (w <= 0.0f0 || h <= 0.0f0) && return nothing
+    r = clamp(rad, 0.0f0, min(w * 0.5f0, h * 0.5f0))
+    if r < 0.5f0
+        _tess_quad!(m, x, y, x + w, y + h, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+        return nothing
+    end
+    arc = clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
+    n_ring = 4 * (arc + 1)
+    _ensure_verts!(m, n_ring + 1)
+    _ensure_indices!(m, n_ring * 3)
+    center = _push_v!(m, x + w * 0.5f0, y + h * 0.5f0, 0.0f0, 0.0f0, col, 0.0f0)
+    first_v = UInt32(m.vcount)
+    # 4 corner centers in clockwise screen-space order: TR, BR, BL, TL
+    corners = (
+        (x + w - r, y + r,     -1.5707963f0), # top-right: -pi/2 .. 0
+        (x + w - r, y + h - r,  0.0f0),       # bottom-right: 0 .. pi/2
+        (x + r,     y + h - r,  1.5707963f0), # bottom-left: pi/2 .. pi
+        (x + r,     y + r,      3.1415927f0), # top-left: pi .. 3pi/2
+    )
+    step = 1.5707963f0 / Float32(arc)
+    for c_idx in 1:4
+        cx, cy, a0 = corners[c_idx]
+        for k in 0:arc
+            ang = a0 + Float32(k) * step
+            _push_v!(m, cx + cos(ang) * r, cy + sin(ang) * r, 0.0f0, 0.0f0, col, 0.0f0)
+        end
+    end
+    for i in 0:(n_ring - 1)
+        v0 = first_v + UInt32(i)
+        v1 = first_v + UInt32(i + 1 == n_ring ? 0 : i + 1)
+        _push_tri!(m, center, v0, v1)
+    end
+    return nothing
+end
+
+function _tess_stroke_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                    rad::Float32, width::Float32, col::UInt32)::Nothing
+    (w <= 0.0f0 || h <= 0.0f0 || width <= 0.0f0) && return nothing
+    r = clamp(rad, 0.0f0, min(w * 0.5f0, h * 0.5f0))
+    hw = width * 0.5f0
+    r_in = max(r - hw, 0.0f0)
+    r_out = r + hw
+    arc = clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
+    n_ring = 4 * (arc + 1)
+    _ensure_verts!(m, n_ring * 2)
+    _ensure_indices!(m, n_ring * 6)
+    base = UInt32(m.vcount)
+    corners = (
+        (x + w - r, y + r,     -1.5707963f0),
+        (x + w - r, y + h - r,  0.0f0),
+        (x + r,     y + h - r,  1.5707963f0),
+        (x + r,     y + r,      3.1415927f0),
+    )
+    step = 1.5707963f0 / Float32(arc)
+    for c_idx in 1:4
+        cx, cy, a0 = corners[c_idx]
+        for k in 0:arc
+            ang = a0 + Float32(k) * step
+            ca = cos(ang); sa = sin(ang)
+            _push_v!(m, cx + ca * r_in, cy + sa * r_in, 0.0f0, 0.0f0, col, 0.0f0)
+            _push_v!(m, cx + ca * r_out, cy + sa * r_out, 0.0f0, 0.0f0, col, 0.0f0)
+        end
+    end
+    for i in 0:(n_ring - 1)
+        j = (i + 1 == n_ring) ? 0 : (i + 1)
+        in0  = base + UInt32(2 * i)
+        out0 = base + UInt32(2 * i + 1)
+        in1  = base + UInt32(2 * j)
+        out1 = base + UInt32(2 * j + 1)
+        _push_tri!(m, in0, out0, out1)
+        _push_tri!(m, in0, out1, in1)
+    end
+    return nothing
+end
+
+function _tess_bitmap_glyph!(m::MeshBuffer, gx::Float32, gy::Float32, scale::Float32, code::UInt8, col::UInt32)::Nothing
+    bits = glyph_bitmap(code)
+    bits == UInt64(0) && return nothing
+    sc = Float32(max(unsafe_trunc(Int32, floor(scale + 0.5f0)), Int32(1)))
+    bx = floor(gx + 0.5f0)
+    by = floor(gy + 0.5f0)
+    for row in 0:6
+        rshift = row * 5
+        py = by + Float32(row) * sc
+        for col_i in 0:4
+            if ((bits >> (rshift + col_i)) & UInt64(1)) != UInt64(0)
+                px = bx + Float32(col_i) * sc
+                _tess_quad!(m, px, py, px + sc, py + sc, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32)
+
+Tessellate an entire [`DrawList`](@ref) into indexed triangles and scissor batches inside `mesh`
+(`0 B/frame` steady-state allocation). Dispatches on the exact same [`DrawCommand`](@ref) stream
+used by the CPU software rasterizer.
+"""
+function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32)::Nothing
+    reset_mesh!(mesh)
+    n = Int(list.count)
+    cmds = list.commands
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        k = cmd.kind
+        col = cmd.color.argb
+        if k == CMD_IMAGE_QUAD
+            color_a(cmd.color) == 0x00000000 && continue
+            slot = UInt16(cmd.extra) | (UInt16(cmd._pad1) << 8)
+            if mesh.cur_tex_slot != slot
+                _flush_batch!(mesh)
+                mesh.cur_tex_slot = slot
+            end
+            _tess_quad!(mesh, cmd.p0, cmd.p1, cmd.p0 + cmd.p2, cmd.p1 + cmd.p3,
+                        0.0f0, 0.0f0, 1.0f0, 1.0f0, col, 2.0f0)
+            continue
+        elseif k == CMD_SPRITE_QUAD
+            color_a(cmd.color) == 0x00000000 && continue
+            slot = UInt16(cmd.extra) | (UInt16(cmd._pad1) << 8)
+            if mesh.cur_tex_slot != slot
+                _flush_batch!(mesh)
+                mesh.cur_tex_slot = slot
+            end
+            u0, v0 = _unpack_uv_pair(cmd.p4)
+            u1, v1 = _unpack_uv_pair(cmd.p5)
+            _tess_rot_quad!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3,
+                            u0, v0, u1, v1, cmd.aux, col, 2.0f0)
+            continue
+        elseif k != CMD_SET_CLIP && k != CMD_RESET_CLIP && mesh.cur_tex_slot != UInt16(0)
+            _flush_batch!(mesh)
+            mesh.cur_tex_slot = UInt16(0)
+        end
+        if k == CMD_FILL_RECT
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_quad!(mesh, cmd.p0, cmd.p1, cmd.p0 + cmd.p2, cmd.p1 + cmd.p3,
+                        0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+        elseif k == CMD_STROKE_RECT
+            color_a(cmd.color) == 0x00000000 && continue
+            t = cmd.aux
+            x = cmd.p0; y = cmd.p1; w = cmd.p2; h = cmd.p3
+            _tess_quad!(mesh, x, y, x + w, y + min(t, h), 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+            if h > 2.0f0 * t
+                _tess_quad!(mesh, x, y + h - t, x + w, y + h, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                _tess_quad!(mesh, x, y + t, x + min(t, w), y + h - t, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                if w > 2.0f0 * t
+                    _tess_quad!(mesh, x + w - t, y + t, x + w, y + h - t, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                end
+            end
+        elseif k == CMD_FILL_ROUNDED_RECT
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_fill_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+        elseif k == CMD_STROKE_ROUNDED_RECT
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_stroke_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux, col)
+        elseif k == CMD_FILL_CIRCLE
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_fill_circle!(mesh, cmd.p0, cmd.p1, cmd.p2, col)
+        elseif k == CMD_STROKE_CIRCLE
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_stroke_circle!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.aux, col)
+        elseif k == CMD_STROKE_LINE
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_line!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+        elseif k == CMD_FILL_TRIANGLE
+            color_a(cmd.color) == 0x00000000 && continue
+            _ensure_verts!(mesh, 3)
+            _ensure_indices!(mesh, 3)
+            a = _push_v!(mesh, cmd.p0, cmd.p1, 0.0f0, 0.0f0, col, 0.0f0)
+            b = _push_v!(mesh, cmd.p2, cmd.p3, 0.0f0, 0.0f0, col, 0.0f0)
+            c = _push_v!(mesh, cmd.p4, cmd.p5, 0.0f0, 0.0f0, col, 0.0f0)
+            _push_tri!(mesh, a, b, c)
+        elseif k == CMD_STROKE_TRIANGLE
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_line!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+            _tess_line!(mesh, cmd.p2, cmd.p3, cmd.p4, cmd.p5, cmd.aux, col)
+            _tess_line!(mesh, cmd.p4, cmd.p5, cmd.p0, cmd.p1, cmd.aux, col)
+        elseif k == CMD_GLYPH
+            color_a(cmd.color) == 0x00000000 && continue
+            _tess_bitmap_glyph!(mesh, cmd.p0, cmd.p1, cmd.aux, cmd.extra, col)
+        elseif k == CMD_SDF_GLYPH
+            (color_a(cmd.color) == 0x00000000 || !atlas.loaded) && continue
+            gm = glyph_metric(atlas, cmd.extra, cmd._pad1)
+            !gm.valid && continue
+            sc = cmd.aux / atlas.base_px
+            x0 = cmd.p0 + gm.bearing_x * sc
+            y0 = cmd.p1 - gm.bearing_y * sc
+            x1 = x0 + Float32(gm.pw) * sc
+            y1 = y0 + Float32(gm.ph) * sc
+            _tess_quad!(mesh, x0, y0, x1, y1, gm.u0, gm.v0, gm.u1, gm.v1, col, 1.0f0)
+        elseif k == CMD_SET_CLIP
+            _flush_batch!(mesh)
+            cx = clamp(unsafe_trunc(Int32, floor(cmd.p0)), Int32(0), fb_w)
+            cy = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), fb_h)
+            cw = clamp(unsafe_trunc(Int32, ceil(cmd.p2)), Int32(0), fb_w - cx)
+            ch = clamp(unsafe_trunc(Int32, ceil(cmd.p3)), Int32(0), fb_h - cy)
+            # OpenGL glScissor uses bottom-left origin!
+            mesh.cur_clip_x = cx
+            mesh.cur_clip_y = max(fb_h - (cy + ch), Int32(0))
+            mesh.cur_clip_w = cw
+            mesh.cur_clip_h = ch
+            mesh.cur_has_clip = true
+        elseif k == CMD_RESET_CLIP
+            _flush_batch!(mesh)
+            mesh.cur_has_clip = false
+        end
+    end
+    _flush_batch!(mesh)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# OpenGL 3.3 Core Function Pointer Table & Driver Shell
+# ---------------------------------------------------------------------------
+
+"""
+    GLProcs
+
+`isbits` table of OpenGL 3.3 Core function pointers loaded dynamically via `SDL_GL_GetProcAddress`.
+"""
+struct GLProcs
+    glViewport::Ptr{Cvoid}
+    glClearColor::Ptr{Cvoid}
+    glClear::Ptr{Cvoid}
+    glEnable::Ptr{Cvoid}
+    glDisable::Ptr{Cvoid}
+    glBlendFunc::Ptr{Cvoid}
+    glScissor::Ptr{Cvoid}
+    glFinish::Ptr{Cvoid}
+    glGenVertexArrays::Ptr{Cvoid}
+    glBindVertexArray::Ptr{Cvoid}
+    glDeleteVertexArrays::Ptr{Cvoid}
+    glGenBuffers::Ptr{Cvoid}
+    glBindBuffer::Ptr{Cvoid}
+    glBufferData::Ptr{Cvoid}
+    glDeleteBuffers::Ptr{Cvoid}
+    glEnableVertexAttribArray::Ptr{Cvoid}
+    glVertexAttribPointer::Ptr{Cvoid}
+    glCreateShader::Ptr{Cvoid}
+    glShaderSource::Ptr{Cvoid}
+    glCompileShader::Ptr{Cvoid}
+    glGetShaderiv::Ptr{Cvoid}
+    glDeleteShader::Ptr{Cvoid}
+    glCreateProgram::Ptr{Cvoid}
+    glAttachShader::Ptr{Cvoid}
+    glLinkProgram::Ptr{Cvoid}
+    glGetProgramiv::Ptr{Cvoid}
+    glUseProgram::Ptr{Cvoid}
+    glDeleteProgram::Ptr{Cvoid}
+    glGetUniformLocation::Ptr{Cvoid}
+    glUniform2f::Ptr{Cvoid}
+    glUniform1i::Ptr{Cvoid}
+    glDrawElements::Ptr{Cvoid}
+    glGenTextures::Ptr{Cvoid}
+    glBindTexture::Ptr{Cvoid}
+    glDeleteTextures::Ptr{Cvoid}
+    glTexParameteri::Ptr{Cvoid}
+    glTexImage2D::Ptr{Cvoid}
+    glTexSubImage2D::Ptr{Cvoid}
+    glReadPixels::Ptr{Cvoid}
+    glActiveTexture::Ptr{Cvoid}
+    glPixelStorei::Ptr{Cvoid}
+end
+
+function _gl_proc(name::String)::Ptr{Cvoid}
+    p = ccall((:SDL_GL_GetProcAddress, LIBSDL2), Ptr{Cvoid}, (Cstring,), name)
+    p == C_NULL && error("SDL_GL_GetProcAddress failed")
+    return p
+end
+
+function load_gl_procs()::GLProcs
+    GLProcs(
+        _gl_proc("glViewport"),
+        _gl_proc("glClearColor"),
+        _gl_proc("glClear"),
+        _gl_proc("glEnable"),
+        _gl_proc("glDisable"),
+        _gl_proc("glBlendFunc"),
+        _gl_proc("glScissor"),
+        _gl_proc("glFinish"),
+        _gl_proc("glGenVertexArrays"),
+        _gl_proc("glBindVertexArray"),
+        _gl_proc("glDeleteVertexArrays"),
+        _gl_proc("glGenBuffers"),
+        _gl_proc("glBindBuffer"),
+        _gl_proc("glBufferData"),
+        _gl_proc("glDeleteBuffers"),
+        _gl_proc("glEnableVertexAttribArray"),
+        _gl_proc("glVertexAttribPointer"),
+        _gl_proc("glCreateShader"),
+        _gl_proc("glShaderSource"),
+        _gl_proc("glCompileShader"),
+        _gl_proc("glGetShaderiv"),
+        _gl_proc("glDeleteShader"),
+        _gl_proc("glCreateProgram"),
+        _gl_proc("glAttachShader"),
+        _gl_proc("glLinkProgram"),
+        _gl_proc("glGetProgramiv"),
+        _gl_proc("glUseProgram"),
+        _gl_proc("glDeleteProgram"),
+        _gl_proc("glGetUniformLocation"),
+        _gl_proc("glUniform2f"),
+        _gl_proc("glUniform1i"),
+        _gl_proc("glDrawElements"),
+        _gl_proc("glGenTextures"),
+        _gl_proc("glBindTexture"),
+        _gl_proc("glDeleteTextures"),
+        _gl_proc("glTexParameteri"),
+        _gl_proc("glTexImage2D"),
+        _gl_proc("glTexSubImage2D"),
+        _gl_proc("glReadPixels"),
+        _gl_proc("glActiveTexture"),
+        _gl_proc("glPixelStorei"),
+    )
+end
+
+const _GL_VERT_SRC = """
+#version 330 core
+layout (location = 0) in vec2 aPos;
+layout (location = 1) in vec2 aUV;
+layout (location = 2) in vec4 aColor;
+layout (location = 3) in float aMode;
+
+uniform vec2 uViewport;
+
+out vec2 vUV;
+out vec4 vColor;
+out float vMode;
+
+void main() {
+    vec2 ndc = vec2((aPos.x / uViewport.x) * 2.0 - 1.0,
+                    1.0 - (aPos.y / uViewport.y) * 2.0);
+    gl_Position = vec4(ndc, 0.0, 1.0);
+    vUV = aUV;
+    vColor = aColor.bgra;
+    vMode = aMode;
+}
+"""
+
+const _GL_FRAG_SRC = """
+#version 330 core
+in vec2 vUV;
+in vec4 vColor;
+in float vMode;
+
+uniform sampler2D uAtlas;
+uniform sampler2D uImage;
+out vec4 FragColor;
+
+void main() {
+    if (vMode > 1.5) {
+        FragColor = texture(uImage, vUV) * vColor;
+    } else if (vMode > 0.5) {
+        float d = texture(uAtlas, vUV).r;
+        float w = max(fwidth(d), 0.02);
+        float alpha = smoothstep(0.5 - w, 0.5 + w, d);
+        FragColor = vec4(vColor.rgb, vColor.a * alpha);
+    } else {
+        FragColor = vColor;
+    }
+}
+"""
+
+"""
+    GLBackend
+
+OpenGL 3.3 Core rendering backend (SDL2 GL context, shader program, VAO/VBO/EBO,
+SDF font atlas texture, and [`MeshBuffer`](@ref)). Create via [`gl_create_backend`](@ref)
+and destroy via [`gl_destroy!`](@ref).
+"""
+mutable struct GLBackend
+    window::Ptr{Cvoid}
+    context::Ptr{Cvoid}
+    procs::GLProcs
+    program::UInt32
+    vao::UInt32
+    vbo::UInt32
+    ebo::UInt32
+    atlas_tex::UInt32
+    u_viewport::Cint
+    u_atlas::Cint
+    u_image::Cint
+    img_gl_ids::Vector{UInt32}
+    img_w::Vector{Int32}
+    img_h::Vector{Int32}
+    img_ver::Vector{UInt64}
+    img_objid::Vector{UInt}
+    width::Int32
+    height::Int32
+    drawable_width::Int32
+    drawable_height::Int32
+    dpi_scale::Float32
+    mesh::MeshBuffer
+    atlas::SDFFontAtlas
+    font_dirty_version::UInt32
+    event_buf::Vector{UInt8}
+end
+
+const _GL_WINDOW_ALLOW_HIGHDPI = UInt32(0x00002000)
+
+function _gl_sync_drawable_size!(win::Ptr{Cvoid}, width::Int32, height::Int32)::Tuple{Int32, Int32, Float32}
+    dw_ref = Ref{Cint}(0)
+    dh_ref = Ref{Cint}(0)
+    ccall((:SDL_GL_GetDrawableSize, LIBSDL2), Cvoid,
+          (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), win, dw_ref, dh_ref)
+    dw = dw_ref[] > Cint(0) ? Int32(dw_ref[]) : max(width, Int32(1))
+    dh = dh_ref[] > Cint(0) ? Int32(dh_ref[]) : max(height, Int32(1))
+    dpi = max(Float32(dw) / Float32(max(width, Int32(1))), 1.0f0)
+    return (dw, dh, dpi)
+end
+
+function _compile_shader(procs::GLProcs, stype::UInt32, src::String)::UInt32
+    sh = ccall(procs.glCreateShader, UInt32, (UInt32,), stype)
+    GC.@preserve src begin
+        p_ref = Ref{Ptr{UInt8}}(pointer(src))
+        ccall(procs.glShaderSource, Cvoid, (UInt32, Cint, Ref{Ptr{UInt8}}, Ptr{Cint}), sh, Cint(1), p_ref, C_NULL)
+    end
+    ccall(procs.glCompileShader, Cvoid, (UInt32,), sh)
+    ok = Ref{Cint}(0)
+    ccall(procs.glGetShaderiv, Cvoid, (UInt32, UInt32, Ref{Cint}), sh, GL_COMPILE_STATUS, ok)
+    ok[] == Cint(0) && error("OpenGL shader compilation failed")
+    return sh
+end
+
+"""
+    gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFontAtlas; hidden = false, vsync = true) -> GLBackend
+
+Create an SDL2 window with an OpenGL 3.3 Core context (4x MSAA), compile shaders,
+and upload `atlas` to the GPU. Pass `hidden = true` for headless GPU rendering.
+"""
+function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFontAtlas;
+                           vsync::Bool = true, hidden::Bool = false)::GLBackend
+    rc = ccall((:SDL_Init, LIBSDL2), Cint, (UInt32,), SDL_INIT_VIDEO)
+    if rc != 0 && hidden && Sys.islinux()
+        ccall(:setenv, Cint, (Cstring, Cstring, Cint), "SDL_VIDEODRIVER", "offscreen", Cint(0))
+        ccall((:SDL_SetHint, LIBSDL2), Cint, (Cstring, Cstring), "SDL_VIDEODRIVER", "offscreen")
+        rc = ccall((:SDL_Init, LIBSDL2), Cint, (UInt32,), SDL_INIT_VIDEO)
+    end
+    rc != 0 && error("SDL_Init failed")
+
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_MAJOR_VERSION, Cint(3))
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_MINOR_VERSION, Cint(3))
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_DOUBLEBUFFER, Cint(1))
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(1))
+    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(4))
+
+    wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | _GL_WINDOW_ALLOW_HIGHDPI | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
+    win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+                (Cstring, Cint, Cint, Cint, Cint, UInt32),
+                title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                Cint(width), Cint(height), wflags)
+    if win == C_NULL
+        # Retry without MSAA if driver rejects 4x MSAA
+        ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(0))
+        ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(0))
+        win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+                    (Cstring, Cint, Cint, Cint, Cint, UInt32),
+                    title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                    Cint(width), Cint(height), wflags)
+    end
+    win == C_NULL && error("SDL_CreateWindow (OpenGL) failed")
+
+    ctx = ccall((:SDL_GL_CreateContext, LIBSDL2), Ptr{Cvoid}, (Ptr{Cvoid},), win)
+    ctx == C_NULL && error("SDL_GL_CreateContext failed")
+    ccall((:SDL_GL_SetSwapInterval, LIBSDL2), Cint, (Cint,), vsync ? Cint(1) : Cint(0))
+
+    procs = load_gl_procs()
+
+    vs = _compile_shader(procs, GL_VERTEX_SHADER, _GL_VERT_SRC)
+    fs = _compile_shader(procs, GL_FRAGMENT_SHADER, _GL_FRAG_SRC)
+    prog = ccall(procs.glCreateProgram, UInt32, ())
+    ccall(procs.glAttachShader, Cvoid, (UInt32, UInt32), prog, vs)
+    ccall(procs.glAttachShader, Cvoid, (UInt32, UInt32), prog, fs)
+    ccall(procs.glLinkProgram, Cvoid, (UInt32,), prog)
+    linked = Ref{Cint}(0)
+    ccall(procs.glGetProgramiv, Cvoid, (UInt32, UInt32, Ref{Cint}), prog, GL_LINK_STATUS, linked)
+    linked[] == Cint(0) && error("OpenGL program link failed")
+    ccall(procs.glDeleteShader, Cvoid, (UInt32,), vs)
+    ccall(procs.glDeleteShader, Cvoid, (UInt32,), fs)
+
+    u_vp = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uViewport")
+    u_at = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uAtlas")
+    u_im = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uImage")
+
+    vao_ref = Ref{UInt32}(0); ccall(procs.glGenVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), vao_ref)
+    vbo_ref = Ref{UInt32}(0); ccall(procs.glGenBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), vbo_ref)
+    ebo_ref = Ref{UInt32}(0); ccall(procs.glGenBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), ebo_ref)
+    vao = vao_ref[]; vbo = vbo_ref[]; ebo = ebo_ref[]
+
+    ccall(procs.glBindVertexArray, Cvoid, (UInt32,), vao)
+    ccall(procs.glBindBuffer, Cvoid, (UInt32, UInt32), GL_ARRAY_BUFFER, vbo)
+    ccall(procs.glBindBuffer, Cvoid, (UInt32, UInt32), GL_ELEMENT_ARRAY_BUFFER, ebo)
+
+    stride = Cint(sizeof(Vertex)) # 24 bytes
+    ccall(procs.glEnableVertexAttribArray, Cvoid, (UInt32,), UInt32(0))
+    ccall(procs.glVertexAttribPointer, Cvoid, (UInt32, Cint, UInt32, UInt8, Cint, Ptr{Cvoid}),
+          UInt32(0), Cint(2), GL_FLOAT, GL_FALSE, stride, Ptr{Cvoid}(0))
+    ccall(procs.glEnableVertexAttribArray, Cvoid, (UInt32,), UInt32(1))
+    ccall(procs.glVertexAttribPointer, Cvoid, (UInt32, Cint, UInt32, UInt8, Cint, Ptr{Cvoid}),
+          UInt32(1), Cint(2), GL_FLOAT, GL_FALSE, stride, Ptr{Cvoid}(8))
+    ccall(procs.glEnableVertexAttribArray, Cvoid, (UInt32,), UInt32(2))
+    ccall(procs.glVertexAttribPointer, Cvoid, (UInt32, Cint, UInt32, UInt8, Cint, Ptr{Cvoid}),
+          UInt32(2), Cint(4), GL_UNSIGNED_BYTE, GL_TRUE, stride, Ptr{Cvoid}(16))
+    ccall(procs.glEnableVertexAttribArray, Cvoid, (UInt32,), UInt32(3))
+    ccall(procs.glVertexAttribPointer, Cvoid, (UInt32, Cint, UInt32, UInt8, Cint, Ptr{Cvoid}),
+          UInt32(3), Cint(1), GL_FLOAT, GL_FALSE, stride, Ptr{Cvoid}(20))
+
+    # Upload SDF font atlas texture once
+    tex_ref = Ref{UInt32}(0); ccall(procs.glGenTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), tex_ref)
+    tex = tex_ref[]
+    ccall(procs.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, tex)
+    ccall(procs.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(1))
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    apix = atlas.pixels
+    GC.@preserve apix begin
+        ccall(procs.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+              GL_TEXTURE_2D, Cint(0), Cint(GL_R8), Cint(atlas.width), Cint(atlas.height),
+              Cint(0), GL_RED, GL_UNSIGNED_BYTE, pointer(apix))
+    end
+
+    ccall(procs.glEnable, Cvoid, (UInt32,), GL_BLEND)
+    ccall(procs.glBlendFunc, Cvoid, (UInt32, UInt32), GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+    ccall(procs.glEnable, Cvoid, (UInt32,), GL_MULTISAMPLE)
+    dw, dh, dpi = _gl_sync_drawable_size!(win, Int32(width), Int32(height))
+    ccall(procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
+    sdl_start_text_input!()
+
+    return GLBackend(
+        win, ctx, procs, prog, vao, vbo, ebo, tex, u_vp, u_at, u_im,
+        UInt32[], Int32[], Int32[], UInt64[], UInt[],
+        Int32(width), Int32(height), dw, dh, dpi, MeshBuffer(), atlas,
+        atlas.cache.dirty_version, zeros(UInt8, 64)
+    )
+end
+
+"""
+    gl_resize!(gl::GLBackend, width::Int32, height::Int32)
+
+Update `gl`'s viewport dimensions and query the current HiDPI drawable scale.
+"""
+@inline function gl_resize!(gl::GLBackend, width::Int32, height::Int32)::Nothing
+    gl.width = max(width, Int32(1))
+    gl.height = max(height, Int32(1))
+    dw, dh, dpi = _gl_sync_drawable_size!(gl.window, gl.width, gl.height)
+    gl.drawable_width = dw
+    gl.drawable_height = dh
+    gl.dpi_scale = dpi
+    ccall(gl.procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
+    return nothing
+end
+
+function _gl_sync_textures!(gl::GLBackend, list::DrawList)::Nothing
+    nt = Int(list.tex_count)
+    nt <= 0 && return nothing
+    p = gl.procs
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE1)
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(4))
+    @inbounds for i in 1:nt
+        tex = list.textures[i]
+        (tex.width <= Int32(0) || tex.height <= Int32(0) || length(tex.pixels) < Int(tex.width) * Int(tex.height)) && continue
+        if i > length(gl.img_gl_ids)
+            t_ref = Ref{UInt32}(0)
+            ccall(p.glGenTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t_ref)
+            gid = t_ref[]
+            push!(gl.img_gl_ids, gid)
+            push!(gl.img_w, Int32(0))
+            push!(gl.img_h, Int32(0))
+            push!(gl.img_ver, UInt64(0))
+            push!(gl.img_objid, UInt(0))
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gid)
+            ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+            ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+            ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+            ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        end
+        gid = gl.img_gl_ids[i]
+        oid = objectid(tex)
+        if gl.img_objid[i] != oid || gl.img_w[i] != tex.width || gl.img_h[i] != tex.height
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gid)
+            pix = tex.pixels
+            GC.@preserve pix begin
+                ccall(p.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt32}),
+                      GL_TEXTURE_2D, Cint(0), Cint(GL_RGBA8), Cint(tex.width), Cint(tex.height),
+                      Cint(0), GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pointer(pix))
+            end
+            gl.img_w[i] = tex.width
+            gl.img_h[i] = tex.height
+            gl.img_ver[i] = tex.version
+            gl.img_objid[i] = oid
+        elseif gl.img_ver[i] != tex.version
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gid)
+            pix = tex.pixels
+            GC.@preserve pix begin
+                ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt32}),
+                      GL_TEXTURE_2D, Cint(0), Cint(0), Cint(0), Cint(tex.width), Cint(tex.height),
+                      GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pointer(pix))
+            end
+            gl.img_ver[i] = tex.version
+        end
+    end
+    return nothing
+end
+
+function _gl_sync_font_atlas!(gl::GLBackend)::Nothing
+    a = gl.atlas
+    c = a.cache
+    (!a.loaded || gl.font_dirty_version == c.dirty_version) && return nothing
+    p = gl.procs
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.atlas_tex)
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(1))
+    apix = a.pixels
+    if c.dirty_h > Int32(0) && c.dirty_y >= Int32(0) && (c.dirty_y + c.dirty_h) <= a.height
+        off = Int(c.dirty_y) * Int(a.width) + 1
+        GC.@preserve apix begin
+            ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+                  GL_TEXTURE_2D, Cint(0), Cint(0), Cint(c.dirty_y), Cint(a.width), Cint(c.dirty_h),
+                  GL_RED, GL_UNSIGNED_BYTE, pointer(apix, off))
+        end
+    else
+        GC.@preserve apix begin
+            ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+                  GL_TEXTURE_2D, Cint(0), Cint(0), Cint(0), Cint(a.width), Cint(a.height),
+                  GL_RED, GL_UNSIGNED_BYTE, pointer(apix))
+        end
+    end
+    c.dirty_x = Int32(0); c.dirty_y = Int32(0); c.dirty_w = Int32(0); c.dirty_h = Int32(0)
+    gl.font_dirty_version = c.dirty_version
+    return nothing
+end
+
+function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(11, 17, 32))::Nothing
+    tessellate!(gl.mesh, list, gl.atlas, gl.width, gl.height)
+    _gl_sync_font_atlas!(gl)
+    _gl_sync_textures!(gl, list)
+
+    p = gl.procs
+    ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+    r = Float32(color_r(clear_color)) * (1.0f0 / 255.0f0)
+    g = Float32(color_g(clear_color)) * (1.0f0 / 255.0f0)
+    b = Float32(color_b(clear_color)) * (1.0f0 / 255.0f0)
+    ccall(p.glClearColor, Cvoid, (Float32, Float32, Float32, Float32), r, g, b, 1.0f0)
+    ccall(p.glClear, Cvoid, (UInt32,), GL_COLOR_BUFFER_BIT)
+
+    m = gl.mesh
+    m.bcount == Int32(0) && return nothing
+
+    ccall(p.glUseProgram, Cvoid, (UInt32,), gl.program)
+    ccall(p.glUniform2f, Cvoid, (Cint, Float32, Float32), gl.u_viewport, Float32(gl.width), Float32(gl.height))
+    ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_atlas, Cint(0))
+    ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_image, Cint(1))
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.atlas_tex)
+    ccall(p.glBindVertexArray, Cvoid, (UInt32,), gl.vao)
+
+    verts = m.vertices
+    inds = m.indices
+    vbytes = Cptrdiff_t(Int(m.vcount) * sizeof(Vertex))
+    ibytes = Cptrdiff_t(Int(m.icount) * sizeof(UInt32))
+    GC.@preserve verts inds begin
+        ccall(p.glBindBuffer, Cvoid, (UInt32, UInt32), GL_ARRAY_BUFFER, gl.vbo)
+        ccall(p.glBufferData, Cvoid, (UInt32, Cptrdiff_t, Ptr{Vertex}, UInt32),
+              GL_ARRAY_BUFFER, vbytes, pointer(verts), GL_STREAM_DRAW)
+        ccall(p.glBindBuffer, Cvoid, (UInt32, UInt32), GL_ELEMENT_ARRAY_BUFFER, gl.ebo)
+        ccall(p.glBufferData, Cvoid, (UInt32, Cptrdiff_t, Ptr{UInt32}, UInt32),
+              GL_ELEMENT_ARRAY_BUFFER, ibytes, pointer(inds), GL_STREAM_DRAW)
+    end
+
+    batches = m.batches
+    sx = Float32(gl.drawable_width) / Float32(max(gl.width, Int32(1)))
+    sy = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
+    last_img = UInt16(0)
+    @inbounds for i in 1:Int(m.bcount)
+        bc = batches[i]
+        if bc.tex_slot != UInt16(0) && bc.tex_slot != last_img && Int(bc.tex_slot) <= length(gl.img_gl_ids)
+            ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE1)
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.img_gl_ids[bc.tex_slot])
+            last_img = bc.tex_slot
+        end
+        if bc.has_clip
+            ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+            cx = unsafe_trunc(Cint, floor(Float32(bc.clip_x) * sx))
+            cy = unsafe_trunc(Cint, floor(Float32(bc.clip_y) * sy))
+            cw = unsafe_trunc(Cint, ceil(Float32(bc.clip_w) * sx))
+            ch = unsafe_trunc(Cint, ceil(Float32(bc.clip_h) * sy))
+            ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), cx, cy, cw, ch)
+        else
+            ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+        end
+        byte_off = Ptr{Cvoid}(UInt(bc.index_offset) * UInt(sizeof(UInt32)))
+        ccall(p.glDrawElements, Cvoid, (UInt32, Cint, UInt32, Ptr{Cvoid}),
+              GL_TRIANGLES, Cint(bc.index_count), GL_UNSIGNED_INT, byte_off)
+    end
+    ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+    return nothing
+end
+
+"""
+    gl_read_framebuffer!(gl::GLBackend, out_pixels::Vector{UInt32}) -> Bool
+
+Read back the current OpenGL backbuffer into `out_pixels` (ARGB8888, top-to-bottom).
+"""
+function gl_read_framebuffer!(gl::GLBackend, out_pixels::Vector{UInt32})::Bool
+    w = Int(gl.drawable_width)
+    h = Int(gl.drawable_height)
+    (w <= 0 || h <= 0) && return false
+    length(out_pixels) != w * h && resize!(out_pixels, w * h)
+    p = gl.procs
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), UInt32(0x0d05), Cint(4)) # GL_PACK_ALIGNMENT
+    GC.@preserve out_pixels begin
+        ccall(p.glReadPixels, Cvoid, (Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt32}),
+              Cint(0), Cint(0), Cint(w), Cint(h), GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pointer(out_pixels))
+    end
+    # Flip rows in-place (OpenGL bottom-left origin -> top-left ARGB8888)
+    half_h = div(h, 2)
+    @inbounds for y in 0:(half_h - 1)
+        r_top = y * w
+        r_bot = (h - 1 - y) * w
+        for x in 1:w
+            tmp = out_pixels[r_top + x]
+            out_pixels[r_top + x] = out_pixels[r_bot + x]
+            out_pixels[r_bot + x] = tmp
+        end
+    end
+    return true
+end
+
+"""
+    gl_finish!(gl::GLBackend)
+
+Block until all queued OpenGL commands on `gl` have completed (`glFinish`).
+"""
+@inline function gl_finish!(gl::GLBackend)::Nothing
+    ccall(gl.procs.glFinish, Cvoid, ())
+    return nothing
+end
+
+"""
+    gl_present!(gl::GLBackend)
+
+Swap the front and back buffers of `gl`'s SDL2 OpenGL window (`SDL_GL_SwapWindow`).
+"""
+@inline function gl_present!(gl::GLBackend)::Nothing
+    ccall((:SDL_GL_SwapWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.window)
+    return nothing
+end
+
+"""
+    gl_create_secondary_window(title::String, width::Int, height::Int; hidden = false) -> Ptr{Cvoid}
+
+Create a secondary SDL2 OpenGL window sharing the active OpenGL context and SDF atlas.
+"""
+function gl_create_secondary_window(title::String, width::Int, height::Int; hidden::Bool = false)::Ptr{Cvoid}
+    wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | _GL_WINDOW_ALLOW_HIGHDPI | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
+    win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+                (Cstring, Cint, Cint, Cint, Cint, UInt32),
+                title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                Cint(width), Cint(height), wflags)
+    win == C_NULL && error("SDL_CreateWindow (secondary OpenGL) failed")
+    return win
+end
+
+"""
+    gl_make_current!(gl::GLBackend, sdl_win::Ptr{Cvoid}, width::Int32, height::Int32)
+
+Bind `gl`'s OpenGL context to `sdl_win` and update the drawable size to `(width, height)`.
+"""
+function gl_make_current!(gl::GLBackend, sdl_win::Ptr{Cvoid}, width::Int32, height::Int32)::Nothing
+    ccall((:SDL_GL_MakeCurrent, LIBSDL2), Cint, (Ptr{Cvoid}, Ptr{Cvoid}), sdl_win, gl.context)
+    gl.width = max(width, Int32(1))
+    gl.height = max(height, Int32(1))
+    dw, dh, dpi = _gl_sync_drawable_size!(sdl_win, gl.width, gl.height)
+    gl.drawable_width = dw
+    gl.drawable_height = dh
+    gl.dpi_scale = dpi
+    ccall(gl.procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
+    return nothing
+end
+
+"""
+    gl_swap_window!(sdl_win::Ptr{Cvoid})
+
+Swap the OpenGL buffers of a specific `sdl_win` handle.
+"""
+@inline function gl_swap_window!(sdl_win::Ptr{Cvoid})::Nothing
+    ccall((:SDL_GL_SwapWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), sdl_win)
+    return nothing
+end
+
+"""
+    gl_poll_events!(gl::GLBackend, input::InputState)
+
+Poll pending SDL2 events for `gl` into `input` (`0 B` allocation).
+"""
+@inline function gl_poll_events!(gl::GLBackend, input::InputState)::Nothing
+    sdl_poll_events_into!(gl.event_buf, input)
+    return nothing
+end
+
+@inline function sdl_wait_or_poll_events!(gl::GLBackend, input::InputState, timeout_ms::Int32)::Bool
+    return sdl_wait_or_poll_events_into!(gl.event_buf, input, timeout_ms)
+end
+
+"""
+    gl_destroy!(gl::GLBackend)
+
+Release OpenGL GPU resources, context, and SDL2 window owned by `gl`.
+"""
+function gl_destroy!(gl::GLBackend)::Nothing
+    p = gl.procs
+    for gid in gl.img_gl_ids
+        if gid != UInt32(0)
+            t = Ref(gid); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
+        end
+    end
+    empty!(gl.img_gl_ids)
+    if gl.atlas_tex != UInt32(0)
+        t = Ref(gl.atlas_tex); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
+        gl.atlas_tex = UInt32(0)
+    end
+    if gl.ebo != UInt32(0)
+        b = Ref(gl.ebo); ccall(p.glDeleteBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), b)
+        gl.ebo = UInt32(0)
+    end
+    if gl.vbo != UInt32(0)
+        b = Ref(gl.vbo); ccall(p.glDeleteBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), b)
+        gl.vbo = UInt32(0)
+    end
+    if gl.vao != UInt32(0)
+        v = Ref(gl.vao); ccall(p.glDeleteVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), v)
+        gl.vao = UInt32(0)
+    end
+    if gl.program != UInt32(0)
+        ccall(p.glDeleteProgram, Cvoid, (UInt32,), gl.program)
+        gl.program = UInt32(0)
+    end
+    if gl.context != C_NULL
+        ccall((:SDL_GL_DeleteContext, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.context)
+        gl.context = C_NULL
+    end
+    if gl.window != C_NULL
+        ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.window)
+        gl.window = C_NULL
+    end
+    ccall((:SDL_Quit, LIBSDL2), Cvoid, ())
+    _platform_reap_pending!()
+    return nothing
+end

@@ -1,0 +1,414 @@
+# Pure Core Workstation Chrome: Menu Bar, Status Bar, Collapsible Accordion Sections,
+# Toast Notifications (Z_POPUP), and Keyboard Shortcut Helper.
+# Zero I/O, zero C/FFI, zero Framebuffer — 0 B/frame & --trim=safe.
+
+@enum ToastSeverity::UInt8 begin
+    TOAST_INFO    = 0x00
+    TOAST_SUCCESS = 0x01
+    TOAST_WARN    = 0x02
+    TOAST_ERROR   = 0x03
+end
+"""
+    ToastSeverity
+    TOAST_INFO
+    TOAST_SUCCESS
+    TOAST_WARN
+    TOAST_ERROR
+
+Severity level (`UInt8` enum) for [`ToastItem`](@ref) notifications in [`ToastQueue`](@ref).
+"""
+ToastSeverity, TOAST_INFO, TOAST_SUCCESS, TOAST_WARN, TOAST_ERROR
+
+"""
+    ToastItem(message::String, severity::ToastSeverity, remaining_s::Float32)
+
+Single timed toast notification stored in [`ToastQueue`](@ref).
+"""
+struct ToastItem
+    message::String
+    severity::ToastSeverity
+    remaining_s::Float32
+end
+
+"""
+    ToastQueue(cap::Int = 8)
+
+Fixed-capacity queue of active toast notifications rendered on `Z_POPUP` via [`ui_toasts!`](@ref).
+"""
+mutable struct ToastQueue
+    items::Vector{ToastItem}
+    count::Int32
+    capacity::Int32
+end
+
+function ToastQueue(cap::Int = 8)
+    c = max(cap, 2)
+    return ToastQueue(fill(ToastItem("", TOAST_INFO, 0.0f0), c), Int32(0), Int32(c))
+end
+
+"""
+    push_toast!(q::ToastQueue, msg::String; severity = TOAST_INFO, duration_s = 3.0f0)
+
+Enqueue a toast notification with `msg`, `severity`, and `duration_s` lifetime.
+"""
+function push_toast!(q::ToastQueue, msg::String;
+                     severity::ToastSeverity = TOAST_INFO,
+                     duration_s::Float32 = 3.5f0)::Nothing
+    cap = Int(q.capacity)
+    cnt = Int(q.count)
+    if cnt >= cap
+        @inbounds for i in 1:(cap - 1)
+            q.items[i] = q.items[i + 1]
+        end
+        @inbounds q.items[cap] = ToastItem(msg, severity, max(duration_s, 0.1f0))
+    else
+        cnt += 1
+        @inbounds q.items[cnt] = ToastItem(msg, severity, max(duration_s, 0.1f0))
+        q.count = Int32(cnt)
+    end
+    return nothing
+end
+
+"""
+    step_toasts!(q::ToastQueue, dt::Float32)
+
+Advance toast lifetimes in `q` by `dt` seconds and expire finished items (`0 B` allocation).
+"""
+function step_toasts!(q::ToastQueue, dt::Float32)::Nothing
+    cnt = Int(q.count)
+    cnt <= 0 && return nothing
+    write_i = 0
+    @inbounds for i in 1:cnt
+        it = q.items[i]
+        rem = it.remaining_s - dt
+        if rem > 0.0f0
+            write_i += 1
+            q.items[write_i] = ToastItem(it.message, it.severity, rem)
+        end
+    end
+    q.count = Int32(write_i)
+    return nothing
+end
+
+"""
+    ui_toasts!(ui::UIContext, q::ToastQueue)
+
+Emit active toast notifications from `q` onto the `Z_POPUP` overlay layer (`0 B/frame`).
+"""
+function ui_toasts!(ui::UIContext, q::ToastQueue)::Nothing
+    cnt = Int(q.count)
+    cnt <= 0 && return nothing
+    ui.animating = true
+    th = ui.theme
+    fs = th.font_sm
+    y = ui.viewport.y + 42.0f0
+    @inbounds for i in 1:cnt
+        it = q.items[i]
+        tw = measure_text_width(ui.atlas, it.message, fs) + 28.0f0
+        w = clamp(tw, 160.0f0, max(ui.viewport.w - 24.0f0, 160.0f0))
+        h = max(fs * 1.35f0 + 12.0f0, 34.0f0)
+        x = max(ui.viewport.x + ui.viewport.w - w - 12.0f0, ui.viewport.x + 8.0f0)
+        bcol = if it.severity == TOAST_SUCCESS
+            th.success
+        elseif it.severity == TOAST_WARN
+            th.warning
+        elseif it.severity == TOAST_ERROR
+            th.danger
+        else
+            th.accent_hover
+        end
+        overlay_push_toast!(ui.overlays, widget_id(Int32(9000 + i)), Rect(x, y, w, h),
+                            it.message, fs, with_alpha(th.surface, 0xf2), bcol)
+        y += h + 6.0f0
+    end
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# Keyboard Shortcut Helper
+# ---------------------------------------------------------------------------
+
+@inline function _mod_match(actual::UInt16, expected::UInt16, mask::UInt16)::Bool
+    return ((actual & mask) != UInt16(0)) == ((expected & mask) != UInt16(0))
+end
+
+"""
+    shortcut_pressed(ui::UIContext, key::Int32, mods::UInt16 = MOD_NONE) -> Bool
+
+Return `true` if `key` was pressed this frame with modifier mask `mods` (`0 B` allocation).
+"""
+function shortcut_pressed(ui::UIContext, key::Int32, mods::UInt16 = MOD_NONE)::Bool
+    _keys_allowed(ui) || return false
+    ui.input.last_key == key || return false
+    if mods == MOD_NONE
+        ui.focus.focused_id != WIDGET_ID_NONE && return false
+        return (ui.input.key_mod & (MOD_CTRL | MOD_ALT)) == UInt16(0)
+    end
+    actual = ui.input.key_mod
+    return _mod_match(actual, mods, MOD_CTRL) &&
+           _mod_match(actual, mods, MOD_SHIFT) &&
+           _mod_match(actual, mods, MOD_ALT)
+end
+
+# ---------------------------------------------------------------------------
+# Menu Bar & Status Bar
+# ---------------------------------------------------------------------------
+
+"""
+    begin_menu_bar!(ui::UIContext; height = 34.0f0)
+
+Open a top-level horizontal menu bar container. Must be closed with [`end_menu_bar!`](@ref).
+"""
+function begin_menu_bar!(ui::UIContext; height::Float32 = 34.0f0)::Nothing
+    th = ui.theme
+    idx = push_node!(ui.layout, _make_node(
+        NODE_BAR; align = ALIGN_CENTER, gap = 6.0f0, padding = Edges(3.0f0, 10.0f0),
+        fixed_h = height, color_bg = th.surface, color_border = th.border
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_menu_bar!(ui::UIContext)
+
+Close the open [`begin_menu_bar!`](@ref) container (`0 B` allocation).
+"""
+function end_menu_bar!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    q = ui.overlays
+    if q.menu_bar_open_id != WIDGET_ID_NONE
+        if ui.input.last_key == KEY_ESCAPE
+            q.menu_bar_open_id = WIDGET_ID_NONE
+            ui.input.quit = false
+        elseif ui.input.mouse_clicked && q.menu_bar_hovered_id == WIDGET_ID_NONE &&
+               q.pointer_hit_id != q.menu_bar_open_id
+            q.menu_bar_open_id = WIDGET_ID_NONE
+        end
+    end
+    return nothing
+end
+
+"""
+    begin_menu!(ui::UIContext, id::WidgetID, label::String; width = 190.0f0) -> Bool
+
+Emit a menu bar button `label` and open its `Z_POPUP` dropdown when active.
+When `true`, emit items with [`ui_menu_item!`](@ref) and close with [`end_menu!`](@ref).
+"""
+function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 = 190.0f0)::Bool
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = !ui.overlays.modal_active && prev.w > 0.0f0 && hit_test(prev, mp)
+    q = ui.overlays
+    if hov
+        q.menu_bar_hovered_id = sid
+        if ui.input.mouse_clicked
+            q.menu_bar_open_id = (q.menu_bar_open_id == sid) ? WIDGET_ID_NONE : sid
+        elseif q.menu_bar_open_id != WIDGET_ID_NONE
+            q.menu_bar_open_id = sid
+        end
+    end
+
+    is_open = q.menu_bar_open_id == sid
+    th = ui.theme
+    tidx = push_str!(ui.layout, label)
+    tw = measure_text_width(ui.atlas, label, th.font_sm) + 22.0f0
+    bg = is_open ? th.accent : (hov ? th.surface_alt : ColorRGBA(0x00000000))
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
+    push_node!(ui.layout, _make_node(
+        NODE_BUTTON; flags = flags, id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
+        text_idx = tidx, font_size = th.font_sm, radius = 4.0f0,
+        color_bg = bg, color_border = is_open ? th.border_focus : ColorRGBA(0x00000000),
+        color_text = th.text
+    ))
+
+    is_open || return false
+    hov_idx = Int32(0)
+    clicked_idx = Int32(0)
+    item_h = 30.0f0
+    drop_id = _scoped_id(ui, widget_id(Int32(77), sid))
+    drop_slot = state_get_or_insert!(ui.store, drop_id, ui.frame_index)
+    de = drop_slot > Int32(0) ? (@inbounds ui.store.entries[drop_slot]) : _empty_widget_entry()
+    kb_idx = Int32(round(de.drag_offset))
+    drop_r = de.last_rect
+    if drop_r.w > 0.0f0 && hit_test(drop_r, mp)
+        if mp.y >= drop_r.y + 4.0f0 && mp.y < drop_r.y + drop_r.h - 4.0f0
+            hov_idx = unsafe_trunc(Int32, floor((mp.y - (drop_r.y + 4.0f0)) / item_h)) + Int32(1)
+            kb_idx = hov_idx
+        end
+        if ui.input.mouse_clicked
+            clicked_idx = hov_idx
+            q.menu_bar_open_id = WIDGET_ID_NONE
+        end
+    end
+    if ui.input.last_key == KEY_DOWN
+        kb_idx = kb_idx < Int32(1) ? Int32(1) : (kb_idx + Int32(1))
+        hov_idx = kb_idx
+    elseif ui.input.last_key == KEY_UP
+        kb_idx = kb_idx <= Int32(1) ? Int32(1) : (kb_idx - Int32(1))
+        hov_idx = kb_idx
+    elseif ui.input.last_key == KEY_RETURN && kb_idx > Int32(0)
+        clicked_idx = kb_idx
+        q.menu_bar_open_id = WIDGET_ID_NONE
+    elseif ui.input.last_key == KEY_ESCAPE
+        q.menu_bar_open_id = WIDGET_ID_NONE
+    end
+    hov_idx == Int32(0) && kb_idx > Int32(0) && (hov_idx = kb_idx)
+    state_update_scroll!(ui.store, drop_id, de.scroll_x, de.scroll_y, Float32(kb_idx), de.flags, ui.frame_index)
+    q.ctx_menu_id = sid
+    q.ctx_menu_x = prev.x
+    q.ctx_menu_y = prev.y + prev.h + 2.0f0
+    q.ctx_menu_w = width
+    q.ctx_menu_str_start = q.str_count + Int32(1)
+    q.ctx_menu_item_count = Int32(0)
+    q.ctx_menu_hovered = hov_idx
+    q.ctx_menu_clicked_item = clicked_idx
+    return true
+end
+
+"""
+    end_menu!(ui::UIContext)
+
+Close an open [`begin_menu!`](@ref) popup (`0 B` allocation).
+"""
+function end_menu!(ui::UIContext)::Nothing
+    q = ui.overlays
+    cnt = Int(q.ctx_menu_item_count)
+    if cnt > 0 && q.ctx_menu_clicked_item == Int32(0) && q.menu_bar_open_id == q.ctx_menu_id
+        drop_id = _scoped_id(ui, widget_id(Int32(77), q.ctx_menu_id))
+        dslot = state_find_slot(ui.store, drop_id)
+        if dslot > Int32(0)
+            de = @inbounds ui.store.entries[dslot]
+            clamped_kb = clamp(Int32(round(de.drag_offset)), Int32(0), Int32(cnt))
+            state_update_scroll!(ui.store, drop_id, de.scroll_x, de.scroll_y, Float32(clamped_kb), de.flags, ui.frame_index)
+            q.ctx_menu_hovered > Int32(cnt) && (q.ctx_menu_hovered = clamped_kb)
+        end
+        item_h = 30.0f0
+        menu_h = Float32(cnt) * item_h + 8.0f0
+        menu_w = _menu_required_width(q, ui.atlas, ui.theme.font_sm, q.ctx_menu_w)
+        px = clamp(q.ctx_menu_x, ui.viewport.x + 4.0f0,
+                   max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
+        py = clamp(q.ctx_menu_y, ui.viewport.y + 4.0f0,
+                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+        menu_r = Rect(px, py, menu_w, menu_h)
+        state_update_rect!(ui.store, drop_id, menu_r, ui.frame_index)
+        _overlay_push_item!(q, OverlayItem(
+            OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
+            q.ctx_menu_str_start, q.ctx_menu_item_count,
+            Int32(0), q.ctx_menu_hovered, item_h,
+            ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
+        ))
+    end
+    q.ctx_menu_id = WIDGET_ID_NONE
+    q.ctx_menu_item_count = Int32(0)
+    q.ctx_menu_clicked_item = Int32(0)
+    return nothing
+end
+
+"""
+    begin_status_bar!(ui::UIContext; height = 28.0f0)
+
+Open a bottom status bar container. Emit items with [`ui_status_item!`](@ref)
+and close with [`end_status_bar!`](@ref).
+"""
+function begin_status_bar!(ui::UIContext; height::Float32 = 28.0f0)::Nothing
+    th = ui.theme
+    idx = push_node!(ui.layout, _make_node(
+        NODE_BAR; align = ALIGN_CENTER, flags = NODE_FLAG_VERTICAL,
+        gap = 12.0f0, padding = Edges(2.0f0, 10.0f0),
+        fixed_h = height, color_bg = th.surface, color_border = th.border
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    ui_status_item!(ui::UIContext, text::String; color = ui.theme.text_muted, mono = false)
+
+Emit a status bar text item inside [`begin_status_bar!`](@ref) (`0 B/frame`).
+"""
+@inline function ui_status_item!(ui::UIContext, text::String;
+                                 color::ColorRGBA = ui.theme.text_muted,
+                                 mono::Bool = false, weight::Float32 = 0.0f0)::Nothing
+    ui_label!(ui, text; size_px = max(ui.theme.font_sm - 2.0f0, 14.0f0), color = color, weight = weight, mono = mono)
+    return nothing
+end
+
+"""
+    end_status_bar!(ui::UIContext)
+
+Close the open [`begin_status_bar!`](@ref) container (`0 B` allocation).
+"""
+@inline function end_status_bar!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# Collapsible Accordion Section
+# ---------------------------------------------------------------------------
+
+function _emit_section_hdr!(list::DrawList, n::LayoutNode, title::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    r = n.rect
+    (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
+    hov = (n.flags & NODE_FLAG_HOVERED) != 0x00
+    is_open = (n.flags & NODE_FLAG_OPEN) != 0x00
+    bg = hov ? theme.surface : theme.surface_alt
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Fill(bg))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Stroke(hov ? theme.border_focus : theme.border, 1.0f0))
+    cx = r.x + 12.0f0
+    cy = r.y + r.h * 0.5f0
+    if is_open
+        draw!(list, Triangle(Vec2(cx - 4.0f0, cy - 3.0f0), Vec2(cx + 4.0f0, cy - 3.0f0), Vec2(cx, cy + 4.0f0)), Fill(theme.accent_hover))
+    else
+        draw!(list, Triangle(Vec2(cx - 3.0f0, cy - 4.0f0), Vec2(cx + 4.0f0, cy), Vec2(cx - 3.0f0, cy + 4.0f0)), Fill(theme.text_muted))
+    end
+    ty = r.y + (r.h - n.font_size * 1.15f0) * 0.5f0
+    draw_sdf_text!(list, atlas, r.x + 24.0f0, ty, title, n.font_size, theme.text; bold = true)
+    return nothing
+end
+
+"""
+    begin_section!(ui::UIContext, id::WidgetID, title::String; default_open = true, gap = 6.0f0, padding = Edges(6.0f0)) -> Bool
+
+Emit a collapsible accordion section header. When `true` (expanded), emit body widgets
+and close with [`end_section!`](@ref).
+"""
+function begin_section!(ui::UIContext, id::WidgetID, title::String;
+                        default_open::Bool = true, gap::Float32 = 6.0f0,
+                        padding::Edges = Edges(6.0f0))::Bool
+    sid = _scoped_id(ui, id)
+    slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
+    e = @inbounds ui.store.entries[slot]
+    init_done = (e.flags & ENTRY_FLAG_SECTION_INIT) != UInt32(0)
+    is_open = init_done ? ((e.flags & ENTRY_FLAG_OPEN) != UInt32(0)) : default_open
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = _hit_visible(ui, e.last_rect, mp)
+    if hov && ui.input.mouse_clicked
+        is_open = !is_open
+    end
+    new_flags = (e.flags | ENTRY_FLAG_SECTION_INIT)
+    new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
+    state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
+
+    tidx = push_str!(ui.layout, title)
+    nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
+    push_node!(ui.layout, _make_node(
+        NODE_SECTION_HDR; flags = nflags, id = sid, min_h = 30.0f0, fixed_h = 30.0f0,
+        text_idx = tidx, font_size = max(ui.theme.font_sm - 1.0f0, 14.0f0)
+    ))
+    is_open || return false
+    begin_vstack!(ui; gap = gap, padding = padding)
+    return true
+end
+
+"""
+    end_section!(ui::UIContext)
+
+Close an expanded [`begin_section!`](@ref) container (`0 B` allocation).
+"""
+@inline function end_section!(ui::UIContext)::Nothing
+    end_container!(ui)
+    return nothing
+end

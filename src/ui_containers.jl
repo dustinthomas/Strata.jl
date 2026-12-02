@@ -1,0 +1,1239 @@
+# Immediate-Mode Container & Core Widget Public API (0 closures, 0 allocs/frame).
+# Pure Core: builds flat LayoutBuffer nodes and queries WidgetStateStore for
+# cross-frame hit-testing and interaction without dynamic dispatch.
+
+"""
+    push_id!(ui::UIContext, key::String)
+    push_id!(ui::UIContext, key::Int32)
+
+Push a hierarchical ID scope onto `ui.id_stack` to disambiguate repeated widgets (`0 B` allocation).
+Pair with [`pop_id!`](@ref).
+"""
+function push_id!(ui::UIContext, key::String)::Nothing
+    d = Int(ui.id_depth) + 1
+    if d > length(ui.id_stack)
+        resize!(ui.id_stack, max(d, length(ui.id_stack) * 2))
+    end
+    parent = d > 1 ? (@inbounds ui.id_stack[d - 1]) : WIDGET_ID_NONE
+    @inbounds ui.id_stack[d] = widget_id(key, parent)
+    ui.id_depth = Int32(d)
+    return nothing
+end
+
+function push_id!(ui::UIContext, key::Int32)::Nothing
+    d = Int(ui.id_depth) + 1
+    if d > length(ui.id_stack)
+        resize!(ui.id_stack, max(d, length(ui.id_stack) * 2))
+    end
+    parent = d > 1 ? (@inbounds ui.id_stack[d - 1]) : WIDGET_ID_NONE
+    @inbounds ui.id_stack[d] = widget_id(key, parent)
+    ui.id_depth = Int32(d)
+    return nothing
+end
+
+@inline push_id!(ui::UIContext, key::Int)::Nothing = push_id!(ui, Int32(key))
+
+"""
+    pop_id!(ui::UIContext)
+
+Pop the current ID scope from `ui.id_stack` (`0 B` allocation).
+"""
+function pop_id!(ui::UIContext)::Nothing
+    if ui.id_depth > Int32(0)
+        ui.id_depth -= Int32(1)
+    end
+    return nothing
+end
+
+@inline function _scoped_id(ui::UIContext, id::WidgetID)::WidgetID
+    ui.id_depth <= Int32(0) && return id
+    parent = @inbounds ui.id_stack[ui.id_depth]
+    h = _fnv_mix_u64(id.raw, parent.raw)
+    return WidgetID(h == UInt64(0) ? UInt64(1) : h)
+end
+
+"""
+    widget_rect(ui::UIContext, id::WidgetID) -> Rect
+
+Return the previous frame's resolved [`Rect`](@ref) for `id` from `ui.store` (`0 B` allocation).
+"""
+function widget_rect(ui::UIContext, id::WidgetID)::Rect
+    slot = state_find_slot(ui.store, id)
+    slot <= Int32(0) && return Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    return @inbounds ui.store.entries[slot].last_rect
+end
+
+"""
+    is_focused(ui::UIContext, id::WidgetID) -> Bool
+
+Return `true` if `id` (under the current ID scope) currently holds keyboard focus (`0 B` allocation).
+"""
+@inline is_focused(ui::UIContext, id::WidgetID)::Bool =
+    ui.focus.focused_id.raw != UInt64(0) && ui.focus.focused_id == _scoped_id(ui, id)
+
+"""
+    request_focus!(ui::UIContext, id::WidgetID)
+
+Request keyboard focus for `id` (under the current ID scope) in `ui.focus` (`0 B` allocation).
+"""
+@inline function request_focus!(ui::UIContext, id::WidgetID)::Nothing
+    ui.focus.requested_focus = _scoped_id(ui, id)
+    return nothing
+end
+
+"""
+    clear_focus!(ui::UIContext)
+
+Clear active keyboard focus in `ui.focus` (`0 B` allocation).
+"""
+@inline function clear_focus!(ui::UIContext)::Nothing
+    ui.focus.focused_id = WIDGET_ID_NONE
+    ui.focus.requested_focus = WIDGET_ID_NONE
+    return nothing
+end
+
+@inline function _register_focusable!(ui::UIContext, sid::WidgetID)::Nothing
+    (ui.disabled_depth > Int32(0) || !_keys_allowed(ui)) && return nothing
+    f = ui.focus
+    idx = Int(f.focus_count) + 1
+    if idx > length(f.focus_order)
+        resize!(f.focus_order, max(idx, length(f.focus_order) * 2))
+    end
+    @inbounds f.focus_order[idx] = sid
+    f.focus_count = Int32(idx)
+    return nothing
+end
+
+function _step_tab_focus!(ui::UIContext)::Nothing
+    f = ui.focus
+    if f.requested_focus.raw != UInt64(0)
+        f.focused_id = f.requested_focus
+        f.requested_focus = WIDGET_ID_NONE
+    end
+    prev_n = Int(f.prev_focus_count)
+    if prev_n > 0 && ui.input.last_key == KEY_TAB
+        back = (ui.input.key_mod & MOD_SHIFT) != UInt16(0)
+        cur_idx = 0
+        @inbounds for i in 1:prev_n
+            if f.prev_focus_order[i] == f.focused_id
+                cur_idx = i
+                break
+            end
+        end
+        next_idx = if cur_idx == 0
+            back ? prev_n : 1
+        elseif back
+            cur_idx == 1 ? prev_n : (cur_idx - 1)
+        else
+            cur_idx == prev_n ? 1 : (cur_idx + 1)
+        end
+        @inbounds f.focused_id = f.prev_focus_order[next_idx]
+    end
+    f.focus_count = Int32(0)
+    f.clicked_any_focusable = false
+    return nothing
+end
+
+@inline function _hit_visible(ui::UIContext, r::Rect, mp::Vec2)::Bool
+    ui.disabled_depth > Int32(0) && return false
+    if ui.overlays.modal_active
+        ui.in_modal || return false
+    elseif overlay_pointer_captured(ui.overlays)
+        return false
+    end
+    (r.w <= 0.0f0 || r.h <= 0.0f0) && return false
+    if ui.input_clip_depth > Int32(0)
+        hit_test((@inbounds ui.input_clip_stack[ui.input_clip_depth]), mp) || return false
+    end
+    return hit_test(r, mp)
+end
+
+@inline _keys_allowed(ui::UIContext)::Bool =
+    ui.disabled_depth <= Int32(0) && (!ui.overlays.modal_active || ui.in_modal)
+
+"""
+    ui_cursor(ui::UIContext) -> CursorKind
+
+Return the [`CursorKind`](@ref) requested by Core widgets during the current frame (`0 B` allocation).
+"""
+@inline ui_cursor(ui::UIContext)::CursorKind = ui.cursor
+
+"""
+    ui_set_cursor!(ui::UIContext, c::CursorKind)
+
+Request OS mouse cursor `c` for the current frame (`0 B` allocation).
+"""
+@inline function ui_set_cursor!(ui::UIContext, c::CursorKind)::Nothing
+    ui.cursor = c
+    return nothing
+end
+
+"""
+    ui_needs_redraw(ui::UIContext) -> Bool
+
+Return `true` when active hover/press transitions or tooltip dwell timers require another frame
+under `--idle-wait` (`0 B` allocation).
+"""
+@inline ui_needs_redraw(ui::UIContext)::Bool = ui.animating
+
+"""
+    ui_is_disabled(ui::UIContext) -> Bool
+
+Return `true` if `ui` is currently inside a [`begin_disabled!`](@ref) scope (`0 B` allocation).
+"""
+@inline ui_is_disabled(ui::UIContext)::Bool = ui.disabled_depth > Int32(0)
+
+"""
+    begin_disabled!(ui::UIContext, disabled::Bool = true)
+
+Begin a scoped disabled region; widgets emitted before [`end_disabled!`](@ref) render dimmed
+and ignore pointer/keyboard input and focus (`0 B` allocation).
+"""
+function begin_disabled!(ui::UIContext, disabled::Bool = true)::Nothing
+    d = Int(ui.disabled_len) + 1
+    if d > length(ui.disabled_stack)
+        resize!(ui.disabled_stack, max(d, length(ui.disabled_stack) * 2))
+    end
+    @inbounds ui.disabled_stack[d] = disabled
+    ui.disabled_len = Int32(d)
+    disabled && (ui.disabled_depth += Int32(1))
+    ui.layout.disabled_active = ui.disabled_depth > Int32(0)
+    return nothing
+end
+
+"""
+    end_disabled!(ui::UIContext)
+
+Close the matching [`begin_disabled!`](@ref) scope (`0 B` allocation).
+"""
+function end_disabled!(ui::UIContext)::Nothing
+    d = Int(ui.disabled_len)
+    d <= 0 && return nothing
+    was_dis = @inbounds ui.disabled_stack[d]
+    ui.disabled_len = Int32(d - 1)
+    was_dis && ui.disabled_depth > Int32(0) && (ui.disabled_depth -= Int32(1))
+    ui.layout.disabled_active = ui.disabled_depth > Int32(0)
+    return nothing
+end
+
+@inline function _push_input_clip!(ui::UIContext, r::Rect)::Nothing
+    d = Int(ui.input_clip_depth)
+    eff = d > 0 ? _intersect_rect((@inbounds ui.input_clip_stack[d]), r) : r
+    nd = d + 1
+    if nd > length(ui.input_clip_stack)
+        resize!(ui.input_clip_stack, max(nd, length(ui.input_clip_stack) * 2))
+    end
+    @inbounds ui.input_clip_stack[nd] = eff
+    ui.input_clip_depth = Int32(nd)
+    return nothing
+end
+
+@inline function _pop_input_clip!(ui::UIContext)::Nothing
+    if ui.input_clip_depth > Int32(0)
+        ui.input_clip_depth -= Int32(1)
+    end
+    return nothing
+end
+
+@inline function _advance_time_s(t::Float64, dt::Float32)::Float64
+    (isfinite(dt) && dt > 0.0f0) || return t
+    return (isfinite(t) ? t : 0.0) + Float64(dt)
+end
+
+"""
+    begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)
+
+Begin an immediate-mode UI frame in `ui` over `viewport` with delta time `dt` seconds (`0 B/frame`).
+Pair with [`end_frame!`](@ref) (or [`end_base!`](@ref) + [`end_overlays!`](@ref)).
+"""
+function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
+    reset_layout_buffer!(ui.layout)
+    ui.id_depth = Int32(0)
+    ui.input_clip_depth = Int32(0)
+    ui.in_modal = false
+    ui.style_depth = Int32(0)
+    ui.form_depth = Int32(0)
+    ui.tree_depth = Int32(0)
+    ui.cursor = CURSOR_ARROW
+    ui.disabled_len = Int32(0)
+    ui.disabled_depth = Int32(0)
+    ui.animating = false
+    ui.frame_index += UInt32(1)
+    ui.dt = dt
+    ui.time_s = _advance_time_s(ui.time_s, dt)
+    ui.tab_closed_idx = Int32(0)
+    ui.tab_swap_from = Int32(0)
+    ui.tab_swap_to = Int32(0)
+    ui.viewport = viewport
+    ui.hot_id = WIDGET_ID_NONE
+    if !ui.input.mouse_down
+        ui.active_id = WIDGET_ID_NONE
+    end
+    overlay_begin_frame!(ui.overlays, Vec2(ui.input.mouse_x, ui.input.mouse_y))
+    _step_tab_focus!(ui)
+    root = _make_node(NODE_ZSTACK)
+    idx = push_node!(ui.layout, root)
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_base!(ui::UIContext, list::DrawList)
+
+Resolve the layout tree and emit base-layer [`DrawCommand`](@ref)s into `list` without yet emitting
+overlays (`0 B/frame`). Call [`end_overlays!`](@ref) after any custom base-layer drawing.
+"""
+function end_base!(ui::UIContext, list::DrawList)::Nothing
+    _pop_parent!(ui.layout)
+    f = ui.focus
+    if ui.input.mouse_clicked && !f.clicked_any_focusable && f.requested_focus == WIDGET_ID_NONE
+        f.focused_id = WIDGET_ID_NONE
+    end
+    cnt = Int(f.focus_count)
+    if cnt > length(f.prev_focus_order)
+        resize!(f.prev_focus_order, max(cnt, length(f.prev_focus_order) * 2))
+    end
+    @inbounds for i in 1:cnt
+        f.prev_focus_order[i] = f.focus_order[i]
+    end
+    f.prev_focus_count = f.focus_count
+    ui.dev.enabled ? resolve_layout_dev!(ui) : resolve_layout!(ui.layout, ui.viewport, ui.atlas, ui.theme)
+    emit_layout!(list, ui)
+    return nothing
+end
+
+"""
+    end_overlays!(ui::UIContext, list::DrawList)
+
+Emit `Z_POPUP` and `Z_MODAL` overlay items (plus Dev Mode overlay if enabled) into `list` (`0 B/frame`).
+"""
+function end_overlays!(ui::UIContext, list::DrawList)::Nothing
+    if ui.drag.active && ui.drag.dragging && ui.input.mouse_down && !isempty(ui.drag_preview)
+        th = ui.theme
+        pw = max(measure_text_width(ui.atlas, ui.drag_preview, th.font_sm) + 16.0f0, 48.0f0)
+        pr = Rect(ui.input.mouse_x + 12.0f0, ui.input.mouse_y + 12.0f0, pw, 26.0f0)
+        overlay_push_tooltip!(ui.overlays, ui.drag.source_id, pr, ui.drag_preview, th.font_sm, with_alpha(th.surface, 0xe8), th.text)
+    end
+    emit_overlays!(list, ui.overlays, ui.atlas, ui.theme)
+    overlay_end_frame_sync!(ui.overlays)
+    if ui.drag.active && !ui.input.mouse_down
+        ui.drag = _empty_drag_payload()
+        ui.drag_preview = ""
+    end
+    return nothing
+end
+
+"""
+    end_frame!(ui::UIContext, list::DrawList)
+
+Finish the immediate-mode UI frame by calling [`end_base!`](@ref) followed by [`end_overlays!`](@ref) (`0 B/frame`).
+"""
+function end_frame!(ui::UIContext, list::DrawList)::Nothing
+    end_base!(ui, list)
+    end_overlays!(ui, list)
+    return nothing
+end
+
+@inline _opt_scoped_id(ui::UIContext, id::WidgetID)::WidgetID =
+    id.raw == UInt64(0) ? WIDGET_ID_NONE : _scoped_id(ui, id)
+
+"""
+    begin_hstack!(ui::UIContext; gap = 8.0f0, padding = Edges(0.0f0), align = ALIGN_STRETCH, weight = 0.0f0, width = 0.0f0, height = 0.0f0, bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+
+Open a horizontal stack layout container. Must be closed with [`end_container!`](@ref).
+"""
+function begin_hstack!(ui::UIContext; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+                       align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
+                       width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                       id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_HSTACK; align = align, gap = gap, padding = padding,
+        id = _opt_scoped_id(ui, id), weight = weight, fixed_w = width, fixed_h = height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_vstack!(ui::UIContext; gap = 8.0f0, padding = Edges(0.0f0), align = ALIGN_STRETCH, weight = 0.0f0, width = 0.0f0, height = 0.0f0, bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+
+Open a vertical stack layout container. Must be closed with [`end_container!`](@ref).
+"""
+function begin_vstack!(ui::UIContext; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+                       align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
+                       width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                       id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_VSTACK; align = align, gap = gap, padding = padding,
+        id = _opt_scoped_id(ui, id), weight = weight, fixed_w = width, fixed_h = height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_wrap!(ui::UIContext; gap = 6.0f0, row_gap = 6.0f0, padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0)
+
+Open a flow-wrapping layout container (`NODE_WRAP`) that wraps children onto new rows when width is exceeded (`0 B/frame`).
+Must be closed with [`end_wrap!`](@ref).
+"""
+function begin_wrap!(ui::UIContext; gap::Float32 = 6.0f0, row_gap::Float32 = 6.0f0,
+                     padding::Edges = Edges(0.0f0), weight::Float32 = 0.0f0,
+                     width::Float32 = 0.0f0, id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_WRAP; gap = gap, padding = padding, id = _opt_scoped_id(ui, id),
+        weight = weight, fixed_w = width, aux = row_gap
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_wrap!(ui::UIContext)
+
+Close the open [`begin_wrap!`](@ref) container (`0 B` allocation).
+"""
+@inline end_wrap!(ui::UIContext)::Nothing = (_pop_parent!(ui.layout); return nothing)
+
+"""
+    begin_zstack!(ui::UIContext; padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0)
+
+Open an overlapping Z-stack layout container. Must be closed with [`end_container!`](@ref).
+"""
+function begin_zstack!(ui::UIContext; padding::Edges = Edges(0.0f0), weight::Float32 = 0.0f0,
+                       width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                       id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_ZSTACK; padding = padding, id = _opt_scoped_id(ui, id),
+        weight = weight, fixed_w = width, fixed_h = height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_free_canvas!(ui::UIContext; padding = Edges(0.0f0), weight = 1.0f0, width = 0.0f0, height = 0.0f0, bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+
+Open a free-positioning canvas container whose children are placed via [`begin_free_item!`](@ref).
+Must be closed with [`end_container!`](@ref).
+"""
+function begin_free_canvas!(ui::UIContext; padding::Edges = Edges(0.0f0),
+                            width::Float32 = 300.0f0, height::Float32 = 200.0f0,
+                            weight::Float32 = 1.0f0, id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_FREE_CANVAS; padding = padding, id = _opt_scoped_id(ui, id),
+        min_w = width, min_h = height, weight = weight
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_free_item!(ui::UIContext, rel_x::Float32, rel_y::Float32, w::Float32, h::Float32)
+
+Position a child container at `(rel_x, rel_y)` with size `(w, h)` inside a [`begin_free_canvas!`](@ref).
+Must be closed with [`end_container!`](@ref).
+"""
+function begin_free_item!(ui::UIContext, rel_x::Float32, rel_y::Float32,
+                          w::Float32, h::Float32; id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_FREE_ITEM; id = _opt_scoped_id(ui, id),
+        fixed_w = max(w, 0.0f0), fixed_h = max(h, 0.0f0),
+        value = rel_x, aux = rel_y
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_panel!(ui::UIContext, title::String; padding = Edges(14.0f0), gap = 8.0f0, weight = 0.0f0, width = 0.0f0, height = 0.0f0, bg = ui.theme.surface, border = ui.theme.border)
+
+Open a titled surface panel container. Must be closed with [`end_container!`](@ref).
+"""
+function begin_panel!(ui::UIContext, title::String; padding::Edges = Edges(14.0f0),
+                      gap::Float32 = 10.0f0, weight::Float32 = 0.0f0,
+                      width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                      id::WidgetID = WIDGET_ID_NONE)::Nothing
+    tidx = push_str!(ui.layout, title)
+    th = ui.theme
+    idx = push_node!(ui.layout, _make_node(
+        NODE_PANEL; gap = gap, padding = padding, id = _opt_scoped_id(ui, id), weight = weight,
+        fixed_w = width, fixed_h = height, text_idx = tidx,
+        radius = th.radius_md, color_bg = th.surface,
+        color_border = th.border, color_text = th.text
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_container!(ui::UIContext)
+
+Close the innermost open layout container (`0 B` allocation).
+"""
+@inline function end_container!(ui::UIContext)::Nothing
+    if ui.layout.stack_depth > Int32(0)
+        pidx = @inbounds ui.layout.parent_stack[ui.layout.stack_depth]
+        if pidx > Int32(0) && (@inbounds ui.layout.nodes[pidx].kind) == NODE_FORM
+            ui.form_depth > Int32(0) && (ui.form_depth -= Int32(1))
+        end
+    end
+    _pop_parent!(ui.layout)
+    return nothing
+end
+
+"""
+    begin_grid!(ui::UIContext, cols::Int; gap = 8.0f0, padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0, bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+
+Open a uniform `cols`-column grid layout container. Must be closed with [`end_container!`](@ref).
+"""
+function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+                     row_height::Float32 = 0.0f0, weight::Float32 = 0.0f0,
+                     width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                     id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(
+        NODE_GRID; gap = gap, padding = padding, id = _opt_scoped_id(ui, id), weight = weight,
+        fixed_w = width, fixed_h = height, tb_idx = Int32(max(cols, 1)), aux = row_height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_form!(ui::UIContext; label_width = 130.0f0, gap = 6.0f0, padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0)
+
+Open a two-column key/value form container with fixed `label_width`. Must be closed with [`end_form!`](@ref).
+"""
+function begin_form!(ui::UIContext; label_width::Float32 = 130.0f0, gap::Float32 = 6.0f0,
+                     padding::Edges = Edges(4.0f0), weight::Float32 = 0.0f0,
+                     id::WidgetID = WIDGET_ID_NONE)::Nothing
+    d = Int(ui.form_depth) + 1
+    if d > length(ui.form_label_stack)
+        resize!(ui.form_label_stack, max(d, length(ui.form_label_stack) * 2))
+    end
+    @inbounds ui.form_label_stack[d] = label_width
+    ui.form_depth = Int32(d)
+    idx = push_node!(ui.layout, _make_node(
+        NODE_FORM; align = ALIGN_STRETCH, gap = gap, padding = padding,
+        id = _opt_scoped_id(ui, id), weight = weight
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_form!(ui::UIContext)
+
+Close the open [`begin_form!`](@ref) container (`0 B` allocation).
+"""
+@inline function end_form!(ui::UIContext)::Nothing
+    end_container!(ui)
+    return nothing
+end
+
+"""
+    begin_form_row!(ui::UIContext, label::String; height = 0.0f0)
+
+Open a labeled row inside [`begin_form!`](@ref). Must be closed with [`end_form_row!`](@ref).
+"""
+function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0)::Nothing
+    lw = ui.form_depth > Int32(0) ? (@inbounds ui.form_label_stack[ui.form_depth]) : 130.0f0
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = height)
+    tidx = push_str!(ui.layout, label)
+    push_node!(ui.layout, _make_node(
+        NODE_LABEL; fixed_w = lw, min_w = lw, text_idx = tidx,
+        font_size = ui.theme.font_sm, color_text = ui.theme.text_muted
+    ))
+    return nothing
+end
+
+"""
+    end_form_row!(ui::UIContext)
+
+Close the open [`begin_form_row!`](@ref) row (`0 B` allocation).
+"""
+@inline function end_form_row!(ui::UIContext)::Nothing
+    end_container!(ui)
+    return nothing
+end
+
+"""
+    push_style!(ui::UIContext; bg = ..., surface = ..., border = ..., accent = ..., text = ..., font_sm = ..., font_md = ..., font_lg = ...)
+
+Temporarily override selected [`Theme`](@ref) fields on `ui`'s style stack.
+Must be paired with [`pop_style!`](@ref).
+"""
+function push_style!(ui::UIContext;
+                     bg::ColorRGBA = ui.theme.bg,
+                     surface::ColorRGBA = ui.theme.surface,
+                     surface_alt::ColorRGBA = ui.theme.surface_alt,
+                     border::ColorRGBA = ui.theme.border,
+                     border_focus::ColorRGBA = ui.theme.border_focus,
+                     accent::ColorRGBA = ui.theme.accent,
+                     accent_hover::ColorRGBA = ui.theme.accent_hover,
+                     accent_active::ColorRGBA = ui.theme.accent_active,
+                     accent_alt::ColorRGBA = ui.theme.accent_alt,
+                     accent_alt_hover::ColorRGBA = ui.theme.accent_alt_hover,
+                     accent_alt_active::ColorRGBA = ui.theme.accent_alt_active,
+                     text::ColorRGBA = ui.theme.text,
+                     text_muted::ColorRGBA = ui.theme.text_muted,
+                     success::ColorRGBA = ui.theme.success,
+                     warning::ColorRGBA = ui.theme.warning,
+                     danger::ColorRGBA = ui.theme.danger,
+                     radius_sm::Float32 = ui.theme.radius_sm,
+                     radius_md::Float32 = ui.theme.radius_md,
+                     border_width::Float32 = ui.theme.border_width,
+                     font_sm::Float32 = ui.theme.font_sm,
+                     font_md::Float32 = ui.theme.font_md,
+                     font_lg::Float32 = ui.theme.font_lg,
+                     panel_header_h::Float32 = ui.theme.panel_header_h)::Nothing
+    d = Int(ui.style_depth) + 1
+    if d > length(ui.style_stack)
+        old = length(ui.style_stack)
+        resize!(ui.style_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.style_stack)
+            ui.style_stack[k] = ui.theme
+        end
+    end
+    @inbounds ui.style_stack[d] = ui.theme
+    ui.style_depth = Int32(d)
+    ui.theme = Theme(
+        bg, surface, surface_alt, border, border_focus,
+        accent, accent_hover, accent_active,
+        accent_alt, accent_alt_hover, accent_alt_active,
+        text, text_muted, success, warning, danger,
+        radius_sm, radius_md, border_width,
+        font_sm, font_md, font_lg, panel_header_h
+    )
+    return nothing
+end
+
+"""
+    pop_style!(ui::UIContext)
+
+Restore the previous [`Theme`](@ref) pushed by [`push_style!`](@ref) (`0 B` allocation).
+"""
+function pop_style!(ui::UIContext)::Nothing
+    if ui.style_depth > Int32(0)
+        @inbounds ui.theme = ui.style_stack[ui.style_depth]
+        ui.style_depth -= Int32(1)
+    end
+    return nothing
+end
+
+"""
+    set_theme!(ui::UIContext, th::Theme)
+
+Replace `ui.theme` with `th` (`0 B` allocation).
+"""
+@inline function set_theme!(ui::UIContext, th::Theme)::Nothing
+    ui.theme = th
+    return nothing
+end
+
+"""
+    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false)
+
+Emit a text label leaf node (`0 B/frame`).
+"""
+function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font_md,
+                   color::ColorRGBA = ui.theme.text, weight::Float32 = 0.0f0,
+                   mono::Bool = false, bold::Bool = false)::Nothing
+    tidx = push_str!(ui.layout, text)
+    flags = (mono ? NODE_FLAG_MONO : 0x00) | (bold ? NODE_FLAG_BOLD : 0x00)
+    push_node!(ui.layout, _make_node(
+        NODE_LABEL; flags = flags, weight = weight, text_idx = tidx, font_size = size_px, color_text = color
+    ))
+    return nothing
+end
+
+"""
+    ui_button!(ui::UIContext, id::WidgetID, label::String; min_w = 96.0f0, height = 36.0f0, weight = 0.0f0, bg = ui.theme.accent, bg_hover = ui.theme.accent_hover, bg_active = ui.theme.accent_active, border = ui.theme.border_focus, text_color = ui.theme.text) -> Bool
+
+Emit an interactive push button identified by `id` and return `true` on click (`0 B/frame`).
+"""
+function ui_button!(ui::UIContext, id::WidgetID, label::String;
+                    min_w::Float32 = 96.0f0, fixed_w::Float32 = 0.0f0,
+                    height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
+                    font_size::Float32 = ui.theme.font_md,
+                    bg::ColorRGBA = ui.theme.accent, bg_hover::ColorRGBA = ui.theme.accent_hover,
+                    bg_active::ColorRGBA = ui.theme.accent_active,
+                    border::ColorRGBA = ui.theme.border_focus,
+                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, ui.theme.text) : ui.theme.text)::Bool
+    sid = _scoped_id(ui, id)
+    _register_focusable!(ui, sid)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = _hit_visible(ui, prev, mp)
+    if hov
+        ui.hot_id = sid
+        ui_set_cursor!(ui, CURSOR_HAND)
+        if ui.input.mouse_clicked
+            ui.active_id = sid
+            ui.focus.focused_id = sid
+            ui.focus.clicked_any_focusable = true
+        end
+    end
+    foc = ui.focus.focused_id == sid
+    pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
+    key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    clicked = (hov && ui.input.mouse_clicked) || key_act
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
+    fill = pressed ? bg_active : _lerp_rgba(bg, bg_hover, ht)
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+            (pressed ? NODE_FLAG_PRESSED : 0x00) |
+            (foc ? NODE_FLAG_FOCUSED : 0x00)
+
+    tidx = push_str!(ui.layout, label)
+    push_node!(ui.layout, _make_node(
+        NODE_BUTTON; flags = flags, id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
+        weight = weight, text_idx = tidx, font_size = font_size,
+        radius = ui.theme.radius_sm, color_bg = fill, color_border = border, color_text = text_color
+    ))
+    return clicked
+end
+
+"""
+    ui_spacer!(ui::UIContext; weight = 1.0f0, min_px = 0.0f0)
+
+Emit a flexible empty spacer node inside a stack container (`0 B` allocation).
+"""
+function ui_spacer!(ui::UIContext; weight::Float32 = 1.0f0, min_px::Float32 = 0.0f0)::Nothing
+    push_node!(ui.layout, _make_node(NODE_SPACER; min_w = min_px, min_h = min_px, weight = weight))
+    return nothing
+end
+
+"""
+    ui_progress!(ui::UIContext, value::Float32; height = 20.0f0, fill_color = ui.theme.accent, weight = 0.0f0)
+
+Emit a progress bar (`value` clamped to `0.0f0..1.0f0`, `0 B` allocation).
+"""
+function ui_progress!(ui::UIContext, value::Float32; height::Float32 = 20.0f0,
+                      fill_color::ColorRGBA = ui.theme.accent, weight::Float32 = 0.0f0)::Nothing
+    th = ui.theme
+    push_node!(ui.layout, _make_node(
+        NODE_PROGRESS; min_w = 80.0f0, min_h = height, weight = weight,
+        radius = th.radius_sm, value = value, color_bg = th.surface_alt,
+        color_border = th.border, color_text = fill_color
+    ))
+    return nothing
+end
+
+"""
+    ui_rect!(ui::UIContext, color::ColorRGBA; border = rgba(0, 0, 0, 0), width = 0.0f0, height = 0.0f0, weight = 0.0f0, radius = 0.0f0)
+
+Emit a solid or bordered rectangle leaf node (`0 B` allocation).
+"""
+function ui_rect!(ui::UIContext, color::ColorRGBA; border::ColorRGBA = rgba(0, 0, 0, 0),
+                  radius::Float32 = 8.0f0, width::Float32 = 0.0f0, height::Float32 = 42.0f0,
+                  weight::Float32 = 0.0f0)::Nothing
+    flags = color_a(border) > 0x00000000 ? NODE_FLAG_HAS_BORDER : 0x00
+    push_node!(ui.layout, _make_node(
+        NODE_RECT; flags = flags, min_w = width, min_h = height,
+        fixed_w = width, fixed_h = height, weight = weight,
+        radius = radius, color_bg = color, color_border = border
+    ))
+    return nothing
+end
+
+"""
+    ui_metric!(ui::UIContext, label::String, value::Float32; is_int = false, size_px = ui.theme.font_md, color = ui.theme.accent, width = 0.0f0, height = 0.0f0, weight = 0.0f0)
+
+Emit a zero-allocation `"label: value"` numeric readout (`0 B/frame`).
+"""
+function ui_metric!(ui::UIContext, label::String, value::Float32; is_int::Bool = false,
+                    size_px::Float32 = 18.0f0, label_color::ColorRGBA = ui.theme.text_muted,
+                    value_color::ColorRGBA = ui.theme.success, weight::Float32 = 0.0f0)::Nothing
+    tidx = push_str!(ui.layout, label)
+    flags = is_int ? NODE_FLAG_IS_INT : 0x00
+    push_node!(ui.layout, _make_node(
+        NODE_METRIC; flags = flags, weight = weight, text_idx = tidx,
+        font_size = size_px, value = value,
+        color_border = label_color, color_text = value_color
+    ))
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# ScrollArea & 10k-Row Virtualization Helpers (M1-S4)
+# ---------------------------------------------------------------------------
+
+"""
+    scroll_visible_range(ui::UIContext, id::WidgetID, total_items::Int, item_h::Float32) -> UnitRange{Int}
+
+Compute the visible 1-based item index range for virtualizing large lists inside [`begin_scroll!`](@ref)
+with `0 B` allocation.
+"""
+function scroll_visible_range(ui::UIContext, id::WidgetID, total_items::Int, item_h::Float32)::UnitRange{Int}
+    total_items <= 0 && return 1:0
+    sid = _scoped_id(ui, id)
+    slot = state_find_slot(ui.store, sid)
+    sy = slot > Int32(0) ? (@inbounds ui.store.entries[slot].scroll_y) : 0.0f0
+    vh = (slot > Int32(0) && (@inbounds ui.store.entries[slot].last_rect.h) > 0.0f0) ?
+         (@inbounds ui.store.entries[slot].last_rect.h) : 300.0f0
+    ih = max(item_h, 1.0f0)
+    first_i = max(1, unsafe_trunc(Int, floor(sy / ih)) - 1)
+    last_i = min(total_items, unsafe_trunc(Int, ceil((sy + vh) / ih)) + 2)
+    return first_i:last_i
+end
+
+function _scroll_handle_interaction!(ui::UIContext, sid::WidgetID, prev::Rect,
+                                     content_h::Float32, scroll_y::Float32, target_y::Float32,
+                                     drag_off::Float32, flags::UInt32, smooth::Bool)::Tuple{Float32, Float32, Float32, UInt32, Bool, Bool}
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    max_scroll = max(content_h - prev.h, 0.0f0)
+    hov_view = _hit_visible(ui, prev, mp)
+    target_y = clamp(target_y, 0.0f0, max_scroll)
+    if hov_view && ui.input.wheel_y != 0.0f0
+        target_y = clamp(target_y - ui.input.wheel_y * 36.0f0, 0.0f0, max_scroll)
+    end
+
+    track_x = prev.x + prev.w - 14.0f0
+    track_y = prev.y + 4.0f0
+    track_h = max(prev.h - 8.0f0, 8.0f0)
+    sb_rect = Rect(track_x, prev.y, 14.0f0, prev.h)
+    hov_sb = max_scroll > 0.5f0 && _hit_visible(ui, sb_rect, mp)
+
+    ratio = clamp(prev.h / max(content_h, 1.0f0), 0.08f0, 1.0f0)
+    thumb_h = max(24.0f0, track_h * ratio)
+    avail_track = max(track_h - thumb_h, 1.0f0)
+    thumb_y = track_y + clamp(scroll_y / max(max_scroll, 1.0f0), 0.0f0, 1.0f0) * avail_track
+    dragging = (flags & ENTRY_FLAG_DRAGGING) != UInt32(0)
+
+    if hov_sb && ui.input.mouse_clicked
+        ui.active_id = sid
+        dragging = true
+        if mp.y >= thumb_y && mp.y <= thumb_y + thumb_h
+            drag_off = mp.y - thumb_y
+        else
+            drag_off = thumb_h * 0.5f0
+            frac = clamp((mp.y - drag_off - track_y) / avail_track, 0.0f0, 1.0f0)
+            scroll_y = frac * max_scroll
+            target_y = scroll_y
+        end
+    end
+
+    if dragging
+        if ui.input.mouse_down && max_scroll > 0.5f0
+            frac = clamp((mp.y - drag_off - track_y) / avail_track, 0.0f0, 1.0f0)
+            scroll_y = frac * max_scroll
+            target_y = scroll_y
+        else
+            dragging = false
+        end
+    elseif smooth
+        diff = target_y - scroll_y
+        if abs(diff) > 0.5f0
+            step = clamp(ui.dt * 14.0f0, 0.05f0, 1.0f0)
+            scroll_y += diff * step
+            ui.animating = true
+        else
+            scroll_y = target_y
+        end
+    else
+        scroll_y = target_y
+    end
+
+    new_flags = dragging ? (flags | ENTRY_FLAG_DRAGGING) : (flags & ~ENTRY_FLAG_DRAGGING)
+    scroll_y = clamp(scroll_y, 0.0f0, max_scroll)
+    return (scroll_y, target_y, drag_off, new_flags, hov_sb, dragging)
+end
+
+"""
+    begin_scroll!(ui::UIContext, id::WidgetID; height = 0.0f0, width = 0.0f0, weight = 1.0f0, gap = 4.0f0, padding = Edges(4.0f0), bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+
+Open a clipped vertical scroll container backed by retained scroll state in `ui.store`.
+Must be closed with [`end_scroll!`](@ref).
+"""
+function _scroll_handle_horiz(ui::UIContext, sid::WidgetID, prev::Rect,
+                              content_w::Float32, scroll_x::Float32,
+                              flags::UInt32)::Tuple{Float32, UInt32, Bool, Bool}
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    max_sx = max(content_w - prev.w, 0.0f0)
+    hov_view = _hit_visible(ui, prev, mp)
+    if hov_view && ui.input.wheel_y != 0.0f0 && (ui.input.key_mod & MOD_SHIFT) != UInt16(0)
+        scroll_x -= ui.input.wheel_y * 36.0f0
+    end
+    track_x = prev.x + 4.0f0
+    track_w = max(prev.w - 20.0f0, 8.0f0)
+    hb_rect = Rect(prev.x, prev.y + prev.h - 14.0f0, prev.w, 14.0f0)
+    hov_hb = max_sx > 0.5f0 && _hit_visible(ui, hb_rect, mp)
+    ratio = clamp(prev.w / max(content_w, 1.0f0), 0.08f0, 1.0f0)
+    thumb_w = max(24.0f0, track_w * ratio)
+    avail = max(track_w - thumb_w, 1.0f0)
+    dragging_h = (flags & ENTRY_FLAG_DRAGGING_H) != UInt32(0)
+    if hov_hb && ui.input.mouse_clicked
+        ui.active_id = sid
+        dragging_h = true
+        frac = clamp((mp.x - thumb_w * 0.5f0 - track_x) / avail, 0.0f0, 1.0f0)
+        scroll_x = frac * max_sx
+    elseif dragging_h
+        if ui.input.mouse_down && max_sx > 0.5f0
+            frac = clamp((mp.x - thumb_w * 0.5f0 - track_x) / avail, 0.0f0, 1.0f0)
+            scroll_x = frac * max_sx
+        else
+            dragging_h = false
+        end
+    end
+    nf = dragging_h ? (flags | ENTRY_FLAG_DRAGGING_H) : (flags & ~ENTRY_FLAG_DRAGGING_H)
+    return (clamp(scroll_x, 0.0f0, max_sx), nf, hov_hb, dragging_h)
+end
+
+"""
+    begin_scroll!(ui::UIContext, id::WidgetID; height = 0.0f0, width = 0.0f0, weight = 1.0f0, gap = 4.0f0, padding = Edges(6.0f0), content_height = 0.0f0, content_width = 0.0f0, horizontal = false)
+
+Open a clipped 1D/2D scroll container backed by retained scroll state in `ui.store`.
+Must be closed with [`end_scroll!`](@ref).
+"""
+function begin_scroll!(ui::UIContext, id::WidgetID; height::Float32 = 0.0f0, width::Float32 = 0.0f0,
+                       weight::Float32 = 1.0f0, gap::Float32 = 4.0f0,
+                       padding::Edges = Edges(6.0f0), content_height::Float32 = 0.0f0,
+                       content_width::Float32 = 0.0f0, horizontal::Bool = false,
+                       smooth::Bool = false)::Nothing
+    sid = _scoped_id(ui, id)
+    slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
+    e = @inbounds ui.store.entries[slot]
+    eff_content = max(content_height, e.content_h)
+    scroll_y, target_y, drag_off, new_flags, hov_sb, dragging = _scroll_handle_interaction!(
+        ui, sid, e.last_rect, eff_content, e.scroll_y, e.scroll_target_y, e.drag_offset, e.flags, smooth
+    )
+    scroll_x = e.scroll_x
+    if horizontal
+        scroll_x, new_flags, hov_hb, dragging_h = _scroll_handle_horiz(ui, sid, e.last_rect, content_width, scroll_x, new_flags)
+        hov_sb = hov_sb || hov_hb
+        dragging = dragging || dragging_h
+    end
+    state_update_scroll!(ui.store, sid, scroll_x, scroll_y, drag_off, new_flags, ui.frame_index; target_y = target_y)
+
+    nflags = (hov_sb ? NODE_FLAG_HOVERED : 0x00) | (dragging ? NODE_FLAG_PRESSED : 0x00)
+    th = ui.theme
+    cw_i = horizontal ? Int32(max(round(content_width), 0.0f0)) : Int32(0)
+    idx = push_node!(ui.layout, _make_node(
+        NODE_SCROLL; flags = nflags, id = sid, gap = gap, padding = padding,
+        weight = weight, fixed_w = width, fixed_h = height, tb_idx = cw_i,
+        font_size = scroll_x, value = content_height, aux = scroll_y, radius = th.radius_sm,
+        color_bg = with_alpha(th.surface_alt, 0x90), color_border = th.border
+    ))
+    _push_parent!(ui.layout, idx)
+    clip_r = (e.last_rect.w > 0.0f0 && e.last_rect.h > 0.0f0) ? e.last_rect : ui.viewport
+    _push_input_clip!(ui, clip_r)
+    return nothing
+end
+
+"""
+    end_scroll!(ui::UIContext)
+
+Close the open [`begin_scroll!`](@ref) container and pop its input clip (`0 B` allocation).
+"""
+@inline function end_scroll!(ui::UIContext)::Nothing
+    _pop_input_clip!(ui)
+    _pop_parent!(ui.layout)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# Internal Widget Drag-and-Drop (M12-S2, 0 B/frame)
+# ---------------------------------------------------------------------------
+
+"""
+    begin_drag_source!(ui::UIContext, id::WidgetID, kind::UInt16, index::Int32; preview = "") -> Bool
+
+Mark the widget identified by `id` as a drag source carrying `(kind, index)`.
+Returns `true` while an active drag originating from `id` is in flight (`0 B/frame`).
+"""
+function begin_drag_source!(ui::UIContext, id::WidgetID, kind::UInt16, index::Int32;
+                            preview::String = "")::Bool
+    ui.disabled_depth > Int32(0) && return false
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    if !ui.drag.active && ui.input.mouse_clicked && _hit_visible(ui, prev, mp)
+        ui.drag = DragPayload(true, false, kind, sid, index, mp.x, mp.y)
+        ui.drag_preview = preview
+    elseif ui.drag.active && ui.drag.source_id == sid && ui.input.mouse_down
+        dx = mp.x - ui.drag.start_x
+        dy = mp.y - ui.drag.start_y
+        if !ui.drag.dragging && (dx * dx + dy * dy) >= 16.0f0
+            ui.drag = DragPayload(true, true, ui.drag.kind, sid, ui.drag.index, ui.drag.start_x, ui.drag.start_y)
+        end
+        ui.drag.dragging && ui_set_cursor!(ui, CURSOR_HAND)
+        return ui.drag.dragging
+    end
+    return false
+end
+
+"""
+    begin_drop_target!(ui::UIContext, id::WidgetID, accepted_kind::UInt16) -> Tuple{Bool, Int32}
+
+Check whether an active [`DragPayload`](@ref) of `accepted_kind` is hovering or dropped onto `id`.
+Returns `(dropped, payload_index)` (`0 B/frame`).
+"""
+function begin_drop_target!(ui::UIContext, id::WidgetID, accepted_kind::UInt16)::Tuple{Bool, Int32}
+    ui.disabled_depth > Int32(0) && return (false, Int32(0))
+    d = ui.drag
+    (d.active && d.dragging && d.kind == accepted_kind) || return (false, Int32(0))
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    (!ui.overlays.modal_active && prev.w > 0.0f0 && prev.h > 0.0f0 && hit_test(prev, mp)) || return (false, Int32(0))
+    if ui.input.mouse_down
+        return (false, Int32(0))
+    end
+    return (true, d.index)
+end
+
+# ---------------------------------------------------------------------------
+# Draggable SplitPane (M1-S4)
+# ---------------------------------------------------------------------------
+
+function _split_handle_drag!(ui::UIContext, sid::WidgetID, prev::Rect, ratio::Float32,
+                            flags::UInt32, vertical::Bool, min_px::Float32,
+                            default_ratio::Float32 = 0.35f0)::Tuple{Float32, UInt32, Bool, Bool}
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    dragging = (flags & ENTRY_FLAG_DRAGGING) != UInt32(0)
+    hov = false
+    if prev.w > 0.0f0 && prev.h > 0.0f0
+        avail = max((vertical ? prev.h : prev.w) - SPLIT_BAR_PX, 1.0f0)
+        lo = min(min_px, avail * 0.5f0)
+        hi = max(avail - lo, lo)
+        pos1 = clamp(avail * ratio, lo, hi)
+        bar_r = vertical ?
+            Rect(prev.x, prev.y + pos1 - 2.0f0, prev.w, SPLIT_BAR_PX + 4.0f0) :
+            Rect(prev.x + pos1 - 2.0f0, prev.y, SPLIT_BAR_PX + 4.0f0, prev.h)
+        hov = _hit_visible(ui, bar_r, mp)
+        if hov && ui.input.mouse_double_clicked
+            ratio = clamp(default_ratio, 0.05f0, 0.95f0)
+            dragging = false
+        elseif hov && ui.input.mouse_clicked
+            ui.active_id = sid
+            dragging = true
+        end
+        if dragging
+            if ui.input.mouse_down
+                raw_pos = vertical ? (mp.y - prev.y - SPLIT_BAR_PX * 0.5f0) : (mp.x - prev.x - SPLIT_BAR_PX * 0.5f0)
+                ratio = clamp(raw_pos, lo, hi) / avail
+            else
+                dragging = false
+            end
+        end
+    else
+        dragging = false
+    end
+    new_flags = dragging ? (flags | ENTRY_FLAG_DRAGGING) : (flags & ~ENTRY_FLAG_DRAGGING)
+    (hov || dragging) && ui_set_cursor!(ui, vertical ? CURSOR_VRESIZE : CURSOR_HRESIZE)
+    return (ratio, new_flags, hov, dragging)
+end
+
+"""
+    begin_split!(ui::UIContext, id::WidgetID; vertical = false, initial_ratio = 0.5f0, min_ratio = 0.15f0, max_ratio = 0.85f0, weight = 1.0f0, width = 0.0f0, height = 0.0f0)
+
+Open a draggable two-pane split container. Emit the first pane's children, call [`split_second!`](@ref),
+emit the second pane's children, and close with [`end_split!`](@ref).
+"""
+function begin_split!(ui::UIContext, id::WidgetID; vertical::Bool = false,
+                      default_ratio::Float32 = 0.35f0, min_px::Float32 = 120.0f0,
+                      weight::Float32 = 1.0f0, width::Float32 = 0.0f0, height::Float32 = 0.0f0)::Nothing
+    sid = _scoped_id(ui, id)
+    slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
+    e = @inbounds ui.store.entries[slot]
+    init_done = (e.flags & ENTRY_FLAG_SPLIT_INIT) != UInt32(0)
+    ratio = init_done ? e.split_ratio : clamp(default_ratio, 0.05f0, 0.95f0)
+    base_flags = e.flags | ENTRY_FLAG_SPLIT_INIT
+
+    ratio, new_flags, hov, dragging = _split_handle_drag!(ui, sid, e.last_rect, ratio, base_flags, vertical, min_px, default_ratio)
+    state_update_split!(ui.store, sid, ratio, new_flags, ui.frame_index)
+
+    nflags = (vertical ? NODE_FLAG_VERTICAL : 0x00) |
+             (hov ? NODE_FLAG_HOVERED : 0x00) |
+             (dragging ? NODE_FLAG_PRESSED : 0x00)
+    sidx = push_node!(ui.layout, _make_node(
+        NODE_SPLIT; flags = nflags, id = sid, weight = weight,
+        fixed_w = width, fixed_h = height, value = ratio, aux = min_px
+    ))
+    _push_parent!(ui.layout, sidx)
+    p1 = push_node!(ui.layout, _make_node(NODE_VSTACK; gap = 8.0f0, weight = 1.0f0))
+    _push_parent!(ui.layout, p1)
+    return nothing
+end
+
+"""
+    split_second!(ui::UIContext)
+
+Switch from the first pane to the second pane inside [`begin_split!`](@ref) (`0 B` allocation).
+"""
+function split_second!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    p2 = push_node!(ui.layout, _make_node(NODE_VSTACK; gap = 8.0f0, weight = 1.0f0))
+    _push_parent!(ui.layout, p2)
+    return nothing
+end
+
+"""
+    end_split!(ui::UIContext)
+
+Close the open [`begin_split!`](@ref) container (`0 B` allocation).
+"""
+function end_split!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    _pop_parent!(ui.layout)
+    return nothing
+end
+
+"""
+    begin_modal!(ui::UIContext, id::WidgetID, title::String; width = 460.0f0, height = 280.0f0, padding = Edges(16.0f0), gap = 10.0f0) -> Bool
+
+Open a centered `Z_MODAL` dialog window that captures background pointer input.
+Returns `true` if the user clicked outside or pressed `Escape`. Must be closed with [`end_modal!`](@ref).
+"""
+function begin_modal!(ui::UIContext, id::WidgetID, title::String;
+                      width::Float32 = 460.0f0, height::Float32 = 280.0f0,
+                      padding::Edges = Edges(16.0f0), gap::Float32 = 10.0f0)::Bool
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    outside_click = ui.overlays.modal_active && ui.input.mouse_clicked && prev.w > 0.0f0 && !hit_test(prev, mp)
+    esc = ui.input.last_key == KEY_ESCAPE
+    esc && (ui.input.quit = false)
+
+    overlay_push_modal_capture!(ui.overlays, sid, ui.viewport)
+    ui.in_modal = true
+
+    tidx = push_str!(ui.layout, title)
+    th = ui.theme
+    idx = push_root_node!(ui.layout, _make_node(
+        NODE_MODAL; id = sid, gap = gap, padding = padding,
+        fixed_w = width, fixed_h = height, text_idx = tidx,
+        radius = th.radius_md, color_bg = with_alpha(th.surface, 0xff),
+        color_border = th.border_focus, color_text = th.text
+    ))
+    _push_parent!(ui.layout, idx)
+    return outside_click || esc
+end
+
+"""
+    end_modal!(ui::UIContext)
+
+Close the open [`begin_modal!`](@ref) dialog (`0 B` allocation).
+"""
+function end_modal!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    ui.in_modal = false
+    return nothing
+end
+
+"""
+    begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool; width = 240.0f0, height = 180.0f0, padding = Edges(10.0f0), gap = 6.0f0) -> Bool
+
+Open a `Z_POPUP` floating popover anchored near `anchor` and clamped to the viewport.
+Returns `true` while open (caller must call [`end_popover!`](@ref)), or `false` if closed or dismissed by outside click / `Escape` (`0 B`).
+"""
+function begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool;
+                        width::Float32 = 240.0f0, height::Float32 = 180.0f0,
+                        padding::Edges = Edges(10.0f0), gap::Float32 = 6.0f0)::Bool
+    open || return false
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    outside = ui.input.mouse_clicked && prev.w > 0.0f0 && !hit_test(prev, mp) && !hit_test(anchor, mp)
+    esc = ui.input.last_key == KEY_ESCAPE
+    esc && (ui.input.quit = false)
+    (outside || esc) && return false
+
+    overlay_push_modal_capture!(ui.overlays, sid, ui.viewport)
+    ui.in_modal = true
+
+    vw = max(ui.viewport.w, width + 8.0f0)
+    vh = max(ui.viewport.h, height + 8.0f0)
+    px = clamp(anchor.x, 4.0f0, vw - width - 4.0f0)
+    below_y = anchor.y + anchor.h + 4.0f0
+    py = (below_y + height + 4.0f0 <= vh) ? below_y : clamp(anchor.y - height - 4.0f0, 4.0f0, vh - height - 4.0f0)
+
+    th = ui.theme
+    idx = push_root_node!(ui.layout, _make_node(
+        NODE_POPOVER; id = sid, gap = gap, padding = padding,
+        fixed_w = width, fixed_h = height, value = px, aux = py,
+        radius = th.radius_md, color_bg = with_alpha(th.surface, 0xff),
+        color_border = th.border_focus, color_text = th.text
+    ))
+    _push_parent!(ui.layout, idx)
+    return true
+end
+
+"""
+    end_popover!(ui::UIContext)
+
+Close the open [`begin_popover!`](@ref) container (`0 B` allocation).
+"""
+function end_popover!(ui::UIContext)::Nothing
+    _pop_parent!(ui.layout)
+    ui.in_modal = false
+    return nothing
+end
+
+"""
+    begin_dock_space!(ui::UIContext, id::WidgetID, ds::DockSpace; weight = 1.0f0, min_w = 200.0f0, min_h = 160.0f0)
+
+Open a binary split-tree [`DockSpace`](@ref) container. Emit panes with [`begin_dock_pane!`](@ref)
+and close with [`end_dock_space!`](@ref).
+"""
+function begin_dock_space!(ui::UIContext, id::WidgetID, ds::DockSpace;
+                           weight::Float32 = 1.0f0, min_w::Float32 = 200.0f0,
+                           min_h::Float32 = 160.0f0)::Nothing
+    sid = _scoped_id(ui, id)
+    prev = widget_rect(ui, sid)
+    if prev.w > 0.0f0 && prev.h > 0.0f0
+        dock_layout!(ds, prev)
+        _dock_update_interaction!(ui, ds)
+    else
+        dock_layout!(ds, ds.bounds.w > 0.0f0 ? ds.bounds : ui.viewport)
+    end
+    didx = push_dock_space!(ui.layout, ds)
+    idx = push_node!(ui.layout, _make_node(
+        NODE_DOCK_SPACE; id = sid, tb_idx = didx,
+        min_w = min_w, min_h = min_h, weight = weight
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_dock_pane!(ui::UIContext, ds::DockSpace, id::WidgetID; padding = Edges(6.0f0), gap = 6.0f0) -> Bool
+
+Open a docked pane for `id` inside [`begin_dock_space!`](@ref). Returns `true` if the pane is
+currently visible (active tab and not closed/floating); when `true`, must be paired with [`end_dock_pane!`](@ref).
+"""
+function begin_dock_pane!(ui::UIContext, ds::DockSpace, id::WidgetID;
+                          padding::Edges = Edges(6.0f0), gap::Float32 = 6.0f0)::Bool
+    dock_pane_visible(ds, id) || return false
+    cr = dock_pane_rect(ds, id)
+    idx = push_node!(ui.layout, _make_node(
+        NODE_DOCK_PANE; id = _scoped_id(ui, id),
+        fixed_w = cr.w, fixed_h = cr.h, value = cr.x, aux = cr.y,
+        padding = padding, gap = gap
+    ))
+    _push_parent!(ui.layout, idx)
+    _push_input_clip!(ui, cr)
+    return true
+end
+
+"""
+    end_dock_pane!(ui::UIContext)
+
+Close an open visible [`begin_dock_pane!`](@ref) container (`0 B` allocation).
+"""
+@inline function end_dock_pane!(ui::UIContext)::Nothing
+    _pop_input_clip!(ui)
+    end_container!(ui)
+    return nothing
+end
+
+"""
+    end_dock_space!(ui::UIContext)
+
+Close the open [`begin_dock_space!`](@ref) container (`0 B` allocation).
+"""
+@inline function end_dock_space!(ui::UIContext)::Nothing
+    end_container!(ui)
+    return nothing
+end

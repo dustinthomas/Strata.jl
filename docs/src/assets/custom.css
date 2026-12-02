@@ -1,0 +1,22 @@
+article img,
+article video {
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+    margin: 0.75rem 0;
+    display: block;
+}
+
+.sg-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+    align-items: start;
+}
+
+.sg-grid-2 img,
+.sg-grid-2 video {
+    margin: 0.25rem 0;
+}

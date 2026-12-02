@@ -1,0 +1,380 @@
+# Multiple-dispatch API for pushing concrete primitives into a flat DrawList,
+# plus multiple-dispatch hit testing for interactive GUI elements.
+
+# ---------------------------------------------------------------------------
+# draw!(list::DrawList, primitive, style) — statically dispatched
+# ---------------------------------------------------------------------------
+
+"""
+    draw!(list::DrawList, primitive, style)
+    draw!(list::DrawList, r::Rect, tex::Texture2D; tint = rgba(255, 255, 255))
+
+Append a statically-dispatched draw command for `primitive` with `style` into `list` (`0 B` steady-state allocation).
+
+Supported primitives include [`Rect`](@ref), [`RoundedRect`](@ref), [`Circle`](@ref), [`Line`](@ref),
+[`Triangle`](@ref), [`Glyph`](@ref), [`SDFGlyph`](@ref), [`ImageQuad`](@ref), and composite widgets
+([`Panel`](@ref), [`Button`](@ref), [`ProgressBar`](@ref), [`Crosshair`](@ref)).
+
+# Examples
+```jldoctest
+julia> list = DrawList(16);
+
+julia> draw!(list, Rect(0f0, 0f0, 100f0, 40f0), Fill(rgba(255, 0, 0)));
+
+julia> length(list)
+1
+```
+"""
+@inline function draw!(list::DrawList, r::Rect, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, 0.0f0, 0.0f0, 0.0f0,
+        s.color, CMD_FILL_RECT, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::Rect, s::Stroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, 0.0f0, 0.0f0, s.width,
+        s.color, CMD_STROKE_RECT, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::RoundedRect, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, 0.0f0, 0.0f0, r.radius,
+        s.color, CMD_FILL_ROUNDED_RECT, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::RoundedRect, s::Stroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, r.radius, 0.0f0, s.width,
+        s.color, CMD_STROKE_ROUNDED_RECT, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, c::Circle, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        c.cx, c.cy, c.radius, 0.0f0, 0.0f0, 0.0f0, 0.0f0,
+        s.color, CMD_FILL_CIRCLE, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, c::Circle, s::Stroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        c.cx, c.cy, c.radius, 0.0f0, 0.0f0, 0.0f0, s.width,
+        s.color, CMD_STROKE_CIRCLE, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, l::Line, s::Stroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        l.p0.x, l.p0.y, l.p1.x, l.p1.y, 0.0f0, 0.0f0, s.width,
+        s.color, CMD_STROKE_LINE, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, t::Triangle, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        t.p0.x, t.p0.y, t.p1.x, t.p1.y, t.p2.x, t.p2.y, 0.0f0,
+        s.color, CMD_FILL_TRIANGLE, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, t::Triangle, s::Stroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        t.p0.x, t.p0.y, t.p1.x, t.p1.y, t.p2.x, t.p2.y, s.width,
+        s.color, CMD_STROKE_TRIANGLE, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, g::Glyph, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        g.x, g.y, 0.0f0, 0.0f0, 0.0f0, 0.0f0, g.scale,
+        s.color, CMD_GLYPH, g.code, 0x00, 0x00
+    ))
+    return nothing
+end
+
+"""
+    set_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32)
+
+Push a `CMD_SET_CLIP` scissor rectangle command into `list` (`0 B` allocation).
+See also [`reset_clip!`](@ref).
+"""
+@inline function set_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32)::Nothing
+    push_cmd!(list, DrawCommand(
+        x, y, w, h, 0.0f0, 0.0f0, 0.0f0,
+        ColorRGBA(0x00000000), CMD_SET_CLIP, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+"""
+    reset_clip!(list::DrawList)
+
+Push a `CMD_RESET_CLIP` command into `list` to restore full-viewport scissor clipping (`0 B` allocation).
+"""
+@inline function reset_clip!(list::DrawList)::Nothing
+    push_cmd!(list, DrawCommand(
+        0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0,
+        ColorRGBA(0x00000000), CMD_RESET_CLIP, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# Zero-allocation text & numeric HUD drawing helpers
+# ---------------------------------------------------------------------------
+
+"""
+    draw_text!(list::DrawList, x::Float32, y::Float32, text::String, scale::Float32, color::ColorRGBA) -> Float32
+
+Draw ASCII `text` using the built-in 5×7 bitmap [`Glyph`](@ref) font at integer-rounded `scale`,
+returning the ending `x` cursor position (`0 B` allocation).
+"""
+function draw_text!(list::DrawList, x::Float32, y::Float32, text::String, scale::Float32, color::ColorRGBA)::Float32
+    cx = x
+    sc = max(floor(scale + 0.5f0), 1.0f0)
+    advance = 6.0f0 * sc
+    style = Fill(color)
+    n = ncodeunits(text)
+    @inbounds for i in 1:n
+        b = codeunit(text, i)
+        if b != 0x20
+            draw!(list, Glyph(cx, y, sc, b), style)
+        end
+        cx += advance
+    end
+    return cx
+end
+
+"""
+    draw_int!(list::DrawList, x::Float32, y::Float32, val::Int32, scale::Float32, color::ColorRGBA) -> Float32
+
+Draw a signed `Int32` directly into `list` using bitmap [`Glyph`](@ref) commands with `0 B` heap allocations,
+returning the ending `x` coordinate.
+"""
+function draw_int!(list::DrawList, x::Float32, y::Float32, val::Int32, scale::Float32, color::ColorRGBA)::Float32
+    cx = x
+    advance = 6.0f0 * scale
+    style = Fill(color)
+    v = Int64(val)
+    if v < 0
+        draw!(list, Glyph(cx, y, scale, UInt8('-')), style)
+        cx += advance
+        v = -v
+    end
+    if v == 0
+        draw!(list, Glyph(cx, y, scale, UInt8('0')), style)
+        return cx + advance
+    end
+    # Find highest power of 10 (max 10 digits for Int32)
+    div10 = Int64(1)
+    while div10 * 10 <= v
+        div10 *= 10
+    end
+    while div10 > 0
+        digit = UInt8(div(v, div10))
+        draw!(list, Glyph(cx, y, scale, UInt8('0') + digit), style)
+        cx += advance
+        v = rem(v, div10)
+        div10 = div(div10, 10)
+    end
+    return cx
+end
+
+const _FIXED2_MAX_ABS = 2.1f7
+
+@inline function _nonfinite_label(val::Float32)::String
+    isnan(val) && return "NaN"
+    return val < 0.0f0 ? "-Inf" : "Inf"
+end
+
+function _draw_bitmap_sci!(list::DrawList, x::Float32, y::Float32, val::Float32, scale::Float32, color::ColorRGBA)::Float32
+    sc = max(floor(scale + 0.5f0), 1.0f0)
+    adv = 6.0f0 * sc
+    cx = x
+    style = Fill(color)
+    v = Float64(val)
+    if v < 0.0
+        draw!(list, Glyph(cx, y, sc, UInt8('-')), style)
+        cx += adv
+        v = -v
+    end
+    e = floor(Int, log10(v))
+    mant = v / (10.0 ^ e)
+    m_scaled = round(Int, mant * 100.0)
+    if m_scaled >= 1000
+        m_scaled = div(m_scaled, 10)
+        e += 1
+    end
+    d0 = div(m_scaled, 100)
+    d1 = div(rem(m_scaled, 100), 10)
+    d2 = rem(m_scaled, 10)
+    draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(d0)), style); cx += adv
+    draw!(list, Glyph(cx, y, sc, UInt8('.')), style); cx += adv
+    draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(d1)), style); cx += adv
+    draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(d2)), style); cx += adv
+    draw!(list, Glyph(cx, y, sc, UInt8('e')), style); cx += adv
+    draw!(list, Glyph(cx, y, sc, e >= 0 ? UInt8('+') : UInt8('-')), style); cx += adv
+    ea = abs(e)
+    if ea >= 10
+        draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(div(ea, 10))), style); cx += adv
+        draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(rem(ea, 10))), style); cx += adv
+    else
+        draw!(list, Glyph(cx, y, sc, UInt8('0')), style); cx += adv
+        draw!(list, Glyph(cx, y, sc, UInt8('0') + UInt8(ea)), style); cx += adv
+    end
+    return cx
+end
+
+"""
+    draw_fixed2!(list::DrawList, x::Float32, y::Float32, val::Float32, scale::Float32, color::ColorRGBA) -> Float32
+
+Draw a `Float32` rounded to 2 decimal places into `list` using bitmap [`Glyph`](@ref) commands with `0 B` heap allocations,
+returning the ending `x` coordinate.
+"""
+function draw_fixed2!(list::DrawList, x::Float32, y::Float32, val::Float32, scale::Float32, color::ColorRGBA)::Float32
+    if !isfinite(val)
+        return draw_text!(list, x, y, _nonfinite_label(val), scale, color)
+    end
+    if abs(val) >= _FIXED2_MAX_ABS
+        return _draw_bitmap_sci!(list, x, y, val, scale, color)
+    end
+    cx = x
+    advance = 6.0f0 * scale
+    style = Fill(color)
+    v = val
+    if v < 0.0f0
+        draw!(list, Glyph(cx, y, scale, UInt8('-')), style)
+        cx += advance
+        v = -v
+    end
+    hundredths = unsafe_trunc(Int32, floor(v * 100.0f0 + 0.5f0))
+    whole = div(hundredths, Int32(100))
+    frac = rem(hundredths, Int32(100))
+    cx = draw_int!(list, cx, y, whole, scale, color)
+    draw!(list, Glyph(cx, y, scale, UInt8('.')), style)
+    cx += advance
+    d1 = UInt8(div(frac, Int32(10)))
+    d2 = UInt8(rem(frac, Int32(10)))
+    draw!(list, Glyph(cx, y, scale, UInt8('0') + d1), style)
+    cx += advance
+    draw!(list, Glyph(cx, y, scale, UInt8('0') + d2), style)
+    return cx + advance
+end
+
+# ---------------------------------------------------------------------------
+# Multiple-dispatch Hit Testing (GUI interaction without OOP inheritance)
+# ---------------------------------------------------------------------------
+
+"""
+    hit_test(shape, p::Vec2) -> Bool
+
+Return `true` if point `p` lies inside `shape` (`0 B` allocation).
+
+Dispatches statically over [`Rect`](@ref), [`RoundedRect`](@ref), [`Circle`](@ref),
+[`Triangle`](@ref), [`ImageQuad`](@ref), [`Panel`](@ref), and [`Button`](@ref).
+
+# Examples
+```jldoctest
+julia> hit_test(Rect(10f0, 20f0, 100f0, 50f0), Vec2(50f0, 40f0))
+true
+
+julia> hit_test(Circle(0f0, 0f0, 10f0), Vec2(12f0, 0f0))
+false
+```
+"""
+@inline function hit_test(r::Rect, p::Vec2)::Bool
+    return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+end
+
+@inline function hit_test(r::RoundedRect, p::Vec2)::Bool
+    if p.x < r.x || p.x > r.x + r.w || p.y < r.y || p.y > r.y + r.h
+        return false
+    end
+    rad = min(r.radius, min(r.w * 0.5f0, r.h * 0.5f0))
+    cx = r.x + r.w * 0.5f0
+    cy = r.y + r.h * 0.5f0
+    qx = abs(p.x - cx) - (r.w * 0.5f0 - rad)
+    qy = abs(p.y - cy) - (r.h * 0.5f0 - rad)
+    ox = max(qx, 0.0f0)
+    oy = max(qy, 0.0f0)
+    return ox * ox + oy * oy <= rad * rad
+end
+
+@inline function hit_test(c::Circle, p::Vec2)::Bool
+    dx = p.x - c.cx
+    dy = p.y - c.cy
+    return dx * dx + dy * dy <= c.radius * c.radius
+end
+
+@inline function draw!(list::DrawList, q::ImageQuad, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        q.x, q.y, q.w, q.h, 0.0f0, 0.0f0, 0.0f0,
+        s.color, CMD_IMAGE_QUAD,
+        UInt8(q.tex_slot & 0x00ff), UInt8((q.tex_slot >> 8) & 0x00ff), 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::Rect, tex::Texture2D;
+                       tint::ColorRGBA = rgba(255, 255, 255))::Nothing
+    slot = push_texture!(list, tex)
+    return draw!(list, ImageQuad(r.x, r.y, r.w, r.h, slot), Fill(tint))
+end
+
+@inline function draw!(list::DrawList, q::SpriteQuad, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        q.x, q.y, q.w, q.h,
+        _pack_uv_pair(q.u0, q.v0), _pack_uv_pair(q.u1, q.v1), q.angle,
+        s.color, CMD_SPRITE_QUAD,
+        UInt8(q.tex_slot & 0x00ff), UInt8((q.tex_slot >> 8) & 0x00ff), 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::Rect, tex::Texture2D,
+                       u0::Float32, v0::Float32, u1::Float32, v1::Float32;
+                       angle::Float32 = 0.0f0, tint::ColorRGBA = rgba(255, 255, 255))::Nothing
+    slot = push_texture!(list, tex)
+    return draw!(list, SpriteQuad(r.x, r.y, r.w, r.h, slot, u0, v0, u1, v1, angle), Fill(tint))
+end
+
+@inline function hit_test(t::Triangle, p::Vec2)::Bool
+    e0 = (t.p1.x - t.p0.x) * (p.y - t.p0.y) - (t.p1.y - t.p0.y) * (p.x - t.p0.x)
+    e1 = (t.p2.x - t.p1.x) * (p.y - t.p1.y) - (t.p2.y - t.p1.y) * (p.x - t.p1.x)
+    e2 = (t.p0.x - t.p2.x) * (p.y - t.p2.y) - (t.p0.y - t.p2.y) * (p.x - t.p2.x)
+    has_neg = (e0 < 0.0f0) | (e1 < 0.0f0) | (e2 < 0.0f0)
+    has_pos = (e0 > 0.0f0) | (e1 > 0.0f0) | (e2 > 0.0f0)
+    return !(has_neg & has_pos)
+end
+
+@inline function hit_test(q::ImageQuad, p::Vec2)::Bool
+    return p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.h
+end
+
+@inline function hit_test(q::SpriteQuad, p::Vec2)::Bool
+    if q.angle == 0.0f0
+        return p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.h
+    end
+    hw = q.w * 0.5f0
+    hh = q.h * 0.5f0
+    dx = p.x - (q.x + hw)
+    dy = p.y - (q.y + hh)
+    c = cos(q.angle)
+    s = sin(q.angle)
+    lx = dx * c + dy * s
+    ly = -dx * s + dy * c
+    return abs(lx) <= hw && abs(ly) <= hh
+end

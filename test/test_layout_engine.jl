@@ -1,0 +1,274 @@
+@testset "Flat 2-Pass Immediate-Mode Layout Engine & WidgetStateStore" begin
+    @testset "Core UI types are isbits" begin
+        @test isbitstype(Edges)
+        @test isbitstype(Align)
+        @test isbitstype(WidgetID)
+        @test isbitstype(Theme)
+        @test isbitstype(WidgetEntry)
+        @test isbitstype(NodeKind)
+        @test isbitstype(LayoutNode)
+    end
+
+    @testset "WidgetID determinism & parent scoping" begin
+        a1 = widget_id("save_btn")
+        a2 = widget_id("save_btn")
+        b1 = widget_id("cancel_btn")
+        @test a1 == a2
+        @test a1 != b1
+        @test a1 != WIDGET_ID_NONE
+
+        c1 = widget_id("item", widget_id(1))
+        c2 = widget_id("item", widget_id(2))
+        @test c1 != c2
+        @test c1 != widget_id("item")
+    end
+
+    @testset "WidgetStateStore insert, lookup, update & stale eviction" begin
+        store = WidgetStateStore(16)
+        id1 = widget_id("btn_a")
+        id2 = widget_id("btn_b")
+        @test state_find_slot(store, id1) == Int32(0)
+
+        r1 = Rect(10.0f0, 20.0f0, 100.0f0, 40.0f0)
+        state_update_rect!(store, id1, r1, UInt32(1))
+        s1 = state_find_slot(store, id1)
+        @test s1 > Int32(0)
+        @test store.entries[s1].last_rect == r1
+
+        # Insert many stale entries on frame 1, then advance to frame 10 and insert more -> stale evicted without losing id2
+        for k in 1:10
+            state_update_rect!(store, widget_id(k), Rect(0.0f0, 0.0f0, 1.0f0, 1.0f0), UInt32(1))
+        end
+        state_update_rect!(store, id2, Rect(5.0f0, 6.0f0, 7.0f0, 8.0f0), UInt32(10))
+        for k in 100:110
+            state_update_rect!(store, widget_id(k), Rect(0.0f0, 0.0f0, 1.0f0, 1.0f0), UInt32(10))
+        end
+        @test state_find_slot(store, widget_id(1)) == Int32(0)
+        s2 = state_find_slot(store, id2)
+        @test s2 > Int32(0)
+        @test store.entries[s2].last_rect == Rect(5.0f0, 6.0f0, 7.0f0, 8.0f0)
+    end
+
+    @testset "2-Pass Layout Geometry (HStack flex, VStack align, ZStack, Panel)" begin
+        atlas = empty_sdf_atlas()
+        input = InputState()
+        ui = UIContext(atlas, input)
+        list = DrawList(512)
+
+        id_left = widget_id("left_rect")
+        id_right = widget_id("right_rect")
+
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 340.0f0, 200.0f0), 0.016f0)
+        begin_panel!(ui, "Panel"; padding = Edges(10.0f0), gap = 8.0f0, weight = 1.0f0)
+        begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER, weight = 1.0f0)
+        ui_rect!(ui, rgba(255, 0, 0); width = 0.0f0, height = 20.0f0, weight = 1.0f0)
+        ui_rect!(ui, rgba(0, 255, 0); width = 0.0f0, height = 40.0f0, weight = 2.0f0)
+        end_container!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+
+        # Node 1: root ZStack, Node 2: Panel, Node 3: HStack, Node 4: left rect (weight 1), Node 5: right rect (weight 2)
+        panel_r = ui.layout.nodes[2].rect
+        hstack_r = ui.layout.nodes[3].rect
+        left_r = ui.layout.nodes[4].rect
+        right_r = ui.layout.nodes[5].rect
+        @test panel_r == Rect(0.0f0, 0.0f0, 340.0f0, 200.0f0)
+        @test hstack_r.x == 10.0f0
+        @test hstack_r.y == 10.0f0 + ui.theme.panel_header_h
+        @test hstack_r.w == 320.0f0
+        # 320 - 10 gap = 310 -> 1:2 split
+        @test isapprox(left_r.w, 310.0f0 / 3.0f0; atol = 0.05f0)
+        @test isapprox(right_r.w, 620.0f0 / 3.0f0; atol = 0.05f0)
+        @test left_r.h == 20.0f0 && right_r.h == 40.0f0
+        @test isapprox(left_r.y, hstack_r.y + (hstack_r.h - 20.0f0) * 0.5f0; atol = 0.05f0)
+    end
+
+    @testset "Dynamic 100-button loop hit-testing & 0 B steady-state allocations" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        input = InputState()
+        ui = UIContext(atlas, input; node_cap = 256)
+        list = DrawList(4096)
+
+        function run_dynamic_list!(ui::UIContext, list::DrawList, n::Int)::Int
+            clicked_idx = 0
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 400.0f0, 4000.0f0), 0.016f0)
+            begin_vstack!(ui; gap = 4.0f0, weight = 1.0f0)
+            for i in 1:n
+                push_id!(ui, i)
+                if ui_button!(ui, widget_id("row_btn"), "Row"; min_w = 120.0f0, height = 32.0f0)
+                    clicked_idx = i
+                end
+                pop_id!(ui)
+            end
+            end_container!(ui)
+            end_frame!(ui, list)
+            return clicked_idx
+        end
+
+        # Frame 1: populate WidgetStateStore rects
+        reset!(list)
+        @test run_dynamic_list!(ui, list, 100) == 0
+
+        # Click inside button #37's resolved rect
+        push_id!(ui, 37)
+        # Recompute exact scoped ID the same way ui_button! does
+        parent37 = ui.id_stack[1]
+        pop_id!(ui)
+        btn37_id = WidgetID(Strata._fnv_mix_u64(widget_id("row_btn").raw, parent37.raw))
+        r37 = widget_rect(ui, btn37_id)
+        @test r37.w > 0.0f0 && r37.h == 32.0f0
+
+        input.mouse_x = r37.x + r37.w * 0.5f0
+        input.mouse_y = r37.y + r37.h * 0.5f0
+        input.mouse_clicked = true
+        input.mouse_down = true
+        reset!(list)
+        @test run_dynamic_list!(ui, list, 100) == 37
+
+        # Steady-state 0 allocations!
+        input.mouse_clicked = false
+        input.mouse_down = false
+        reset!(list)
+        @test (@allocated run_dynamic_list!(ui, list, 100)) == 0
+    end
+
+    @testset "200-widget dashboard layout+emit budget & zero dynamic dispatch" begin
+        atlas = empty_sdf_atlas()
+        input = InputState()
+        ui = UIContext(atlas, input; node_cap = 512)
+        list = DrawList(4096)
+
+        function run_200!(ui::UIContext, list::DrawList)::Nothing
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 1280.0f0, 720.0f0), 0.016f0)
+            begin_vstack!(ui; gap = 4.0f0, weight = 1.0f0)
+            for r in 1:40
+                begin_hstack!(ui; gap = 6.0f0)
+                push_id!(ui, r)
+                ui_label!(ui, "Item")
+                ui_button!(ui, widget_id("b"), "Act")
+                ui_progress!(ui, 0.5f0; weight = 1.0f0)
+                ui_rect!(ui, rgba(56, 189, 248); width = 20.0f0, height = 20.0f0)
+                pop_id!(ui)
+                end_container!(ui)
+            end
+            end_container!(ui)
+            end_frame!(ui, list)
+            return nothing
+        end
+
+        reset!(list); run_200!(ui, list)
+        reset!(list)
+        @test (@allocated run_200!(ui, list)) == 0
+        if Base.JLOptions().code_coverage == 0
+            min_ms = Inf
+            for _ in 1:3
+                t0 = time_ns()
+                reset!(list); run_200!(ui, list)
+                min_ms = min(min_ms, (time_ns() - t0) * 1e-6)
+            end
+            @test min_ms < 2.0
+        end
+
+        assert_zero_dynamic_dispatch(begin_frame!, (UIContext, Rect, Float32))
+        assert_zero_dynamic_dispatch(end_frame!, (UIContext, DrawList))
+        assert_zero_dynamic_dispatch(resolve_layout!, (LayoutBuffer, Rect, SDFFontAtlas, Theme))
+        assert_zero_dynamic_dispatch(emit_layout!, (DrawList, UIContext))
+        assert_zero_dynamic_dispatch(state_find_slot, (WidgetStateStore, WidgetID))
+        assert_zero_dynamic_dispatch(state_update_rect!, (WidgetStateStore, WidgetID, Rect, UInt32))
+        assert_zero_dynamic_dispatch(ui_button!, (UIContext, WidgetID, String))
+    end
+
+    @testset "WCAG Contrast Selection (_contrast_on, #60)" begin
+        _ref_lin(u::UInt8) = begin
+            s = Float64(u) / 255.0
+            s <= 0.04045 ? (s / 12.92) : ((s + 0.055) / 1.055)^2.4
+        end
+        _ref_lum(c::ColorRGBA) = 0.2126 * _ref_lin(UInt8(color_r(c))) +
+                                 0.7152 * _ref_lin(UInt8(color_g(c))) +
+                                 0.0722 * _ref_lin(UInt8(color_b(c)))
+        function _ref_cr(a::ColorRGBA, b::ColorRGBA)
+            la = _ref_lum(a); lb = _ref_lum(b)
+            hi, lo = la >= lb ? (la, lb) : (lb, la)
+            return (hi + 0.05) / (lo + 0.05)
+        end
+
+        white = rgba(255, 255, 255)
+        dark = rgba(15, 23, 42)
+
+        # 1. Real theme colors (including #60's danger & accent_alt regressions)
+        @test Strata._contrast_on(dark_theme().danger, dark_theme().text) == dark
+        @test _ref_cr(dark_theme().danger, Strata._contrast_on(dark_theme().danger, dark_theme().text)) > 6.4
+        @test Strata._contrast_on(dark_theme().accent_alt, dark_theme().text) == dark
+        @test _ref_cr(dark_theme().accent_alt, Strata._contrast_on(dark_theme().accent_alt, dark_theme().text)) > 4.7
+        @test Strata._contrast_on(light_theme().accent_alt, light_theme().text) == dark
+        @test Strata._contrast_on(light_theme().warning, light_theme().text) == dark
+        @test Strata._contrast_on(light_theme().accent, light_theme().text) == white
+        @test Strata._contrast_on(high_contrast_theme().danger, high_contrast_theme().text) == dark
+        @test Strata._contrast_on(high_contrast_theme().accent, high_contrast_theme().text) == dark
+
+        for th in (dark_theme(), light_theme(), compact_theme(), high_contrast_theme())
+            for bg in (th.bg, th.surface, th.surface_alt, th.accent, th.accent_alt, th.success, th.warning, th.danger)
+                chosen = Strata._contrast_on(bg, th.text)
+                c_chosen = _ref_cr(bg, chosen)
+                c_opt = max(_ref_cr(bg, white), _ref_cr(bg, dark), _ref_cr(bg, th.text))
+                @test isapprox(c_chosen, c_opt; atol = 1e-4)
+                @test c_chosen >= 4.5
+            end
+        end
+
+        # 2. Saturated & sRGB linearization boundary cases
+        @test Strata._contrast_on(rgba(0, 255, 45), dark_theme().text) == dark
+        @test _ref_cr(rgba(0, 255, 45), Strata._contrast_on(rgba(0, 255, 45), dark_theme().text)) > 13.0
+        @test Strata._contrast_on(rgba(255, 0, 0), dark_theme().text) == dark
+        @test Strata._contrast_on(rgba(0, 0, 255), light_theme().text) == white
+        @test Strata._contrast_on(rgba(118, 118, 118), dark_theme().text) == white
+
+        # Direct luminance & contrast helpers (kills linear/power branch and weight mutants)
+        @test isapprox(Strata._srgb_relative_luminance(rgba(10, 0, 0)), Float32(0.2126 * (10 / 255 / 12.92)); atol = 1e-7)
+        @test isapprox(Strata._srgb_relative_luminance(rgba(11, 0, 0)), Float32(0.2126 * ((11 / 255 + 0.055) / 1.055)^2.4); atol = 1e-7)
+        @test isapprox(Strata._srgb_relative_luminance(rgba(255, 0, 0)), 0.2126f0; atol = 1e-6)
+        @test isapprox(Strata._srgb_relative_luminance(rgba(0, 255, 0)), 0.7152f0; atol = 1e-6)
+        @test isapprox(Strata._srgb_relative_luminance(rgba(0, 0, 255)), 0.0722f0; atol = 1e-6)
+        @test isapprox(Strata._wcag_contrast_ratio(0.0f0, 1.0f0), 21.0f0; atol = 1e-5)
+        @test isapprox(Strata._wcag_contrast_ratio(1.0f0, 0.0f0), 21.0f0; atol = 1e-5)
+        @test isapprox(Strata._wcag_contrast_ratio(Strata._srgb_relative_luminance(rgba(0x77, 0x77, 0x77)), Strata._srgb_relative_luminance(white)), 4.478f0; atol = 1e-3)
+        @test isapprox(Strata._wcag_contrast_ratio(0.2f0, 0.2f0), 1.0f0; atol = 1e-6)
+
+        # 3. Fallback selection & tie-breaking
+        @test Strata._contrast_on(rgba(0, 0, 0), rgba(100, 100, 100)) == white
+        @test Strata._contrast_on(rgba(255, 255, 255), rgba(140, 140, 140)) == dark
+        @test Strata._contrast_on(dark_theme().accent, dark_theme().text_muted) == white
+
+        black = rgba(0, 0, 0)
+        @test Strata._contrast_on(white, black) == black
+
+        fb_white_alpha = rgba(255, 255, 255, 200)
+        @test Strata._contrast_on(black, fb_white_alpha) == fb_white_alpha
+
+        fb_dark_alpha = rgba(15, 23, 42, 200)
+        @test Strata._contrast_on(white, fb_dark_alpha) == fb_dark_alpha
+
+        # 4. Full 5-step RGB grid sweep (140,608 colors)
+        for fb in (dark_theme().text, light_theme().text)
+            bad_floor = 0
+            suboptimal = 0
+            for r in 0:5:255, g in 0:5:255, b in 0:5:255
+                bg = rgba(r, g, b)
+                chosen = Strata._contrast_on(bg, fb)
+                c_chosen = _ref_cr(bg, chosen)
+                c_opt = max(_ref_cr(bg, white), _ref_cr(bg, dark), _ref_cr(bg, fb))
+                c_chosen < 4.2 && (bad_floor += 1)
+                abs(c_chosen - c_opt) > 1e-4 && (suboptimal += 1)
+            end
+            @test bad_floor == 0
+            @test suboptimal == 0
+        end
+
+        # 5. Zero allocations & zero dynamic dispatch
+        _call_contrast(bg::ColorRGBA, fb::ColorRGBA) = Strata._contrast_on(bg, fb)
+        @test _call_contrast(dark_theme().danger, dark_theme().text) == dark
+        @test (@allocated _call_contrast(dark_theme().danger, dark_theme().text)) == 0
+        assert_zero_dynamic_dispatch(Strata._contrast_on, (ColorRGBA, ColorRGBA))
+        assert_zero_dynamic_dispatch(Strata._srgb_relative_luminance, (ColorRGBA,))
+    end
+end

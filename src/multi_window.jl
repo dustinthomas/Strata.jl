@@ -1,0 +1,412 @@
+# OS Multi-Window WindowManager (`M8-S4`, Platform Shell).
+# Supports primary + N secondary OS windows (CPU & shared OpenGL 3.3 Core context)
+# with strict windowID event routing and 0 B/frame steady-state rendering.
+
+"""
+    ManagedWindow
+
+Single OS window entry managed by [`WindowManager`](@ref), holding its own [`UIContext`](@ref),
+[`InputState`](@ref), [`DrawList`](@ref), and optional [`Framebuffer`](@ref) or OpenGL handle.
+"""
+mutable struct ManagedWindow
+    win_id::UInt32
+    sdl_win::Ptr{Cvoid}
+    sdl_ren::Ptr{Cvoid}
+    sdl_tex::Ptr{Cvoid}
+    fb::Framebuffer
+    width::Int32
+    height::Int32
+    drawable_width::Int32
+    drawable_height::Int32
+    dpi_scale::Float32
+    input::InputState
+    ui::UIContext
+    list::DrawList
+    open::Bool
+    is_primary::Bool
+    tag::WidgetID
+    min_w::Int32
+    min_h::Int32
+    max_w::Int32
+    max_h::Int32
+end
+
+"""
+    WindowManager(atlas::SDFFontAtlas; backend = BACKEND_GL, theme = default_theme(), vsync = true)
+
+Multi-window OS shell manager sharing one [`SDFFontAtlas`](@ref) and OpenGL 3.3 context
+across primary and secondary windows.
+"""
+mutable struct WindowManager
+    backend::Int32
+    atlas::SDFFontAtlas
+    gl::Union{Nothing, GLBackend}
+    windows::Vector{ManagedWindow}
+    event_buf::Vector{UInt8}
+    vsync::Bool
+    headless::Bool
+    next_synth_id::UInt32
+    quit_all::Bool
+end
+
+function WindowManager(atlas::SDFFontAtlas;
+                       backend::Int32 = BACKEND_GL,
+                       vsync::Bool = true,
+                       headless::Bool = false)
+    return WindowManager(
+        backend, atlas, nothing, ManagedWindow[], zeros(UInt8, 64),
+        vsync, headless, UInt32(1), false
+    )
+end
+
+"""
+    wm_find_by_win_id(wm::WindowManager, win_id::UInt32) -> Int32
+
+Return the 1-based slot index in `wm` matching SDL `win_id`, or `Int32(0)` (`0 B` allocation).
+"""
+function wm_find_by_win_id(wm::WindowManager, win_id::UInt32)::Int32
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        if w.open && w.win_id == win_id
+            return Int32(i)
+        end
+    end
+    return Int32(0)
+end
+
+"""
+    wm_find_by_tag(wm::WindowManager, tag::WidgetID) -> Int32
+
+Return the 1-based slot index in `wm` matching `tag`, or `Int32(0)` (`0 B` allocation).
+"""
+function wm_find_by_tag(wm::WindowManager, tag::WidgetID)::Int32
+    tag == WIDGET_ID_NONE && return Int32(0)
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        if w.open && w.tag == tag
+            return Int32(i)
+        end
+    end
+    return Int32(0)
+end
+
+"""
+    wm_open_count(wm::WindowManager) -> Int
+
+Return the number of currently open windows in `wm`.
+"""
+function wm_open_count(wm::WindowManager)::Int
+    cnt = 0
+    @inbounds for i in 1:length(wm.windows)
+        wm.windows[i].open && (cnt += 1)
+    end
+    return cnt
+end
+
+"""
+    wm_open_window!(wm::WindowManager, title::String, width::Int, height::Int; tag = WIDGET_ID_NONE, hidden = false) -> Int32
+
+Open a new OS window (primary or secondary sharing `wm`'s GL context) and return its 1-based slot index.
+"""
+function wm_open_window!(wm::WindowManager, title::String, width::Int, height::Int;
+                         tag::WidgetID = WIDGET_ID_NONE,
+                         primary::Bool = false,
+                         drawlist_cap::Int = 16384)::Int32
+    existing = wm_find_by_tag(wm, tag)
+    existing > Int32(0) && return existing
+
+    w32 = Int32(max(width, 64))
+    h32 = Int32(max(height, 64))
+    input = InputState()
+    ui = UIContext(wm.atlas, input)
+    list = DrawList(drawlist_cap)
+
+    win_id = UInt32(0)
+    sdl_win = C_NULL
+    sdl_ren = C_NULL
+    sdl_tex = C_NULL
+    dw = w32
+    dh = h32
+    dpi = 1.0f0
+    fb = Framebuffer(wm.backend == BACKEND_GL && !wm.headless ? 1 : Int(w32),
+                     wm.backend == BACKEND_GL && !wm.headless ? 1 : Int(h32))
+
+    if wm.headless
+        win_id = wm.next_synth_id
+        wm.next_synth_id += UInt32(1)
+    elseif wm.backend == BACKEND_GL
+        if wm.gl === nothing
+            gl = gl_create_backend(title, Int(w32), Int(h32), wm.atlas; vsync = wm.vsync)
+            wm.gl = gl
+            sdl_win = gl.window
+            dw = gl.drawable_width
+            dh = gl.drawable_height
+            dpi = gl.dpi_scale
+        else
+            sdl_win = gl_create_secondary_window(title, Int(w32), Int(h32))
+            dw, dh, dpi = _gl_sync_drawable_size!(sdl_win, w32, h32)
+        end
+        win_id = ccall((:SDL_GetWindowID, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
+    else
+        sw = sdl_create_window(title, Int(w32), Int(h32); vsync = wm.vsync)
+        sdl_win = sw.window
+        sdl_ren = sw.renderer
+        sdl_tex = sw.texture
+        dpi = sw.dpi_scale
+        win_id = ccall((:SDL_GetWindowID, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
+    end
+    input.dpi_scale = dpi
+
+    mw = ManagedWindow(
+        win_id, sdl_win, sdl_ren, sdl_tex, fb,
+        w32, h32, dw, dh, dpi, input, ui, list, true, primary, tag,
+        Int32(0), Int32(0), Int32(0), Int32(0)
+    )
+
+    @inbounds for i in 1:length(wm.windows)
+        if !wm.windows[i].open
+            wm.windows[i] = mw
+            return Int32(i)
+        end
+    end
+    push!(wm.windows, mw)
+    return Int32(length(wm.windows))
+end
+
+"""
+    wm_set_size_limits!(wm::WindowManager, idx::Int32, min_w::Int, min_h::Int; max_w = 0, max_h = 0)
+
+Set minimum and optional maximum OS window dimensions for window slot `idx` in `wm`.
+"""
+function wm_set_size_limits!(wm::WindowManager, idx::Int32, min_w::Int, min_h::Int;
+                             max_w::Int = 0, max_h::Int = 0)::Nothing
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
+    w = @inbounds wm.windows[idx]
+    w.open || return nothing
+    w.min_w = Int32(max(min_w, 0))
+    w.min_h = Int32(max(min_h, 0))
+    w.max_w = Int32(max(max_w, 0))
+    w.max_h = Int32(max(max_h, 0))
+    if !wm.headless && w.sdl_win != C_NULL
+        if w.min_w > Int32(0) && w.min_h > Int32(0)
+            ccall((:SDL_SetWindowMinimumSize, LIBSDL2), Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.min_w), Cint(w.min_h))
+        end
+        if w.max_w > Int32(0) && w.max_h > Int32(0)
+            ccall((:SDL_SetWindowMaximumSize, LIBSDL2), Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.max_w), Cint(w.max_h))
+        end
+    end
+    return nothing
+end
+
+"""
+    wm_close_window!(wm::WindowManager, idx::Int32)
+
+Close and destroy the window at slot `idx` in `wm`.
+"""
+function wm_close_window!(wm::WindowManager, idx::Int32)::Nothing
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
+    w = @inbounds wm.windows[idx]
+    w.open || return nothing
+    w.open = false
+    if !wm.headless
+        if wm.backend == BACKEND_GL
+            if !w.is_primary && w.sdl_win != C_NULL
+                ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_win)
+            end
+        else
+            w.sdl_tex != C_NULL && ccall((:SDL_DestroyTexture, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+            w.sdl_ren != C_NULL && ccall((:SDL_DestroyRenderer, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_ren)
+            w.sdl_win != C_NULL && ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_win)
+        end
+    end
+    w.sdl_tex = C_NULL
+    w.sdl_ren = C_NULL
+    w.sdl_win = C_NULL
+    return nothing
+end
+
+"""
+    wm_begin_frame_inputs!(wm::WindowManager)
+
+Reset per-frame input state for every open window in `wm` (`0 B` allocation).
+"""
+function wm_begin_frame_inputs!(wm::WindowManager)::Nothing
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open || continue
+        if !wm.headless && w.input.clipboard_dirty
+            _sdl_push_clipboard!(w.input)
+        end
+        reset_frame_input!(w.input)
+    end
+    return nothing
+end
+
+function _wm_apply_resize!(wm::WindowManager, w::ManagedWindow)::Nothing
+    nw = max(w.input.new_width, Int32(1))
+    nh = max(w.input.new_height, Int32(1))
+    w.width = nw
+    w.height = nh
+    if wm.headless
+        w.drawable_width = nw
+        w.drawable_height = nh
+        resize_framebuffer!(w.fb, Int(nw), Int(nh))
+    elseif wm.backend == BACKEND_GL
+        dw, dh, dpi = _gl_sync_drawable_size!(w.sdl_win, nw, nh)
+        w.drawable_width = dw
+        w.drawable_height = dh
+        w.dpi_scale = dpi
+        w.input.dpi_scale = dpi
+    else
+        resize_framebuffer!(w.fb, Int(nw), Int(nh))
+        if w.sdl_tex != C_NULL
+            ccall((:SDL_DestroyTexture, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+        end
+        w.sdl_tex = ccall((:SDL_CreateTexture, LIBSDL2), Ptr{Cvoid},
+                          (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
+                          w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(nw), Cint(nh))
+        w.dpi_scale = _sdl_query_dpi_scale(w.sdl_ren, nw)
+        w.input.dpi_scale = w.dpi_scale
+    end
+    return nothing
+end
+
+"""
+    wm_set_dpi_scale!(w::ManagedWindow, dpi::Float32)
+
+Set `w.dpi_scale` and `w.input.dpi_scale` explicitly (clamped to `>= 0.5f0`, `0 B` allocation).
+"""
+@inline function wm_set_dpi_scale!(w::ManagedWindow, dpi::Float32)::Nothing
+    s = max(dpi, 0.5f0)
+    w.dpi_scale = s
+    w.input.dpi_scale = s
+    return nothing
+end
+
+"""
+    wm_refresh_dpi!(w::ManagedWindow) -> Float32
+
+Query the live OS drawable-to-logical pixel ratio for `w` and update `w.dpi_scale` and `w.input.dpi_scale` (`0 B` allocation).
+"""
+function wm_refresh_dpi!(w::ManagedWindow)::Float32
+    if w.sdl_win != C_NULL
+        dpi = w.sdl_ren != C_NULL ? _sdl_query_dpi_scale(w.sdl_ren, w.width) :
+                                    _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
+        wm_set_dpi_scale!(w, dpi)
+    end
+    return w.dpi_scale
+end
+
+"""
+    wm_route_event!(wm::WindowManager, event_buf::Vector{UInt8}; free_drop = false) -> UInt32
+
+Decode an SDL2 event from `event_buf` and route it to the target [`ManagedWindow`](@ref) (`0 B` allocation).
+"""
+function wm_route_event!(wm::WindowManager, event_buf::Vector{UInt8}; free_drop::Bool = false)::UInt32
+    length(event_buf) < 4 && return UInt32(0)
+    ev_type = GC.@preserve event_buf unsafe_load(Ptr{UInt32}(pointer(event_buf)))
+    if ev_type == SDL_QUIT
+        wm.quit_all = true
+        @inbounds for i in 1:length(wm.windows)
+            wm.windows[i].open && (wm.windows[i].input.quit = true)
+        end
+        return UInt32(0)
+    end
+    wid = sdl_event_window_id(event_buf)
+    idx = wm_find_by_win_id(wm, wid)
+    idx <= Int32(0) && return UInt32(0)
+    w = @inbounds wm.windows[idx]
+    decode_sdl_event!(event_buf, w.input; free_drop = free_drop)
+    w.input.resized && _wm_apply_resize!(wm, w)
+    w.input.display_changed && !wm.headless && wm_refresh_dpi!(w)
+    if !wm.headless && w.input.last_key == KEY_V && (w.input.key_mod & MOD_CTRL) != UInt16(0)
+        _sdl_pull_clipboard!(w.input)
+    end
+    return wid
+end
+
+"""
+    wm_poll_events!(wm::WindowManager; timeout_ms = Int32(0)) -> Bool
+
+Poll (or wait up to `timeout_ms` for) SDL2 events and route them to windows in `wm` (`0 B` allocation).
+"""
+function wm_poll_events!(wm::WindowManager; timeout_ms::Int32 = Int32(0))::Bool
+    wm_begin_frame_inputs!(wm)
+    _platform_reap_pending!()
+    wm.headless && return false
+    got = false
+    eb = wm.event_buf
+    GC.@preserve eb begin
+        ptr = pointer(eb)
+        if timeout_ms > Int32(0)
+            if ccall((:SDL_WaitEventTimeout, LIBSDL2), Cint, (Ptr{UInt8}, Cint), ptr, Cint(timeout_ms)) != Cint(0)
+                wm_route_event!(wm, eb; free_drop = true)
+                got = true
+            end
+        end
+        while ccall((:SDL_PollEvent, LIBSDL2), Cint, (Ptr{UInt8},), ptr) != Cint(0)
+            wm_route_event!(wm, eb; free_drop = true)
+            got = true
+        end
+    end
+    return got
+end
+
+"""
+    wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)
+
+Render and swap buffers for window slot `idx` in `wm` (`0 B/frame`).
+"""
+function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
+    w = @inbounds wm.windows[idx]
+    w.open || return nothing
+    if wm.headless || wm.backend != BACKEND_GL
+        clear!(w.fb, clear_color)
+        execute!(w.fb, w.list, wm.atlas)
+        if !wm.headless && w.sdl_ren != C_NULL && w.sdl_tex != C_NULL
+            pix = w.fb.pixels
+            pitch = Cint(w.fb.width) * Cint(4)
+            GC.@preserve pix begin
+                ccall((:SDL_UpdateTexture, LIBSDL2), Cint,
+                      (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{UInt32}, Cint),
+                      w.sdl_tex, C_NULL, pointer(pix), pitch)
+            end
+            ccall((:SDL_RenderCopy, LIBSDL2), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
+                  w.sdl_ren, w.sdl_tex, C_NULL, C_NULL)
+            ccall((:SDL_RenderPresent, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_ren)
+        end
+    else
+        gl = wm.gl
+        gl === nothing && return nothing
+        gl_make_current!(gl, w.sdl_win, w.width, w.height)
+        execute!(gl, w.list, clear_color)
+        gl_swap_window!(w.sdl_win)
+    end
+    return nothing
+end
+
+"""
+    wm_destroy!(wm::WindowManager)
+
+Destroy all open windows and shared rendering backends owned by `wm`.
+"""
+function wm_destroy!(wm::WindowManager)::Nothing
+    @inbounds for i in 1:length(wm.windows)
+        if wm.windows[i].open && !wm.windows[i].is_primary
+            wm_close_window!(wm, Int32(i))
+        end
+    end
+    @inbounds for i in 1:length(wm.windows)
+        if wm.windows[i].open
+            wm_close_window!(wm, Int32(i))
+        end
+    end
+    if wm.gl !== nothing
+        gl_destroy!(wm.gl)
+        wm.gl = nothing
+    end
+    empty!(wm.windows)
+    _platform_reap_pending!()
+    return nothing
+end

@@ -1,0 +1,671 @@
+using Test
+using Strata
+
+@testset "M11-S6: EditHistory Undo/Redo + Find, 2D Scroll, Resizable Table & Keyboard Nav" begin
+    # 1. TextBuffer Undo/Redo + 0 B
+    tb = TextBuffer("hello")
+    inp = InputState()
+    txt = UInt8[' ', 'w', 'o', 'r', 'l', 'd']
+    @test text_buffer_insert_bytes!(tb, txt, Int32(6)) == true
+    @test text_buffer_string(tb) == "hello world"
+    @test text_buffer_undo!(tb) == true
+    @test text_buffer_string(tb) == "hello"
+    @test text_buffer_redo!(tb) == true
+    @test text_buffer_string(tb) == "hello world"
+
+    inp.key_mod = MOD_CTRL
+    inp.last_key = KEY_Z
+    @test text_buffer_handle_input!(tb, inp) == true
+    @test text_buffer_string(tb) == "hello"
+    inp.last_key = KEY_Y
+    @test text_buffer_handle_input!(tb, inp) == true
+    @test text_buffer_string(tb) == "hello world"
+
+    function tb_edit_cycle!(b::TextBuffer, s::Vector{UInt8})
+        text_buffer_insert_bytes!(b, s, Int32(1))
+        text_buffer_undo!(b)
+        text_buffer_redo!(b)
+        text_buffer_backspace!(b)
+        text_buffer_undo!(b)
+        return nothing
+    end
+    tb_edit_cycle!(tb, txt)
+    @test (@allocated tb_edit_cycle!(tb, txt)) == 0
+
+    # 2. CodeBuffer Undo/Redo + Find + 0 B
+    cb = CodeBuffer("alpha\nbeta\ngamma\nbeta2")
+    inp.key_mod = UInt16(0); inp.last_key = Int32(0)
+    inp.text_len = Int32(1); inp.text_buf[1] = UInt8('!')
+    @test code_buffer_handle_input!(cb, inp, true) == true
+    @test endswith(code_buffer_string(cb), "beta2!")
+    inp.text_len = Int32(0)
+    @test code_buffer_undo!(cb) == true
+    @test endswith(code_buffer_string(cb), "beta2")
+    @test code_buffer_redo!(cb) == true
+    @test endswith(code_buffer_string(cb), "beta2!")
+    @test code_buffer_undo!(cb) == true
+
+    cb.cursor = Int32(0)
+    @test code_buffer_find_next!(cb, "beta") == true
+    @test cb.sel_anchor == Int32(6)
+    @test cb.cursor == Int32(10)
+    @test code_buffer_find_next!(cb, "beta") == true
+    @test cb.sel_anchor == Int32(17)
+    @test code_buffer_find_next!(cb, "missing_xyz") == false
+    cb.cursor = Int32(0)
+    @test code_buffer_find_next!(cb, "BETA"; case_sensitive = false) == true
+    @test cb.sel_anchor == Int32(6)
+    @test (@allocated code_buffer_find_next!(cb, "beta")) == 0
+
+    # 3. 2D ScrollArea + Resizable Table Columns + Menu/Tree Keyboard Nav
+    atlas = empty_sdf_atlas()
+    ui = UIContext(atlas, inp)
+    list = DrawList(4096)
+    cols = [TableColumn("Name"; width = 120.0f0), TableColumn("Val"; width = 80.0f0)]
+    row_cells = ["Row", "1.0"]
+    tst = TableState()
+    menu_act = Ref(false)
+
+    function render_ergo!()
+        reset!(list)
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0), 0.016f0)
+        begin_menu_bar!(ui)
+        if begin_menu!(ui, widget_id("m11_m"), "File")
+            ui_menu_item!(ui, widget_id("m11_mi1"), "Open") && (menu_act[] = true)
+            end_menu!(ui)
+        end
+        end_menu_bar!(ui)
+        begin_scroll!(ui, widget_id("m11_s2d"); height = 100.0f0, content_height = 300.0f0, content_width = 1200.0f0, horizontal = true)
+        ui_spacer!(ui; min_px = 40.0f0)
+        end_scroll!(ui)
+        vis = begin_table!(ui, widget_id("m11_tbl"), tst, cols, 5; height = 160.0f0)
+        for r in vis
+            table_row!(ui, widget_id("m11_tbl"), tst, r, row_cells, cols)
+        end
+        end_table!(ui, 5, vis)
+        end_frame!(ui, list)
+    end
+    render_ergo!()
+    render_ergo!()
+    @test length(tst.col_widths) == 2
+    @test tst.col_widths[1] == 120.0f0
+
+    # Shift + wheel horizontal scroll
+    sr = widget_rect(ui, widget_id("m11_s2d"))
+    inp.mouse_x = sr.x + 20.0f0; inp.mouse_y = sr.y + 20.0f0
+    inp.key_mod = MOD_SHIFT; inp.wheel_y = -1.0f0
+    render_ergo!()
+    inp.wheel_y = 0.0f0; inp.key_mod = UInt16(0)
+    s_slot = state_find_slot(ui.store, widget_id("m11_s2d"))
+    @test s_slot > Int32(0) && ui.store.entries[s_slot].scroll_x > 0.0f0
+
+    # Table column divider drag
+    push_id!(ui, Int32(widget_id("m11_tbl").raw & 0x7fffffff))
+    push_id!(ui, 1)
+    hr = widget_rect(ui, Strata._scoped_id(ui, widget_id("tbl_hdr")))
+    pop_id!(ui); pop_id!(ui)
+    @test hr.w > 0.0f0
+    inp.mouse_x = hr.x + hr.w
+    inp.mouse_y = hr.y + hr.h * 0.5f0
+    inp.mouse_clicked = true; inp.mouse_down = true
+    render_ergo!()
+    @test ui_cursor(ui) == CURSOR_HRESIZE
+    inp.mouse_clicked = false; inp.mouse_x += 30.0f0
+    render_ergo!()
+    @test isapprox(tst.col_widths[1], 150.0f0; atol = 1.0f0)
+    inp.mouse_down = false
+    render_ergo!()
+    @test (@allocated render_ergo!()) == 0
+
+    # 4. Keyboard navigation: Tree (Enter/Right/Left), Menu (Down/Return), Dropdown (Down/Escape)
+    tree_open_res = Ref(false)
+    dd_sel = Ref(Int32(1))
+    dd_opts = ["One", "Two", "Three"]
+    function render_kb!()
+        reset!(list)
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0), 0.016f0)
+        begin_menu_bar!(ui)
+        if begin_menu!(ui, widget_id("kb_m"), "File")
+            ui_menu_item!(ui, widget_id("kb_mi1"), "Open") && (menu_act[] = true)
+            ui_menu_item!(ui, widget_id("kb_mi2"), "Save") && (menu_act[] = true)
+            end_menu!(ui)
+        end
+        end_menu_bar!(ui)
+        begin_vstack!(ui; gap = 6.0f0)
+        op, _ = begin_tree_node!(ui, widget_id("kb_tree"), "Root"; default_open = false)
+        tree_open_res[] = op
+        op && end_tree_node!(ui)
+        dd_sel[] = ui_dropdown!(ui, widget_id("kb_dd"), dd_sel[], dd_opts)
+        end_container!(ui)
+        end_frame!(ui, list)
+    end
+    render_kb!()
+    request_focus!(ui, widget_id("kb_tree"))
+    render_kb!()
+    inp.last_key = KEY_RETURN
+    render_kb!()
+    @test tree_open_res[] == true
+    inp.last_key = KEY_LEFT
+    render_kb!()
+    @test tree_open_res[] == false
+    inp.last_key = KEY_RIGHT
+    render_kb!()
+    @test tree_open_res[] == true
+
+    # Open menu -> KEY_DOWN -> KEY_RETURN
+    ui.overlays.menu_bar_open_id = widget_id("kb_m")
+    inp.last_key = KEY_DOWN
+    render_kb!()
+    inp.last_key = KEY_RETURN
+    render_kb!()
+    @test menu_act[] == true
+    @test ui.overlays.menu_bar_open_id == WIDGET_ID_NONE
+
+    # Open dropdown -> KEY_DOWN -> KEY_ESCAPE
+    request_focus!(ui, widget_id("kb_dd"))
+    inp.last_key = KEY_RETURN
+    render_kb!()
+    inp.last_key = KEY_DOWN
+    render_kb!()
+    @test dd_sel[] == Int32(2)
+    inp.last_key = KEY_ESCAPE
+    render_kb!()
+    inp.last_key = Int32(0)
+end
+
+
+@testset "EditHistory _history_evict_half!" begin
+    record!(h, kind, pos, data, cb, ca) = Strata.edit_history_record!(
+        h, kind, Int32(pos), Vector{UInt8}(data), 0, ncodeunits(data), Int32(cb), Int32(ca)
+    )
+    slab_bytes(h, n = Int(h.slab_used)) = String(h.slab[1:n])
+    function fill_independent!(h, n; start_char = 'a')
+        for i in 1:n
+            ch = string(Char(Int(start_char) + i - 1))
+            record!(h, Strata.EDIT_OP_INSERT, i - 1, ch, i - 1, i)
+        end
+        return h
+    end
+
+    @testset "empty and single-op histories clear" begin
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        Strata._history_evict_half!(h)
+        @test h.count == Int32(0)
+        @test h.cursor == Int32(0)
+        @test h.slab_used == Int32(0)
+
+        fill_independent!(h, 1)
+        @test h.count == Int32(1)
+        @test h.slab_used == Int32(1)
+        @test slab_bytes(h) == "a"
+        Strata._history_evict_half!(h)
+        @test h.count == Int32(0)
+        @test h.cursor == Int32(0)
+        @test h.slab_used == Int32(0)
+    end
+
+    @testset "evicts oldest half, compacts slab, preserves kept ops" begin
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        fill_independent!(h, 16)
+        @test h.count == Int32(16)
+        @test h.cursor == Int32(16)
+        @test h.slab_used == Int32(16)
+        @test slab_bytes(h) == "abcdefghijklmnop"
+
+        Strata._history_evict_half!(h)
+
+        @test h.count == Int32(8)
+        @test h.cursor == Int32(8)
+        @test h.slab_used == Int32(8)
+        @test slab_bytes(h) == "ijklmnop"
+        @test !Strata.edit_history_can_redo(h)
+        @test Strata.edit_history_can_undo(h)
+        for i in 1:8
+            op = h.ops[i]
+            @test op.kind == Strata.EDIT_OP_INSERT
+            @test op.pos == Int32(7 + i)          # original positions 8:15
+            @test op.slab_off == Int32(i - 1)
+            @test op.len == Int32(1)
+            @test op.cursor_before == Int32(7 + i)
+            @test op.cursor_after == Int32(8 + i)
+        end
+
+        # Odd count: 5 ops drop 2, keep the last 3, including a multi-byte payload.
+        h2 = EditHistory(; op_cap = 16, slab_cap = 256)
+        record!(h2, Strata.EDIT_OP_INSERT, 0, "ww", 0, 2)
+        record!(h2, Strata.EDIT_OP_INSERT, 2, "xx", 2, 4)
+        record!(h2, Strata.EDIT_OP_INSERT, 4, "yy", 4, 6)
+        record!(h2, Strata.EDIT_OP_INSERT, 6, "zz", 6, 8)
+        record!(h2, Strata.EDIT_OP_DELETE, 0, "QQ", 8, 6)
+        @test h2.count == Int32(5)
+        @test h2.slab_used == Int32(10)
+        @test slab_bytes(h2) == "wwxxyyzzQQ"
+        Strata._history_evict_half!(h2)
+        @test h2.count == Int32(3)
+        @test h2.cursor == Int32(3)
+        @test h2.slab_used == Int32(6)
+        @test slab_bytes(h2) == "yyzzQQ"
+        @test h2.ops[1].kind == Strata.EDIT_OP_INSERT && h2.ops[1].pos == Int32(4) && h2.ops[1].slab_off == Int32(0)
+        @test h2.ops[2].kind == Strata.EDIT_OP_INSERT && h2.ops[2].pos == Int32(6) && h2.ops[2].slab_off == Int32(2)
+        @test h2.ops[3].kind == Strata.EDIT_OP_DELETE && h2.ops[3].pos == Int32(0) && h2.ops[3].slab_off == Int32(4)
+        @test h2.ops[3].cursor_before == Int32(8) && h2.ops[3].cursor_after == Int32(6)
+    end
+
+    @testset "cursor in the evicted half resets to 0 and redo remains" begin
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        fill_independent!(h, 16)
+        h.cursor = Int32(3)   # inside the half that will be dropped
+        Strata._history_evict_half!(h)
+        @test h.count == Int32(8)
+        @test h.cursor == Int32(0)
+        @test !Strata.edit_history_can_undo(h)
+        @test Strata.edit_history_can_redo(h)
+        @test slab_bytes(h) == "ijklmnop"
+    end
+
+    @testset "does not split a continuation group at the midpoint" begin
+        # 16 ops; ops 8-10 are one undo group (8 starts, 9-10 have EDIT_OP_CONT).
+        # Midpoint drop would be 8, which would start keeping at op 9 (a CONT).
+        # Eviction must extend drop through the group and keep ops 11-16 intact.
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        fill_independent!(h, 7; start_char = 'a')
+        record!(h, Strata.EDIT_OP_DELETE, 0, "ABC", 7, 4)                          # op 8, group start
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 0, "XY", 4, 6)     # op 9
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 2, "Z", 6, 7)      # op 10
+        for i in 11:16
+            ch = string(Char(Int('A') + i - 11))
+            record!(h, Strata.EDIT_OP_INSERT, 10 + i, ch, 10 + i, 11 + i)
+        end
+        @test h.count == Int32(16)
+        @test (h.ops[8].kind & Strata.EDIT_OP_CONT) == 0x00
+        @test (h.ops[9].kind & Strata.EDIT_OP_CONT) != 0x00
+        @test (h.ops[10].kind & Strata.EDIT_OP_CONT) != 0x00
+
+        Strata._history_evict_half!(h)
+
+        @test h.count == Int32(6)
+        @test h.cursor == Int32(6)
+        @test h.slab_used == Int32(6)
+        @test slab_bytes(h) == "ABCDEF"
+        # First kept op must be a group start, not a CONT leftover from a split group.
+        @test (h.ops[1].kind & Strata.EDIT_OP_CONT) == 0x00
+        @test h.ops[1].kind == Strata.EDIT_OP_INSERT
+        @test h.ops[1].pos == Int32(21)
+        @test h.ops[1].slab_off == Int32(0)
+        for i in 2:6
+            @test (h.ops[i].kind & Strata.EDIT_OP_CONT) == 0x00
+            @test h.ops[i].slab_off == Int32(i - 1)
+        end
+    end
+
+    @testset "clears the ring when a continuation group covers the remainder" begin
+        # Two-op group: dropping half would leave only the CONT tail, so the
+        # whole history is discarded rather than splitting the group.
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        record!(h, Strata.EDIT_OP_DELETE, 0, "old", 3, 0)
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 0, "new!", 0, 4)
+        @test h.count == Int32(2)
+        Strata._history_evict_half!(h)
+        @test h.count == Int32(0)
+        @test h.cursor == Int32(0)
+        @test h.slab_used == Int32(0)
+
+        # Four-op group: midpoint plus CONT walk reaches the end, so clear.
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        record!(h, Strata.EDIT_OP_DELETE, 0, "wxyz", 4, 0)
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 0, "a", 0, 1)
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 1, "b", 1, 2)
+        record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 2, "c", 2, 3)
+        @test h.count == Int32(4)
+        Strata._history_evict_half!(h)
+        @test h.count == Int32(0)
+        @test h.cursor == Int32(0)
+        @test h.slab_used == Int32(0)
+    end
+
+    @testset "full ring of one continuation group clears before the next record" begin
+        # count == length(ops). The CONT walk must stop on `drop < cnt`.
+        # `drop <= cnt` reads ops[count + 1] and throws instead of clearing.
+        h = EditHistory(; op_cap = 16, slab_cap = 256)
+        record!(h, Strata.EDIT_OP_INSERT, 0, "a", 0, 1)
+        for _ in 1:15
+            record!(h, Strata.EDIT_OP_INSERT | Strata.EDIT_OP_CONT, 0, "b", 0, 1)
+        end
+        @test h.count == Int32(16)
+        @test length(h.ops) == 16
+        record!(h, Strata.EDIT_OP_INSERT, 0, "c", 0, 1)
+        @test h.count == Int32(1)
+        @test h.slab_used == Int32(1)
+    end
+
+    @testset "edit_history_record! evicts when the slab is full" begin
+        h = EditHistory(; op_cap = 32, slab_cap = 256)
+        payload = "ABCDEFGHIJKLMNOP"   # 16 bytes; 16 ops fill the 256-byte slab
+        for i in 1:16
+            off = (i - 1) * 16
+            record!(h, Strata.EDIT_OP_INSERT, off, payload, off, off + 16)
+        end
+        @test h.count == Int32(16)
+        @test h.slab_used == Int32(256)
+        record!(h, Strata.EDIT_OP_INSERT, 256, payload, 256, 272)
+        # Evict 8 ops (128 bytes), then append the new 16-byte payload.
+        @test h.count == Int32(9)
+        @test h.cursor == Int32(9)
+        @test h.slab_used == Int32(144)
+        @test slab_bytes(h, 128) == payload^8
+        @test slab_bytes(h) == payload^8 * payload
+        @test h.ops[1].slab_off == Int32(0)
+        @test h.ops[9].slab_off == Int32(128)
+        @test h.ops[9].pos == Int32(256)
+        @test h.ops[9].len == Int32(16)
+    end
+
+    @testset "TextBuffer undo stops at evicted history and redo is consistent" begin
+        # TextBuffer history cap is 128 ops. The 129th independent insert evicts
+        # the oldest 64, so undo can only walk back to the state after those 64.
+        alphabet(n) = String(UInt8['a' + UInt8((i - 1) % 26) for i in 1:n])
+        tb = TextBuffer("")
+        for i in 1:129
+            ch = UInt8['a' + UInt8((i - 1) % 26)]
+            @test text_buffer_insert_bytes!(tb, ch, Int32(1))
+        end
+        @test text_buffer_string(tb) == alphabet(129)
+        @test tb.history.count == Int32(65)    # 64 kept + the 129th insert
+        @test tb.history.cursor == Int32(65)
+        @test slab_bytes(tb.history) == alphabet(129)[65:129]
+
+        for _ in 1:65
+            @test text_buffer_undo!(tb)
+        end
+        @test text_buffer_string(tb) == alphabet(64)
+        @test tb.history.cursor == Int32(0)
+        @test text_buffer_undo!(tb) == false
+        @test text_buffer_string(tb) == alphabet(64)
+
+        for _ in 1:65
+            @test text_buffer_redo!(tb)
+        end
+        @test text_buffer_string(tb) == alphabet(129)
+        @test text_buffer_redo!(tb) == false
+        @test text_buffer_string(tb) == alphabet(129)
+    end
+
+    @testset "eviction loop progress guard (#75)" begin
+        # 1. Bounded-timeout subprocess with broken _history_evict_half!
+        #    Without the progress guard, edit_history_record! spins forever on a full slab.
+        proj_dir = normpath(joinpath(@__DIR__, ".."))
+        child_script = """
+        using Strata
+        # Warm up on a throwaway history before breaking eviction
+        warm_h = EditHistory(; op_cap = 16, slab_cap = 256)
+        warm_p = fill(UInt8('w'), 16)
+        for i in 1:17
+            Strata.edit_history_record!(warm_h, Strata.EDIT_OP_INSERT, Int32(0), warm_p, 0, 16, Int32(0), Int32(16))
+        end
+        Strata._history_ensure_group_space!(warm_h, 1, 16)
+
+        evict_calls = Ref(0)
+        @eval Strata function _history_evict_half!(h::EditHistory)::Nothing
+            \$evict_calls[] += 1
+            # First call is a no-op. A later call clears so a missing guard cannot spin.
+            if \$evict_calls[] > 1
+                edit_history_clear!(h)
+            end
+            return nothing
+        end
+        println(stdout, "READY")
+        flush(stdout)
+
+        function expect_evict_once(fail_code, thunk)
+            evict_calls[] = 0
+            err = try
+                thunk()
+                nothing
+            catch e
+                e
+            end
+            if !(err isa ErrorException && occursin("EditHistory eviction made no progress", err.msg) && evict_calls[] == 1)
+                println(stderr, "Check ", fail_code, " failed: ", repr(err), " calls=", evict_calls[])
+                exit(fail_code)
+            end
+            return nothing
+        end
+
+        p16 = fill(UInt8('a'), 16)
+        h_slab = EditHistory(; op_cap = 32, slab_cap = 256)
+        for i in 1:16
+            off = Int32((i - 1) * 16)
+            Strata.edit_history_record!(h_slab, Strata.EDIT_OP_INSERT, off, p16, 0, 16, off, off + Int32(16))
+        end
+        expect_evict_once(2, () -> Strata.edit_history_record!(h_slab, Strata.EDIT_OP_INSERT, Int32(256), p16, 0, 16, Int32(256), Int32(272)))
+
+        h_ops = EditHistory(; op_cap = 16, slab_cap = 256)
+        p1 = UInt8[0x61]
+        for i in 1:16
+            Strata.edit_history_record!(h_ops, Strata.EDIT_OP_INSERT, Int32(i - 1), p1, 0, 1, Int32(i - 1), Int32(i))
+        end
+        expect_evict_once(3, () -> Strata.edit_history_record!(h_ops, Strata.EDIT_OP_INSERT, Int32(16), p1, 0, 1, Int32(16), Int32(17)))
+
+        expect_evict_once(4, () -> Strata._history_ensure_group_space!(h_slab, 1, 16))
+        exit(0)
+        """
+        jcmd = Base.julia_cmd()
+        parts = String[jcmd.exec[1]]
+        for a in jcmd.exec[2:end]
+            (startswith(a, "--startup-file") || startswith(a, "--project") ||
+             startswith(a, "--code-coverage") || startswith(a, "--warn-overwrite")) && continue
+            push!(parts, a)
+        end
+        append!(parts, ["--startup-file=no", "--project=$proj_dir", "--code-coverage=none", "--warn-overwrite=no", "-e", child_script])
+        cmd = Cmd(parts)
+        out_pipe = Pipe()
+        err_pipe = Pipe()
+        proc = run(pipeline(cmd; stdout = out_pipe, stderr = err_pipe); wait = false)
+        close(out_pipe.in)
+        close(err_pipe.in)
+
+        ready = false
+        timed_out = false
+        err_text = ""
+        try
+            ready_task = @async begin
+                while !eof(out_pipe)
+                    ln = readline(out_pipe)
+                    ln == "READY" && return true
+                end
+                return false
+            end
+            err_task = @async read(err_pipe, String)
+            t_start = time()
+            while !istaskdone(ready_task) && (time() - t_start) < 120.0
+                sleep(0.02)
+            end
+            if istaskdone(ready_task)
+                ready = fetch(ready_task)
+            end
+            if ready
+                t_wait = time()
+                while process_running(proc) && (time() - t_wait) < 3.0
+                    sleep(0.02)
+                end
+                if process_running(proc)
+                    timed_out = true
+                    kill(proc, Base.SIGKILL)
+                end
+            elseif process_running(proc)
+                timed_out = true
+                kill(proc, Base.SIGKILL)
+            end
+            wait(proc)
+            err_text = fetch(err_task)
+        finally
+            close(out_pipe)
+            close(err_pipe)
+        end
+        if !timed_out && !success(proc) && !isempty(err_text)
+            println(stderr, "Subprocess stderr:\n", err_text)
+        end
+        @test ready
+        @test !timed_out
+        @test success(proc)
+
+        # 2. In-process guard tests with 1-shot spy eviction functions (instant, no hang on mutant)
+        function make_oneshot(mutator)
+            calls = Ref(0)
+            return calls, function (eh::EditHistory)
+                calls[] += 1
+                if calls[] == 1
+                    mutator(eh)
+                else
+                    Strata.edit_history_clear!(eh)
+                end
+                return nothing
+            end
+        end
+        function full_slab_history()
+            eh = EditHistory(; op_cap = 32, slab_cap = 256)
+            p16_str = "xxxxxxxxxxxxxxxx"
+            for i in 1:16
+                off = (i - 1) * 16
+                record!(eh, Strata.EDIT_OP_INSERT, off, p16_str, off, off + 16)
+            end
+            return eh
+        end
+
+        for (label, mutator) in (
+            ("no-op eviction", eh -> nothing),
+            ("count grows while slab shrinks", eh -> (eh.count += Int32(1); eh.slab_used -= Int32(16))),
+            ("slab grows while count shrinks", eh -> (eh.count -= Int32(1); eh.slab_used += Int32(16))),
+            ("negative count", eh -> (eh.count = Int32(-1); eh.slab_used -= Int32(16))),
+            ("negative slab_used", eh -> (eh.count -= Int32(1); eh.slab_used = Int32(-1))),
+        )
+            eh = full_slab_history()
+            calls, spy = make_oneshot(mutator)
+            @test_throws "EditHistory eviction made no progress" Strata._history_evict_until_space!(spy, eh, 1, 16)
+            @test calls[] == 1
+        end
+
+        # In-process one-shot. edit_history_record! and _history_ensure_group_space!
+        # must call _history_evict_half! exactly once. invokelatest sees the override
+        # from inside this testset; the subprocess above is not the killer.
+        begin
+            wire_calls = Ref(0)
+            @eval Strata function _history_evict_half!(h::EditHistory)::Nothing
+                $wire_calls[] += 1
+                if $wire_calls[] > 1
+                    edit_history_clear!(h)
+                end
+                return nothing
+            end
+            function assert_wired!(thunk)
+                wire_calls[] = 0
+                err = try
+                    Base.invokelatest(thunk)
+                    nothing
+                catch e
+                    e
+                end
+                msg = err isa ErrorException ? err.msg : ""
+                @test err isa ErrorException
+                @test occursin("EditHistory eviction made no progress", msg)
+                @test wire_calls[] == 1
+                return nothing
+            end
+            try
+                h_wire_slab = full_slab_history()
+                p_wire = fill(UInt8('a'), 16)
+                assert_wired!(() -> Strata.edit_history_record!(
+                    h_wire_slab, Strata.EDIT_OP_INSERT, Int32(256), p_wire, 0, 16, Int32(256), Int32(272)))
+
+                h_wire_ops = EditHistory(; op_cap = 16, slab_cap = 256)
+                p_one = UInt8[0x61]
+                for i in 1:16
+                    Strata.edit_history_record!(h_wire_ops, Strata.EDIT_OP_INSERT, Int32(i - 1), p_one, 0, 1, Int32(i - 1), Int32(i))
+                end
+                assert_wired!(() -> Strata.edit_history_record!(
+                    h_wire_ops, Strata.EDIT_OP_INSERT, Int32(16), p_one, 0, 1, Int32(16), Int32(17)))
+
+                h_wire_ens = full_slab_history()
+                assert_wired!(() -> Strata._history_ensure_group_space!(h_wire_ens, 1, 16))
+            finally
+                path = normpath(joinpath(@__DIR__, "..", "src", "ui_state.jl"))
+                lines = readlines(path)
+                start = findfirst(l -> startswith(lstrip(l), "function _history_evict_half!"), lines)
+                finish = findnext(==("end"), lines, start + 1)
+                Core.eval(Strata, Meta.parse(join(lines[start:finish], "\n")))
+            end
+        end
+
+        # Valid progress when only slab_used shrinks (count == 0, slab_used == 256 -> cleared to (0, 0))
+        h_only_slab = EditHistory(; op_cap = 16, slab_cap = 256)
+        h_only_slab.slab_used = Int32(256)
+        Strata._history_evict_until_space!(Strata._history_evict_half!, h_only_slab, 1, 16)
+        @test h_only_slab.count == Int32(0)
+        @test h_only_slab.slab_used == Int32(0)
+
+        # Valid progress when only count shrinks (need_ops = 1, need_bytes = 0)
+        h_only_cnt = EditHistory(; op_cap = 16, slab_cap = 256)
+        fill_independent!(h_only_cnt, 16)
+        calls_cnt, spy_cnt = make_oneshot(eh -> (eh.count = Int32(8)))
+        Strata._history_evict_until_space!(spy_cnt, h_only_cnt, 1, 0)
+        @test calls_cnt[] == 1
+        @test h_only_cnt.count == Int32(8)
+        @test h_only_cnt.slab_used == Int32(16)
+
+        # Exact boundary fits without eviction
+        h_fit = EditHistory(; op_cap = 16, slab_cap = 256)
+        fill_independent!(h_fit, 15)
+        record!(h_fit, Strata.EDIT_OP_INSERT, 15, "p", 15, 16)
+        @test h_fit.count == Int32(16)
+        @test h_fit.slab_used == Int32(16)
+
+        h_sfit = EditHistory(; op_cap = 32, slab_cap = 256)
+        p16 = fill(UInt8('z'), 16)
+        for i in 1:15
+            Strata.edit_history_record!(h_sfit, Strata.EDIT_OP_INSERT, Int32((i - 1) * 16), p16, 0, 16, Int32(0), Int32(16))
+        end
+        Strata.edit_history_record!(h_sfit, Strata.EDIT_OP_INSERT, Int32(240), p16, 0, 16, Int32(0), Int32(16))
+        @test h_sfit.count == Int32(16)
+        @test h_sfit.slab_used == Int32(256)
+
+        # len == 0 is a no-op; isempty(h.ops) clears and returns nothing
+        Strata.edit_history_record!(h_sfit, Strata.EDIT_OP_INSERT, Int32(0), p16, 0, 0, Int32(0), Int32(0))
+        @test h_sfit.count == Int32(16)
+        @test h_sfit.slab_used == Int32(256)
+        h_empty_ops = EditHistory(Strata.EditOp[], Vector{UInt8}(undef, 256), Int32(0), Int32(0), Int32(0))
+        h_empty_ops.slab_used = Int32(10)
+        Strata.edit_history_record!(h_empty_ops, Strata.EDIT_OP_INSERT, Int32(0), p16, 0, 1, Int32(0), Int32(1))
+        @test h_empty_ops.slab_used == Int32(0)
+
+        # _history_ensure_group_space! exact cap boundaries and redo-tail truncation
+        h_grp = EditHistory(; op_cap = 16, slab_cap = 256)
+        @test Strata._history_ensure_group_space!(h_grp, length(h_grp.ops), 1)
+        @test !Strata._history_ensure_group_space!(h_grp, length(h_grp.ops) + 1, 1)
+        @test Strata._history_ensure_group_space!(h_grp, 1, length(h_grp.slab))
+        @test !Strata._history_ensure_group_space!(h_grp, 1, length(h_grp.slab) + 1)
+
+        fill_independent!(h_grp, 4)
+        h_grp.cursor = Int32(0)
+        @test Strata._history_ensure_group_space!(h_grp, 1, 1)
+        @test h_grp.count == Int32(0)
+        @test h_grp.slab_used == Int32(0)
+
+        fill_independent!(h_grp, 4)
+        h_grp.cursor = Int32(1)
+        @test Strata._history_ensure_group_space!(h_grp, 1, 1)
+        @test h_grp.count == Int32(1)
+        @test h_grp.slab_used == Int32(1)
+
+        # 3. Zero-allocation steady-state check including eviction
+        function _steady_record_evict!(eh::EditHistory, buf::Vector{UInt8})
+            for i in 1:20
+                Strata.edit_history_record!(eh, Strata.EDIT_OP_INSERT, Int32(0), buf, 0, 16, Int32(0), Int32(16))
+            end
+            return nothing
+        end
+        h_alloc = EditHistory(; op_cap = 32, slab_cap = 256)
+        _steady_record_evict!(h_alloc, p16)
+        _steady_record_evict!(h_alloc, p16)
+        @test (@allocated _steady_record_evict!(h_alloc, p16)) == 0
+    end
+end

@@ -1,0 +1,1131 @@
+# Pure Core UI State, WidgetID hashing, Theme, and Retained WidgetStateStore.
+# Zero I/O, zero C/FFI, zero Framebuffer — 100% concrete and --trim=safe.
+
+"""
+    Edges(top, right, bottom, left)
+    Edges(all::Float32)
+    Edges(v::Float32, h::Float32)
+
+Concrete `isbits` padding/margin inset values in logical pixels.
+"""
+struct Edges
+    top::Float32
+    right::Float32
+    bottom::Float32
+    left::Float32
+end
+
+@inline Edges(all::Float32) = Edges(all, all, all, all)
+@inline Edges(v::Float32, h::Float32) = Edges(v, h, v, h)
+
+@enum Align::UInt8 begin
+    ALIGN_START = 0x00
+    ALIGN_CENTER = 0x01
+    ALIGN_END = 0x02
+    ALIGN_STRETCH = 0x03
+end
+"""
+    Align
+    ALIGN_START
+    ALIGN_CENTER
+    ALIGN_END
+    ALIGN_STRETCH
+
+Cross-axis alignment mode (`UInt8` enum) for layout containers ([`begin_hstack!`](@ref), [`begin_vstack!`](@ref)).
+"""
+Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH
+
+"""
+    WidgetID(raw::UInt64)
+
+Concrete `isbits` 64-bit FNV-1a widget identifier for retained state lookup in [`WidgetStateStore`](@ref).
+Construct via [`widget_id`](@ref).
+"""
+struct WidgetID
+    raw::UInt64
+end
+
+"""
+    WIDGET_ID_NONE
+
+Sentinel empty [`WidgetID`](@ref) (`WidgetID(UInt64(0))`).
+"""
+const WIDGET_ID_NONE = WidgetID(UInt64(0))
+const _FNV_OFFSET = UInt64(0xcbf29ce484222325)
+const _FNV_PRIME  = UInt64(0x00000100000001b3)
+
+@inline function _fnv_mix_u64(h::UInt64, x::UInt64)::UInt64
+    for s in 0:8:56
+        h = xor(h, (x >> s) & UInt64(0xff)) * _FNV_PRIME
+    end
+    return h
+end
+
+"""
+    widget_id(label::String, parent::WidgetID = WIDGET_ID_NONE) -> WidgetID
+    widget_id(key::Int32, parent::WidgetID = WIDGET_ID_NONE) -> WidgetID
+    widget_id(key::Int, parent::WidgetID = WIDGET_ID_NONE) -> WidgetID
+
+Compute a deterministic 64-bit FNV-1a [`WidgetID`](@ref) from `label` or `key`,
+optionally scoped under `parent` (`0 B` allocation).
+
+# Examples
+```jldoctest
+julia> id1 = widget_id("save_btn"); id2 = widget_id("save_btn"); id1 == id2 && id1 != WIDGET_ID_NONE
+true
+```
+"""
+function widget_id(label::String, parent::WidgetID = WIDGET_ID_NONE)::WidgetID
+    h = parent.raw == UInt64(0) ? _FNV_OFFSET : _fnv_mix_u64(_FNV_OFFSET, parent.raw)
+    n = ncodeunits(label)
+    @inbounds for i in 1:n
+        h = xor(h, UInt64(codeunit(label, i))) * _FNV_PRIME
+    end
+    return WidgetID(h == UInt64(0) ? UInt64(1) : h)
+end
+
+@inline function widget_id(key::Int32, parent::WidgetID = WIDGET_ID_NONE)::WidgetID
+    h = parent.raw == UInt64(0) ? _FNV_OFFSET : _fnv_mix_u64(_FNV_OFFSET, parent.raw)
+    h = _fnv_mix_u64(h, reinterpret(UInt64, Int64(key)))
+    return WidgetID(h == UInt64(0) ? UInt64(1) : h)
+end
+
+@inline widget_id(key::Int, parent::WidgetID = WIDGET_ID_NONE)::WidgetID =
+    widget_id(Int32(key), parent)
+
+"""
+    Theme
+
+Concrete `isbits` color palette and typography/spacing metrics used by [`UIContext`](@ref).
+Construct presets with [`default_theme`](@ref), [`dark_theme`](@ref), or [`light_theme`](@ref),
+and apply via [`set_theme!`](@ref) or [`push_style!`](@ref).
+"""
+struct Theme
+    bg::ColorRGBA
+    surface::ColorRGBA
+    surface_alt::ColorRGBA
+    border::ColorRGBA
+    border_focus::ColorRGBA
+    accent::ColorRGBA
+    accent_hover::ColorRGBA
+    accent_active::ColorRGBA
+    accent_alt::ColorRGBA
+    accent_alt_hover::ColorRGBA
+    accent_alt_active::ColorRGBA
+    text::ColorRGBA
+    text_muted::ColorRGBA
+    success::ColorRGBA
+    warning::ColorRGBA
+    danger::ColorRGBA
+    radius_sm::Float32
+    radius_md::Float32
+    border_width::Float32
+    font_sm::Float32
+    font_md::Float32
+    font_lg::Float32
+    panel_header_h::Float32
+end
+
+"""
+    default_theme() -> Theme
+
+Return the default dark engineering [`Theme`](@ref).
+"""
+function default_theme()::Theme
+    return Theme(
+        rgba(11, 17, 32),        # bg
+        rgba(30, 41, 59, 240),   # surface
+        rgba(15, 23, 42, 245),   # surface_alt
+        rgba(71, 85, 105, 255),  # border
+        rgba(147, 197, 253, 220),# border_focus
+        rgba(37, 99, 235, 235),  # accent
+        rgba(59, 130, 246, 255), # accent_hover
+        rgba(29, 78, 216, 255),  # accent_active
+        rgba(5, 150, 105, 235),  # accent_alt
+        rgba(16, 185, 129, 255), # accent_alt_hover
+        rgba(4, 120, 87, 255),   # accent_alt_active
+        rgba(248, 250, 252),     # text
+        rgba(148, 163, 184),     # text_muted
+        rgba(52, 211, 153),      # success
+        rgba(250, 204, 21),      # warning
+        rgba(248, 113, 113),     # danger
+        6.0f0,                   # radius_sm
+        12.0f0,                  # radius_md
+        1.5f0,                   # border_width
+        16.0f0,                  # font_sm
+        19.0f0,                  # font_md
+        28.0f0,                  # font_lg
+        40.0f0                   # panel_header_h
+    )
+end
+
+"""
+    dark_theme() -> Theme
+
+Alias for [`default_theme`](@ref), returning the dark engineering [`Theme`](@ref).
+"""
+@inline dark_theme()::Theme = default_theme()
+
+"""
+    light_theme() -> Theme
+
+Return the high-contrast light [`Theme`](@ref) preset.
+"""
+function light_theme()::Theme
+    return Theme(
+        rgba(241, 245, 249),     # bg
+        rgba(255, 255, 255, 245),# surface
+        rgba(226, 232, 240, 245),# surface_alt
+        rgba(148, 163, 184, 255),# border
+        rgba(37, 99, 235, 230),  # border_focus
+        rgba(37, 99, 235, 240),  # accent
+        rgba(29, 78, 216, 255),  # accent_hover
+        rgba(30, 64, 175, 255),  # accent_active
+        rgba(5, 150, 105, 240),  # accent_alt
+        rgba(4, 120, 87, 255),   # accent_alt_hover
+        rgba(6, 95, 70, 255),    # accent_alt_active
+        rgba(15, 23, 42),        # text
+        rgba(71, 85, 105),       # text_muted
+        rgba(5, 150, 105),       # success
+        rgba(217, 119, 6),       # warning
+        rgba(220, 38, 38),       # danger
+        6.0f0,                   # radius_sm
+        12.0f0,                  # radius_md
+        1.5f0,                   # border_width
+        16.0f0,                  # font_sm
+        19.0f0,                  # font_md
+        28.0f0,                  # font_lg
+        40.0f0                   # panel_header_h
+    )
+end
+
+"""
+    compact_theme() -> Theme
+
+Return a denser dark [`Theme`](@ref) preset with smaller typography and panel headers for tool-heavy layouts.
+"""
+function compact_theme()::Theme
+    base = dark_theme()
+    return Theme(
+        base.bg, base.surface, base.surface_alt, base.border, base.border_focus,
+        base.accent, base.accent_hover, base.accent_active,
+        base.accent_alt, base.accent_alt_hover, base.accent_alt_active,
+        base.text, base.text_muted, base.success, base.warning, base.danger,
+        3.0f0, 6.0f0, 1.0f0,
+        14.0f0, 16.0f0, 22.0f0, 32.0f0
+    )
+end
+
+"""
+    high_contrast_theme() -> Theme
+
+Return a WCAG AAA high-contrast dark [`Theme`](@ref) preset with crisp white borders and vivid accents.
+"""
+function high_contrast_theme()::Theme
+    return Theme(
+        rgba(0, 0, 0),           # bg
+        rgba(13, 13, 13, 255),   # surface
+        rgba(28, 28, 28, 255),   # surface_alt
+        rgba(255, 255, 255, 255),# border
+        rgba(255, 255, 0, 255),  # border_focus
+        rgba(0, 229, 255, 255),  # accent
+        rgba(102, 240, 255, 255),# accent_hover
+        rgba(0, 184, 212, 255),  # accent_active
+        rgba(255, 255, 0, 255),  # accent_alt
+        rgba(255, 255, 128, 255),# accent_alt_hover
+        rgba(204, 204, 0, 255),  # accent_alt_active
+        rgba(255, 255, 255),     # text
+        rgba(212, 212, 212),     # text_muted
+        rgba(0, 255, 128),       # success
+        rgba(255, 214, 0),       # warning
+        rgba(255, 82, 82),       # danger
+        4.0f0,                   # radius_sm
+        8.0f0,                   # radius_md
+        2.0f0,                   # border_width
+        17.0f0,                  # font_sm
+        20.0f0,                  # font_md
+        28.0f0,                  # font_lg
+        40.0f0                   # panel_header_h
+    )
+end
+
+"""
+    scale_theme(th::Theme, factor::Float32) -> Theme
+
+Return a copy of `th` with typography, radii, and panel header height scaled by `factor` (clamped to `[0.75, 2.0]`, `0 B`).
+"""
+@inline function scale_theme(th::Theme, factor::Float32)::Theme
+    f = clamp(factor, 0.75f0, 2.0f0)
+    return Theme(
+        th.bg, th.surface, th.surface_alt, th.border, th.border_focus,
+        th.accent, th.accent_hover, th.accent_active,
+        th.accent_alt, th.accent_alt_hover, th.accent_alt_active,
+        th.text, th.text_muted, th.success, th.warning, th.danger,
+        th.radius_sm * f, th.radius_md * f, th.border_width,
+        th.font_sm * f, th.font_md * f, th.font_lg * f, th.panel_header_h * f
+    )
+end
+
+"""
+    with_theme(th::Theme; ...) -> Theme
+
+Return a copy of `th` with any specified color or metric keyword arguments overridden (`0 B`).
+"""
+@inline function with_theme(th::Theme;
+                            bg::ColorRGBA = th.bg,
+                            surface::ColorRGBA = th.surface,
+                            surface_alt::ColorRGBA = th.surface_alt,
+                            border::ColorRGBA = th.border,
+                            border_focus::ColorRGBA = th.border_focus,
+                            accent::ColorRGBA = th.accent,
+                            accent_hover::ColorRGBA = th.accent_hover,
+                            accent_active::ColorRGBA = th.accent_active,
+                            accent_alt::ColorRGBA = th.accent_alt,
+                            accent_alt_hover::ColorRGBA = th.accent_alt_hover,
+                            accent_alt_active::ColorRGBA = th.accent_alt_active,
+                            text::ColorRGBA = th.text,
+                            text_muted::ColorRGBA = th.text_muted,
+                            success::ColorRGBA = th.success,
+                            warning::ColorRGBA = th.warning,
+                            danger::ColorRGBA = th.danger,
+                            radius_sm::Float32 = th.radius_sm,
+                            radius_md::Float32 = th.radius_md,
+                            border_width::Float32 = th.border_width,
+                            font_sm::Float32 = th.font_sm,
+                            font_md::Float32 = th.font_md,
+                            font_lg::Float32 = th.font_lg,
+                            panel_header_h::Float32 = th.panel_header_h)::Theme
+    return Theme(
+        bg, surface, surface_alt, border, border_focus,
+        accent, accent_hover, accent_active,
+        accent_alt, accent_alt_hover, accent_alt_active,
+        text, text_muted, success, warning, danger,
+        radius_sm, radius_md, border_width,
+        font_sm, font_md, font_lg, panel_header_h
+    )
+end
+
+const ENTRY_FLAG_SPLIT_INIT   = UInt32(0x01)
+const ENTRY_FLAG_OPEN         = UInt32(0x02)
+const ENTRY_FLAG_DRAGGING     = UInt32(0x04)
+const ENTRY_FLAG_SECTION_INIT = UInt32(0x08)
+const ENTRY_FLAG_TREE_INIT    = UInt32(0x10)
+const ENTRY_FLAG_DRAGGING_H   = UInt32(0x20)
+"""
+    ENTRY_FLAG_SPLIT_INIT
+    ENTRY_FLAG_OPEN
+    ENTRY_FLAG_DRAGGING
+    ENTRY_FLAG_SECTION_INIT
+    ENTRY_FLAG_TREE_INIT
+
+Bitmask flags (`UInt32`) stored in [`WidgetEntry`](@ref) `.flags` inside [`WidgetStateStore`](@ref).
+"""
+ENTRY_FLAG_SPLIT_INIT, ENTRY_FLAG_OPEN, ENTRY_FLAG_DRAGGING, ENTRY_FLAG_SECTION_INIT, ENTRY_FLAG_TREE_INIT
+
+"""
+    WidgetEntry
+
+Concrete `isbits` retained per-widget state slot in [`WidgetStateStore`](@ref),
+storing resolved `rect`, scroll offsets, split ratio, and interaction flags.
+"""
+struct WidgetEntry
+    id::WidgetID
+    last_seen_frame::UInt32
+    scroll_x::Float32
+    scroll_y::Float32
+    scroll_target_y::Float32
+    split_ratio::Float32
+    hover_t::Float32
+    active_t::Float32
+    flags::UInt32
+    last_rect::Rect
+    content_h::Float32
+    drag_offset::Float32
+end
+
+@inline function _empty_widget_entry()::WidgetEntry
+    return WidgetEntry(
+        WIDGET_ID_NONE, UInt32(0),
+        0.0f0, 0.0f0, 0.0f0, 0.35f0, 0.0f0, 0.0f0,
+        UInt32(0), Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),
+        0.0f0, 0.0f0
+    )
+end
+
+"""
+    DragPayload
+
+Concrete `isbits` active drag-and-drop payload stored in [`UIContext`](@ref) for
+[`begin_drag_source!`](@ref) and [`begin_drop_target!`](@ref) (`0 B/frame`).
+"""
+struct DragPayload
+    active::Bool
+    dragging::Bool
+    kind::UInt16
+    source_id::WidgetID
+    index::Int32
+    start_x::Float32
+    start_y::Float32
+end
+
+@inline _empty_drag_payload()::DragPayload =
+    DragPayload(false, false, UInt16(0), WIDGET_ID_NONE, Int32(0), 0.0f0, 0.0f0)
+
+"""
+    WidgetStateStore(cap::Int = 512)
+
+Open-addressing hash table mapping [`WidgetID`](@ref) to [`WidgetEntry`](@ref) across frames
+with `0 B` steady-state allocations.
+"""
+mutable struct WidgetStateStore
+    entries::Vector{WidgetEntry}
+    capacity::Int32
+    count::Int32
+end
+
+function WidgetStateStore(cap::Int = 512)
+    p2 = 16
+    while p2 < cap
+        p2 *= 2
+    end
+    entries = Vector{WidgetEntry}(undef, p2)
+    empty = _empty_widget_entry()
+    @inbounds for i in 1:p2
+        entries[i] = empty
+    end
+    return WidgetStateStore(entries, Int32(p2), Int32(0))
+end
+
+"""
+    state_find_slot(store::WidgetStateStore, id::WidgetID) -> Int32
+
+Return the 1-based slot index of `id` in `store`, or `Int32(0)` if not present (`0 B` allocation).
+"""
+function state_find_slot(store::WidgetStateStore, id::WidgetID)::Int32
+    id.raw == UInt64(0) && return Int32(0)
+    cap = Int(store.capacity)
+    mask = UInt64(cap - 1)
+    idx = Int(id.raw & mask) + 1
+    entries = store.entries
+    @inbounds for _ in 1:cap
+        e = entries[idx]
+        if e.id.raw == id.raw
+            return Int32(idx)
+        elseif e.id.raw == UInt64(0)
+            return Int32(0)
+        end
+        idx = (idx == cap) ? 1 : (idx + 1)
+    end
+    return Int32(0)
+end
+
+function _store_compact_or_grow!(store::WidgetStateStore, frame::UInt32)::Nothing
+    old_entries = store.entries
+    old_cap = Int(store.capacity)
+    live = 0
+    @inbounds for i in 1:old_cap
+        e = old_entries[i]
+        if e.id.raw != UInt64(0) && (frame - e.last_seen_frame) <= UInt32(2)
+            live += 1
+        end
+    end
+    new_cap = (live * 2 >= old_cap) ? (old_cap * 2) : old_cap
+    new_entries = Vector{WidgetEntry}(undef, new_cap)
+    empty = _empty_widget_entry()
+    @inbounds for i in 1:new_cap
+        new_entries[i] = empty
+    end
+    mask = UInt64(new_cap - 1)
+    inserted = Int32(0)
+    @inbounds for i in 1:old_cap
+        e = old_entries[i]
+        if e.id.raw != UInt64(0) && (frame - e.last_seen_frame) <= UInt32(2)
+            idx = Int(e.id.raw & mask) + 1
+            while new_entries[idx].id.raw != UInt64(0)
+                idx = (idx == new_cap) ? 1 : (idx + 1)
+            end
+            new_entries[idx] = e
+            inserted += Int32(1)
+        end
+    end
+    store.entries = new_entries
+    store.capacity = Int32(new_cap)
+    store.count = inserted
+    return nothing
+end
+
+@inline function _lerp_rgba(a::ColorRGBA, b::ColorRGBA, t::Float32)::ColorRGBA
+    tt = clamp(t, 0.0f0, 1.0f0)
+    tt <= 0.0f0 && return a
+    tt >= 1.0f0 && return b
+    ar = Float32(color_r(a)); ag = Float32(color_g(a)); ab = Float32(color_b(a)); aa = Float32(color_a(a))
+    br = Float32(color_r(b)); bg = Float32(color_g(b)); bb = Float32(color_b(b)); ba = Float32(color_a(b))
+    return rgba(
+        unsafe_trunc(Int, clamp(ar + (br - ar) * tt + 0.5f0, 0.0f0, 255.0f0)),
+        unsafe_trunc(Int, clamp(ag + (bg - ag) * tt + 0.5f0, 0.0f0, 255.0f0)),
+        unsafe_trunc(Int, clamp(ab + (bb - ab) * tt + 0.5f0, 0.0f0, 255.0f0)),
+        unsafe_trunc(Int, clamp(aa + (ba - aa) * tt + 0.5f0, 0.0f0, 255.0f0))
+    )
+end
+
+function state_step_anim!(store::WidgetStateStore, id::WidgetID, hov::Bool, act::Bool,
+                          dt::Float32, frame::UInt32)::Tuple{Float32, Float32, Bool}
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return (hov ? 1.0f0 : 0.0f0, act ? 1.0f0 : 0.0f0, false)
+    @inbounds begin
+        e = store.entries[slot]
+        step = clamp(dt * 10.0f0, 0.01f0, 1.0f0)
+        th = hov ? 1.0f0 : 0.0f0
+        ta = act ? 1.0f0 : 0.0f0
+        nh = abs(th - e.hover_t) <= 0.01f0 ? th : (e.hover_t + (th - e.hover_t) * step)
+        na = abs(ta - e.active_t) <= 0.01f0 ? ta : (e.active_t + (ta - e.active_t) * step)
+        moving = (nh != th) || (na != ta)
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+            nh, na, e.flags, e.last_rect, e.content_h, e.drag_offset
+        )
+        return (nh, na, moving)
+    end
+end
+
+"""
+    state_get_or_insert!(store::WidgetStateStore, id::WidgetID, frame::UInt32) -> Int32
+
+Look up `id` in `store` or insert a fresh [`WidgetEntry`](@ref) stamped with `frame`,
+returning its 1-based slot index (`0 B` steady-state allocation).
+"""
+function state_get_or_insert!(store::WidgetStateStore, id::WidgetID, frame::UInt32)::Int32
+    id.raw == UInt64(0) && return Int32(0)
+    if (Int(store.count) + 1) * 4 >= Int(store.capacity) * 3
+        _store_compact_or_grow!(store, frame)
+    end
+    cap = Int(store.capacity)
+    mask = UInt64(cap - 1)
+    idx = Int(id.raw & mask) + 1
+    entries = store.entries
+    @inbounds for _ in 1:cap
+        e = entries[idx]
+        if e.id.raw == id.raw
+            entries[idx] = WidgetEntry(
+                e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+                e.hover_t, e.active_t, e.flags, e.last_rect,
+                e.content_h, e.drag_offset
+            )
+            return Int32(idx)
+        elseif e.id.raw == UInt64(0)
+            entries[idx] = WidgetEntry(
+                id, frame, 0.0f0, 0.0f0, 0.0f0, 0.35f0,
+                0.0f0, 0.0f0, UInt32(0), Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),
+                0.0f0, 0.0f0
+            )
+            store.count += Int32(1)
+            return Int32(idx)
+        end
+        idx = (idx == cap) ? 1 : (idx + 1)
+    end
+    return Int32(0)
+end
+
+"""
+    state_update_rect!(store::WidgetStateStore, id::WidgetID, rect::Rect, frame::UInt32)
+
+Record the resolved layout `rect` for `id` in `store` (`0 B` allocation).
+"""
+function state_update_rect!(store::WidgetStateStore, id::WidgetID, rect::Rect, frame::UInt32)::Nothing
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return nothing
+    @inbounds begin
+        e = store.entries[slot]
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+            e.hover_t, e.active_t, e.flags, rect, e.content_h, e.drag_offset
+        )
+    end
+    return nothing
+end
+
+"""
+    state_update_scroll!(store::WidgetStateStore, id::WidgetID, sx::Float32, sy::Float32, drag_off::Float32, flags::UInt32, frame::UInt32; target_y = sy)
+
+Update retained scroll offsets `(sx, sy)` and `target_y` for `id` in `store` (`0 B` allocation).
+"""
+function state_update_scroll!(store::WidgetStateStore, id::WidgetID, sx::Float32, sy::Float32,
+                              drag_off::Float32, flags::UInt32, frame::UInt32;
+                              target_y::Float32 = sy)::Nothing
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return nothing
+    @inbounds begin
+        e = store.entries[slot]
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, sx, sy, target_y, e.split_ratio,
+            e.hover_t, e.active_t, flags, e.last_rect, e.content_h, drag_off
+        )
+    end
+    return nothing
+end
+
+"""
+    state_update_content_h!(store::WidgetStateStore, id::WidgetID, content_h::Float32, frame::UInt32)
+
+Record measured scrollable `content_h` for `id` in `store` (`0 B` allocation).
+"""
+function state_update_content_h!(store::WidgetStateStore, id::WidgetID, content_h::Float32, frame::UInt32)::Nothing
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return nothing
+    @inbounds begin
+        e = store.entries[slot]
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+            e.hover_t, e.active_t, e.flags, e.last_rect, content_h, e.drag_offset
+        )
+    end
+    return nothing
+end
+
+"""
+    state_update_split!(store::WidgetStateStore, id::WidgetID, ratio::Float32, flags::UInt32, frame::UInt32)
+
+Update retained split `ratio` and `flags` for `id` in `store` (`0 B` allocation).
+"""
+function state_update_split!(store::WidgetStateStore, id::WidgetID, ratio::Float32, flags::UInt32, frame::UInt32)::Nothing
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return nothing
+    @inbounds begin
+        e = store.entries[slot]
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, ratio,
+            e.hover_t, e.active_t, flags, e.last_rect, e.content_h, e.drag_offset
+        )
+    end
+    return nothing
+end
+
+"""
+    state_update_flags!(store::WidgetStateStore, id::WidgetID, flags::UInt32, frame::UInt32)
+
+Update retained bitmask `flags` for `id` in `store` (`0 B` allocation).
+"""
+function state_update_flags!(store::WidgetStateStore, id::WidgetID, flags::UInt32, frame::UInt32)::Nothing
+    slot = state_get_or_insert!(store, id, frame)
+    slot <= Int32(0) && return nothing
+    @inbounds begin
+        e = store.entries[slot]
+        store.entries[slot] = WidgetEntry(
+            e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+            e.hover_t, e.active_t, flags, e.last_rect, e.content_h, e.drag_offset
+        )
+    end
+    return nothing
+end
+
+"""
+    FocusState(cap::Int = 256)
+
+Tracks the currently focused [`WidgetID`](@ref) and the per-frame Tab-order focusable widget ring.
+"""
+mutable struct FocusState
+    focused_id::WidgetID
+    requested_focus::WidgetID
+    clicked_any_focusable::Bool
+    focus_order::Vector{WidgetID}
+    focus_count::Int32
+    prev_focus_order::Vector{WidgetID}
+    prev_focus_count::Int32
+end
+
+function FocusState(cap::Int = 256)
+    return FocusState(
+        WIDGET_ID_NONE, WIDGET_ID_NONE, false,
+        fill(WIDGET_ID_NONE, cap), Int32(0),
+        fill(WIDGET_ID_NONE, cap), Int32(0)
+    )
+end
+
+const EDIT_OP_INSERT = UInt8(0x01)
+const EDIT_OP_DELETE = UInt8(0x02)
+const EDIT_OP_CONT   = UInt8(0x80)
+const EDIT_OP_MASK   = UInt8(0x0f)
+
+"""
+    EditOp
+
+Concrete `isbits` edit operation (`0x01=insert`, `0x02=delete`, `0x80=continues previous step`) stored inside [`EditHistory`](@ref).
+"""
+struct EditOp
+    kind::UInt8
+    pos::Int32
+    slab_off::Int32
+    len::Int32
+    cursor_before::Int32
+    cursor_after::Int32
+end
+
+"""
+    EditHistory(; op_cap = 256, slab_cap = 65536)
+
+Preallocated zero-allocation Undo/Redo op-ring and fixed-size byte slab (`64 KiB` default for
+[`CodeBuffer`](@ref), `8 KiB` for [`TextBuffer`](@ref)). Oversized edits or multi-op groups
+that cannot fit in the slab clear undo/redo history instead of leaving stale ops.
+"""
+mutable struct EditHistory
+    ops::Vector{EditOp}
+    slab::Vector{UInt8}
+    count::Int32
+    cursor::Int32
+    slab_used::Int32
+end
+
+function EditHistory(; op_cap::Int = 256, slab_cap::Int = 65536)
+    return EditHistory(
+        fill(EditOp(0x00, Int32(0), Int32(0), Int32(0), Int32(0), Int32(0)), max(op_cap, 16)),
+        Vector{UInt8}(undef, max(slab_cap, 256)),
+        Int32(0), Int32(0), Int32(0)
+    )
+end
+
+@inline function edit_history_clear!(h::EditHistory)::Nothing
+    h.count = Int32(0)
+    h.cursor = Int32(0)
+    h.slab_used = Int32(0)
+    return nothing
+end
+
+@inline edit_history_can_undo(h::EditHistory)::Bool = h.cursor > Int32(0)
+@inline edit_history_can_redo(h::EditHistory)::Bool = h.cursor < h.count
+
+function _history_evict_half!(h::EditHistory)::Nothing
+    cnt = Int(h.count)
+    drop = max(1, div(cnt, 2))
+    while drop < cnt && (h.ops[drop + 1].kind & EDIT_OP_CONT) != 0x00
+        drop += 1
+    end
+    drop >= cnt && (edit_history_clear!(h); return nothing)
+    first_keep = @inbounds h.ops[drop + 1]
+    byte_shift = Int(first_keep.slab_off)
+    rem_bytes = max(Int(h.slab_used) - byte_shift, 0)
+    @inbounds for i in 1:rem_bytes
+        h.slab[i] = h.slab[byte_shift + i]
+    end
+    rem_ops = cnt - drop
+    @inbounds for i in 1:rem_ops
+        op = h.ops[drop + i]
+        h.ops[i] = EditOp(op.kind, op.pos, op.slab_off - Int32(byte_shift), op.len, op.cursor_before, op.cursor_after)
+    end
+    h.count = Int32(rem_ops)
+    h.cursor = Int32(max(Int(h.cursor) - drop, 0))
+    h.slab_used = Int32(rem_bytes)
+    return nothing
+end
+
+function _history_evict_until_space!(evict_fn::F, h::EditHistory, need_ops::Int, need_bytes::Int)::Nothing where {F}
+    while Int(h.count) + need_ops > length(h.ops) || Int(h.slab_used) + need_bytes > length(h.slab)
+        prev_count = h.count
+        prev_used = h.slab_used
+        evict_fn(h)
+        made_progress = h.count >= Int32(0) && h.slab_used >= Int32(0) &&
+                        h.count <= prev_count && h.slab_used <= prev_used &&
+                        (h.count < prev_count || h.slab_used < prev_used)
+        made_progress || error("EditHistory eviction made no progress")
+    end
+    return nothing
+end
+
+function edit_history_record!(h::EditHistory, kind::UInt8, pos::Int32,
+                              src::Vector{UInt8}, src_off::Int, len::Int,
+                              cb::Int32, ca::Int32)::Nothing
+    len <= 0 && return nothing
+    _history_ensure_group_space!(h, 1, len) || return nothing
+    off = Int(h.slab_used)
+    for i in 1:len
+        h.slab[off + i] = src[src_off + i]
+    end
+    h.count += Int32(1)
+    h.cursor = h.count
+    h.slab_used = Int32(off + len)
+    h.ops[h.count] = EditOp(kind, pos, Int32(off), Int32(len), cb, ca)
+    return nothing
+end
+
+function _history_ensure_group_space!(h::EditHistory, need_ops::Int, need_bytes::Int)::Bool
+    if need_ops > length(h.ops) || need_bytes > length(h.slab)
+        edit_history_clear!(h)
+        return false
+    end
+    if h.cursor < h.count
+        h.count = h.cursor
+        h.slab_used = h.cursor > Int32(0) ?
+            (@inbounds h.ops[h.cursor].slab_off + h.ops[h.cursor].len) : Int32(0)
+    end
+    _history_evict_until_space!(_history_evict_half!, h, need_ops, need_bytes)
+    return true
+end
+
+@inline function _is_word_byte(b::UInt8)::Bool
+    return (b >= UInt8('a') && b <= UInt8('z')) ||
+           (b >= UInt8('A') && b <= UInt8('Z')) ||
+           (b >= UInt8('0') && b <= UInt8('9')) ||
+           b == UInt8('_') || b >= UInt8(0x80)
+end
+
+function _word_prev_boundary(bytes::Vector{UInt8}, pos::Int32)::Int32
+    p = Int(pos)
+    p <= 0 && return Int32(0)
+    @inbounds while p > 0 && !_is_word_byte(bytes[p])
+        p -= 1
+    end
+    @inbounds while p > 0 && _is_word_byte(bytes[p])
+        p -= 1
+    end
+    return Int32(p)
+end
+
+function _word_next_boundary(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Int32
+    p = Int(pos)
+    n = Int(len)
+    p >= n && return len
+    @inbounds while p < n && !_is_word_byte(bytes[p + 1])
+        p += 1
+    end
+    @inbounds while p < n && _is_word_byte(bytes[p + 1])
+        p += 1
+    end
+    return Int32(p)
+end
+
+function _word_bounds_at(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Tuple{Int32, Int32}
+    n = Int(len)
+    n <= 0 && return (Int32(0), Int32(0))
+    p = clamp(Int(pos), 0, n)
+    idx = (p < n && _is_word_byte(@inbounds bytes[p + 1])) ? (p + 1) :
+          (p > 0 && _is_word_byte(@inbounds bytes[p])) ? p : 0
+    if idx == 0
+        p0 = max(p - 1, 0)
+        p1 = min(p + 1, n)
+        return (Int32(p0), Int32(p1))
+    end
+    lo = idx - 1
+    hi = idx
+    @inbounds while lo > 0 && _is_word_byte(bytes[lo])
+        lo -= 1
+    end
+    @inbounds while hi < n && _is_word_byte(bytes[hi + 1])
+        hi += 1
+    end
+    return (Int32(lo), Int32(hi))
+end
+
+"""
+    TextBuffer(initial::String = ""; capacity::Int = 256)
+
+Preallocated UTF-8 byte buffer with cursor, selection anchor, horizontal scroll state, and a
+fixed-size [`EditHistory`](@ref) undo slab (`8 KiB` default; `EditHistory` defaults to `64 KiB`,
+and oversized edits clear undo history) for [`ui_text_input!`](@ref) and [`ui_spinbox!`](@ref)
+(`0 B/frame` steady-state editing).
+"""
+mutable struct TextBuffer
+    bytes::Vector{UInt8}
+    len::Int32
+    cursor::Int32
+    sel_anchor::Int32
+    blink_t::Float32
+    history::EditHistory
+    dragging_sel::Bool
+end
+
+function TextBuffer(initial::String = ""; capacity::Int = 256)
+    n = ncodeunits(initial)
+    cap = max(capacity, max(n, 16))
+    buf = Vector{UInt8}(undef, cap)
+    @inbounds for i in 1:n
+        buf[i] = codeunit(initial, i)
+    end
+    return TextBuffer(buf, Int32(n), Int32(n), Int32(-1), 0.0f0, EditHistory(; op_cap = 128, slab_cap = 8192), false)
+end
+
+"""
+    LogBuffer(capacity::Int = 512)
+
+Ring buffer of log lines with scroll/follow-tail state used by [`ui_text_area!`](@ref).
+"""
+mutable struct LogBuffer
+    lines::Vector{String}
+    head::Int32
+    count::Int32
+    capacity::Int32
+    scroll_y::Float32
+    follow_tail::Bool
+end
+
+function LogBuffer(capacity::Int = 512)
+    cap = max(capacity, 8)
+    return LogBuffer(fill("", cap), Int32(0), Int32(0), Int32(cap), 0.0f0, true)
+end
+
+"""
+    log_line_count(lb::LogBuffer) -> Int
+
+Return the number of lines currently stored in `lb`.
+"""
+@inline log_line_count(lb::LogBuffer)::Int = Int(lb.count)
+
+"""
+    clear_log!(lb::LogBuffer)
+
+Reset `lb` to empty (`0` lines) and reset `scroll_y`.
+"""
+function clear_log!(lb::LogBuffer)::Nothing
+    lb.head = Int32(0)
+    lb.count = Int32(0)
+    lb.scroll_y = 0.0f0
+    return nothing
+end
+
+"""
+    push_log_line!(lb::LogBuffer, line::String)
+
+Append `line` to `lb`, overwriting the oldest entry once `lb.capacity` is reached.
+"""
+function push_log_line!(lb::LogBuffer, line::String)::Nothing
+    cap = Int(lb.capacity)
+    idx = (Int(lb.head) % cap) + 1
+    @inbounds lb.lines[idx] = line
+    lb.head = Int32(idx)
+    if Int(lb.count) < cap
+        lb.count = Int32(Int(lb.count) + 1)
+    end
+    return nothing
+end
+
+"""
+    log_get_line(lb::LogBuffer, i::Int) -> String
+
+Return the 1-based `i`-th line in `lb` (oldest to newest), or `""` if out of bounds.
+"""
+@inline function log_get_line(lb::LogBuffer, i::Int)::String
+    cnt = Int(lb.count)
+    (i < 1 || i > cnt) && return ""
+    cap = Int(lb.capacity)
+    oldest = mod1(Int(lb.head) - cnt + 1, cap)
+    idx = mod1(oldest + i - 1, cap)
+    @inbounds return lb.lines[idx]
+end
+
+# ---------------------------------------------------------------------------
+# Phase B Desktop Widget States (Milestone 7, 0 B/frame)
+# ---------------------------------------------------------------------------
+
+"""
+    ComboBoxState(; capacity::Int = 64)
+
+Retained filter [`TextBuffer`](@ref) and match cache for [`ui_combobox!`](@ref).
+"""
+mutable struct ComboBoxState
+    filter::TextBuffer
+    is_open::Bool
+    matched_idx::Vector{Int32}
+    matched_labels::Vector{String}
+    match_count::Int32
+end
+
+function ComboBoxState(; capacity::Int = 64)
+    cap = max(capacity, 16)
+    return ComboBoxState(TextBuffer(; capacity = 64), false, zeros(Int32, cap), fill("", cap), Int32(0))
+end
+
+"""
+    ColorPickerState(initial::ColorRGBA = rgba(59, 130, 246))
+
+Retained HSV + alpha state and backing [`Texture2D`](@ref) SV/Hue gradients for [`ui_color_picker!`](@ref).
+"""
+mutable struct ColorPickerState
+    h::Float32
+    s::Float32
+    v::Float32
+    alpha::UInt8
+    sv_tex::Texture2D
+    hue_tex::Texture2D
+    cached_h::Float32
+    dragging_sv::Bool
+    dragging_hue::Bool
+end
+
+"""
+    rgba_to_hsv(c::ColorRGBA) -> Tuple{Float32, Float32, Float32}
+
+Convert an ARGB [`ColorRGBA`](@ref) to normalized `(h, s, v)` components in `0.0f0..1.0f0`.
+"""
+function rgba_to_hsv(c::ColorRGBA)::Tuple{Float32, Float32, Float32}
+    r = Float32(color_r(c)) / 255.0f0
+    g = Float32(color_g(c)) / 255.0f0
+    b = Float32(color_b(c)) / 255.0f0
+    mx = max(r, max(g, b))
+    mn = min(r, min(g, b))
+    d = mx - mn
+    h = 0.0f0
+    if d > 1.0f-6
+        if mx == r
+            h = mod((g - b) / d, 6.0f0) / 6.0f0
+        elseif mx == g
+            h = ((b - r) / d + 2.0f0) / 6.0f0
+        else
+            h = ((r - g) / d + 4.0f0) / 6.0f0
+        end
+        h < 0.0f0 && (h += 1.0f0)
+    end
+    s = mx > 1.0f-6 ? (d / mx) : 0.0f0
+    return (h, s, mx)
+end
+
+"""
+    hsv_to_rgba(h::Float32, s::Float32, v::Float32, a::UInt8 = 0xff) -> ColorRGBA
+
+Convert normalized `(h, s, v)` components in `0.0f0..1.0f0` and alpha `a` to [`ColorRGBA`](@ref).
+"""
+function hsv_to_rgba(h::Float32, s::Float32, v::Float32, a::UInt8 = 0xff)::ColorRGBA
+    hh = clamp(h, 0.0f0, 1.0f0) * 6.0f0
+    ss = clamp(s, 0.0f0, 1.0f0)
+    vv = clamp(v, 0.0f0, 1.0f0)
+    i = unsafe_trunc(Int, floor(hh)) % 6
+    f = hh - floor(hh)
+    p = vv * (1.0f0 - ss)
+    q = vv * (1.0f0 - f * ss)
+    t = vv * (1.0f0 - (1.0f0 - f) * ss)
+    r, g, b = if i == 0; (vv, t, p)
+    elseif i == 1; (q, vv, p)
+    elseif i == 2; (p, vv, t)
+    elseif i == 3; (p, q, vv)
+    elseif i == 4; (t, p, vv)
+    else; (vv, p, q)
+    end
+    return rgba(unsafe_trunc(Int, clamp(r * 255.0f0 + 0.5f0, 0.0f0, 255.0f0)),
+                unsafe_trunc(Int, clamp(g * 255.0f0 + 0.5f0, 0.0f0, 255.0f0)),
+                unsafe_trunc(Int, clamp(b * 255.0f0 + 0.5f0, 0.0f0, 255.0f0)), Int(a))
+end
+
+function ColorPickerState(initial::ColorRGBA = rgba(59, 130, 246))
+    h, s, v = rgba_to_hsv(initial)
+    return ColorPickerState(h, s, v, UInt8(color_a(initial)), Texture2D(32, 32), Texture2D(16, 32), -1.0f0, false, false)
+end
+
+"""
+    CommandItem(id::Int32, label::String, category::String, shortcut::String)
+
+Entry descriptor displayed inside [`ui_command_palette!`](@ref).
+"""
+struct CommandItem
+    id::Int32
+    label::String
+    category::String
+    shortcut::String
+end
+
+"""
+    CommandPaletteState(; capacity::Int = 64)
+
+Retained open/closed state, query [`TextBuffer`](@ref), and selection index for [`ui_command_palette!`](@ref).
+"""
+mutable struct CommandPaletteState
+    is_open::Bool
+    query::TextBuffer
+    selected_idx::Int32
+    matched_idx::Vector{Int32}
+    match_count::Int32
+end
+
+function CommandPaletteState(; capacity::Int = 64)
+    cap = max(capacity, 16)
+    return CommandPaletteState(false, TextBuffer(; capacity = 64), Int32(1), zeros(Int32, cap), Int32(0))
+end
+
+@enum SyntaxMode::UInt8 begin
+    SYNTAX_NONE  = 0x00
+    SYNTAX_JULIA = 0x01
+    SYNTAX_INI   = 0x02
+end
+"""
+    SyntaxMode
+    SYNTAX_NONE
+    SYNTAX_JULIA
+    SYNTAX_INI
+
+Syntax-highlighting mode (`UInt8` enum) for [`ui_code_editor!`](@ref).
+"""
+SyntaxMode, SYNTAX_NONE, SYNTAX_JULIA, SYNTAX_INI
+
+"""
+    CodeBuffer(initial::String = ""; capacity::Int = 8192)
+
+Preallocated multi-line UTF-8 text buffer with line-start index table, selection anchor,
+scroll state, and a fixed `64 KiB` [`EditHistory`](@ref) slab (oversized edits clear undo
+history) for [`ui_code_editor!`](@ref).
+"""
+mutable struct CodeBuffer
+    bytes::Vector{UInt8}
+    len::Int32
+    cursor::Int32
+    sel_anchor::Int32
+    line_starts::Vector{Int32}
+    line_count::Int32
+    scroll_y::Float32
+    desired_col::Int32
+    blink_t::Float32
+    history::EditHistory
+    find_buf::TextBuffer
+    replace_buf::TextBuffer
+    find_open::Bool
+    replace_open::Bool
+    find_case::Bool
+    find_focus::UInt8
+    dragging_sel::Bool
+end
+
+"""
+    code_buffer_rebuild_lines!(cb::CodeBuffer)
+
+Recompute the 1-based line-start byte offsets in `cb.line_starts` after edits.
+"""
+function code_buffer_rebuild_lines!(cb::CodeBuffer)::Nothing
+    n = Int(cb.len)
+    lc = 1
+    @inbounds cb.line_starts[1] = Int32(1)
+    @inbounds for i in 1:n
+        if cb.bytes[i] == UInt8('\n')
+            lc += 1
+            if lc > length(cb.line_starts)
+                resize!(cb.line_starts, length(cb.line_starts) * 2)
+            end
+            cb.line_starts[lc] = Int32(i + 1)
+        end
+    end
+    cb.line_count = Int32(lc)
+    return nothing
+end
+
+function CodeBuffer(initial::String = ""; capacity::Int = 8192)
+    n = ncodeunits(initial)
+    cap = max(capacity, max(n, 256))
+    buf = Vector{UInt8}(undef, cap)
+    @inbounds for i in 1:n
+        buf[i] = codeunit(initial, i)
+    end
+    ls = zeros(Int32, 256)
+    cb = CodeBuffer(
+        buf, Int32(n), Int32(n), Int32(-1), ls, Int32(1), 0.0f0, Int32(0), 0.0f0,
+        EditHistory(; op_cap = 256, slab_cap = 65536),
+        TextBuffer(; capacity = 128), TextBuffer(; capacity = 128),
+        false, false, false, UInt8(0), false
+    )
+    code_buffer_rebuild_lines!(cb)
+    return cb
+end
+
+"""
+    CodeEditorRenderReq
+
+Per-frame render request bridging [`ui_code_editor!`](@ref) with [`LayoutBuffer`](@ref).
+"""
+struct CodeEditorRenderReq
+    cb::CodeBuffer
+    syntax::SyntaxMode
+    show_line_numbers::Bool
+end

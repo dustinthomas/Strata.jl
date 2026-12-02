@@ -1,0 +1,481 @@
+using Test
+using Strata
+
+@testset "Trim-Safe POSIX poll() Hardware I/O (UDP, TCP & Linux PTY Serial)" begin
+    @testset "Loopback UDP Non-Blocking Poll & 0 B Steady-State" begin
+        rx = IOPollEndpoint(; rx_capacity = 1024)
+        tx = IOPollEndpoint(; rx_capacity = 1024)
+        @test io_open_udp!(rx; host = "127.0.0.1", port = UInt16(0))
+        @test io_open_udp!(tx; host = "127.0.0.1", port = UInt16(0))
+        @test io_is_open(rx)
+        port = io_local_port(rx)
+        @test port > UInt16(0)
+
+        # Empty poll returns 0 and allocates 0 bytes
+        @test io_poll_read!(rx) == 0
+        @test (@allocated io_poll_read!(rx)) == 0
+
+        msg = Vector{UInt8}(codeunits("T=245.5,P=1.2e-5\n"))
+        sent = io_send_udp(tx, "127.0.0.1", port, msg, length(msg))
+        @test sent == length(msg)
+
+        n = io_poll_read!(rx; timeout_ms = Int32(200))
+        @test n == length(msg)
+        @test rx.rx_len == Int32(length(msg))
+        @test String(rx.rx_buf[1:n]) == "T=245.5,P=1.2e-5\n"
+        @test rx.packets_rx == Int64(1)
+
+        # Second steady-state packet poll is 0 B alloc
+        io_send_udp(tx, "127.0.0.1", port, msg, length(msg))
+        @test (@allocated io_poll_read!(rx; timeout_ms = Int32(200))) == 0
+
+        io_close!(rx); io_close!(tx)
+        @test !io_is_open(rx)
+    end
+
+    @testset "Loopback TCP Listen, Connect, Accept, Bidir Exchange & Close" begin
+        srv = IOPollEndpoint()
+        cli = IOPollEndpoint()
+        acc = IOPollEndpoint()
+        @test io_listen_tcp!(srv; host = "127.0.0.1", port = UInt16(0))
+        port = io_local_port(srv)
+        @test port > UInt16(0)
+
+        @test io_open_tcp!(cli, "127.0.0.1", port; timeout_ms = Int32(500))
+        @test io_accept_tcp!(srv, acc)
+        @test io_is_open(acc)
+
+        @test io_write(cli, "PING_HMI\n") == 9
+        n = io_poll_read!(acc; timeout_ms = Int32(200))
+        @test n == 9
+        @test String(acc.rx_buf[1:n]) == "PING_HMI\n"
+        @test (@allocated io_poll_read!(acc; timeout_ms = Int32(0))) == 0
+
+        @test io_write(acc, "OK\n") == 3
+        n2 = io_poll_read!(cli; timeout_ms = Int32(200))
+        @test n2 == 3
+        @test String(cli.rx_buf[1:n2]) == "OK\n"
+
+        # Clean peer close returns -1
+        io_close!(cli)
+        @test io_poll_read!(acc; timeout_ms = Int32(200)) == -1
+        # Sending after peer close returns -1
+        io_send_tcp(acc, Vector{UInt8}(codeunits("AFTER_CLOSE")), 0, 11)
+        Libc.systemsleep(0.005)
+        @test io_send_tcp(acc, Vector{UInt8}(codeunits("AFTER_CLOSE")), 0, 11) == -1
+        io_close!(acc); io_close!(srv)
+    end
+
+    @testset "Cross-Platform sockaddr_in, Safe Accept & Non-Blocking Connect" begin
+        ok_ip, ip_be = platform_parse_ipv4_be("127.0.0.1")
+        @test ok_ip && ip_be == UInt32(0x7f000001)
+        @test !platform_parse_ipv4_be("999.0.0.1")[1]
+        @test !platform_parse_ipv4_be("bad")[1]
+
+        sbuf = zeros(UInt8, 16)
+        platform_pack_sockaddr_in!(sbuf, :macos, ip_be, UInt16(9449))
+        @test sbuf[1] == UInt8(16) && sbuf[2] == UInt8(2)
+        platform_pack_sockaddr_in!(sbuf, :linux, ip_be, UInt16(9449))
+        @test sbuf[1] == UInt8(2) && sbuf[2] == UInt8(0)
+        platform_pack_sockaddr_in!(sbuf, :windows, ip_be, UInt16(9449))
+        @test sbuf[1] == UInt8(2) && sbuf[2] == UInt8(0)
+
+        srv = IOPollEndpoint()
+        cli = IOPollEndpoint()
+        acc = IOPollEndpoint()
+        @test io_listen_tcp!(srv; host = "127.0.0.1", port = UInt16(0))
+        port = io_local_port(srv)
+        @test !io_has_pending_accept(srv)
+        @test io_begin_connect_tcp!(cli, "127.0.0.1", port)
+        for _ in 1:50
+            io_poll_connect_tcp!(cli) == Int32(1) && break
+            Libc.systemsleep(0.002)
+        end
+        @test io_poll_connect_tcp!(cli) == Int32(1)
+        @test io_has_pending_accept(srv)
+        @test io_accept_tcp!(srv, acc)
+        # Calling io_accept_tcp! when nothing is pending must NOT close active acc
+        @test !io_accept_tcp!(srv, acc)
+        @test io_is_open(acc)
+        io_close!(cli); io_close!(acc); io_close!(srv)
+    end
+
+    @testset "Serial (termios / Win32) Round-Trip & 0 B Poll" begin
+        @testset "Win32 Serial Named-Pipe Round-Trip & 0 B Poll" begin
+            if Sys.iswindows()
+                pipe_path = "\\\\.\\pipe\\strata_serial_test_$(getpid())"
+                srv_pipe = ccall((:CreateNamedPipeA, "kernel32.dll"), Ptr{Cvoid},
+                                 (Cstring, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, Ptr{Cvoid}),
+                                 pipe_path, UInt32(3), UInt32(1), UInt32(1), UInt32(1024), UInt32(1024), UInt32(0), C_NULL)
+                @test srv_pipe != Ptr{Cvoid}(-1)
+
+                ep = IOPollEndpoint()
+                @test io_open_serial!(ep, pipe_path; baud = Int32(115200))
+                @test io_is_open(ep)
+                @test ep.kind == IO_SERIAL
+                @test io_poll_read!(ep; timeout_ms = Int32(0)) == 0
+                @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+
+                tx_str = "SER_DATA_42\n"
+                written = UInt32[UInt32(0)]
+                ok_w = GC.@preserve tx_str written ccall(
+                    (:WriteFile, "kernel32.dll"), Cint,
+                    (Ptr{Cvoid}, Ptr{UInt8}, UInt32, Ptr{UInt32}, Ptr{Cvoid}),
+                    srv_pipe, pointer(tx_str), UInt32(ncodeunits(tx_str)), pointer(written), C_NULL
+                )
+                @test ok_w != Cint(0) && written[1] == UInt32(ncodeunits(tx_str))
+                n = io_poll_read!(ep; timeout_ms = Int32(200))
+                @test n == ncodeunits(tx_str)
+                @test String(ep.rx_buf[1:n]) == tx_str
+                @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+
+                @test io_write(ep, "ACK\n") == 4
+                rbuf = zeros(UInt8, 32)
+                nread = UInt32[UInt32(0)]
+                ok_r = GC.@preserve rbuf nread ccall(
+                    (:ReadFile, "kernel32.dll"), Cint,
+                    (Ptr{Cvoid}, Ptr{UInt8}, UInt32, Ptr{UInt32}, Ptr{Cvoid}),
+                    srv_pipe, pointer(rbuf), UInt32(32), pointer(nread), C_NULL
+                )
+                @test ok_r != Cint(0) && nread[1] == UInt32(4)
+                @test String(rbuf[1:4]) == "ACK\n"
+
+                wbuf = Vector{UInt8}(codeunits("PING\n"))
+                @test io_write(ep, wbuf) == 5
+                @test (@allocated io_write(ep, wbuf)) == 0
+                ok_r2 = GC.@preserve rbuf nread ccall(
+                    (:ReadFile, "kernel32.dll"), Cint,
+                    (Ptr{Cvoid}, Ptr{UInt8}, UInt32, Ptr{UInt32}, Ptr{Cvoid}),
+                    srv_pipe, pointer(rbuf), UInt32(32), pointer(nread), C_NULL
+                )
+                @test ok_r2 != Cint(0) && nread[1] == UInt32(10)
+                @test String(rbuf[1:10]) == "PING\nPING\n"
+
+                bad_ep = IOPollEndpoint()
+                @test !io_open_serial!(bad_ep, "COM999")
+                io_close!(ep)
+                ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), srv_pipe)
+            else
+                @info "Win32 named-pipe serial test skipped: requires Windows"
+                @test_skip Sys.iswindows()
+            end
+        end
+
+        @testset "POSIX PTY (termios) Serial Round-Trip & 0 B Poll" begin
+            if !Sys.iswindows()
+                master_fd = ccall(:posix_openpt, Cint, (Cint,), Strata._O_RDWR | Strata._O_NOCTTY)
+                @test master_fd >= Cint(0)
+                @test ccall(:grantpt, Cint, (Cint,), master_fd) == Cint(0)
+                @test ccall(:unlockpt, Cint, (Cint,), master_fd) == Cint(0)
+                pts_ptr = ccall(:ptsname, Cstring, (Cint,), master_fd)
+                @test pts_ptr != Cstring(C_NULL)
+                pts_path = unsafe_string(pts_ptr)
+
+                ep = IOPollEndpoint()
+                @test io_open_serial!(ep, pts_path; baud = Int32(115200))
+                @test io_is_open(ep)
+                @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+
+                # Master -> Slave (io_poll_read!)
+                tx_str = "SER_DATA_42\n"
+                w = GC.@preserve tx_str ccall(:write, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                              master_fd, pointer(tx_str), Csize_t(ncodeunits(tx_str)))
+                @test w == ncodeunits(tx_str)
+                n = io_poll_read!(ep; timeout_ms = Int32(200))
+                @test n == ncodeunits(tx_str)
+                @test String(ep.rx_buf[1:n]) == tx_str
+                @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+
+                # Slave (io_write) -> Master
+                @test io_write(ep, "ACK\n") == 4
+                rbuf = zeros(UInt8, 32)
+                r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                            master_fd, pointer(rbuf), Csize_t(32))
+                @test r == 4
+                @test String(rbuf[1:4]) == "ACK\n"
+
+                io_close!(ep)
+                ccall(:close, Cint, (Cint,), master_fd)
+            else
+                @info "POSIX PTY (termios) serial test skipped: requires non-Windows OS"
+                @test_skip !Sys.iswindows()
+            end
+        end
+
+        @testset "Win32 Real COM Port Hardware Round-Trip" begin
+            com_port = strip(get(ENV, "STRATA_TEST_COM_PORT", ""))
+            if Sys.iswindows() && !isempty(com_port)
+                ep = IOPollEndpoint()
+                try
+                    @test io_open_serial!(ep, String(com_port); baud = Int32(115200))
+                    @test io_is_open(ep)
+                    @test ep.kind == IO_SERIAL
+                    @test !ep.win_serial_is_pipe
+                    @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+                finally
+                    io_close!(ep)
+                end
+            else
+                @info "Real COM port hardware test skipped: requires Windows and STRATA_TEST_COM_PORT"
+                @test_skip (Sys.iswindows() && !isempty(com_port))
+            end
+        end
+    end
+
+    @testset "Win32 Serial DCB Raw 8N1 & Finite Write Timeout Config" begin
+        dcb_buf = fill(UInt8(0xff), 64)
+        Strata._win_fill_dcb!(dcb_buf, Int32(115200))
+        dcb_len, baud_val, flags, w_res = GC.@preserve dcb_buf begin
+            p = pointer(dcb_buf)
+            (
+                unsafe_load(Ptr{UInt32}(p)),
+                unsafe_load(Ptr{UInt32}(p + 4)),
+                unsafe_load(Ptr{UInt32}(p + 8)),
+                unsafe_load(Ptr{UInt16}(p + 12)),
+            )
+        end
+        @test dcb_len == UInt32(28)
+        @test baud_val == UInt32(115200)
+        @test (flags & (UInt32(1) << 0)) != UInt32(0)              # fBinary == 1
+        @test (flags & (UInt32(1) << 1)) == UInt32(0)              # fParity == 0
+        @test (flags & (UInt32(1) << 2)) == UInt32(0)              # fOutxCtsFlow == 0
+        @test (flags & (UInt32(1) << 3)) == UInt32(0)              # fOutxDsrFlow == 0
+        @test ((flags >> 4) & UInt32(0x3)) == UInt32(1)            # fDtrControl == DTR_CONTROL_ENABLE
+        @test (flags & (UInt32(1) << 6)) == UInt32(0)              # fDsrSensitivity == 0
+        @test (flags & (UInt32(1) << 7)) == UInt32(0)              # fTXContinueOnXoff == 0
+        @test (flags & (UInt32(1) << 8)) == UInt32(0)              # fOutX == 0
+        @test (flags & (UInt32(1) << 9)) == UInt32(0)              # fInX == 0
+        @test (flags & (UInt32(1) << 10)) == UInt32(0)             # fErrorChar == 0
+        @test (flags & (UInt32(1) << 11)) == UInt32(0)             # fNull == 0
+        @test ((flags >> 12) & UInt32(0x3)) == UInt32(1)           # fRtsControl == RTS_CONTROL_ENABLE
+        @test (flags & (UInt32(1) << 14)) == UInt32(0)             # fAbortOnError == 0
+        @test (flags & UInt32(0xffff8000)) == UInt32(0)            # fDummy2 == 0
+        @test w_res == UInt16(0)
+        @test dcb_buf[19] == UInt8(8)
+        @test dcb_buf[20] == UInt8(0)
+        @test dcb_buf[21] == UInt8(0)
+
+        tmo = Strata._win_comm_timeouts()
+        @test tmo[1] == UInt32(0xffffffff)
+        @test tmo[2] == UInt32(0)
+        @test tmo[3] == UInt32(0)
+        @test tmo[4] == UInt32(0)
+        @test tmo[5] > UInt32(0) && tmo[5] <= UInt32(10)
+    end
+
+    @testset "Win32 Serial Named-Pipe Full-Buffer Non-Blocking Write (Watchdog)" begin
+        if Sys.iswindows()
+            root = normpath(joinpath(@__DIR__, ".."))
+            tmp_dir = mktempdir()
+            try
+                ready_file = joinpath(tmp_dir, "ready")
+                out_file = joinpath(tmp_dir, "out.txt")
+                child_jl = joinpath(tmp_dir, "child.jl")
+                write(child_jl, """
+                using Strata
+                write($(repr(ready_file)), "1")
+                let
+                    pipe_path = "\\\\\\\\.\\\\pipe\\\\strata_nonblock_full_\$(getpid())"
+                    srv_pipe = ccall(
+                        (:CreateNamedPipeA, "kernel32.dll"), Ptr{Cvoid},
+                        (Cstring, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, Ptr{Cvoid}),
+                        pipe_path, UInt32(3), UInt32(0), UInt32(1), UInt32(512), UInt32(512), UInt32(0), C_NULL
+                    )
+                    srv_pipe != Ptr{Cvoid}(-1) || error("CreateNamedPipeA failed")
+                    ep = IOPollEndpoint()
+                    try
+                        io_open_serial!(ep, pipe_path; baud = Int32(115200)) || error("io_open_serial! failed")
+                        chunk = fill(UInt8(0x41), 256)
+                        total_written = 0
+                        last_w = length(chunk)
+                        max_call_ms = 0.0
+                        for _ in 1:128
+                            t0 = time_ns()
+                            w = io_write(ep, chunk)
+                            dt_ms = (time_ns() - t0) / 1.0e6
+                            max_call_ms = max(max_call_ms, dt_ms)
+                            if w < length(chunk)
+                                last_w = w
+                                break
+                            end
+                            total_written += w
+                        end
+                        total_written > 0 || error("expected positive bytes written before pipe filled, got \$total_written")
+                        (0 <= last_w < length(chunk)) || error("expected short or zero count on full pipe, got \$last_w")
+
+                        t0 = time_ns()
+                        w2 = io_write(ep, chunk)
+                        dt2_ms = (time_ns() - t0) / 1.0e6
+                        max_call_ms = max(max_call_ms, dt2_ms)
+                        w2 == 0 || error("expected 0 on full pipe (Vector), got \$w2")
+
+                        s_chunk = "X"^256
+                        t0 = time_ns()
+                        w3 = io_write(ep, s_chunk)
+                        dt3_ms = (time_ns() - t0) / 1.0e6
+                        max_call_ms = max(max_call_ms, dt3_ms)
+                        w3 == 0 || error("expected 0 on full pipe (String), got \$w3")
+
+                        big_chunk = fill(UInt8(0x55), 65536)
+                        t0 = time_ns()
+                        w_big = io_write(ep, big_chunk)
+                        dt_big_ms = (time_ns() - t0) / 1.0e6
+                        max_call_ms = max(max_call_ms, dt_big_ms)
+                        (0 <= w_big < length(big_chunk)) || error("expected short/zero count on 64 KiB write, got \$w_big")
+                        max_call_ms < 200.0 || error("io_write exceeded 200 ms bound: \$max_call_ms ms")
+
+                        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), srv_pipe)
+                        srv_pipe = Ptr{Cvoid}(-1)
+                        io_write(ep, chunk) == -1 || error("expected -1 after server pipe closed (Vector)")
+                        io_write(ep, "Z") == -1 || error("expected -1 after server pipe closed (String)")
+                        println("PASS total_written=", total_written, " last_w=", last_w, " max_call_ms=", round(max_call_ms; digits = 3))
+                    finally
+                        io_close!(ep)
+                        srv_pipe != Ptr{Cvoid}(-1) && ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), srv_pipe)
+                    end
+                end
+                """)
+
+                jcmd = Base.julia_cmd()
+                cmd_args = String[jcmd.exec[1]]
+                for a in jcmd.exec[2:end]
+                    (startswith(a, "--startup-file") || startswith(a, "--project")) && continue
+                    push!(cmd_args, a)
+                end
+                if Base.JLOptions().warn_overwrite == 1 && !any(a -> startswith(a, "--warn-overwrite"), cmd_args)
+                    push!(cmd_args, "--warn-overwrite=yes")
+                end
+                push!(cmd_args, "--startup-file=no", "--project=" * root, child_jl)
+
+                proc = run(pipeline(Cmd(cmd_args); stdout = out_file, stderr = out_file); wait = false)
+                deadline = time() + 30.0
+                armed_exec_deadline = false
+                timed_out = false
+                while process_running(proc)
+                    if !armed_exec_deadline && isfile(ready_file)
+                        deadline = min(deadline, time() + 5.0)
+                        armed_exec_deadline = true
+                    end
+                    if time() > deadline
+                        timed_out = true
+                        kill(proc)
+                        for _ in 1:20
+                            process_running(proc) || break
+                            sleep(0.05)
+                        end
+                        break
+                    end
+                    sleep(0.025)
+                end
+                timed_out || wait(proc)
+                output = isfile(out_file) ? read(out_file, String) : ""
+                if timed_out || !success(proc) || !occursin("PASS ", output)
+                    @warn "Non-blocking named-pipe watchdog test failed" timed_out output
+                end
+                @test !timed_out
+                @test success(proc)
+                @test occursin("PASS ", output)
+            finally
+                rm(tmp_dir; recursive = true, force = true)
+            end
+        else
+            @info "Win32 named-pipe watchdog test skipped: requires Windows"
+            @test_skip Sys.iswindows()
+        end
+    end
+
+    @testset "Negative / Zero Baud Guard (No Handle or FD Leak)" begin
+        @testset "Win32 Named-Pipe Baud Guard" begin
+            if Sys.iswindows()
+                pipe_path = "\\\\.\\pipe\\strata_baud_guard_$(getpid())"
+                srv_pipe = ccall((:CreateNamedPipeA, "kernel32.dll"), Ptr{Cvoid},
+                                 (Cstring, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, Ptr{Cvoid}),
+                                 pipe_path, UInt32(3), UInt32(1), UInt32(1), UInt32(1024), UInt32(1024), UInt32(0), C_NULL)
+                @test srv_pipe != Ptr{Cvoid}(-1)
+                ep = IOPollEndpoint()
+                try
+                    all_rejected = true
+                    all_closed = true
+                    for _ in 1:100
+                        io_open_serial!(ep, pipe_path; baud = Int32(-1)) && (all_rejected = false)
+                        io_is_open(ep) && (all_closed = false)
+                    end
+                    @test all_rejected
+                    @test all_closed
+                    @test !io_open_serial!(ep, pipe_path; baud = Int32(0))
+                    @test !io_is_open(ep)
+                    # Single-instance pipe must still be openable immediately (no leaked/locked handle)
+                    @test io_open_serial!(ep, pipe_path; baud = Int32(115200))
+                    @test io_is_open(ep)
+                finally
+                    io_close!(ep)
+                    ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), srv_pipe)
+                end
+            else
+                @info "Win32 named-pipe baud guard test skipped: requires Windows"
+                @test_skip Sys.iswindows()
+            end
+        end
+
+        @testset "POSIX PTY Baud Guard" begin
+            if !Sys.iswindows()
+                master_fd = ccall(:posix_openpt, Cint, (Cint,), Strata._O_RDWR | Strata._O_NOCTTY)
+                @test master_fd >= Cint(0)
+                @test ccall(:grantpt, Cint, (Cint,), master_fd) == Cint(0)
+                @test ccall(:unlockpt, Cint, (Cint,), master_fd) == Cint(0)
+                pts_ptr = ccall(:ptsname, Cstring, (Cint,), master_fd)
+                @test pts_ptr != Cstring(C_NULL)
+                pts_path = unsafe_string(pts_ptr)
+                ep = IOPollEndpoint()
+                try
+                    fd_before = isdir("/proc/self/fd") ? length(readdir("/proc/self/fd")) : -1
+                    all_rejected = true
+                    all_closed = true
+                    for _ in 1:100
+                        io_open_serial!(ep, pts_path; baud = Int32(-1)) && (all_rejected = false)
+                        io_is_open(ep) && (all_closed = false)
+                    end
+                    @test all_rejected
+                    @test all_closed
+                    @test !io_open_serial!(ep, pts_path; baud = Int32(0))
+                    @test !io_is_open(ep)
+                    if fd_before >= 0
+                        @test length(readdir("/proc/self/fd")) <= fd_before
+                    else
+                        @info "/proc/self/fd unavailable on $(Sys.KERNEL); fd leak count check skipped"
+                        @test_skip isdir("/proc/self/fd")
+                    end
+                    @test io_open_serial!(ep, pts_path; baud = Int32(115200))
+                    @test io_is_open(ep)
+                finally
+                    io_close!(ep)
+                    ccall(:close, Cint, (Cint,), master_fd)
+                end
+            else
+                @info "POSIX PTY baud guard test skipped: requires non-Windows OS"
+                @test_skip !Sys.iswindows()
+            end
+        end
+    end
+
+    @testset "Win32 Serial Device Path Normalization (COM1 / COM10+ / Pipe)" begin
+        @test Strata._win_serial_open_path("COM1") == "\\\\.\\COM1"
+        @test Strata._win_serial_open_path("COM9") == "\\\\.\\COM9"
+        @test Strata._win_serial_open_path("COM10") == "\\\\.\\COM10"
+        @test Strata._win_serial_open_path("COM12") == "\\\\.\\COM12"
+        @test Strata._win_serial_open_path("COM256") == "\\\\.\\COM256"
+        @test Strata._win_serial_open_path("com12") == "\\\\.\\com12"
+        @test Strata._win_serial_open_path("\\\\.\\COM3") == "\\\\.\\COM3"
+        @test Strata._win_serial_open_path("\\\\.\\COM12") == "\\\\.\\COM12"
+        @test Strata._win_serial_open_path("\\\\.\\pipe\\x") == "\\\\.\\pipe\\x"
+        @test Strata._win_serial_open_path("\\\\.\\pipe\\strata_serial_test") == "\\\\.\\pipe\\strata_serial_test"
+        @test Strata._win_serial_open_path("COM") == "COM"
+        @test Strata._win_serial_open_path("COMabc") == "COMabc"
+        @test Strata._win_serial_open_path("/dev/ttyUSB0") == "/dev/ttyUSB0"
+        @test Strata._win_serial_open_path("") == ""
+        @test Strata._win_serial_open_path("CAM1") == "CAM1"
+        @test Strata._win_serial_open_path("COMx") == "COMx"
+        @test Strata._win_serial_open_path("COMa1") == "COMa1"
+        @test Strata._win_serial_open_path("COM1x") == "COM1x"
+    end
+end

@@ -1,0 +1,57 @@
+using Documenter
+using Strata
+
+DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata); recursive = true)
+
+makedocs(
+    sitename = "Strata.jl",
+    modules = [Strata],
+    authors = "Dustin Hess and Strata Contributors",
+    repo = Documenter.Remotes.GitHub("dustinthomas", "Strata.jl"),
+    checkdocs = :exports,
+    doctest = true,
+    warnonly = false,
+    format = Documenter.HTML(
+        prettyurls = get(ENV, "CI", "false") == "true",
+        canonical = "https://dustinthomas.github.io/Strata.jl/stable",
+        edit_link = "master",
+        assets = ["assets/custom.css", "assets/custom.js"],
+        size_threshold = nothing,
+        size_threshold_warn = nothing,
+    ),
+    pages = [
+        "Home" => "index.md",
+        "User Manual" => [
+            "Getting Started" => "getting_started.md",
+            "Windows Setup" => "windows_setup.md",
+            "Layout & Widgets" => "guides/layout_and_widgets.md",
+            "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
+            "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
+            "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
+            "Engineer Dev Mode & Studio" => "guides/dev_mode_and_studio.md",
+            "Bundled Examples" => "examples.md",
+            "Feature Catalog" => "reference.md",
+        ],
+        "Developer Guide" => [
+            "Architecture & Internals" => "dev/architecture.md",
+            "Invariants & Testing" => "dev/invariants_and_testing.md",
+            "Extending Strata" => "dev/extending.md",
+        ],
+        "API Reference" => [
+            "Primitives & DrawList" => "api/primitives_and_drawlist.md",
+            "Fonts & Rendering Backends" => "api/fonts_and_rendering.md",
+            "Layout & State" => "api/layout_and_state.md",
+            "Widgets, Controls & Chrome" => "api/widgets_and_controls.md",
+            "Plots, Heatmaps & Desktop UI" => "api/plots_and_data.md",
+            "Docking, Platform & Windows" => "api/desktop_docking_and_windows.md",
+            "App Shell, I/O & Settings" => "api/app_shell_io_and_settings.md",
+            "Shared-Memory Bridge" => "api/shm_bridge.md",
+            "Dev Mode & Visual Designer" => "api/dev_mode_and_designer.md",
+        ],
+    ],
+)
+
+deploydocs(
+    repo = "github.com/dustinthomas/Strata.jl.git",
+    devbranch = "master",
+)

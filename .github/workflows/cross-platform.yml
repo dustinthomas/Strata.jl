@@ -1,0 +1,34 @@
+name: Cross-Platform Matrix
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cross-platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install native SDL2 and FreeType (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Run unit, invariant & platform abstraction tests
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+
+      - name: Build and smoke-check --trim=safe binary (Unix)
+        run: |
+          ./run.sh trim
+          ./run.sh gallery-trim

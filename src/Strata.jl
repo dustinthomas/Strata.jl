@@ -1,0 +1,288 @@
+"""
+    Strata
+
+Zero-dependency Julia `1.12+` immediate-mode GUI & 2D graphics library combining
+multiple dispatch over concrete `isbits` primitives, a flat reusable [`DrawList`](@ref),
+a 2-pass layout engine backed by retained [`WidgetID`](@ref) state, and whole-program
+native AOT compilation via `juliac --experimental --trim=safe`.
+
+The same [`DrawList`](@ref) and [`SDFFontAtlas`](@ref) execute across three backends:
+- **CPU** (`BACKEND_CPU`): Pure-Julia SDF anti-aliased software rasterizer ([`Framebuffer`](@ref), [`execute!`](@ref)).
+- **Tiled CPU** (`BACKEND_TILED`): Multi-threaded horizontal tile rasterizer ([`TileWork`](@ref), [`execute_tiled!`](@ref)).
+- **OpenGL 3.3 Core** (`BACKEND_GL`): Batched triangle tessellation with 4x MSAA ([`GLBackend`](@ref), [`tessellate!`](@ref)).
+
+# Architecture Layers
+- **Core** (`src/types.jl` .. `src/shm_protocol.jl`): Zero I/O, zero C/FFI, zero [`Framebuffer`](@ref).
+- **Adapters** (`platform.jl`, `ttf_atlas.jl`, `rasterizer.jl`, `tiled_rasterizer.jl`, `gl_backend.jl`, `png_export.jl`).
+- **Platform Shell** (`sdl_events.jl`, `sdl.jl`, `settings.jl`, `io_poll.jl`, `multi_window.jl`, `dev_bridge.jl`, `shm_bridge.jl`, `app_shell.jl`, `demo_scenes.jl`).
+"""
+module Strata
+
+export Vec2, dot2, len2,
+       SnapshotBridge, writer_buffer, reader_buffer, publish!, acquire_latest!, snapshot_seq,
+       ColorRGBA, rgba, color_a, color_r, color_g, color_b, with_alpha,
+       ClipRect,
+       AbstractStyle, Fill, Stroke,
+       AbstractPrimitive, Rect, RoundedRect, Circle, Line, Triangle, Glyph, FontSlot, FONT_REGULAR, FONT_MONO, FONT_BOLD, SDFGlyph,
+       Texture2D, texture_mark_dirty!, texture_set_pixel!, ImageQuad, SpriteQuad,
+       CmdKind, CMD_IMAGE_QUAD, CMD_SPRITE_QUAD, DrawCommand, DrawList, reset!, push_cmd!, push_texture!,
+       GlyphMetric, GlyphKey, DynamicGlyphCache, SDFFontAtlas, empty_sdf_atlas, ensure_glyph!, default_system_font_path, default_system_mono_font_path, default_system_bold_font_path,
+       load_sdf_font, glyph_metric, measure_text_width, measure_bytes_width,
+       measure_int_width, measure_fixed2_width, measure_sci_width, measure_log10_tick_width,
+       draw_sdf_text!, draw_sdf_text_ellipsis!, draw_sdf_bytes!, draw_sdf_bytes_range!, measure_bytes_range_width, draw_sdf_int!, draw_sdf_fixed2!,
+       draw_sdf_sci!, draw_sdf_log10_tick!, draw_sdf_hex64!,
+       draw!, set_clip!, reset_clip!, draw_text!, draw_int!, draw_fixed2!, hit_test,
+       PanelStyle, Panel, ButtonStyle, Button, ProgressBarStyle, ProgressBar, Crosshair,
+       KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
+       KEY_PLUS, KEY_MINUS, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_A, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_K, KEY_M, KEY_O, KEY_P, KEY_R, KEY_S, KEY_T, KEY_V, KEY_X, KEY_Y, KEY_Z,
+       KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_F12,
+       CursorKind, CURSOR_ARROW, CURSOR_IBEAM, CURSOR_HAND, CURSOR_HRESIZE, CURSOR_VRESIZE, CURSOR_CROSSHAIR, CURSOR_NESW, CURSOR_NWSE,
+       MOD_NONE, MOD_SHIFT, MOD_CTRL, MOD_ALT,
+       InputState, reset_frame_input!, input_push_text!, input_set_clipboard!, input_clipboard_string,
+       input_has_dropped_file, input_set_dropped_path!, input_dropped_path,
+       SDLWindow, sdl_create_window, sdl_resize_texture!,
+       sdl_poll_events!, sdl_present!, sdl_destroy!, sdl_set_window_icon!, ui_alert_box,
+       SDL_WINDOWEVENT_DISPLAY_CHANGED,
+       SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_R, SDL_SCANCODE_S, SDL_SCANCODE_W,
+       SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_F9,
+       SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, sdl_key_down,
+       AudioVoice, AudioEngine, parse_wav_pcm16, audio_init!, audio_load_wav!, audio_play!, audio_update!, audio_shutdown!,
+       decode_sdl_event!, sdl_poll_events_into!, sdl_wait_or_poll_events_into!, sdl_wait_or_poll_events!, sdl_start_text_input!,
+       sdl_event_window_id,
+       ManagedWindow, WindowManager, wm_open_window!, wm_close_window!, wm_set_size_limits!, wm_refresh_dpi!, wm_set_dpi_scale!, wm_find_by_win_id, wm_find_by_tag,
+       wm_open_count, wm_begin_frame_inputs!, wm_route_event!, wm_poll_events!, wm_present_window!, wm_destroy!,
+       platform_os_symbol, platform_temp_dir, platform_regular_font_paths, platform_mono_font_paths, platform_bold_font_paths,
+       platform_build_file_dialog_cmd, platform_parse_ipv4_be, platform_pack_sockaddr_in!, platform_is_dark_mode,
+       native_open_file, native_save_file, native_open_folder, file_dialog_scan_dir!,
+       FileDialogMode, FILE_DIALOG_OPEN, FILE_DIALOG_SAVE, FILE_DIALOG_FOLDER,
+       FileEntry, FileDialogState, open_file_dialog!, close_file_dialog!, file_dialog_set_entries!, ui_file_dialog!,
+       SDLK_ESCAPE, SDLK_SPACE, SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_PLUS, SDLK_MINUS, SDLK_R,
+       Edges, Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH,
+       WidgetID, WIDGET_ID_NONE, widget_id,
+       Theme, default_theme, dark_theme, light_theme, compact_theme, high_contrast_theme, scale_theme, with_theme, set_theme!, WidgetEntry, WidgetStateStore,
+       save_theme_ini, load_theme_ini,
+       ENTRY_FLAG_SPLIT_INIT, ENTRY_FLAG_OPEN, ENTRY_FLAG_DRAGGING, ENTRY_FLAG_SECTION_INIT, ENTRY_FLAG_TREE_INIT,
+       FocusState, TextBuffer, EditHistory, DragPayload, text_buffer_undo!, text_buffer_redo!,
+       LogBuffer, push_log_line!, clear_log!, log_line_count, log_get_line,
+       state_find_slot, state_get_or_insert!, state_update_rect!,
+       state_update_scroll!, state_update_content_h!, state_update_split!, state_update_flags!,
+       OverlayLayer, Z_BASE, Z_POPUP, Z_MODAL, OverlayKind, OVERLAY_RECT, OVERLAY_DROPDOWN, OVERLAY_MODAL_CAPTURE, OVERLAY_TOOLTIP, OVERLAY_TOAST,
+       OverlayItem, OverlayQueue,
+       overlay_hit_test, overlay_begin_frame!, overlay_end_frame_sync!, overlay_pointer_captured,
+       overlay_push_rect!, overlay_push_dropdown!, overlay_push_modal_capture!, overlay_push_tooltip!, overlay_push_toast!, emit_overlays!,
+       PlotKind, PLOT_LINE, PLOT_BAR, PLOT_SCATTER, PLOT_STEP, PLOT_AREA,
+       PlotDomain, PlotMarker, PlotSeriesView, StripBuffer, strip_push!, strip_clear!, strip_length, strip_view, strip_copy_into!,
+       PlotConfig, PlotState, PlotLinkGroup, reset_plot_link!, plot_link_set_cursors!, plot_cursor_delta, PlotRenderReq,
+       reset_plot_zoom!, fill_nice_linear_ticks!, fill_nice_log_ticks!, compute_plot_bounds, compute_plot_bounds_y2,
+       update_plot_interaction!,
+       NodeKind, NODE_HSTACK, NODE_VSTACK, NODE_ZSTACK, NODE_PANEL,
+       NODE_LABEL, NODE_BUTTON, NODE_PROGRESS, NODE_RECT, NODE_SPACER, NODE_METRIC, NODE_TEXT_INPUT,
+       NODE_SCROLL, NODE_SPLIT, NODE_CHECKBOX, NODE_TOGGLE, NODE_SLIDER, NODE_DROPDOWN, NODE_TAB_BAR,
+       NODE_PLOT, NODE_MODAL, NODE_IMAGE, NODE_HEATMAP, NODE_DOCK_SPACE, NODE_DOCK_PANE,
+       NODE_FREE_CANVAS, NODE_FREE_ITEM,
+       LayoutNode, LayoutBuffer, reset_layout_buffer!, push_str!, push_node!, push_root_node!, push_text_buffer!, push_plot_req!, push_image_tex!, push_heatmap_req!, push_dock_space!,
+       DockZone, DOCK_NONE, DOCK_CENTER, DOCK_LEFT, DOCK_RIGHT, DOCK_TOP, DOCK_BOTTOM,
+       DockNodeKind, DOCK_NODE_EMPTY, DOCK_NODE_LEAF, DOCK_NODE_SPLIT_H, DOCK_NODE_SPLIT_V,
+       DockNode, DockPane, DockSpace,
+       dock_find_pane, dock_add_pane!, dock_split_node!, dock_move_pane!, dock_close_pane!, dock_reopen_pane!,
+       dock_set_floating!, dock_pane_visible, dock_pane_rect, dock_popout_requested!, dock_layout!, dock_collapse_empty!,
+       dock_serialize_layout, dock_deserialize_layout!,
+       begin_dock_space!, begin_dock_pane!, end_dock_pane!, end_dock_space!,
+       save_dock_layout!, load_dock_layout!,
+       UIContext, resolve_layout!, emit_layout!,
+       push_id!, pop_id!, widget_rect, is_focused, request_focus!, clear_focus!,
+       begin_frame!, end_base!, end_overlays!, end_frame!,
+       ui_cursor, ui_set_cursor!, ui_needs_redraw, begin_disabled!, end_disabled!, ui_is_disabled,
+       ui_canvas!, begin_canvas!, end_canvas!,
+       begin_hstack!, begin_vstack!, begin_zstack!, begin_wrap!, end_wrap!, begin_free_canvas!, begin_free_item!, begin_panel!, end_container!,
+       begin_scroll!, end_scroll!, scroll_visible_range, begin_drag_source!, begin_drop_target!, begin_split!, split_second!, end_split!,
+       begin_modal!, end_modal!,
+       ui_label!, ui_button!, ui_spacer!, ui_progress!, ui_rect!, ui_metric!,
+       text_buffer_has_selection, text_buffer_selection_range, text_buffer_delete_selection!,
+       text_buffer_insert_bytes!, text_buffer_backspace!, text_buffer_delete!,
+       text_buffer_move_cursor!, text_buffer_select_all!, text_buffer_copy_selection!,
+       text_buffer_handle_input!, text_buffer_string, ui_text_input!,
+       ui_checkbox!, ui_toggle!, ui_slider!, ui_tab_bar!, ui_tab_closed_index, ui_tab_reorder_swap, ui_tab_reorder_apply!, ui_dropdown!,
+       ui_spinner!, ui_breadcrumbs!, ui_confirm_dialog!, ui_input_dialog!, DateValue, ui_date_picker!,
+       ui_separator!, ui_badge!, ui_radio_group!, ui_range_slider!,
+       begin_popover!, end_popover!, ui_text_wrapped!,
+       ui_plot!, ui_text_area!,
+       begin_context_menu!, ui_menu_item!, end_context_menu!, ui_tooltip!,
+       Colormap, CMAP_VIRIDIS, CMAP_INFERNO, CMAP_PLASMA, CMAP_GRAYSCALE,
+       colormap_sample, HeatmapState, HeatmapRenderReq, update_heatmap!, ui_image!, ui_heatmap!,
+       IconKind, ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_SAVE, ICON_FOLDER, ICON_SETTINGS, ICON_RESET,
+       ICON_ALERT, ICON_LOCK, ICON_UNLOCK, ICON_SUN, ICON_MOON, ICON_PLUS, ICON_MINUS, ICON_CHECK, ICON_CLOSE,
+       ICON_VALVE, ICON_PUMP, ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_THERM, ICON_GAUGE,
+       ICON_SEARCH, ICON_FILTER, ICON_UNDO, ICON_REDO, ICON_COPY, ICON_PASTE, ICON_CUT, ICON_TRASH,
+       ICON_EDIT, ICON_REFRESH, ICON_INFO, ICON_WARNING, ICON_ERROR, ICON_EYE, ICON_EYE_OFF, ICON_PIN,
+       ICON_HOME, ICON_FILE, ICON_FILE_PLUS, ICON_DOWNLOAD, ICON_UPLOAD, ICON_EXPORT, ICON_IMPORT,
+       ICON_TERMINAL, ICON_CODE, ICON_BUG, ICON_LAYERS, ICON_GRID, ICON_LIST, ICON_TABLE, ICON_CHART,
+       ICON_SLIDERS, ICON_CHEVRON_UP, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT,
+       ICON_ARROW_UP, ICON_ARROW_DOWN, ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MENU, ICON_MORE,
+       draw_icon!, ui_icon!, ui_icon_button!, ui_markdown!,
+       SpinBoxState, ui_spinbox!,
+       AnnunciatorState, STATUS_OFF, STATUS_OK, STATUS_WARN, STATUS_FAULT, STATUS_LOCKED,
+       GaugeConfig, GaugeRenderReq, ui_gauge!, ui_led!, ui_segmented!, ui_knob!,
+       ToastSeverity, TOAST_INFO, TOAST_SUCCESS, TOAST_WARN, TOAST_ERROR, ToastItem, ToastQueue,
+       push_toast!, step_toasts!, ui_toasts!, shortcut_pressed,
+       begin_menu_bar!, end_menu_bar!, begin_menu!, end_menu!,
+       begin_status_bar!, ui_status_item!, end_status_bar!,
+       begin_section!, end_section!,
+       begin_grid!, begin_form!, end_form!, begin_form_row!, end_form_row!, push_style!, pop_style!,
+       begin_tree_node!, end_tree_node!, ui_tree_leaf!,
+       ComboBoxState, ui_combobox!,
+       ColorPickerState, hsv_to_rgba, rgba_to_hsv, ui_color_picker!,
+       CommandItem, CommandPaletteState, open_command_palette!, close_command_palette!, ui_command_palette!,
+       SyntaxMode, SYNTAX_NONE, SYNTAX_JULIA, SYNTAX_INI, CodeBuffer, CodeEditorRenderReq,
+       code_buffer_rebuild_lines!, code_buffer_set!, code_buffer_replace_keep_view!, code_buffer_string, code_buffer_line_col,
+       code_buffer_handle_input!, code_buffer_undo!, code_buffer_redo!, code_buffer_find_next!, code_buffer_replace_next!, code_buffer_replace_all!, ui_code_editor!,
+       SettingsStore, settings_load!, settings_save,
+       settings_get_string, settings_get_float, settings_get_int, settings_get_bool, settings_set!,
+       save_window_geometry!, load_window_geometry!,
+       IOTransportKind, IO_NONE, IO_TCP, IO_UDP, IO_SERIAL, IOPollEndpoint,
+       io_is_open, io_local_port, io_open_udp!, io_listen_tcp!, io_has_pending_accept, io_accept_tcp!, io_open_tcp!,
+       io_begin_connect_tcp!, io_poll_connect_tcp!, io_poll_writable, io_send_tcp,
+       io_open_serial!, io_poll_read!, io_write, io_send_udp, io_close!,
+       SHM_MAGIC, SHM_VERSION, ShmCmdKind, SHM_CMD_NONE, SHM_CMD_SET_PARAM, SHM_CMD_ACTION,
+       SHM_CMD_TRIGGER_GC, SHM_CMD_RESET, SHM_CMD_SHUTDOWN,
+       ShmStatus, SHM_STATUS_BOOTING, SHM_STATUS_READY, SHM_STATUS_BUSY_GC, SHM_STATUS_STOPPED,
+       ShmCommand, ShmSpec, ShmSlotMeta, ShmLayout, compute_shm_layout, shm_validate_header, shm_is_alive,
+       ShmRole, SHM_HOST, SHM_WORKER, ShmBridge,
+       RpcStatus, RPC_IDLE, RPC_RUNNING, RPC_DONE, RPC_FAILED, RPC_CANCELLED, ShmRpcState, ShmWorkerProcess,
+       shm_create, shm_attach, shm_create_inmemory, shm_close!,
+       shm_writer_scalars, shm_writer_xs, shm_writer_ys, shm_writer_texture, shm_writer_set_meta!, shm_publish!,
+       shm_acquire!, shm_reader_meta, shm_reader_scalars, shm_reader_xs, shm_reader_ys, shm_reader_plot_views, shm_reader_texture,
+       shm_host_heartbeat!, shm_worker_heartbeat!, shm_worker_status, shm_worker_pid, shm_worker_alive,
+       shm_send_cmd!, shm_poll_cmd!, shm_push_log!, shm_drain_logs!, shm_spawn_worker,
+       shm_publish_table!, shm_reader_table_cell, shm_reader_table_cell!,
+       shm_send_rpc!, shm_rpc_call!, shm_rpc_progress, shm_rpc_cancel!, shm_worker_update_rpc!, shm_check_and_restart!,
+       DEV_OVR_DX, DEV_OVR_DY, DEV_OVR_W, DEV_OVR_H, DEV_OVR_PAD, DEV_OVR_GAP, DEV_OVR_WEIGHT, DEV_OVR_ALIGN, DEV_OVR_BG, DEV_OVR_HIDDEN,
+       DEV_OVR_FLAG_HIDDEN, DEV_OVR_FLAG_STRUCTURAL,
+       DevOverride, DevOverrideTable, KnobKind, KNOB_F32, KNOB_F64, KNOB_I32, KNOB_BOOL, KNOB_CMD,
+       DevKnobEntry, DevKnobTable, DevDragMode, DEV_DRAG_NONE, DEV_DRAG_MOVE,
+       DEV_DRAG_RESIZE_N, DEV_DRAG_RESIZE_S, DEV_DRAG_RESIZE_E, DEV_DRAG_RESIZE_W,
+       DEV_DRAG_RESIZE_NW, DEV_DRAG_RESIZE_NE, DEV_DRAG_RESIZE_SW, DEV_DRAG_RESIZE_SE, DevState,
+       dev_enable!, dev_set_override!, dev_get_override, dev_clear_override!, dev_clear_all_overrides!,
+       dev_knob!, dev_command!, dev_intercept_input!, dev_pick_node, dev_update_interaction!,
+       resolve_layout_dev!, emit_dev_overlay!, emit_dev_hud!,
+       DEV_PROTO_MAGIC, DEV_PROTO_VERSION, DEV_HDR_BYTES, MAX_DEV_FRAME_BYTES, DEV_OVERRIDE_WIRE_BYTES,
+       DevMsgType, DEV_MSG_HELLO, DEV_MSG_ACK, DEV_MSG_ERR, DEV_MSG_PING, DEV_MSG_PONG,
+       DEV_MSG_GET_TREE, DEV_MSG_TREE_SNAP, DEV_MSG_SET_OVERLAY, DEV_MSG_SET_OVERRIDE, DEV_MSG_CLEAR_OVERRIDE,
+       DEV_MSG_GET_KNOBS, DEV_MSG_KNOBS_SNAP, DEV_MSG_SET_KNOB, DEV_MSG_TRIGGER_CMD,
+       DEV_MSG_SYNC_SCENE, DEV_MSG_CAPTURE_PNG, DEV_MSG_CAPTURE_RES,
+       DEV_CAP_INSPECT, DEV_CAP_OVERRIDE, DEV_CAP_KNOBS, DEV_CAP_SCENE, DEV_CAP_CAPTURE, DEV_CAP_ALL,
+       DevFrameHeader, DevCodec, dev_codec_reset!, dev_codec_feed!, dev_codec_next_frame!,
+       dev_codec_queue_frame!, dev_codec_tx_avail, dev_codec_tx_advance!,
+       dev_put_u16!, dev_put_u32!, dev_put_u64!, dev_put_f32!, dev_put_f64!,
+       dev_get_u16, dev_get_u32, dev_get_u64, dev_get_f32, dev_get_f64,
+       dev_encode_override!, dev_decode_override, dev_encode_tree_snapshot!, dev_encode_knobs_snapshot!,
+       dev_generate_token, DevServer, dev_server_start!, dev_server_stop!,
+       dev_server_wait_cap_ms, dev_server_post_frame!, dev_server_poll!,
+       DesignWidgetKind, DW_VSTACK, DW_HSTACK, DW_PANEL, DW_GRID, DW_FREE_CANVAS,
+       DW_LABEL, DW_BUTTON, DW_SPACER, DW_PROGRESS, DW_METRIC,
+       DW_CHECKBOX, DW_TOGGLE, DW_SLIDER, DW_TEXT_INPUT, DW_SPINBOX, DW_DROPDOWN,
+       DW_LED, DW_GAUGE, DW_PLOT, PlacementMode, PLACE_FLOW, PLACE_FREE,
+       DesignNode, DesignRuntimePool, DesignScene,
+       design_is_container, design_find_node, design_add_node!, design_move_node!,
+       design_reparent_node!, design_delete_node!, design_undo!, design_redo!,
+       render_design_scene!, ui_design_canvas!, dev_slot!,
+       sgui_serialize, sgui_deserialize!, sgui_save_file, sgui_load_file!,
+       design_generate_julia, design_generate_julia!, dev_export_override_patch!,
+       RemoteTreeNode, RemoteKnobInfo, dev_decode_tree_snapshot!, dev_decode_knobs_snapshot!,
+       dev_server_consume_scene!,
+       DevClient, dev_client_connect!, dev_client_disconnect!, dev_client_poll!,
+       dev_client_ping!, dev_client_req_tree!, dev_client_set_overlay!,
+       dev_client_set_override!, dev_client_clear_override!,
+       dev_client_req_knobs!, dev_client_set_knob!, dev_client_trigger_cmd!,
+       dev_client_sync_scene!, dev_client_req_capture!,
+       dev_capture_frame_png!, dev_render_inspector_window!,
+       TableColumn, TableState, begin_table!, table_row!, end_table!,
+       table_is_row_selected, table_select_row!, table_clear_selection!,
+       table_col_visible, table_set_col_visible!,
+       Framebuffer, resize_framebuffer!, clear!, rasterize!, execute!, write_ppm, export_png, export_plot_png!, load_png,
+       TileWork, execute_tiled!,
+       Vertex, BatchCmd, MeshBuffer, reset_mesh!, tessellate!,
+       GLProcs, GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
+       gl_resize!, gl_finish!, gl_present!,
+       gl_poll_events!, gl_destroy!, gl_read_framebuffer!,
+       BACKEND_CPU, BACKEND_TILED, BACKEND_GL,
+       AppConfig, AppMetrics, app_sample_rss_mib!, ui_app_metrics!, parse_app_args, run_app!, export_plot_csv
+
+# Core (zero I/O, zero C/FFI, zero Framebuffer)
+include("types.jl")
+include("snapshot.jl")
+include("font.jl")
+include("drawlist.jl")
+include("font_atlas.jl")
+include("widgets.jl")
+include("ui_state.jl")
+include("ui_overlays.jl")
+include("ui_plots.jl")
+include("ui_heatmap.jl")
+include("ui_icons.jl")
+include("ui_dock.jl")
+include("dev_state.jl")
+include("layout_engine.jl")
+include("ui_containers.jl")
+include("ui_widgets.jl")
+include("ui_table.jl")
+include("ui_controls.jl")
+include("ui_chrome.jl")
+include("ui_desktop.jl")
+include("ui_code_editor.jl")
+include("ui_file_dialog.jl")
+include("ui_dev.jl")
+include("ui_designer.jl")
+include("sgui_format.jl")
+include("sgui_codegen.jl")
+include("dev_protocol.jl")
+include("shm_protocol.jl")
+# Adapters (Font & Rendering Backends)
+include("platform.jl")
+include("ttf_atlas.jl")
+include("rasterizer.jl")
+include("tiled_rasterizer.jl")
+include("gl_backend.jl")
+include("png_export.jl")
+include("png_decode.jl")
+# Platform Shell & Demo
+include("sdl_events.jl")
+include("sdl.jl")
+include("sdl_audio.jl")
+include("settings.jl")
+include("io_poll.jl")
+include("multi_window.jl")
+include("dev_bridge.jl")
+include("shm_bridge.jl")
+include("app_shell.jl")
+include("demo_scenes.jl")
+
+# ---------------------------------------------------------------------------
+# Built-in Precompile Workload (native code cached in Julia's pkgimage!)
+# ---------------------------------------------------------------------------
+let
+    fb = Framebuffer(64, 64)
+    list = DrawList(512)
+    input = InputState()
+    atlas = empty_sdf_atlas()
+    ui = UIContext(atlas, input)
+    work = TileWork(fb; ntiles = 4)
+    mesh = MeshBuffer(1024, 3072, 16)
+    st = DemoState(64, 64; scene = 1, stress_count = 16)
+    for sc in (Int32(1), Int32(2), Int32(3), Int32(4))
+        st.scene = sc
+        step_demo!(st, input, 0.016f0, 64.0f0, 64.0f0)
+        render_demo!(fb, list, st, input, ui)
+        execute_tiled!(fb, list, atlas, work)
+        tessellate!(mesh, list, atlas, Int32(64), Int32(64))
+    end
+    record_frame_time!(st, 1.0f0, 0.016f0, Int32(0))
+    reset!(list)
+    draw!(list, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Stroke(rgba(255, 255, 255), 2.0f0))
+    draw!(list, Circle(16.0f0, 16.0f0, 10.0f0), Stroke(rgba(255, 255, 255), 2.0f0))
+    draw!(list, Triangle(Vec2(1.0f0, 1.0f0), Vec2(20.0f0, 2.0f0), Vec2(10.0f0, 20.0f0)), Stroke(rgba(255, 255, 255), 1.5f0))
+    execute!(fb, list, atlas)
+    tessellate!(mesh, list, atlas, Int32(64), Int32(64))
+end
+
+end # module Strata
