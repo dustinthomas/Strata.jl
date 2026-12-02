@@ -70,6 +70,8 @@ The workbench **Simulation** dropdown sends the existing [`SHM_CMD_SET_PARAM`](@
 
 FFTW is the third simulation because it is a real numerical library with no ODE solver, and a spectrum is already a heatmap plus a line plot. Agents.jl or Graphs.jl would need an extra mapping onto those two views and a larger dependency tree.
 
+FFTW.jl binds libfftw, which is GPL. Strata is Apache-2.0. libfftw is loaded only from the optional example environment, `examples/shm_worker_env`.
+
 Sliders keep the same three command ids (`1`, `2`, `3`). Their labels and ranges follow the active simulation: frequency / damping / amplitude, then σ / ρ / β, feed / kill / diffusion, and tone / ratio / chirp.
 
 ### Run each simulation

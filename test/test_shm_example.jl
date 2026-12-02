@@ -328,6 +328,20 @@ end
     @test !(VersionNumber("9.0.0") in de_spec)
 end
 
+@testset "Shm worker env FFTW license note" begin
+    root = normpath(joinpath(@__DIR__, ".."))
+    guide = read(joinpath(root, "docs", "src", "guides", "aot_and_shm_bridge.md"), String)
+    readme = read(joinpath(root, "examples", "shm_worker_env", "README.md"), String)
+    @test occursin("libfftw", guide)
+    @test occursin("GPL", guide)
+    @test occursin("Apache-2.0", guide)
+    @test occursin("examples/shm_worker_env", guide)
+    @test occursin("libfftw", readme)
+    @test occursin("GPL", readme)
+    @test occursin("Apache-2.0", readme)
+    @test occursin("optional example environment", readme)
+end
+
 @testset "Shm workbench sim command delivery" begin
     spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 1024, cmd_ring_cap = 8)
     host, worker = shm_create_inmemory(spec)
