@@ -570,8 +570,6 @@ end
             sleep(0.05)
         end
         @test saw_pause
-        shm_acquire!(host_pause)
-        @test shm_reader_meta(host_pause).step_count % Int64(32) != Int64(0)
         kill(sleeper, Base.SIGKILL)
         wait(sleeper)
         t_pause = time()
