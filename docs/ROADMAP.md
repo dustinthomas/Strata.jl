@@ -1,6 +1,6 @@
 # Strata Qt-Parity & Cross-Platform Roadmap
 
-- **Current Baseline:** `v0.1.0` + Milestone 11 (`master`, `2342 / 2342` tests, `Core CRAP <= 30.0`, `0 B/frame`, 9 `--trim=safe` standalone apps including `./run.sh gallery`)
+- **Current Baseline:** `v0.2.0` (`master`, `Core CRAP <= 30.0`, `0 B/frame`, `--trim=safe` standalone apps including `./run.sh gallery`)
 - **Goal:** Bring Strata to **Qt Widgets / Qt Creator-grade** desktop ergonomics, visual asset completeness, `ShmBridge v2` dual-process power, dynamic Unicode text, and cross-platform packaging — while preserving `Project.toml` zero dependencies, `sizeof(DrawCommand) == 36`, `0 B/frame` steady-state allocations, `code_typed` static dispatch, and Clean Architecture boundaries.
 
 ---
