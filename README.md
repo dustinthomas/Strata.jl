@@ -123,5 +123,5 @@ A `juliac --trim=safe` executable still needs the Julia 1.12 runtime DLLs. `run.
 - [User manual](https://dustinthomas.github.io/Strata.jl/dev/) (build a local copy with `./run.sh docs`)
 - [Getting Started](docs/src/getting_started.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE). Milestones 11–13, the Windows tooling, and #91 are Unreleased.
+- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
 - Internals: [docs/ONTOLOGY.md](docs/ONTOLOGY.md), [docs/adr/](docs/adr/), [docs/specs/](docs/specs/)
