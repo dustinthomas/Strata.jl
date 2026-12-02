@@ -320,6 +320,12 @@ end
     ver = VersionNumber(root["version"])
     spec = semver_spec(env["compat"]["Strata"])
     @test ver in spec
+    @test env["compat"]["DifferentialEquations"] == "7, 8"
+    de_spec = semver_spec(env["compat"]["DifferentialEquations"])
+    @test VersionNumber("7.0.0") in de_spec
+    @test VersionNumber("8.0.0") in de_spec
+    @test !(VersionNumber("6.9.0") in de_spec)
+    @test !(VersionNumber("9.0.0") in de_spec)
 end
 
 @testset "Shm workbench sim command delivery" begin
