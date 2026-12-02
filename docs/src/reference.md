@@ -26,7 +26,7 @@ The same `DrawList` and FreeType TrueType SDF font atlas run on three backends:
 - **Shared-memory worker bridge (`ShmBridge`):** Zero-copy OS shared-memory slabs for `Float64` series, `UInt32` heatmap textures, and UTF-8 table cells (`shm_publish_table!`), plus async RPC (`ShmRpcState`, `shm_send_rpc!`) and worker supervision (`ShmWorkerProcess`). `ShmCmdRing` and `LogRing` are internal to `src/shm_bridge.jl` and are not exported. `ShmWorkbench` is the example program (`./run.sh shm-lab`, `./run.sh shm-lab-trim`), not a public type. `./run.sh shm-sysimage` builds the stock-Julia worker sysimage. A trimmed UI pairs with a stock-Julia worker (`examples/shm_worker.jl`).
 - **Engineer dev mode:** `--dev` and `--dev-port=auto` enable the in-app inspector (`F12`, `Ctrl+Shift+D`, `dev_knob!`), the `DesignScene` builder (`SGUI1`, `dev_slot!`), and the loopback `DevServer` / `DevClient` control plane. `./run.sh visual-check` writes headless CPU and OpenGL PNG snapshots under `build/ui_snapshots/`. The Complete Platform Showcase is `./run.sh showcase`.
 
-These milestones are in the tree and listed in [CHANGELOG.md](https://github.com/dustinthomas/Strata.jl/blob/master/CHANGELOG.md). Milestones 11–13, the Windows tooling, and #91 are Unreleased.
+These milestones are in the tree and listed in [CHANGELOG.md](https://github.com/dustinthomas/Strata.jl/blob/master/CHANGELOG.md). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
 
 ## Measured Performance (`1280×720`, Julia `1.12.7`)
 
