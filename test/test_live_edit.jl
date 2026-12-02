@@ -147,11 +147,16 @@ function _live_stop_after_first_frame!(h::LiveHandle)::Bool
     saw_frame = timedwait(() -> h.frame[] >= 1, 30.0; pollint = 0.01) === :ok
     frame1_s = time()
     saw_frame && _live_mark!("first_frame")
-    # Due at this instant means the clock was started at launch, not at the frame.
-    if _live_cap_stop_due(launch_s, frame1_s, frame1_s)
-        return false
+    # No frame: the bound has not started, so this is not a finished cap run.
+    saw_frame || return false
+    # The helper is the wait. `now_s` is read each poll, so the 2s bound
+    # starts at the first frame rather than at launch.
+    while !istaskdone(h.task)
+        now_s = time()
+        _live_cap_stop_due(launch_s, frame1_s, now_s) && return false
+        sleep(0.01)
     end
-    return saw_frame && timedwait(() -> istaskdone(h.task), _LIVE_CAP_STOP_S; pollint = 0.01) === :ok
+    return true
 end
 
 function _live_await!(h::LiveHandle; timeout_s::Float64 = _LIVE_TASK_WAIT_S)::Bool
@@ -511,11 +516,16 @@ if !_STRATA_LIVE_INNER
         # No frame yet, however long the launch has been running.
         @test !_live_cap_stop_due(0.0, -1.0, 100.0)
         body = string(code_lowered(_live_stop_after_first_frame!, (LiveHandle,))[1])
-        @test occursin("_LIVE_CAP_STOP_S", body)
+        expired_body = string(code_lowered(_live_cap_stop_expired, (Float64,))[1])
+        # The constant lives only in the expiry helper. The stop loop calls
+        # `_live_cap_stop_due`, which calls that helper. Pinning the constant
+        # on the stop body would miss a loop that ignores the helper.
+        @test occursin("_LIVE_CAP_STOP_S", expired_body)
+        @test !occursin("_LIVE_CAP_STOP_S", body)
         @test occursin("_live_cap_stop_due", body)
         @test !occursin("typemax", body)
         @test _live_cap_stop_call_slots(code_lowered(_live_stop_after_first_frame!, (LiveHandle,))[1]) ==
-            [:launch_s, :frame1_s, :frame1_s]
+            [:launch_s, :frame1_s, :now_s]
     end
 
     # A loop that already produced a frame and then never exits must fail
@@ -537,6 +547,33 @@ if !_STRATA_LIVE_INNER
         timedwait(() -> istaskdone(waiter), 2.0; pollint = 0.05)
         @test saw
         @test outcome[] === false
+    end
+
+    # The assert is the return value, not a measured duration. A loop that
+    # treats a finished task as the stop returns false here.
+    @testset "a task that ends after the first frame passes the stop" begin
+        h = LiveHandle(AppMetrics())
+        h.frame[] = 1
+        h.task = @async begin
+            sleep(0.2)
+            nothing
+        end
+        @test _live_stop_after_first_frame!(h) === true
+        @test istaskdone(h.task)
+    end
+
+    # A long gap before the first frame is not the 2s bound. The task still
+    # gets the full bound after that frame, so this returns true.
+    @testset "a late first frame still has the full stop bound" begin
+        h = LiveHandle(AppMetrics())
+        h.task = @async begin
+            sleep(2.5)
+            h.frame[] = 1
+            sleep(0.5)
+            nothing
+        end
+        @test _live_stop_after_first_frame!(h) === true
+        @test istaskdone(h.task)
     end
 
     @testset "unsat and expected-package arms each name Revise" begin
@@ -1150,7 +1187,12 @@ if _RUN_LIVE_BODY
             @test h.observed_poll_ms == Int32(0)
             # Steady live frame is 0 bytes. The latest-world call is one
             # `invokelatest` of a callable built before the loop.
+            # `steady_alloc` is the `@allocated` byte count of that frame
+            # block. A dead local `Vector` can be removed by the compiler;
+            # a vector stored into a live sink cannot, and this stays 0.
+            # `seen_err` is emptied on a clean frame, so its size stays bounded.
             @test h.steady_alloc[] == 0
+            @test isempty(h.seen_err)
             println("live_path_steady_alloc_bytes=", h.steady_alloc[])
             @test istaskdone(h.task)
             @test h.cleaned[]
@@ -1364,7 +1406,7 @@ else
             @test _live_child_outcome(p.exitcode, txt) === :pass
             @test occursin("revise_e2e_ran=1", txt)
             @test !occursin("revise_load_skipped", txt)
-            @test occursin("live_path_steady_alloc_bytes=", txt)
+            @test occursin("live_path_steady_alloc_bytes=0", txt)
         end
         @test :Revise ∉ nameof.(values(Base.loaded_modules))
         @test isempty(methods(run_live!))
