@@ -626,6 +626,37 @@ end
                         dead_2c || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2c), Cint(9))
                     end
 
+                    # One ELF image, rewound to 0. Advancing the write offset by
+                    # one byte still leaves a valid header, so exec succeeds,
+                    # but the memfd is longer than the image.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        probe_fd = Strata._platform_open_subreaper_helper()
+                        try
+                            @test probe_fd >= Cint(0)
+                            elf = Strata._PLATFORM_SUBREAPER_ELF
+                            here = ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(1))
+                            @test here == Int64(0)
+                            sz = ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(2))
+                            @test sz == Int64(length(elf))
+                            @test ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(0)) == Int64(0)
+                            need = (sz >= Int64(0) && sz <= Int64(1 << 20)) ? Int(sz) : 0
+                            got = Vector{UInt8}(undef, need)
+                            filled = 0
+                            while filled < need
+                                nread = GC.@preserve got ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                               probe_fd, pointer(got) + filled, Csize_t(need - filled))
+                                nread <= Cssize_t(0) && break
+                                filled += Int(nread)
+                            end
+                            @test filled == length(elf)
+                            @test got == elf
+                        finally
+                            probe_fd >= Cint(0) && ccall(:close, Cint, (Cint,), probe_fd)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
                     # Helper created but not executable. Retry /bin/sh and keep the stub output.
                     if Sys.islinux() && Sys.ARCH === :x86_64
                         write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
