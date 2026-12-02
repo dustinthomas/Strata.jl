@@ -616,8 +616,12 @@ end
                     end
                     dead_2c = false
                     try
-                        dead_2c = _wait_pid_dead(pid_2c)
-                        @test dead_2c
+                        if Sys.islinux() && Sys.ARCH === :x86_64
+                            dead_2c = _wait_pid_dead(pid_2c)
+                            @test dead_2c
+                        else
+                            @test_skip "child subreaper helper requires x86_64"
+                        end
                     finally
                         dead_2c || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2c), Cint(9))
                     end
