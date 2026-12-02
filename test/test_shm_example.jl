@@ -406,8 +406,28 @@ end
     @test app.damping == 0.08f0
     @test app.amplitude == 1.0f0
     @test !app.sim_pending
-    @test !app.sim_await
+    @test app.sim_await
     @test occursin("examples/shm_worker_env", app.status_msg)
+    # The refused switch's Lorenz knobs must be replaced by the wave defaults.
+    saw_sim = false
+    saw_freq = false
+    saw_damp = false
+    saw_amp = false
+    while true
+        ok_k, cmd_k = shm_poll_cmd!(worker)
+        ok_k || break
+        cmd_k.kind == SHM_CMD_SET_PARAM || continue
+        if cmd_k.param_id == Int32(4)
+            saw_sim = cmd_k.arg_f64 == 0.0
+        elseif cmd_k.param_id == Int32(1)
+            saw_freq = cmd_k.arg_f64 == Float64(2.5f0)
+        elseif cmd_k.param_id == Int32(2)
+            saw_damp = cmd_k.arg_f64 == Float64(0.08f0)
+        elseif cmd_k.param_id == Int32(3)
+            saw_amp = cmd_k.arg_f64 == Float64(1.0f0)
+        end
+    end
+    @test saw_sim && saw_freq && saw_damp && saw_amp
 
     # Two frames of the requested sim clear the wait and keep the dropdown.
     wb_apply_ui_sim!(app, Int32(1))
@@ -437,8 +457,10 @@ end
     build_shm_workbench_frame!(list, app, ui, 1360.0f0, 840.0f0)
     @test app.sim == Int32(0)
     @test app.freq == 2.5f0
+    @test app.damping == 0.08f0
+    @test app.amplitude == 1.0f0
     @test !app.sim_pending
-    @test !app.sim_await
+    @test app.sim_await
     @test occursin("examples/shm_worker_env", app.status_msg)
 
     # A command still sitting in a full ring must not be snapped away.

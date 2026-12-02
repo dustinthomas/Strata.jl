@@ -217,7 +217,9 @@ function wb_reconcile_worker_sim!(app::ShmWorkbenchAppState)::Nothing
         return nothing
     end
     wanted = app.sim
-    wb_apply_ui_sim!(app, reported; queue = false)
+    # The switch already queued its own knobs onto the sim the worker kept.
+    # Re-send that sim's defaults so the sliders and the worker match.
+    wb_apply_ui_sim!(app, reported; queue = true)
     if wanted != Int32(0) && reported == Int32(0)
         app.status_msg = WB_UI_NEED_ENV
     end
