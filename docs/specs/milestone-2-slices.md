@@ -21,7 +21,7 @@ flowchart LR
 - **Vertical Goal:** Add `SnapshotBridge{T}` (`writer_buffer`, `publish!`, `acquire_latest!`) in Pure Core (`src/snapshot.jl`), prove concurrent SPSC non-tearing and `0 B` UI reads, and wire a background telemetry producer into Scene 4.
 - **Pre-Agreed Public Seam:** `SnapshotBridge`, `writer_buffer`, `publish!`, `acquire_latest!`.
 - **Depends On:** None (`Parallel Lane: Main`)
-- **File Ownership:** `src/snapshot.jl` (new), `src/StaticGfx.jl`, `test/test_snapshot.jl` (new, included by `test/runtests.jl`), `scripts/crap_score.jl`, `AGENTS.md`, `.agents/rules/test-map.md`
+- **File Ownership:** `src/snapshot.jl` (new), `src/StaticGfx.jl`, `test/test_snapshot.jl` (new, included by `test/runtests.jl`), `scripts/crap_score.jl`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`
 - **Verification Oracle:**
   - `./run.sh test` (exit `0`, 1,000+ concurrent publish/acquire stress + `@allocated == 0` + `code_typed`)
   - `./run.sh app` & `./run.sh trim` & `./run.sh crap` (all exit `0`, Core CRAP `<= 30`)
@@ -78,10 +78,10 @@ flowchart LR
 
 ## `M2-S6`: Scene 4 Live Telemetry Integration, `ADR-0003`, Docs Sync & M2 Release Gate
 
-- **Vertical Goal:** Wire `SnapshotBridge` + `ui_plot!` + `ui_text_area!` + `Z_MODAL` into Scene 4, lock `docs/adr/0003-snapshot-bridge-and-engineering-plots.md`, sync `README.md` / `AGENTS.md` / `.agents/rules/test-map.md`, and pass the full Test Gauntlet + independent `validator`.
+- **Vertical Goal:** Wire `SnapshotBridge` + `ui_plot!` + `ui_text_area!` + `Z_MODAL` into Scene 4, lock `docs/adr/0003-snapshot-bridge-and-engineering-plots.md`, sync `README.md` / `AGENTS.md` / `docs/src/dev/invariants_and_testing.md`, and pass the full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** Scene 4 live streaming plot/modal/log showcase + `ADR-0003`.
 - **Depends On:** `M2-S5` (`Parallel Lane: Main`)
-- **File Ownership:** `src/demo_scenes.jl`, `docs/adr/0003-snapshot-bridge-and-engineering-plots.md` (new), `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`
+- **File Ownership:** `src/demo_scenes.jl`, `docs/adr/0003-snapshot-bridge-and-engineering-plots.md` (new), `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`
 - **Verification Oracle:**
   - `./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh crap && ./run.sh bench-backends && ./run.sh rga-trim && ./run.sh vacuum-trim` (all exit `0`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved

@@ -21,7 +21,7 @@ flowchart LR
 - **Vertical Goal:** Split pure `SDFFontAtlas` data & zero-alloc text helpers out of FreeType FFI into Core (`src/font_atlas.jl`), harden `hit_test` boundary tests (`>= 85%` mutation score) and `SizedBox` coverage (`Core CRAP < 30`), and tighten the Dependency Rule audit.
 - **Pre-Agreed Public Seam:** `SDFFontAtlas`, `empty_sdf_atlas()`, `glyph_metric`, `measure_text_width`, `draw_sdf_text!`, `draw_sdf_int!`, `draw_sdf_fixed2!` exported identically from `StaticGfx`.
 - **Depends On:** None (`Parallel Lane: Main`)
-- **File Ownership:** `src/font_atlas.jl` (new), `src/ttf_atlas.jl`, `src/StaticGfx.jl`, `test/runtests.jl`, `AGENTS.md`, `.agents/rules/test-map.md`
+- **File Ownership:** `src/font_atlas.jl` (new), `src/ttf_atlas.jl`, `src/StaticGfx.jl`, `test/runtests.jl`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`
 - **Verification Oracle:**
   - `./run.sh test` (exit `0`)
   - `./run.sh app` (exit `0`)
@@ -85,14 +85,14 @@ flowchart LR
 
 ## `M1-S6`: Event-Driven Desktop Idle Mode, Dashboard Showcase, `ADR-0002`, & M1 Release Gate
 
-- **Vertical Goal:** Add `sdl_wait_or_poll_events!` (`--idle-wait` flag in `examples/demo.jl`), unify Scene 4 into an interactive Engineering Dashboard showcasing every Milestone 1 widget/container, lock `docs/adr/0002-flat-layout-retained-widget-state.md`, sync `README.md` / `AGENTS.md`, and pass the full Test Gauntlet + `validator`.
+- **Vertical Goal:** Add `sdl_wait_or_poll_events!` (`--idle-wait` flag in `examples/demo.jl`), unify Scene 4 into an interactive Engineering Dashboard showcasing every Milestone 1 widget/container, lock `docs/adr/0002-flat-layout-retained-widget-state.md`, sync `README.md` / `AGENTS.md`, and pass the full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** `sdl_wait_or_poll_events!`, `--idle-wait` CLI flag, Scene 4 unified showcase.
 - **Depends On:** `M1-S4`, `M1-S5` (`Parallel Lane: Main`)
 - **File Ownership:** `src/sdl_events.jl`, `examples/demo.jl`, `src/demo_scenes.jl`, `docs/adr/0002-flat-layout-retained-widget-state.md`, `README.md`, `AGENTS.md`, `test/visual_regression.jl`
 - **Verification Oracle:**
   - `./run.sh test` & `./run.sh app` & `./run.sh trim` & `./run.sh crap` & `./run.sh bench-backends` (all exit `0`)
   - Headless GL smoke test (`--backend=gl --scene=4 --frames=20`, exit `0`, `max_frame_alloc_bytes=0`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved
 
 ---
 
@@ -104,4 +104,4 @@ flowchart LR
 - **File Ownership:** `Project.toml`, `src/`, `test/`, `scripts/`, `examples/`, `run.sh`, `AGENTS.md`, `README.md`, `.github/workflows/ci.yml`
 - **Verification Oracle:**
   - `rg -n 'StaticGfx' src/ test/ examples/ scripts/ run.sh Project.toml` returns 0 stale code matches
-  - `./run.sh test` & `./run.sh app` & `./run.sh trim` & `./run.sh crap` (all exit `0`) + `validator` `APPROVED`
+  - `./run.sh test` & `./run.sh app` & `./run.sh trim` & `./run.sh crap` (all exit `0`) + independent review approved

@@ -11,7 +11,7 @@ flowchart LR
     S2["M10-S2: Hardened io_poll, DevCodec & Authenticated TCP DevBridge"] --> S5
     S3 --> S4["M10-S4: SGUI1 Persistence, Live Julia Codegen & dev_slot!"]
     S2 --> S6["M10-S6: Native DevClient (Studio Live Attach + Julia REPL)"]
-    S4 --> S7["M10-S7: Studio Designer + Live Attach, ADR-0011, Docs & Validator"]
+    S4 --> S7["M10-S7: Studio Designer + Live Attach, ADR-0011, Docs & Review"]
     S5 --> S7
     S6 --> S7
 ```
@@ -78,10 +78,10 @@ flowchart LR
 
 ---
 
-## Slice `M10-S7`: Upgrade `StaticGfx Studio` (Visual Designer + Live Attach), `ADR-0011`, Docs/CI Sync & Validator
+## Slice `M10-S7`: Upgrade `StaticGfx Studio` (Visual Designer + Live Attach), `ADR-0011`, Docs/CI Sync & Review
 
-- **Vertical Goal:** Upgrade `StaticGfx Studio` with docked **Visual Designer** (Palette + Snap Grid + Property Form + Live Julia Code Pane + Edit/Play toggle + `.sgui` Open/Save) and **Live Attach** (`host:port` + token connect to any running StaticGfx app, including compiled `hmi-trim`), author `ADR-0011`, sync `ONTOLOGY.md` / `AGENTS.md` / `README.md` / `test-map.md` / CI, and pass independent `validator` audit.
+- **Vertical Goal:** Upgrade `StaticGfx Studio` with docked **Visual Designer** (Palette + Snap Grid + Property Form + Live Julia Code Pane + Edit/Play toggle + `.sgui` Open/Save) and **Live Attach** (`host:port` + token connect to any running StaticGfx app, including compiled `hmi-trim`), author `ADR-0011`, sync `ONTOLOGY.md` / `AGENTS.md` / `README.md` / `docs/src/dev/invariants_and_testing.md` / CI, and pass independent review.
 - **Pre-Agreed Public Seam:** Upgraded `StudioInspectorAppState` (`DESIGN` + `ATTACH` workspaces), `./run.sh studio`, `./run.sh studio-trim`, `docs/adr/0011-engineer-dev-mode-and-live-attach.md`.
 - **Depends On:** `M10-S5`, `M10-S6`.
-- **File Ownership:** `examples/studio_inspector.jl`, `examples/studio_inspector/studio_app.jl`, `examples/process_hmi/hmi_app.jl`, `test/test_studio_example.jl`, `docs/adr/0011-engineer-dev-mode-and-live-attach.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`.
-- **Exact Verification Oracle:** `./run.sh test && julia --startup-file=no --project=. test/test_studio_example.jl && ./run.sh app && ./run.sh crap` + all 8 `*-trim` builds (`trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, `shm-lab-trim`) + live `DevClient` attach smoke test against compiled `build/staticgfx_hmi --headless --dev-port=auto` + independent `validator` `APPROVED` (`exit 0`).
+- **File Ownership:** `examples/studio_inspector.jl`, `examples/studio_inspector/studio_app.jl`, `examples/process_hmi/hmi_app.jl`, `test/test_studio_example.jl`, `docs/adr/0011-engineer-dev-mode-and-live-attach.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`.
+- **Exact Verification Oracle:** `./run.sh test && julia --startup-file=no --project=. test/test_studio_example.jl && ./run.sh app && ./run.sh crap` + all 8 `*-trim` builds (`trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, `shm-lab-trim`) + live `DevClient` attach smoke test against compiled `build/staticgfx_hmi --headless --dev-port=auto` + independent review approved.
