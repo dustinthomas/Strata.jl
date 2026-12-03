@@ -846,8 +846,9 @@ end
     end
     _wb_probe_missing_rk()
     """
-    # Strata project only. The stub stays in this process.
-    cmd = `$(Base.julia_cmd()) --startup-file=no --project=. -e $code`
+    # Repo root, absolute. Pkg.test runs this file with cwd test/, so `--project=.`
+    # would be the Test-only project and `using Strata` would fail in the child.
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(abspath(joinpath(@__DIR__, ".."))) -e $code`
     out = IOBuffer()
     err = IOBuffer()
     p = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
@@ -864,7 +865,7 @@ end
 end
 
 @testset "Shm worker solvers step on the instantiated env" begin
-    env = joinpath(@__DIR__, "..", "examples", "shm_worker_env")
+    env = abspath(joinpath(@__DIR__, "..", "examples", "shm_worker_env"))
     manifest = joinpath(env, "Manifest.toml")
     if !isfile(manifest)
         @test_skip "examples/shm_worker_env is not instantiated"
@@ -961,6 +962,7 @@ end
         @test occursin("lorenz_alg_ok=true", s)
         @test occursin("gs_alg_ok=true", s)
         @test occursin("log_clean=true", s)
+        @test !occursin("script_error=", s)
     end
 end
 
