@@ -657,6 +657,19 @@ end
         @test !occursin("Instantiate", app.status_msg)
     end
 
+    # The install line sits between the error and the failure. The status keeps the error.
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test shm_push_log!(worker, "Lorenz error: UndefVarError: RK4 not defined")
+    @test shm_push_log!(worker, WB_UI_NEED_ENV)
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    answer_wave!(app, worker, input)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == "Lorenz failed a step: UndefVarError: RK4 not defined. Returning to the wave."
+    @test !occursin("Instantiate", app.status_msg)
+    @test !occursin("examples/shm_worker_env", app.status_msg)
+
     # A failure sentence with no error snip still must not show the install hint.
     wb_apply_ui_sim!(app, Int32(1))
     wb_flush_sim_cmds!(app)
@@ -679,33 +692,51 @@ end
     elseif !occursin("OrdinaryDiffEqLowOrderRK", read(manifest, String))
         @test_skip "examples/shm_worker_env Manifest has no OrdinaryDiffEqLowOrderRK; instantiate the env"
     else
-        worker = abspath(joinpath(@__DIR__, "..", "examples", "shm_worker.jl"))
+        # STRATA_SHM_WORKER_SRC points a scratch mutant at this same test.
+        # The worker's own directory must sit beside shm_worker_env so wb_load_de! runs.
+        worker_src = get(ENV, "STRATA_SHM_WORKER_SRC", abspath(joinpath(@__DIR__, "..", "examples", "shm_worker.jl")))
         code = """
-        include($(repr(worker)))
-        using DifferentialEquations
-        using OrdinaryDiffEqLowOrderRK
+        include($(repr(worker_src)))
         st = wb_new_state()
-        st.de_mod = DifferentialEquations
-        st.rk_mod = OrdinaryDiffEqLowOrderRK
-        isdefined(OrdinaryDiffEqLowOrderRK, :RK4) || error("RK4 missing")
-        isdefined(OrdinaryDiffEqLowOrderRK, :Euler) || error("Euler missing")
-        wb_ensure_lorenz!(st) || error("lorenz ensure failed")
-        DifferentialEquations.step!(st.lz_integ)
-        all(isfinite, st.lz_integ.u) || error("lorenz nonfinite")
-        st.lz_integ.alg isa OrdinaryDiffEqLowOrderRK.RK4 || error("lorenz solver " * string(typeof(st.lz_integ.alg)))
-        wb_ensure_gs!(st, 8) || error("gs ensure failed")
-        DifferentialEquations.step!(st.gs_integ)
-        all(isfinite, st.gs_integ.u) || error("gs nonfinite")
-        st.gs_integ.alg isa OrdinaryDiffEqLowOrderRK.Euler || error("gs solver " * string(typeof(st.gs_integ.alg)))
-        println("lorenz-step-ok")
-        println("gs-step-ok")
-        println("de-version ", pkgversion(DifferentialEquations))
-        println("low-version ", pkgversion(OrdinaryDiffEqLowOrderRK))
+        st.de_mod === nothing || error("de_mod was preset")
+        st.rk_mod === nothing || error("rk_mod was preset")
+        spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 8192, cmd_ring_cap = 8)
+        host, bridge = shm_create_inmemory(spec)
+        wb_select_sim!(st, bridge, WB_SIM_LORENZ) == WB_SIM_LORENZ || error("lorenz select sim=" * string(st.sim))
+        using OrdinaryDiffEqLowOrderRK
+        st.rk_mod === OrdinaryDiffEqLowOrderRK || error("rk_mod is not OrdinaryDiffEqLowOrderRK")
+        for _ in 1:2
+            energy = Base.invokelatest(wb_step_active!, st, bridge)
+            isfinite(energy) || error("lorenz energy " * string(energy))
+            st.sim == WB_SIM_LORENZ || error("lorenz fell back")
+        end
+        all(isfinite, st.lz_integ.u) || error("lorenz u not finite")
+        wb_select_sim!(st, bridge, WB_SIM_GS) == WB_SIM_GS || error("gs select sim=" * string(st.sim))
+        for _ in 1:2
+            energy = Base.invokelatest(wb_step_active!, st, bridge)
+            isfinite(energy) || error("gs energy " * string(energy))
+            st.sim == WB_SIM_GS || error("gs fell back")
+        end
+        all(isfinite, st.gs_integ.u) || error("gs u not finite")
+        lb = LogBuffer(128)
+        shm_drain_logs!(host, lb)
+        for i in 1:log_line_count(lb)
+            line = log_get_line(lb, i)
+            occursin("error:", line) && error("worker log error: " * line)
+            occursin("failed a step", line) && error("worker log failure: " * line)
+        end
+        println("load-step-ok")
+        println("de-version ", pkgversion(st.de_mod))
+        println("low-version ", pkgversion(st.rk_mod))
         """
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$env -e $code`
         out = read(cmd, String)
-        @test occursin("lorenz-step-ok", out)
-        @test occursin("gs-step-ok", out)
+        println(out)
+        @test occursin("load-step-ok", out)
+        @test occursin("de-version ", out)
+        @test occursin("low-version ", out)
+        @test !occursin("fell back", out)
+        @test !occursin("worker log error:", out)
     end
 end
 

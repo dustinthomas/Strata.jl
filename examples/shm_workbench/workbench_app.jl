@@ -211,7 +211,9 @@ function wb_wave_fallback_status(lb::LogBuffer, opts::Vector{String}, wanted::In
             if i > lo
                 for j in (i - 1):-1:lo
                     earlier = log_get_line(lb, j)
-                    if occursin("failed a step", earlier) || occursin("examples/shm_worker_env", earlier)
+                    # A previous failure ends this one. An install line between the
+                    # error and this failure must not hide the error text.
+                    if occursin("failed a step", earlier)
                         break
                     end
                     k = findfirst(" error: ", earlier)
