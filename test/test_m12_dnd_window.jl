@@ -657,6 +657,38 @@ end
                         @test_skip "child subreaper helper requires x86_64"
                     end
 
+                    # MFD_CLOEXEC (flag 1). Without it the probe tree inherits the memfd.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        cloexec_fd = Strata._platform_open_subreaper_helper()
+                        try
+                            @test cloexec_fd >= Cint(0)
+                            @test (ccall(:fcntl, Cint, (Cint, Cint), cloexec_fd, Cint(1)) & 1) != 0
+                        finally
+                            cloexec_fd >= Cint(0) && ccall(:close, Cint, (Cint,), cloexec_fd)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
+                    # The parent closes the helper after spawn. Each missed close
+                    # leaves one memfd in this process. Both listings include the
+                    # directory fd readdir opens, so the lengths compare exactly.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
+                        chmod(stub, 0o755)
+                        withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing) do
+                            platform_is_dark_mode()
+                            before_fds = Vector{String}(readdir("/proc/self/fd"))
+                            for _ in 1:20
+                                platform_is_dark_mode()
+                            end
+                            after_fds = Vector{String}(readdir("/proc/self/fd"))
+                            @test length(after_fds) <= length(before_fds)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
                     # Helper created but not executable. Retry /bin/sh and keep the stub output.
                     if Sys.islinux() && Sys.ARCH === :x86_64
                         write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
