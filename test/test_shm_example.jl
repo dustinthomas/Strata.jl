@@ -7,6 +7,12 @@ using Strata
 include(get(ENV, "STRATA_SHM_WORKBENCH_SRC", joinpath(@__DIR__, "..", "examples", "shm_workbench", "workbench_app.jl")))
 include(get(ENV, "STRATA_SHM_WORKER_SRC", joinpath(@__DIR__, "..", "examples", "shm_worker.jl")))
 
+# Pkg.test sets JULIA_LOAD_PATH to the test env and drops stdlib. The stock
+# worker imports LinearAlgebra, which stays out of the root project.
+_wb_stdlib_env(body::Function) = withenv("JULIA_LOAD_PATH" => nothing) do
+    return body()
+end
+
 @testset "Strata ShmWorkbench Example Tests" begin
     spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 32, tex_h = 32, log_cap_bytes = 2048, cmd_ring_cap = 32)
     host, worker = shm_create_inmemory(spec; series_labels = ["Source 1", "Source 2"])
@@ -851,7 +857,10 @@ end
     cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(abspath(joinpath(@__DIR__, ".."))) -e $code`
     out = IOBuffer()
     err = IOBuffer()
-    p = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+    # Child includes the stock worker, which imports LinearAlgebra from stdlib.
+    p = _wb_stdlib_env() do
+        run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+    end
     s = String(take!(out))
     se = String(take!(err))
     @info "shm worker missing low-order RK" stdout=s stderr=se
@@ -951,7 +960,10 @@ end
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$env -e $code`
         out = IOBuffer()
         err = IOBuffer()
-        p = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+        # Child includes the stock worker, which imports LinearAlgebra from stdlib.
+        p = _wb_stdlib_env() do
+            run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+        end
         s = String(take!(out))
         se = String(take!(err))
         @info "shm worker solver subprocess" stdout=s stderr=se
@@ -1098,7 +1110,9 @@ end
         (startswith(a, "--startup-file") || startswith(a, "--project")) && continue
         push!(flag_parts, a)
     end
-    proc = run(`$jexe $flag_parts --startup-file=no --project=$root $worker_script --shm=$shm_name --parent-pid=$dead --max-steps=0`; wait = false)
+    proc = _wb_stdlib_env() do
+        run(`$jexe $flag_parts --startup-file=no --project=$root $worker_script --shm=$shm_name --parent-pid=$dead --max-steps=0`; wait = false)
+    end
     try
         # `sleep` runs the libuv loop so the child exit is observed. A raw usleep does not.
         t0 = time()
@@ -1135,7 +1149,9 @@ end
     spid = Int32(getpid(sleeper))
     shm_pause = "/strata_wb_ppause_$(getpid())_$(time_ns())"
     host_pause = shm_create(shm_pause, spec)
-    proc_pause = run(`$jexe $flag_parts --startup-file=no --project=$root $worker_script --shm=$shm_pause --parent-pid=$spid --max-steps=0`; wait = false)
+    proc_pause = _wb_stdlib_env() do
+        run(`$jexe $flag_parts --startup-file=no --project=$root $worker_script --shm=$shm_pause --parent-pid=$spid --max-steps=0`; wait = false)
+    end
     try
         t_pause = time()
         stepped = false
@@ -1227,8 +1243,10 @@ end
     jflags = join((qfn(a) for a in flag_parts), " ")
     spawned = false
     try
-        spawned = shm_spawn_worker(worker_script, shm_live; project_dir = root, julia_exe = jexe,
-                                   julia_flags = jflags, extra_args = "--max-steps=1", host = host_live)
+        spawned = _wb_stdlib_env() do
+            shm_spawn_worker(worker_script, shm_live; project_dir = root, julia_exe = jexe,
+                             julia_flags = jflags, extra_args = "--max-steps=1", host = host_live)
+        end
         @test spawned
         t1 = time()
         finished = false
