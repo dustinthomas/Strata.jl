@@ -65,9 +65,9 @@ flowchart LR
 
 ## `M4-S5`: Scene 4 Heatmap Tab, `ADR-0005`, Docs & CI Sync
 
-- **Vertical Goal:** Add Scene 4 `"Heatmap"` tab in `src/demo_scenes.jl`, author `docs/adr/0005-textures-heatmaps-png-and-atlas-cache.md`, sync `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `scripts/crap_score.jl`, and `.github/workflows/ci.yml`, and pass full Test Gauntlet + `validator` `APPROVED`.
+- **Vertical Goal:** Add Scene 4 `"Heatmap"` tab in `src/demo_scenes.jl`, author `docs/adr/0005-textures-heatmaps-png-and-atlas-cache.md`, sync `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `scripts/crap_score.jl`, and `.github/workflows/ci.yml`, and pass full Test Gauntlet + independent review approved.
 - **Pre-Agreed Public Seam:** Scene 4 `"Heatmap"` tab + `ADR-0005`.
 - **Depends On:** `M4-S4` (`Parallel Lane: Main`)
-- **File Ownership:** `src/demo_scenes.jl`, `docs/adr/0005-textures-heatmaps-png-and-atlas-cache.md`, `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `scripts/crap_score.jl`, `.github/workflows/ci.yml`
+- **File Ownership:** `src/demo_scenes.jl`, `docs/adr/0005-textures-heatmaps-png-and-atlas-cache.md`, `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `scripts/crap_score.jl`, `.github/workflows/ci.yml`
 - **Verification Oracle:**
-  - `./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh plife-trim && ./run.sh crap` (all exit `0`, independent `validator` `APPROVED`)
+  - `./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh plife-trim && ./run.sh crap` (all exit `0`, independent review approved)

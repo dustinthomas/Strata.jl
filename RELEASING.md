@@ -1,6 +1,6 @@
 # Releasing Strata
 
-Releases are cut only when Dustin asks, from a green `master`.
+Releases are cut only when the maintainer asks, from a green `master`.
 
 ## Rules
 - Only a release PR changes `version` in `Project.toml` or edits `CHANGELOG.md`. Fix and feature PRs never do.

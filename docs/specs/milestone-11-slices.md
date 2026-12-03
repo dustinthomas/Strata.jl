@@ -12,7 +12,7 @@ flowchart LR
     S2 --> S4["M11-S4: Desktop Widgets (Separator, Badge, Radio, RangeSlider, Popover, Wrapped Text)"]
     S3 --> S4
     S2 --> S5["M11-S5: Engineering Controls & Plot v4 (ui_knob!, Legend Toggle, Error Bands, Step/Area, PNG)"]
-    S4 --> S7["M11-S7: E2E Replay Harness, Showcase Upgrades, ADR-0012, Docs & Validator"]
+    S4 --> S7["M11-S7: E2E Replay Harness, Showcase Upgrades, ADR-0012, Docs & Review"]
     S5 --> S7
     S6 --> S7
 ```
@@ -79,10 +79,10 @@ flowchart LR
 
 ---
 
-## Slice `M11-S7`: Interactive E2E Replay Harness (`./run.sh e2e-ui`), Showcase Upgrades, `ADR-0012`, Docs/Assets Refresh & Validator
+## Slice `M11-S7`: Interactive E2E Replay Harness (`./run.sh e2e-ui`), Showcase Upgrades, `ADR-0012`, Docs/Assets Refresh & Review
 
-- **Vertical Goal:** Build deterministic multi-frame synthetic `InputState` E2E replay harness (`scripts/e2e_ui_replay.jl`, `./run.sh e2e-ui`) + CPU/GL visual verification, adopt new Milestone 11 controls in `ProcessHMI` / `Studio` / `RGA` / `Vacuum` where natural (e.g., disabled interlock buttons, badges, separators, Plot v4 legend toggle, `ui_knob!`), author `ADR-0012`, update `docs/ONTOLOGY.md`, `.agents/rules/test-map.md`, `CHANGELOG.md`, regenerate `docs/src/assets/manual/` via `./run.sh docs-assets`, rebuild `./run.sh docs`, and pass independent `validator` audit.
+- **Vertical Goal:** Build deterministic multi-frame synthetic `InputState` E2E replay harness (`scripts/e2e_ui_replay.jl`, `./run.sh e2e-ui`) + CPU/GL visual verification, adopt new Milestone 11 controls in `ProcessHMI` / `Studio` / `RGA` / `Vacuum` where natural (e.g., disabled interlock buttons, badges, separators, Plot v4 legend toggle, `ui_knob!`), author `ADR-0012`, update `docs/ONTOLOGY.md`, `docs/src/dev/invariants_and_testing.md`, `CHANGELOG.md`, regenerate `docs/src/assets/manual/` via `./run.sh docs-assets`, rebuild `./run.sh docs`, and pass independent review.
 - **Pre-Agreed Public Seam:** `./run.sh e2e-ui`, `scripts/e2e_ui_replay.jl`, `docs/adr/0012-desktop-polish-widgets-and-ergonomics.md`.
 - **Depends On:** `M11-S4`, `M11-S5`, `M11-S6`.
-- **File Ownership:** `scripts/e2e_ui_replay.jl`, `run.sh`, `examples/process_hmi/hmi_app.jl`, `examples/studio_inspector/studio_app.jl`, `examples/rga/rga_app.jl`, `examples/vacuum/vacuum_app.jl`, `docs/adr/0012-desktop-polish-widgets-and-ergonomics.md`, `docs/ONTOLOGY.md`, `docs/generate_assets.jl`, `docs/src/**`, `CHANGELOG.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`.
-- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + all 8 `*-trim` builds (`trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, `shm-lab-trim`) + independent `validator` **`APPROVED`** (`exit 0`).
+- **File Ownership:** `scripts/e2e_ui_replay.jl`, `run.sh`, `examples/process_hmi/hmi_app.jl`, `examples/studio_inspector/studio_app.jl`, `examples/rga/rga_app.jl`, `examples/vacuum/vacuum_app.jl`, `docs/adr/0012-desktop-polish-widgets-and-ergonomics.md`, `docs/ONTOLOGY.md`, `docs/generate_assets.jl`, `docs/src/**`, `CHANGELOG.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`.
+- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + all 8 `*-trim` builds (`trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, `shm-lab-trim`) + independent review approved.

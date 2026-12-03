@@ -8,7 +8,7 @@
 flowchart LR
     S1["M9-S1: Pure-Core ShmSpec, ShmLayout & ShmCommand"] --> S2["M9-S2: OS ShmBridge (Triple-Buffer Slabs, CmdRing, LogRing)"]
     S2 --> S3["M9-S3: 2-Process POSIX IPC & shm_spawn_worker"]
-    S3 --> S4["M9-S4: ShmWorkbench App, shm-lab-trim, ADR-0010 & Validator"]
+    S3 --> S4["M9-S4: ShmWorkbench App, shm-lab-trim, ADR-0010 & Review"]
 ```
 
 ---
@@ -43,10 +43,10 @@ flowchart LR
 
 ---
 
-## Slice `M9-S4`: `ShmWorkbench` App, `shm-lab-trim`, `ADR-0010`, Docs/CI & Validator
+## Slice `M9-S4`: `ShmWorkbench` App, `shm-lab-trim`, `ADR-0010`, Docs/CI & Review
 
-- **Vertical Goal:** Build `ShmWorkbench` (`./run.sh shm-lab`, `./run.sh shm-lab-trim`) pairing a `~4 MiB` `--trim=safe` `0 B/frame` UI with the stock-Julia scientific worker (including a 500 ms worker GC-stall proof), author `ADR-0010`, sync docs/CI, and pass independent `validator` audit.
+- **Vertical Goal:** Build `ShmWorkbench` (`./run.sh shm-lab`, `./run.sh shm-lab-trim`) pairing a `~4 MiB` `--trim=safe` `0 B/frame` UI with the stock-Julia scientific worker (including a 500 ms worker GC-stall proof), author `ADR-0010`, sync docs/CI, and pass independent review.
 - **Pre-Agreed Public Seam:** `ShmWorkbenchAppState`, `build_shm_workbench_frame!`, `./run.sh shm-lab`, `./run.sh shm-lab-trim`, `docs/adr/0010-shared-memory-worker-bridge.md`.
 - **Depends On:** `M9-S3`.
-- **File Ownership:** `examples/shm_workbench.jl`, `examples/shm_workbench/workbench_app.jl`, `scripts/build_shm_trimmed.jl`, `run.sh`, `test/test_shm_example.jl`, `docs/adr/0010-shared-memory-worker-bridge.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`.
-- **Exact Verification Oracle:** `julia --startup-file=no --project=. test/test_shm_example.jl && ./run.sh shm-lab-trim && ./run.sh test && ./run.sh app && ./run.sh crap`, all trimmed builds, and independent `validator` `APPROVED` (`exit 0`).
+- **File Ownership:** `examples/shm_workbench.jl`, `examples/shm_workbench/workbench_app.jl`, `scripts/build_shm_trimmed.jl`, `run.sh`, `test/test_shm_example.jl`, `docs/adr/0010-shared-memory-worker-bridge.md`, `docs/ONTOLOGY.md`, `AGENTS.md`, `README.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`.
+- **Exact Verification Oracle:** `julia --startup-file=no --project=. test/test_shm_example.jl && ./run.sh shm-lab-trim && ./run.sh test && ./run.sh app && ./run.sh crap`, all trimmed builds, and independent review approved.

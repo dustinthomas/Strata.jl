@@ -35,6 +35,8 @@ makedocs(
         "Developer Guide" => [
             "Architecture & Internals" => "dev/architecture.md",
             "Invariants & Testing" => "dev/invariants_and_testing.md",
+            "UI & Layout Guardrails" => "dev/ui_guardrails.md",
+            "Contributing with AI Agents" => "dev/contributing_with_agents.md",
             "Extending Strata" => "dev/extending.md",
         ],
         "API Reference" => [

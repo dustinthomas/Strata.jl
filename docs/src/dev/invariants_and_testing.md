@@ -37,3 +37,69 @@ All 6 major Linux distributions are verified in Docker (`./run.sh distro-test al
 | **Fedora 41** | `fedora:41` | `2.40` |
 | **Arch Linux** | `archlinux:latest` | `2.44` |
 | **openSUSE Tumbleweed** | `opensuse/tumbleweed:latest` | `2.44` |
+
+## What to run for a change
+
+Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and add the rows below that match the path or the claim. UI edits also follow [UI & Layout Guardrails](@ref dev_ui_guardrails).
+
+| Signal (path or claim) | Command |
+| :--- | :--- |
+| `src/**`, `test/**`, `Project.toml` | `./run.sh test` and `./run.sh app` |
+| `src/**`, `examples/demo.jl`, `scripts/build_trimmed.jl`, `Project.toml` | `./run.sh trim` |
+| `src/gl_backend.jl`, `examples/demo.jl` (GL changes) | `julia --startup-file=no --project=. examples/demo.jl --headless --backend=gl --scene=4 --frames=10` |
+| `src/tiled_rasterizer.jl` | `julia -t auto --startup-file=no --project=. examples/demo.jl --headless --backend=tiled --scene=4 --frames=10` |
+| `scripts/**`, `run.sh`, `.github/workflows/**` | Touched `./run.sh` subcommand(s) and `./run.sh test` |
+| `scripts/crap_score.jl`, `tools/mutate/mutate.jl` | `./run.sh crap` and `./run.sh mutate src/drawlist.jl --func=hit_test` |
+| `docs/specs/milestone-*.md` | `./run.sh test` (Milestone Spec & Slice Plan Gate) |
+| New Core subsystem or public seam | Update [`docs/ONTOLOGY.md`](https://github.com/dustinthomas/Strata.jl/blob/master/docs/ONTOLOGY.md) |
+| Refactor or complexity hotspots | `./run.sh crap` (flag methods with `CRAP > 30`) |
+| Claim: faster, optimized, zero-alloc, FPS, or TTFF | `./run.sh bench` and/or `./run.sh bench-backends` |
+| Claim: mutation-hardened | `./run.sh mutate <src/file.jl>` |
+
+## Production file to test
+
+| Production file | Tests |
+| :--- | :--- |
+| `src/types.jl` | `isbits` layout and the dependency rule in `test/runtests.jl` |
+| `src/snapshot.jl` | `test/test_snapshot.jl` (SPSC `SnapshotBridge`, 0-alloc, `code_typed`) |
+| `src/font.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/font_atlas.jl` | `test/runtests.jl` (`SDFFontAtlas`, `measure_text_width`, `draw_sdf_*!`) |
+| `src/drawlist.jl` | `test/runtests.jl` (clipping, `hit_test`, `code_typed`) |
+| `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/runtests.jl` |
+| `src/ui_overlays.jl`, `src/ui_widgets.jl` | `test/test_input_focus.jl`, `test/overlay_widgets_tests.jl`, `test/test_modal_textarea.jl`, `test/test_menus_plotv2.jl` |
+| `src/ui_plots.jl` | `test/test_plots.jl`, `test/test_plots_v3.jl`, `test/test_menus_plotv2.jl` |
+| `src/ui_chrome.jl`, `src/settings.jl` | `test/test_chrome_settings.jl` |
+| `src/io_poll.jl` | `test/test_io_poll.jl` |
+| `src/ui_desktop.jl`, `src/ui_code_editor.jl` | `test/test_desktop_ui.jl`, `test/test_code_editor.jl` |
+| `src/ui_dock.jl`, `src/ui_file_dialog.jl`, `src/platform.jl`, `src/multi_window.jl` | `test/test_docking.jl`, `test/test_platform_dialogs.jl`, `test/test_multi_window.jl` |
+| `src/shm_protocol.jl`, `src/shm_bridge.jl`, `examples/shm_workbench/**`, `examples/shm_worker.jl` | `test/test_shm_bridge.jl`, `test/test_shm_example.jl`, `./run.sh shm-lab-trim` |
+| `src/dev_state.jl`, `src/ui_dev.jl` | `test/test_dev_mode.jl`, `./run.sh visual-check` |
+| `src/ui_designer.jl`, `src/sgui_format.jl`, `src/sgui_codegen.jl` | `test/test_designer.jl`, `test/test_sgui_codegen.jl` |
+| `src/dev_protocol.jl`, `src/dev_bridge.jl` | `test/test_dev_protocol.jl`, `test/test_dev_live_e2e.jl` |
+| `scripts/capture_ui_snapshots.jl` | `./run.sh visual-check` |
+| `scripts/e2e_ui_replay.jl` | `./run.sh e2e-ui` |
+| `src/**` (Milestone 11 desktop polish) | `test/test_m11_cursors_disabled.jl`, `test/test_m11_anim_shadow.jl`, `test/test_m11_theme_custom.jl`, `test/test_m11_widgets.jl`, `test/test_m11_plot_v4_knob.jl`, `test/test_m11_ergonomics.jl` |
+| `src/**` (Milestone 12 ergonomics, assets, `ShmBridge` v2) | `test/test_m12_text_editing.jl`, `test/test_m12_dnd_window.jl`, `test/test_m12_assets_markdown.jl`, `test/test_m12_qt_widgets.jl`, `test/test_m12_table_v2.jl`, `test/test_m12_shm_v2.jl`, `./run.sh gallery-trim`, `./run.sh shm-lab-trim` |
+| `src/**` (Milestone 13 Unicode, HiDPI, packaging) | `test/test_m13_unicode_atlas.jl`, `test/test_m13_hidpi.jl`, `test/test_platform_dialogs.jl`, `./run.sh package gallery` |
+| `examples/showcase.jl`, `examples/showcase/**` | `test/test_showcase_example.jl`, `./run.sh showcase-trim` |
+| `scripts/docker_distro_matrix.sh`, `docker/verify_in_container.sh` | `./run.sh distro-test` (`all`, `rocky`, `debian`, `ubuntu`, `fedora`, `arch`, `opensuse`) |
+| `examples/studio_inspector.jl`, `examples/studio_inspector/**` | `test/test_studio_example.jl`, `./run.sh studio-trim` |
+| `src/ui_heatmap.jl` | `test/test_heatmap.jl` |
+| `src/ui_table.jl` | `test/test_table.jl` |
+| `src/ttf_atlas.jl`, `src/png_export.jl` | `test/test_png_cache.jl`, `test/runtests.jl` |
+| `src/rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `./run.sh app` |
+| `src/tiled_rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/gl_backend.jl` | `test/runtests.jl` (tessellation, scissor batches, 0-alloc, `code_typed`) |
+| `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |
+| `examples/rga_viewer.jl`, `examples/rga/**` | `test/test_rga_example.jl`, `./run.sh rga-trim` |
+| `examples/vacuum_monitor.jl`, `examples/vacuum/**` | `julia -t 4 test/test_vacuum_example.jl`, `./run.sh vacuum-trim` |
+| `examples/vacuum_tools.jl`, `examples/vacuum_tools/**` | `test/test_vtools_example.jl`, `./run.sh vtools-trim` |
+| `examples/particle_life.jl`, `examples/particle_life/**` | `julia -t 4 test/test_plife_example.jl`, `./run.sh plife-trim` |
+| `examples/process_hmi.jl`, `examples/process_hmi/**` | `test/test_hmi_example.jl`, `./run.sh hmi-trim` |
+
+## Trimmed live simulations
+
+- Do not spawn Julia `Task`s (`Threads.@spawn` or `Task(fn)`) inside a `juliac --trim=safe` `@main` entrypoint. Julia 1.12 `--trim=safe` trims `start_task` to `jl_apply_generic`, so a spawned task fails with `Core.MethodError` until `wait()`. Drive trimmed simulations through `run_app!(...; step_fn = ...)` on a `SnapshotBridge`, and check `sim_steps_delta >= frames` on the compiled binary.
+- For a non-trimmed producer thread next to `run_app!`, do not call Julia `sleep()`. A libuv timer stalls while thread 1 stays inside an SDL or OpenGL C loop. Use POSIX `ccall(:usleep, Cint, (UInt32,), ...)`.
+- Every `docs/specs/milestone-<N>-<slug>.md` has a companion `docs/specs/milestone-<N>-slices.md` with a Mermaid `flowchart` and the fields `Vertical Goal`, `Pre-Agreed Public Seam`, `Depends On`, `File Ownership`, and `Verification Oracle`. `test/runtests.jl` checks those headings.

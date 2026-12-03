@@ -64,11 +64,11 @@ flowchart LR
 
 ## `M5-S5`: Flagship Vacuum & Thermal P&ID Process HMI + `ADR-0006` & Gate
 
-- **Vertical Goal:** Build `examples/process_hmi.jl` (`./run.sh hmi`, `./run.sh hmi-trim`) demonstrating an interactive Vacuum & Thermal P&ID schematic inside `ui_canvas!` (chamber, turbo & roughing pumps, clickable interlocked valves), live `ui_gauge!`s, `ui_led!` interlocks, `ui_spinbox!` setpoints, `ui_segmented!` mode control, `ui_icon_button!` toolbar, and `ui_plot!` at `0 B/frame` under `juliac --trim=safe`; author `ADR-0006`, sync `docs/ONTOLOGY.md` / `README.md` / `AGENTS.md` / `.agents/rules/test-map.md` / `.github/workflows/ci.yml`, and pass full Test Gauntlet + independent `validator`.
+- **Vertical Goal:** Build `examples/process_hmi.jl` (`./run.sh hmi`, `./run.sh hmi-trim`) demonstrating an interactive Vacuum & Thermal P&ID schematic inside `ui_canvas!` (chamber, turbo & roughing pumps, clickable interlocked valves), live `ui_gauge!`s, `ui_led!` interlocks, `ui_spinbox!` setpoints, `ui_segmented!` mode control, `ui_icon_button!` toolbar, and `ui_plot!` at `0 B/frame` under `juliac --trim=safe`; author `ADR-0006`, sync `docs/ONTOLOGY.md` / `README.md` / `AGENTS.md` / `docs/src/dev/invariants_and_testing.md` / `.github/workflows/ci.yml`, and pass full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** `ProcessHMIAppState`, `step_hmi!`, `build_hmi_frame!`, `./run.sh hmi`, `./run.sh hmi-trim`.
 - **Depends On:** `M5-S2`, `M5-S4` (`Parallel Lane: Main`)
-- **File Ownership:** `examples/process_hmi.jl` (new), `examples/process_hmi/hmi_app.jl` (new), `scripts/build_hmi_trimmed.jl` (new), `test/test_hmi_example.jl` (new), `run.sh`, `docs/adr/0006-controls-typography-canvas.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`
+- **File Ownership:** `examples/process_hmi.jl` (new), `examples/process_hmi/hmi_app.jl` (new), `scripts/build_hmi_trimmed.jl` (new), `test/test_hmi_example.jl` (new), `run.sh`, `docs/adr/0006-controls-typography-canvas.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`
 - **Verification Oracle:**
   - `julia --startup-file=no --project=. test/test_hmi_example.jl` (exit `0`, interlocks, valve toggle, setpoint commit, `0 B/frame`)
   - `./run.sh hmi-trim && ./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh crap` (all exit `0`, `max_frame_alloc_bytes=0`, `sim_steps_delta >= 20`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved
