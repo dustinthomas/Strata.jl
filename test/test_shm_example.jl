@@ -3,8 +3,9 @@ using TOML
 using Pkg.Types: semver_spec
 using Strata
 
-include(joinpath(@__DIR__, "..", "examples", "shm_workbench", "workbench_app.jl"))
-include(joinpath(@__DIR__, "..", "examples", "shm_worker.jl"))
+# Mutation runs point these at a scratch copy. Unset, they are the real sources.
+include(get(ENV, "STRATA_SHM_WORKBENCH_SRC", joinpath(@__DIR__, "..", "examples", "shm_workbench", "workbench_app.jl")))
+include(get(ENV, "STRATA_SHM_WORKER_SRC", joinpath(@__DIR__, "..", "examples", "shm_worker.jl")))
 
 @testset "Strata ShmWorkbench Example Tests" begin
     spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 32, tex_h = 32, log_cap_bytes = 2048, cmd_ring_cap = 32)
@@ -463,6 +464,8 @@ end
     @test !app.sim_pending
     @test app.sim_await
     # A wave answer with no missing-env log is not the instantiate hint.
+    # An empty fallback status must not clear the message that was already there.
+    @test app.status_msg == "Waiting for stock-Julia worker..."
     @test !occursin("examples/shm_worker_env", app.status_msg)
     # The refused switch's Lorenz knobs must be replaced by the wave defaults.
     saw_sim = false
@@ -562,6 +565,30 @@ end
         @test app.sim == answered
         @test !occursin("examples/shm_worker_env", app.status_msg)
     end
+
+    # Failure and install lines are in the log. A heavy answer is not a wave fallback.
+    while shm_poll_cmd!(worker)[1]
+    end
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test !app.sim_pending
+    app.status_msg = "held-heavy"
+    @test shm_push_log!(worker, "Lorenz error: UndefVarError: RK4 not defined")
+    @test shm_push_log!(worker, WB_UI_NEED_ENV)
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    for _ in 1:2
+        while shm_poll_cmd!(worker)[1]
+        end
+        shm_writer_scalars(worker)[8] = 2.0
+        shm_writer_set_meta!(worker, 0.0, Int64(1), Int32(32), Int32(1))
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+    end
+    @test app.sim == Int32(2)
+    @test app.status_msg == "held-heavy"
+    @test !occursin("failed a step:", app.status_msg)
+    @test app.status_msg != WB_UI_NEED_ENV
     shm_close!(worker)
     shm_close!(host)
 end
@@ -599,10 +626,12 @@ end
     st = wb_new_state()
     st.de_mod = WBDE8Call
     st.rk_mod = WBLowRK
-    @test wb_ensure_lorenz!(st)
-    @test st.lz_integ.alg isa WBLowRK.RK4
-    @test wb_ensure_gs!(st, 8)
-    @test st.gs_integ.alg isa WBLowRK.Euler
+    @test (try wb_de_solver(st.de_mod, st.rk_mod, :RK4) === WBLowRK.RK4 catch; false end)
+    @test (try wb_de_solver(st.de_mod, st.rk_mod, :Euler) === WBLowRK.Euler catch; false end)
+    @test (try wb_ensure_lorenz!(st) catch; false end)
+    @test (try st.lz_integ.alg isa WBLowRK.RK4 catch; false end)
+    @test (try wb_ensure_gs!(st, 8) catch; false end)
+    @test (try st.gs_integ.alg isa WBLowRK.Euler catch; false end)
     bare = wb_new_state()
     bare.de_mod = WBDE8Call
     @test_throws UndefVarError wb_de_solver(bare.de_mod, bare.rk_mod, :RK4)
@@ -680,6 +709,81 @@ end
     @test app.status_msg == "Lorenz failed a step: step failed. Returning to the wave."
     @test !occursin("examples/shm_worker_env", app.status_msg)
 
+    # The failure and the install line are both in the log.
+    # Staying on the wave must not repaint the status.
+    wb_apply_ui_sim!(app, Int32(0))
+    wb_flush_sim_cmds!(app)
+    app.status_msg = "held-on-wave"
+    @test shm_push_log!(worker, "Lorenz error: UndefVarError: RK4 not defined")
+    @test shm_push_log!(worker, WB_UI_NEED_ENV)
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    answer_wave!(app, worker, input)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == "held-on-wave"
+    @test !occursin("failed a step:", app.status_msg)
+    @test app.status_msg != WB_UI_NEED_ENV
+
+    # A different heavy sim is not a wave fallback either.
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    app.status_msg = "held-heavy"
+    function answer_sim!(app, worker, input, sim::Int32)
+        while shm_poll_cmd!(worker)[1]
+        end
+        shm_writer_scalars(worker)[8] = Float64(sim)
+        shm_writer_set_meta!(worker, 0.0, Int64(1), Int32(32), Int32(1))
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+        return nothing
+    end
+    answer_sim!(app, worker, input, Int32(2))
+    answer_sim!(app, worker, input, Int32(2))
+    @test app.sim == Int32(2)
+    @test app.status_msg == "held-heavy"
+    @test !occursin("failed a step:", app.status_msg)
+    @test app.status_msg != WB_UI_NEED_ENV
+
+    # The real wave fallback still names the failure.
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test shm_push_log!(worker, "Lorenz error: UndefVarError: RK4 not defined")
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    answer_wave!(app, worker, input)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == "Lorenz failed a step: UndefVarError: RK4 not defined. Returning to the wave."
+    @test !occursin("Instantiate", app.status_msg)
+
+    shm_close!(worker)
+    shm_close!(host)
+end
+
+@testset "Shm workbench status window ignores an old failure" begin
+    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 4096, cmd_ring_cap = 16)
+    host, worker = shm_create_inmemory(spec)
+    app = ShmWorkbenchAppState(host; owns_host = false)
+    input = InputState()
+    @test shm_push_log!(worker, "Lorenz error: UndefVarError: RK4 not defined")
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    for i in 1:12
+        @test shm_push_log!(worker, "worker tick $i")
+    end
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    for _ in 1:2
+        while shm_poll_cmd!(worker)[1]
+        end
+        shm_writer_scalars(worker)[8] = 0.0
+        shm_writer_set_meta!(worker, 0.0, Int64(1), Int32(32), Int32(1))
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+    end
+    @test app.sim == Int32(0)
+    @test app.status_msg == "Waiting for stock-Julia worker..."
+    @test !occursin("failed a step:", app.status_msg)
     shm_close!(worker)
     shm_close!(host)
 end
