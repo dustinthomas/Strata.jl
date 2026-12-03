@@ -4,6 +4,9 @@ CurrentModule = Strata
 
 # Strata.jl
 
+!!! warning "Pre-release"
+    Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
+
 **Strata** is a zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispatch over `isbits` primitives with **zero steady-state frame allocations (`0 B/frame`)** and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)

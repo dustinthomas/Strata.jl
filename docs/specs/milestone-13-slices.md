@@ -46,8 +46,8 @@ flowchart LR
 
 ## Slice `M13-S4`: Portable App Packaging, Release Automation, `README.md` Hero & `ADR-0014`
 
-- **Vertical Goal:** Add `scripts/package_app.jl` + `./run.sh package <app>` producing self-contained distributable bundles in `build/dist/`, add `.github/workflows/release.yml`, embed hero showcase media + fresh `./run.sh bench` / `bench-backends` numbers in `README.md`, author `ADR-0014`, and pass full exit oracle + independent `validator`.
+- **Vertical Goal:** Add `scripts/package_app.jl` + `./run.sh package <app>` producing self-contained distributable bundles in `build/dist/`, add `.github/workflows/release.yml`, embed hero showcase media + fresh `./run.sh bench` / `bench-backends` numbers in `README.md`, author `ADR-0014`, and pass full exit oracle + independent review.
 - **Pre-Agreed Public Seam:** `./run.sh package`, `scripts/package_app.jl`, `.github/workflows/release.yml`, `docs/adr/0014-dynamic-unicode-hidpi-and-packaging.md`.
 - **Depends On:** `M13-S2`, `M13-S3`.
-- **File Ownership:** `scripts/package_app.jl`, `run.sh`, `.github/workflows/release.yml`, `README.md`, `docs/adr/0014-dynamic-unicode-hidpi-and-packaging.md`, `CHANGELOG.md`, `AGENTS.md`, `docs/ONTOLOGY.md`, `.agents/rules/test-map.md`.
-- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + `./run.sh package gallery` + all 9 `*-trim` builds + independent `validator` **`APPROVED`** (`exit 0`).
+- **File Ownership:** `scripts/package_app.jl`, `run.sh`, `.github/workflows/release.yml`, `README.md`, `docs/adr/0014-dynamic-unicode-hidpi-and-packaging.md`, `CHANGELOG.md`, `AGENTS.md`, `docs/ONTOLOGY.md`, `docs/src/dev/invariants_and_testing.md`.
+- **Exact Verification Oracle:** `./run.sh test && ./run.sh app && ./run.sh e2e-ui && ./run.sh visual-check && ./run.sh docs-assets && ./run.sh docs && ./run.sh crap` + `./run.sh package gallery` + all 9 `*-trim` builds + independent review approved.
