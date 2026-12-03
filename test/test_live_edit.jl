@@ -794,6 +794,11 @@ if !_STRATA_LIVE_INNER
         @test occursin("_sdl_renderer_flags", body)
         @test occursin("_sdl_wants_text_input", body)
         @test occursin("_sdl_renderer_fallback_flags", body)
+        @test occursin("_sdl_arm_quiet_window!", body)
+        # The phase text is "before_sdl_init_video", not the SDL_Init symbol.
+        arm_at = findfirst("_sdl_arm_quiet_window!", body)
+        init_at = findfirst("SDL_Init", body)
+        @test arm_at !== nothing && init_at !== nothing && last(arm_at) < first(init_at)
     end
 
     # Name, value, and both return codes are pure, so every OS runs them.
