@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Getting Started · Strata.jl</title><meta name="title" content="Getting Started · Strata.jl"/><meta property="og:title" content="Getting Started · Strata.jl"/><meta property="twitter:title" content="Getting Started · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/getting_started/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/getting_started/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/getting_started/"/><script data-outdated-warner src="../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL=".."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../assets/documenter.js"></script><script src="../search_index.js"></script><script src="../siteinfo.js"></script><script src="../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../assets/themeswap.js"></script><link href="../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../"><img src="../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../">Home</a></li><li><span class="tocitem">User Manual</span><ul><li class="is-active"><a class="tocitem" href>Getting Started</a><ul class="internal"><li><a class="tocitem" href="#Step-1:-Window,-Panel,-Button-and-Metric"><span>Step 1: Window, Panel, Button &amp; Metric</span></a></li><li><a class="tocitem" href="#Step-2:-Live-Animation-(step_fn)-and-Controls"><span>Step 2: Live Animation (<code>step_fn</code>) &amp; Controls</span></a></li><li><a class="tocitem" href="#Step-3:-Dark/Light-Theme-Toggle-and-Headless-0-B/frame-Verification"><span>Step 3: Dark/Light Theme Toggle &amp; Headless <code>0 B/frame</code> Verification</span></a></li></ul></li><li><a class="tocitem" href="../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">User Manual</a></li><li class="is-active"><a href>Getting Started</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Getting Started</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/getting_started.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Getting-Started"><a class="docs-heading-anchor" href="#Getting-Started">Getting Started</a><a id="Getting-Started-1"></a><a class="docs-heading-anchor-permalink" href="#Getting-Started" title="Permalink"></a></h1><p>This tutorial walks through building a complete interactive Strata application in three incremental steps, ending with headless <code>0 B/frame</code> verification.</p><p><video src="../assets/manual/getting_started_demo.mp4" controls="true" title="Interactive Getting Started Demo"><a href="../assets/manual/getting_started_demo.mp4">Interactive Getting Started Demo</a></video></p><h2 id="Step-1:-Window,-Panel,-Button-and-Metric"><a class="docs-heading-anchor" href="#Step-1:-Window,-Panel,-Button-and-Metric">Step 1: Window, Panel, Button &amp; Metric</a><a id="Step-1:-Window,-Panel,-Button-and-Metric-1"></a><a class="docs-heading-anchor-permalink" href="#Step-1:-Window,-Panel,-Button-and-Metric" title="Permalink"></a></h2><p><strong>Concept:</strong> Define a mutable state struct for your app and a render function <code>render!(list, state, ui, width, height, metrics)</code>. Pass both to <a href="../api/app_shell_io_and_settings/#Strata.run_app!-Union{Tuple{D}, Tuple{G}, Tuple{F}, Tuple{S}, Tuple{S, F}} where {S, F, G, D}"><code>run_app!</code></a> with an <a href="../api/app_shell_io_and_settings/#Strata.AppConfig"><code>AppConfig</code></a>. Widget interactions (like <a href="../api/layout_and_state/#Strata.ui_button!-Tuple{UIContext, WidgetID, String}"><code>ui_button!</code></a>) return <code>true</code> on the frame they are clicked.</p><pre><code class="language-julia hljs">using Strata
+
+mutable struct Step1State
+    count::Int32
+end
+
+function render_step1!(list::DrawList, st::Step1State, ui::UIContext,
+                       w::Float32, h::Float32, metrics::AppMetrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 10.0f0, padding = Edges(16.0f0), weight = 1.0f0)
+        begin_panel!(ui, &quot;Step 1: Counter&quot;; weight = 1.0f0)
+            ui_metric!(ui, &quot;Count&quot;, Float32(st.count); is_int = true)
+            if ui_button!(ui, widget_id(&quot;gs1_inc&quot;), &quot;Increment&quot;; min_w = 130.0f0)
+                st.count += Int32(1)
+            end
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return nothing
+end
+
+run_app!(Step1State(Int32(5)), render_step1!; config = AppConfig(; title = &quot;Step 1&quot;, width = 640, height = 360))</code></pre><p><img src="../assets/manual/gs_step1_counter.png" alt="Step 1 Counter Screenshot"/></p><p><strong>Key Takeaways:</strong></p><ul><li><a href="../api/layout_and_state/#Strata.widget_id"><code>widget_id</code></a> hashes a string literal into a zero-allocation <code>WidgetID</code> (<code>UInt64</code>).</li><li>Every <code>begin_*!</code> container must be paired with <a href="../api/layout_and_state/#Strata.end_container!-Tuple{UIContext}"><code>end_container!</code></a>.</li></ul><hr/><h2 id="Step-2:-Live-Animation-(step_fn)-and-Controls"><a class="docs-heading-anchor" href="#Step-2:-Live-Animation-(step_fn)-and-Controls">Step 2: Live Animation (<code>step_fn</code>) &amp; Controls</a><a id="Step-2:-Live-Animation-(step_fn)-and-Controls-1"></a><a class="docs-heading-anchor-permalink" href="#Step-2:-Live-Animation-(step_fn)-and-Controls" title="Permalink"></a></h2><p><strong>Concept:</strong> Pass <code>step_fn = step_app!</code> to <a href="../api/app_shell_io_and_settings/#Strata.run_app!-Union{Tuple{D}, Tuple{G}, Tuple{F}, Tuple{S}, Tuple{S, F}} where {S, F, G, D}"><code>run_app!</code></a> to advance simulation state with <code>dt::Float32</code> every frame. Combine <a href="../api/widgets_and_controls/#Strata.ui_toggle!-Tuple{UIContext, WidgetID, String, Bool}"><code>ui_toggle!</code></a>, <a href="../api/widgets_and_controls/#Strata.ui_slider!-Tuple{UIContext, WidgetID, String, Float32, Float32, Float32}"><code>ui_slider!</code></a>, and <a href="../api/layout_and_state/#Strata.ui_progress!-Tuple{UIContext, Float32}"><code>ui_progress!</code></a> to control the simulation live.</p><pre><code class="language-julia hljs">mutable struct Step2State
+    count::Int32
+    speed::Float32
+    phase::Float32
+    live::Bool
+end
+
+function step_step2!(st::Step2State, input::InputState, dt::Float32, w::Float32, h::Float32)
+    st.live || return nothing
+    st.phase = mod(st.phase + st.speed * dt, 1.0f0)
+    return nothing
+end
+
+function render_step2!(list::DrawList, st::Step2State, ui::UIContext,
+                       w::Float32, h::Float32, metrics::AppMetrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 10.0f0, padding = Edges(16.0f0), weight = 1.0f0)
+        begin_panel!(ui, &quot;Step 2: Live Controls&quot;; weight = 1.0f0)
+            ui_metric!(ui, &quot;Count&quot;, Float32(st.count); is_int = true)
+            st.live = ui_toggle!(ui, widget_id(&quot;gs2_live&quot;), &quot;Live&quot;, st.live)
+            st.speed = ui_slider!(ui, widget_id(&quot;gs2_spd&quot;), &quot;Speed&quot;, st.speed, 0.1f0, 3.0f0; width = 260.0f0)
+            level = 0.5f0 + 0.5f0 * sin(st.phase * 2.0f0 * Float32(pi))
+            ui_progress!(ui, level)
+            if ui_button!(ui, widget_id(&quot;gs2_inc&quot;), &quot;Increment&quot;; min_w = 130.0f0)
+                st.count += Int32(1)
+            end
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return nothing
+end
+
+run_app!(
+    Step2State(Int32(12), 1.4f0, 0.25f0, true),
+    render_step2!;
+    step_fn = step_step2!,
+    config = AppConfig(; title = &quot;Step 2&quot;, width = 640, height = 360),
+)</code></pre><p><img src="../assets/manual/gs_step2_animated.png" alt="Step 2 Live Animated Screenshot"/></p><p><strong>Key Takeaways:</strong></p><ul><li><code>step_fn(state, input, dt, width, height)</code> runs once per frame before the render function.</li><li><code>ui_slider!</code> and <code>ui_toggle!</code> return the updated value synchronously on the same frame.</li></ul><hr/><h2 id="Step-3:-Dark/Light-Theme-Toggle-and-Headless-0-B/frame-Verification"><a class="docs-heading-anchor" href="#Step-3:-Dark/Light-Theme-Toggle-and-Headless-0-B/frame-Verification">Step 3: Dark/Light Theme Toggle &amp; Headless <code>0 B/frame</code> Verification</a><a id="Step-3:-Dark/Light-Theme-Toggle-and-Headless-0-B/frame-Verification-1"></a><a class="docs-heading-anchor-permalink" href="#Step-3:-Dark/Light-Theme-Toggle-and-Headless-0-B/frame-Verification" title="Permalink"></a></h2><p><strong>Concept:</strong> Switch <code>ui.theme</code> between <a href="../api/layout_and_state/#Strata.dark_theme-Tuple{}"><code>dark_theme</code></a> and <a href="../api/layout_and_state/#Strata.light_theme-Tuple{}"><code>light_theme</code></a> at runtime via <a href="../api/layout_and_state/#Strata.set_theme!-Tuple{UIContext, Theme}"><code>set_theme!</code></a>. You can also drive the entire render pipeline headlessly into a <a href="../api/fonts_and_rendering/#Strata.Framebuffer"><code>Framebuffer</code></a> and assert <code>@allocated == 0</code> in CI.</p><pre><code class="language-julia hljs">mutable struct Step3State
+    light::Bool
+    speed::Float32
+    count::Int32
+end
+
+function render_step3!(list::DrawList, st::Step3State, ui::UIContext,
+                       w::Float32, h::Float32, metrics::AppMetrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 10.0f0, padding = Edges(16.0f0), weight = 1.0f0)
+        begin_panel!(ui, &quot;Step 3: Theme Toggle (Light)&quot;; weight = 1.0f0)
+            ui_metric!(ui, &quot;Count&quot;, Float32(st.count); is_int = true)
+            new_light = ui_toggle!(ui, widget_id(&quot;gs3_lt&quot;), &quot;Light Theme&quot;, st.light)
+            if new_light != st.light
+                st.light = new_light
+                set_theme!(ui, st.light ? light_theme() : dark_theme())
+            end
+            st.speed = ui_slider!(ui, widget_id(&quot;gs3_spd&quot;), &quot;Speed&quot;, st.speed, 0.1f0, 3.0f0; width = 260.0f0)
+            ui_progress!(ui, 0.72f0)
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return nothing
+end</code></pre><p><img src="../assets/manual/gs_step3_light.png" alt="Step 3 Light Theme Screenshot"/></p><h3 id="Headless-0-B/frame-Check"><a class="docs-heading-anchor" href="#Headless-0-B/frame-Check">Headless <code>0 B/frame</code> Check</a><a id="Headless-0-B/frame-Check-1"></a><a class="docs-heading-anchor-permalink" href="#Headless-0-B/frame-Check" title="Permalink"></a></h3><pre><code class="language-julia-repl hljs">julia&gt; using Strata
+
+julia&gt; list = DrawList();
+
+julia&gt; fb = Framebuffer(320, 180);
+
+julia&gt; atlas = empty_sdf_atlas();
+
+julia&gt; clear!(fb, rgba(15, 23, 42));
+
+julia&gt; reset!(list);
+
+julia&gt; draw!(list, RoundedRect(10.0f0, 10.0f0, 100.0f0, 40.0f0, 6.0f0), Fill(rgba(59, 130, 246)));
+
+julia&gt; execute!(fb, list, atlas);
+
+julia&gt; length(list.commands) &gt; 0
+true</code></pre><p><strong>Key Takeaways:</strong></p><ul><li><a href="../api/app_shell_io_and_settings/#Strata.AppConfig"><code>AppConfig</code></a> supports <code>backend = BACKEND_CPU</code>, <code>BACKEND_TILED</code>, or <code>BACKEND_GL</code>.</li><li>Pass <code>--headless --backend=cpu --frames=20</code> to example apps (or use <a href="../api/fonts_and_rendering/#Strata.Framebuffer"><code>Framebuffer</code></a> + <a href="../api/fonts_and_rendering/#Strata.execute!-Tuple{Framebuffer, DrawList, SDFFontAtlas}"><code>execute!</code></a>) to verify <code>0 B/frame</code> without a display. Non-demo apps default to OpenGL and fail with <code>SDL_Init failed</code> if <code>--backend=cpu</code> is omitted. <code>./run.sh demo</code> already defaults to CPU.</li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Home</a><a class="docs-footer-nextpage" href="../windows_setup/">Windows Setup »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 3 December 2026 00:43">Thursday 3 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
