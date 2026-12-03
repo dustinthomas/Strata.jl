@@ -1,6 +1,6 @@
 # Review checklist
 
-Every PR is reviewed against this list before testing. A failed blocking item sends the PR back to its tab.
+Every PR is reviewed against this list before testing. A failed blocking item is a request for changes on the PR.
 
 ## Blocking
 - **Scope:** one issue per PR, body has "Fixes #N", no unrelated changes.

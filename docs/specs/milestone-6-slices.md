@@ -61,13 +61,13 @@ flowchart LR
 
 ---
 
-## `M6-S5`: `ProcessHMI` Workstation Upgrade + `ADR-0007` + Docs/CI Sync & Validator Gate
+## `M6-S5`: `ProcessHMI` Workstation Upgrade + `ADR-0007` + Docs/CI Sync & Review Gate
 
-- **Vertical Goal:** Upgrade `examples/process_hmi/` (`./run.sh hmi`, `./run.sh hmi-trim`) into a full Milestone 6 Workstation HMI featuring Menu Bar, Status Bar, Collapsible Sections, Toasts, INI `SettingsStore` persistence, Dual-Y + Linked Stacked Strip Charts (`StripBuffer` preserving full run history without clipping + `C1`/`C2` cursors), and optional `--udp-port=PORT` live `io_poll` telemetry ingestion at `0 B/frame` under `juliac --trim=safe`; author `ADR-0007`, sync `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`, and pass full Test Gauntlet + independent `validator`.
+- **Vertical Goal:** Upgrade `examples/process_hmi/` (`./run.sh hmi`, `./run.sh hmi-trim`) into a full Milestone 6 Workstation HMI featuring Menu Bar, Status Bar, Collapsible Sections, Toasts, INI `SettingsStore` persistence, Dual-Y + Linked Stacked Strip Charts (`StripBuffer` preserving full run history without clipping + `C1`/`C2` cursors), and optional `--udp-port=PORT` live `io_poll` telemetry ingestion at `0 B/frame` under `juliac --trim=safe`; author `ADR-0007`, sync `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`, and pass full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** `ProcessHMIAppState` (M6 workstation state, `StripBuffer`, `PlotLinkGroup`, `ToastQueue`, `SettingsStore`, `IOPollEndpoint`), `--udp-port=PORT`, `./run.sh hmi`, `./run.sh hmi-trim`, `docs/adr/0007-plots-v3-chrome-and-io-poll.md`.
 - **Depends On:** `M6-S2`, `M6-S3`, `M6-S4` (`Parallel Lane: Main`)
-- **File Ownership:** `examples/process_hmi/hmi_app.jl`, `examples/process_hmi.jl`, `test/test_hmi_example.jl`, `docs/adr/0007-plots-v3-chrome-and-io-poll.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`
+- **File Ownership:** `examples/process_hmi/hmi_app.jl`, `examples/process_hmi.jl`, `test/test_hmi_example.jl`, `docs/adr/0007-plots-v3-chrome-and-io-poll.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`
 - **Verification Oracle:**
   - `julia --startup-file=no --project=. test/test_hmi_example.jl` (exit `0`, full-history `StripBuffer` non-clipping, linked Dual-Y + `C1`/`C2` cursors, settings persistence, loopback UDP `io_poll` ingestion, `0 B/frame`)
   - `./run.sh hmi-trim && ./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh crap` (all exit `0`, `max_frame_alloc_bytes=0`, `sim_steps_delta >= 20`, Core CRAP `<= 30`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved

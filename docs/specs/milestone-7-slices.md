@@ -62,13 +62,13 @@ flowchart LR
 
 ---
 
-## `M7-S5`: `StaticGfx Studio / Inspector` + `ADR-0008` + Docs/CI Sync & Validator Gate
+## `M7-S5`: `StaticGfx Studio / Inspector` + `ADR-0008` + Docs/CI Sync & Review Gate
 
-- **Vertical Goal:** Build `examples/studio_inspector.jl` (`./run.sh studio`, `./run.sh studio-trim`) demonstrating Tree Explorer, Form Inspector, HSV Color Picker, Searchable ComboBox, Grid Swatches, Multi-Line Code Editor, Scoped Styling, and `Ctrl+K` Command Palette at `0 B/frame` under `juliac --trim=safe`; author `ADR-0008`, sync `docs/ONTOLOGY.md`/`README.md`/`AGENTS.md`/`.agents/rules/test-map.md`/`.github/workflows/ci.yml`, and pass full Test Gauntlet + independent `validator`.
+- **Vertical Goal:** Build `examples/studio_inspector.jl` (`./run.sh studio`, `./run.sh studio-trim`) demonstrating Tree Explorer, Form Inspector, HSV Color Picker, Searchable ComboBox, Grid Swatches, Multi-Line Code Editor, Scoped Styling, and `Ctrl+K` Command Palette at `0 B/frame` under `juliac --trim=safe`; author `ADR-0008`, sync `docs/ONTOLOGY.md`/`README.md`/`AGENTS.md`/`docs/src/dev/invariants_and_testing.md`/`.github/workflows/ci.yml`, and pass full Test Gauntlet + independent review.
 - **Pre-Agreed Public Seam:** `StudioInspectorAppState`, `build_studio_frame!`, `./run.sh studio`, `./run.sh studio-trim`, `docs/adr/0008-desktop-layouts-tree-and-editor.md`.
 - **Depends On:** `M7-S2`, `M7-S3`, `M7-S4` (`Parallel Lane: Main`)
-- **File Ownership:** `examples/studio_inspector.jl` (new), `examples/studio_inspector/studio_app.jl` (new), `scripts/build_studio_trimmed.jl` (new), `test/test_studio_example.jl` (new), `run.sh`, `docs/adr/0008-desktop-layouts-tree-and-editor.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `.agents/rules/test-map.md`, `.github/workflows/ci.yml`
+- **File Ownership:** `examples/studio_inspector.jl` (new), `examples/studio_inspector/studio_app.jl` (new), `scripts/build_studio_trimmed.jl` (new), `test/test_studio_example.jl` (new), `run.sh`, `docs/adr/0008-desktop-layouts-tree-and-editor.md` (new), `docs/ONTOLOGY.md`, `README.md`, `AGENTS.md`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml`
 - **Verification Oracle:**
   - `julia --startup-file=no --project=. test/test_studio_example.jl` (exit `0`, tree selection -> inspector update, color picker -> live style override, code editor edit, `Ctrl+K` command execution, `0 B/frame`)
   - `./run.sh studio-trim && ./run.sh test && ./run.sh app && ./run.sh trim && ./run.sh crap` (all exit `0`, `max_frame_alloc_bytes=0`, Core CRAP `<= 30`)
-  - Independent `validator` subagent returns `APPROVED`
+  - Independent review approved
