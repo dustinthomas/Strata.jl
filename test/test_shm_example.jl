@@ -788,6 +788,81 @@ end
     shm_close!(host)
 end
 
+@testset "Shm worker stays on the wave when low-order RK is missing" begin
+    # No worker-env Manifest. A stub loads DifferentialEquations and refuses
+    # OrdinaryDiffEqLowOrderRK, which is the only path that hits the rk guard.
+    # STRATA_SHM_WORKER_SRC is set only for mutation runs.
+    worker_src = get(ENV, "STRATA_SHM_WORKER_SRC", abspath(joinpath(@__DIR__, "..", "examples", "shm_worker.jl")))
+    code = """
+    include($(repr(worker_src)))
+    module StubDE end
+    # Same signatures as the worker so these replace the included methods.
+    # An untyped method would not override `_wb_require_pkg!(::ShmBridge, ::String)`.
+    function _wb_env_on_path!()::Bool
+        return true
+    end
+    function _wb_require_pkg!(::ShmBridge, name::String)::Any
+        return name == "DifferentialEquations" ? StubDE : nothing
+    end
+    function _wb_probe_missing_rk()
+        load_false = false
+        de_unset = false
+        rk_unset = false
+        select_wave = false
+        log_has_hint = false
+        script_error = ""
+        try
+            st = wb_new_state()
+            spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 8192, cmd_ring_cap = 8)
+            host, bridge = shm_create_inmemory(spec)
+            loaded = wb_load_de!(st, bridge)
+            load_false = loaded == false
+            # The package handle lives in de_mod. There is no st.de field.
+            de_unset = st.de_mod === nothing
+            rk_unset = st.rk_mod === nothing
+            chosen = wb_select_sim!(st, bridge, WB_SIM_LORENZ)
+            select_wave = chosen == WB_SIM_WAVE
+            lb = LogBuffer(128)
+            shm_drain_logs!(host, lb)
+            hint = false
+            for i in 1:log_line_count(lb)
+                if occursin("examples/shm_worker_env", log_get_line(lb, i))
+                    hint = true
+                end
+            end
+            log_has_hint = hint
+        catch e
+            buf = IOBuffer()
+            showerror(buf, e)
+            script_error = String(take!(buf))
+        end
+        println("load_false=", load_false)
+        println("de_unset=", de_unset)
+        println("rk_unset=", rk_unset)
+        println("select_wave=", select_wave)
+        println("log_has_hint=", log_has_hint)
+        isempty(script_error) || println("script_error=", script_error)
+        return nothing
+    end
+    _wb_probe_missing_rk()
+    """
+    # Strata project only. The stub stays in this process.
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=. -e $code`
+    out = IOBuffer()
+    err = IOBuffer()
+    p = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+    s = String(take!(out))
+    se = String(take!(err))
+    @info "shm worker missing low-order RK" stdout=s stderr=se
+    @test success(p)
+    @test occursin("load_false=true", s)
+    @test occursin("de_unset=true", s)
+    @test occursin("rk_unset=true", s)
+    @test occursin("select_wave=true", s)
+    @test occursin("log_has_hint=true", s)
+    @test !occursin("script_error=", s)
+end
+
 @testset "Shm worker solvers step on the instantiated env" begin
     env = joinpath(@__DIR__, "..", "examples", "shm_worker_env")
     manifest = joinpath(env, "Manifest.toml")
