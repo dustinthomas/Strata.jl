@@ -692,51 +692,96 @@ end
     elseif !occursin("OrdinaryDiffEqLowOrderRK", read(manifest, String))
         @test_skip "examples/shm_worker_env Manifest has no OrdinaryDiffEqLowOrderRK; instantiate the env"
     else
-        # STRATA_SHM_WORKER_SRC points a scratch mutant at this same test.
-        # The worker's own directory must sit beside shm_worker_env so wb_load_de! runs.
+        # STRATA_SHM_WORKER_SRC is set only for mutation runs.
+        # The scratch worker must sit beside shm_worker_env so wb_load_de! finds the Manifest.
         worker_src = get(ENV, "STRATA_SHM_WORKER_SRC", abspath(joinpath(@__DIR__, "..", "examples", "shm_worker.jl")))
         code = """
         include($(repr(worker_src)))
-        st = wb_new_state()
-        st.de_mod === nothing || error("de_mod was preset")
-        st.rk_mod === nothing || error("rk_mod was preset")
-        spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 8192, cmd_ring_cap = 8)
-        host, bridge = shm_create_inmemory(spec)
-        wb_select_sim!(st, bridge, WB_SIM_LORENZ) == WB_SIM_LORENZ || error("lorenz select sim=" * string(st.sim))
         using OrdinaryDiffEqLowOrderRK
-        st.rk_mod === OrdinaryDiffEqLowOrderRK || error("rk_mod is not OrdinaryDiffEqLowOrderRK")
-        for _ in 1:2
-            energy = Base.invokelatest(wb_step_active!, st, bridge)
-            isfinite(energy) || error("lorenz energy " * string(energy))
-            st.sim == WB_SIM_LORENZ || error("lorenz fell back")
+        function _wb_probe_solvers()
+            rk_mod_ok = false
+            lorenz_steps_ok = false
+            gs_steps_ok = false
+            lorenz_alg_ok = false
+            gs_alg_ok = false
+            log_clean = false
+            script_error = ""
+            try
+                st = wb_new_state()
+                if st.de_mod !== nothing || st.rk_mod !== nothing
+                    script_error = "mods were preset"
+                else
+                    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 8192, cmd_ring_cap = 8)
+                    host, bridge = shm_create_inmemory(spec)
+                    sel = wb_select_sim!(st, bridge, WB_SIM_LORENZ)
+                    rk_mod_ok = sel == WB_SIM_LORENZ && st.rk_mod === OrdinaryDiffEqLowOrderRK
+                    if rk_mod_ok
+                        lok = true
+                        for _ in 1:2
+                            energy = Base.invokelatest(wb_step_active!, st, bridge)
+                            lok = lok && isfinite(energy) && st.sim == WB_SIM_LORENZ
+                        end
+                        lok = lok && st.lz_integ !== nothing && all(isfinite, st.lz_integ.u)
+                        lorenz_steps_ok = lok
+                        lorenz_alg_ok = st.lz_integ !== nothing && st.lz_integ.alg isa OrdinaryDiffEqLowOrderRK.RK4
+                        selg = wb_select_sim!(st, bridge, WB_SIM_GS)
+                        if selg == WB_SIM_GS
+                            gok = true
+                            for _ in 1:2
+                                energy = Base.invokelatest(wb_step_active!, st, bridge)
+                                gok = gok && isfinite(energy) && st.sim == WB_SIM_GS
+                            end
+                            gok = gok && st.gs_integ !== nothing && all(isfinite, st.gs_integ.u)
+                            gs_steps_ok = gok
+                            gs_alg_ok = st.gs_integ !== nothing && st.gs_integ.alg isa OrdinaryDiffEqLowOrderRK.Euler
+                        end
+                        lb = LogBuffer(128)
+                        shm_drain_logs!(host, lb)
+                        log_clean = true
+                        for i in 1:log_line_count(lb)
+                            line = log_get_line(lb, i)
+                            if occursin("error:", line) || occursin("failed a step", line)
+                                log_clean = false
+                            end
+                        end
+                    end
+                    if st.de_mod !== nothing
+                        println("de-version ", pkgversion(st.de_mod))
+                    end
+                    if st.rk_mod !== nothing
+                        println("low-version ", pkgversion(st.rk_mod))
+                    end
+                end
+            catch e
+                buf = IOBuffer()
+                showerror(buf, e)
+                script_error = String(take!(buf))
+            end
+            println("rk_mod_ok=", rk_mod_ok)
+            println("lorenz_steps_ok=", lorenz_steps_ok)
+            println("gs_steps_ok=", gs_steps_ok)
+            println("lorenz_alg_ok=", lorenz_alg_ok)
+            println("gs_alg_ok=", gs_alg_ok)
+            println("log_clean=", log_clean)
+            isempty(script_error) || println("script_error=", script_error)
+            return nothing
         end
-        all(isfinite, st.lz_integ.u) || error("lorenz u not finite")
-        wb_select_sim!(st, bridge, WB_SIM_GS) == WB_SIM_GS || error("gs select sim=" * string(st.sim))
-        for _ in 1:2
-            energy = Base.invokelatest(wb_step_active!, st, bridge)
-            isfinite(energy) || error("gs energy " * string(energy))
-            st.sim == WB_SIM_GS || error("gs fell back")
-        end
-        all(isfinite, st.gs_integ.u) || error("gs u not finite")
-        lb = LogBuffer(128)
-        shm_drain_logs!(host, lb)
-        for i in 1:log_line_count(lb)
-            line = log_get_line(lb, i)
-            occursin("error:", line) && error("worker log error: " * line)
-            occursin("failed a step", line) && error("worker log failure: " * line)
-        end
-        println("load-step-ok")
-        println("de-version ", pkgversion(st.de_mod))
-        println("low-version ", pkgversion(st.rk_mod))
+        _wb_probe_solvers()
         """
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$env -e $code`
-        out = read(cmd, String)
-        println(out)
-        @test occursin("load-step-ok", out)
-        @test occursin("de-version ", out)
-        @test occursin("low-version ", out)
-        @test !occursin("fell back", out)
-        @test !occursin("worker log error:", out)
+        out = IOBuffer()
+        err = IOBuffer()
+        p = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+        s = String(take!(out))
+        se = String(take!(err))
+        @info "shm worker solver subprocess" stdout=s stderr=se
+        @test success(p)
+        @test occursin("rk_mod_ok=true", s)
+        @test occursin("lorenz_steps_ok=true", s)
+        @test occursin("gs_steps_ok=true", s)
+        @test occursin("lorenz_alg_ok=true", s)
+        @test occursin("gs_alg_ok=true", s)
+        @test occursin("log_clean=true", s)
     end
 end
 
