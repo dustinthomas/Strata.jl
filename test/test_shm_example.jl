@@ -628,6 +628,16 @@ module WBLowRK
     struct Euler end
 end
 
+# Both packages define the names, with different objects: the low-order package must win.
+module WBDEBoth
+    struct RK4 end
+    struct Euler end
+end
+module WBRKBoth
+    struct RK4 end
+    struct Euler end
+end
+
 @testset "Shm worker loads RK4 and Euler from the low-order package" begin
     @test !isdefined(WBDE8Call, :RK4)
     @test !isdefined(WBDE8Call, :Euler)
@@ -646,6 +656,11 @@ end
     bare.de_mod = WBDE8Call
     @test_throws UndefVarError wb_de_solver(bare.de_mod, bare.rk_mod, :RK4)
     @test_throws UndefVarError wb_de_solver(bare.de_mod, bare.rk_mod, :Euler)
+    # Precedence: the low-order package wins when both define the name. DE alone still works.
+    @test wb_de_solver(WBDEBoth, WBRKBoth, :RK4) === WBRKBoth.RK4
+    @test wb_de_solver(WBDEBoth, WBRKBoth, :Euler) === WBRKBoth.Euler
+    @test wb_de_solver(WBDEBoth, nothing, :RK4) === WBDEBoth.RK4
+    @test wb_de_solver(WBDEBoth, WBLowRK, :RK4) === WBLowRK.RK4
 end
 
 @testset "Shm workbench wave fallback status matches the worker log" begin
@@ -664,6 +679,10 @@ end
         wb_reconcile_worker_sim!(app)
         return nothing
     end
+
+    # An empty log has no failure and no install line, so there is nothing to say.
+    @test wb_wave_fallback_status(LogBuffer(16), app.sim_opts, Int32(1)) == ""
+    @test wb_wave_fallback_status(LogBuffer(16), app.sim_opts, Int32(3)) == ""
 
     # Empty log: nothing to quote, so the status stays empty.
     clear_log!(app.log_buf)
@@ -1301,5 +1320,70 @@ end
             end
         end
         shm_close!(host_live)
+    end
+end
+
+@testset "Shm workbench reported sim rounds and bounds the worker scalar" begin
+    sc = zeros(Float64, 8)
+    for (raw, want) in ((0.0, 0), (0.4, 0), (0.6, 1), (1.0, 1), (2.6, 3), (3.0, 3), (3.5, 4), (-0.4, 0), (-0.5, 0))
+        sc[8] = raw
+        @test wb_reported_sim(sc) == Int32(want)
+    end
+    for raw in (3.5000001, 3.7, 4.0, 4.4, -0.6, -1.0, -1.5, -2.0, -1.0e20, 1.0e20, NaN, Inf, -Inf)
+        sc[8] = raw
+        @test wb_reported_sim(sc) == Int32(-1)
+    end
+    @test wb_reported_sim(zeros(Float64, 7)) == Int32(-1)
+end
+
+@testset "Shm worker checks the parent pid once per check period" begin
+    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 2048, cmd_ring_cap = 8)
+    tick_shm = "/strata_wb_tick_$(getpid())_$(time_ns())"
+    tick_host = shm_create(tick_shm, spec)
+    tick_root = normpath(joinpath(@__DIR__, ".."))
+    tick_worker = joinpath(tick_root, "examples", "shm_worker.jl")
+    tick_cmd = Base.julia_cmd()
+    tick_exe = tick_cmd.exec[1]
+    tick_flags = String[]
+    for a in tick_cmd.exec[2:end]
+        (startswith(a, "--startup-file") || startswith(a, "--project")) && continue
+        push!(tick_flags, a)
+    end
+    tick_script = tempname() * ".jl"
+    tick_out = tempname()
+    # The child spies on the liveness probe and runs 40 loop turns with a live parent.
+    # Turn ticks 0..39 hold exactly two multiples of WB_PARENT_CHECK_EVERY (0 and 32).
+    write(tick_script, """
+    using Strata
+    include($(repr(tick_worker)))
+    const TICK_CALLS = Ref(0)
+    Strata._shm_pid_alive(pid::Int32) = (TICK_CALLS[] += 1; true)
+    run_shm_worker!($(repr(tick_shm)); max_steps = Int64(40), parent_pid = Int32(4242))
+    write($(repr(tick_out)), string(TICK_CALLS[]))
+    """)
+    tick_proc = _wb_stdlib_env() do
+        run(`$tick_exe $tick_flags --startup-file=no --project=$tick_root $tick_script`; wait = false)
+    end
+    try
+        t_tick = time()
+        while process_running(tick_proc) && (time() - t_tick) < 90.0
+            sleep(0.05)
+        end
+        @test !process_running(tick_proc)
+        if !process_running(tick_proc)
+            wait(tick_proc)
+            @test success(tick_proc)
+        end
+        tick_calls = isfile(tick_out) ? parse(Int, read(tick_out, String)) : -1
+        @test WB_PARENT_CHECK_EVERY == Int64(32)
+        @test tick_calls == 2
+    finally
+        if process_running(tick_proc)
+            kill(tick_proc, Base.SIGKILL)
+            wait(tick_proc)
+        end
+        rm(tick_script; force = true)
+        rm(tick_out; force = true)
+        shm_close!(tick_host)
     end
 end
