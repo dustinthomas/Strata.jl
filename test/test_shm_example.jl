@@ -316,6 +316,28 @@ end
     @test fell_back
     @test saw_lz_err
 
+    st.sim = WB_SIM_GS
+    st.de_mod = Main
+    wb_step_active!(st, bridge)
+    saw_gs_err = false
+    lb_gs = LogBuffer(32)
+    shm_drain_logs!(host, lb_gs)
+    for i in 1:log_line_count(lb_gs)
+        occursin("Gray-Scott error:", log_get_line(lb_gs, i)) && (saw_gs_err = true)
+    end
+    @test saw_gs_err
+
+    st.sim = WB_SIM_SPECTRUM
+    st.fftw_mod = Main
+    wb_step_active!(st, bridge)
+    saw_sp_err = false
+    lb_sp = LogBuffer(32)
+    shm_drain_logs!(host, lb_sp)
+    for i in 1:log_line_count(lb_sp)
+        occursin("Spectrum error:", log_get_line(lb_sp, i)) && (saw_sp_err = true)
+    end
+    @test saw_sp_err
+
     shm_close!(bridge)
     shm_close!(host)
 end
@@ -504,6 +526,62 @@ end
     @test app.sim_pending
 
     shm_close!(worker)
+    shm_close!(host)
+end
+
+@testset "Shm workbench heavy sim answer keeps status clear" begin
+    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 1024, cmd_ring_cap = 16)
+    host, worker = shm_create_inmemory(spec)
+    app = ShmWorkbenchAppState(host; owns_host = false)
+    input = InputState()
+    # Lorenz request, Gray-Scott answer, then the swap. Neither is a wave fallback.
+    for (requested, answered) in ((Int32(1), Int32(2)), (Int32(2), Int32(1)))
+        wb_apply_ui_sim!(app, requested)
+        wb_flush_sim_cmds!(app)
+        @test app.sim == requested
+        @test !occursin("examples/shm_worker_env", app.status_msg)
+        shm_writer_scalars(worker)[8] = Float64(answered)
+        shm_writer_set_meta!(worker, 0.0, Int64(1), Int32(32), Int32(1))
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+        @test app.sim == requested
+        @test !occursin("examples/shm_worker_env", app.status_msg)
+        shm_writer_scalars(worker)[8] = Float64(answered)
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+        @test app.sim == answered
+        @test !occursin("examples/shm_worker_env", app.status_msg)
+    end
+    shm_close!(worker)
+    shm_close!(host)
+end
+
+function _wb_plot_cfg_same(a::PlotConfig, b::PlotConfig)::Bool
+    # Struct == is not fieldwise for PlotConfig. Compare every field the constructor sets.
+    for i in 1:fieldcount(PlotConfig)
+        getfield(a, i) == getfield(b, i) || return false
+    end
+    return true
+end
+
+@testset "Shm workbench per-sim plot config" begin
+    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 1024, cmd_ring_cap = 8)
+    host, _worker = shm_create_inmemory(spec)
+    app = ShmWorkbenchAppState(host; owns_host = false)
+    expected = PlotConfig[
+        PlotConfig(; x_label = "x", y_label = "Amplitude", show_legend = true, show_grid = true),
+        PlotConfig(; x_label = "x", y_label = "z / y", show_legend = true, show_grid = true, decimate = false),
+        PlotConfig(; x_label = "x", y_label = "u / v", show_legend = true, show_grid = true),
+        PlotConfig(; x_label = "frequency", y_label = "dB", show_legend = true, show_grid = true),
+    ]
+    @test _wb_plot_cfg_same(app.plot_cfg, expected[1])
+    for sim in Int32(0):Int32(3)
+        wb_apply_ui_sim!(app, sim; queue = false)
+        @test app.sim == sim
+        @test _wb_plot_cfg_same(app.plot_cfg, expected[Int(sim) + 1])
+    end
     shm_close!(host)
 end
 
