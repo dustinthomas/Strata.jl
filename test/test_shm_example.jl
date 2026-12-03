@@ -180,8 +180,12 @@ end
     @test wb_sim_from_f64(NaN) == Int32(-1)
     @test wb_sim_from_f64(Inf) == Int32(-1)
     @test wb_sim_from_f64(1.0e9) == Int32(-1)
-    @test wb_sim_from_f64(1.0e20) == Int32(-1)
-    @test wb_sim_from_f64(-1.0e20) == Int32(-1)
+    # Outside Int, `round` throws if the hi/lo guards are gone. A caught
+    # exception must fail the assert, not the testset.
+    r_hi = try wb_sim_from_f64(1.0e20) catch e; e end
+    @test r_hi == Int32(-1)
+    r_lo = try wb_sim_from_f64(-1.0e20) catch e; e end
+    @test r_lo == Int32(-1)
     @test wb_sim_from_f64(typemax(Float64)) == Int32(-1)
     @test wb_sim_from_f64(typemin(Float64)) == Int32(-1)
     @test wb_sim_from_f64(128.5) == Int32(128)
@@ -660,6 +664,16 @@ end
         wb_reconcile_worker_sim!(app)
         return nothing
     end
+
+    # Empty log: nothing to quote, so the status stays empty.
+    clear_log!(app.log_buf)
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    app.status_msg = ""
+    answer_wave!(app, worker, input)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == ""
 
     wb_apply_ui_sim!(app, Int32(1))
     wb_flush_sim_cmds!(app)
