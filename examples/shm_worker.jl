@@ -127,6 +127,7 @@ mutable struct WbSimState
     gs_burned::Bool
     dumped::Bool
     warned_heavy::Bool
+    rk_mod::Any
 end
 
 function wb_new_state()::WbSimState
@@ -138,6 +139,7 @@ function wb_new_state()::WbSimState
         false, nothing, Float64[64.0, 0.16, 0.08, 0.054, 0.062], 0,
         false, Float64[], ComplexF64[], nothing, Float64[], Float64[], 0, 0.0,
         false, false, false, false,
+        nothing,
     )
 end
 
@@ -199,7 +201,12 @@ function wb_load_de!(st::WbSimState, b::ShmBridge)::Bool
     _wb_env_on_path!() || return false
     mod = _wb_require_pkg!(b, "DifferentialEquations")
     mod === nothing && return false
+    # DifferentialEquations 8 no longer re-exports RK4 or Euler. Both majors
+    # still ship them from OrdinaryDiffEqLowOrderRK.
+    rk = _wb_require_pkg!(b, "OrdinaryDiffEqLowOrderRK")
+    rk === nothing && return false
     st.de_mod = mod
+    st.rk_mod = rk
     return true
 end
 
@@ -463,6 +470,16 @@ function _wb_splat_xz!(dens::Vector{Float64}, tw::Int, th::Int, x::Float64, z::F
     return nothing
 end
 
+function wb_de_solver(de, rk, name::Symbol)
+    if rk !== nothing && isdefined(rk, name)
+        return getproperty(rk, name)
+    end
+    if de !== nothing && isdefined(de, name)
+        return getproperty(de, name)
+    end
+    throw(UndefVarError(name))
+end
+
 function wb_ensure_lorenz!(st::WbSimState)::Bool
     st.lz_ready && st.lz_integ !== nothing && return true
     de = st.de_mod
@@ -472,7 +489,8 @@ function wb_ensure_lorenz!(st::WbSimState)::Bool
     st.lz_p[3] = st.amp
     u0 = [1.0, 1.0, 1.0]
     prob = de.ODEProblem(wb_lorenz_rhs!, u0, (0.0, 1.0e9), st.lz_p)
-    st.lz_integ = de.init(prob, de.RK4(); dt = 0.01, adaptive = false, save_everystep = false, save_on = false)
+    alg = wb_de_solver(de, st.rk_mod, :RK4)
+    st.lz_integ = de.init(prob, alg(); dt = 0.01, adaptive = false, save_everystep = false, save_on = false)
     st.lz_ready = true
     st.trail_n = 0
     return true
@@ -592,7 +610,8 @@ function wb_ensure_gs!(st::WbSimState, n::Int)::Bool
     st.gs_p[4] = st.freq
     st.gs_p[5] = st.damping
     prob = de.ODEProblem(wb_gs_rhs!, u0, (0.0, 1.0e12), st.gs_p)
-    st.gs_integ = de.init(prob, de.Euler(); dt = 1.0, adaptive = false, save_everystep = false, save_on = false)
+    alg = wb_de_solver(de, st.rk_mod, :Euler)
+    st.gs_integ = de.init(prob, alg(); dt = 1.0, adaptive = false, save_everystep = false, save_on = false)
     st.gs_n = n
     st.gs_ready = true
     return true

@@ -354,6 +354,13 @@ end
     @test VersionNumber("8.0.0") in de_spec
     @test !(VersionNumber("6.9.0") in de_spec)
     @test !(VersionNumber("9.0.0") in de_spec)
+    @test env["deps"]["OrdinaryDiffEqLowOrderRK"] == "1344f307-1e59-4825-a18e-ace9aa3fa4c6"
+    @test env["compat"]["OrdinaryDiffEqLowOrderRK"] == "1.11, 2"
+    rk_spec = semver_spec(env["compat"]["OrdinaryDiffEqLowOrderRK"])
+    @test VersionNumber("1.13.0") in rk_spec
+    @test VersionNumber("2.2.6") in rk_spec
+    @test !(VersionNumber("1.10.0") in rk_spec)
+    @test !(VersionNumber("3.0.0") in rk_spec)
 end
 
 @testset "Shm worker env FFTW license note" begin
@@ -455,7 +462,8 @@ end
     @test app.amplitude == 1.0f0
     @test !app.sim_pending
     @test app.sim_await
-    @test occursin("examples/shm_worker_env", app.status_msg)
+    # A wave answer with no missing-env log is not the instantiate hint.
+    @test !occursin("examples/shm_worker_env", app.status_msg)
     # The refused switch's Lorenz knobs must be replaced by the wave defaults.
     saw_sim = false
     saw_freq = false
@@ -509,7 +517,7 @@ end
     @test app.amplitude == 1.0f0
     @test !app.sim_pending
     @test app.sim_await
-    @test occursin("examples/shm_worker_env", app.status_msg)
+    @test !occursin("examples/shm_worker_env", app.status_msg)
 
     # A command still sitting in a full ring must not be snapped away.
     for _ in 1:16
@@ -556,6 +564,149 @@ end
     end
     shm_close!(worker)
     shm_close!(host)
+end
+
+# DifferentialEquations 8 keeps Tsit5 and does not define RK4 or Euler.
+module WBDE8Call
+    struct Prob end
+    mutable struct Integ
+        alg::Any
+        u::Vector{Float64}
+        t::Float64
+    end
+    function ODEProblem(rhs, u0, tspan, p)
+        return Prob()
+    end
+    function init(prob, alg; dt, adaptive, save_everystep, save_on)
+        return Integ(alg, Float64[1.0, 1.0, 1.0], 0.0)
+    end
+    function step!(integ)
+        integ.t += 0.01
+        return nothing
+    end
+end
+
+module WBLowRK
+    struct RK4 end
+    struct Euler end
+end
+
+@testset "Shm worker loads RK4 and Euler from the low-order package" begin
+    @test !isdefined(WBDE8Call, :RK4)
+    @test !isdefined(WBDE8Call, :Euler)
+    @test isdefined(WBLowRK, :RK4)
+    @test isdefined(WBLowRK, :Euler)
+    st = wb_new_state()
+    st.de_mod = WBDE8Call
+    st.rk_mod = WBLowRK
+    @test wb_ensure_lorenz!(st)
+    @test st.lz_integ.alg isa WBLowRK.RK4
+    @test wb_ensure_gs!(st, 8)
+    @test st.gs_integ.alg isa WBLowRK.Euler
+    bare = wb_new_state()
+    bare.de_mod = WBDE8Call
+    @test_throws UndefVarError wb_de_solver(bare.de_mod, bare.rk_mod, :RK4)
+    @test_throws UndefVarError wb_de_solver(bare.de_mod, bare.rk_mod, :Euler)
+end
+
+@testset "Shm workbench wave fallback status matches the worker log" begin
+    spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 4096, cmd_ring_cap = 16)
+    host, worker = shm_create_inmemory(spec)
+    app = ShmWorkbenchAppState(host; owns_host = false)
+    input = InputState()
+
+    function answer_wave!(app, worker, input)
+        while shm_poll_cmd!(worker)[1]
+        end
+        shm_writer_scalars(worker)[8] = 0.0
+        shm_writer_set_meta!(worker, 0.0, Int64(1), Int32(32), Int32(1))
+        shm_publish!(worker)
+        step_shm_workbench!(app, input, 0.016f0, 1360.0f0, 840.0f0)
+        wb_reconcile_worker_sim!(app)
+        return nothing
+    end
+
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test shm_push_log!(worker, WB_UI_NEED_ENV)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(1)
+    @test !occursin("examples/shm_worker_env", app.status_msg)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == WB_UI_NEED_ENV
+
+    # The instantiate line is still in the log. A later step failure must replace it.
+    for (sim, err_line, fail_line, snippet) in (
+        (Int32(1), "Lorenz error: UndefVarError: RK4 not defined", "Sim Lorenz failed a step. Returning to the wave.", "RK4 not defined"),
+        (Int32(2), "Gray-Scott error: UndefVarError: Euler not defined", "Sim Gray-Scott failed a step. Returning to the wave.", "Euler not defined"),
+        (Int32(3), "Spectrum error: plan_rfft missing", "Sim Spectrum failed a step. Returning to the wave.", "plan_rfft missing"),
+    )
+        wb_apply_ui_sim!(app, sim)
+        wb_flush_sim_cmds!(app)
+        @test shm_push_log!(worker, err_line)
+        @test shm_push_log!(worker, fail_line)
+        answer_wave!(app, worker, input)
+        @test app.sim == sim
+        answer_wave!(app, worker, input)
+        @test app.sim == Int32(0)
+        @test occursin("failed a step:", app.status_msg)
+        @test occursin(snippet, app.status_msg)
+        @test occursin("Returning to the wave.", app.status_msg)
+        @test !occursin("examples/shm_worker_env", app.status_msg)
+        @test !occursin("Instantiate", app.status_msg)
+    end
+
+    # A failure sentence with no error snip still must not show the install hint.
+    wb_apply_ui_sim!(app, Int32(1))
+    wb_flush_sim_cmds!(app)
+    @test shm_push_log!(worker, "Sim Lorenz failed a step. Returning to the wave.")
+    answer_wave!(app, worker, input)
+    answer_wave!(app, worker, input)
+    @test app.sim == Int32(0)
+    @test app.status_msg == "Lorenz failed a step: step failed. Returning to the wave."
+    @test !occursin("examples/shm_worker_env", app.status_msg)
+
+    shm_close!(worker)
+    shm_close!(host)
+end
+
+@testset "Shm worker solvers step on the instantiated env" begin
+    env = joinpath(@__DIR__, "..", "examples", "shm_worker_env")
+    manifest = joinpath(env, "Manifest.toml")
+    if !isfile(manifest)
+        @test_skip "examples/shm_worker_env is not instantiated"
+    elseif !occursin("OrdinaryDiffEqLowOrderRK", read(manifest, String))
+        @test_skip "examples/shm_worker_env Manifest has no OrdinaryDiffEqLowOrderRK; instantiate the env"
+    else
+        worker = abspath(joinpath(@__DIR__, "..", "examples", "shm_worker.jl"))
+        code = """
+        include($(repr(worker)))
+        using DifferentialEquations
+        using OrdinaryDiffEqLowOrderRK
+        st = wb_new_state()
+        st.de_mod = DifferentialEquations
+        st.rk_mod = OrdinaryDiffEqLowOrderRK
+        isdefined(OrdinaryDiffEqLowOrderRK, :RK4) || error("RK4 missing")
+        isdefined(OrdinaryDiffEqLowOrderRK, :Euler) || error("Euler missing")
+        wb_ensure_lorenz!(st) || error("lorenz ensure failed")
+        DifferentialEquations.step!(st.lz_integ)
+        all(isfinite, st.lz_integ.u) || error("lorenz nonfinite")
+        st.lz_integ.alg isa OrdinaryDiffEqLowOrderRK.RK4 || error("lorenz solver " * string(typeof(st.lz_integ.alg)))
+        wb_ensure_gs!(st, 8) || error("gs ensure failed")
+        DifferentialEquations.step!(st.gs_integ)
+        all(isfinite, st.gs_integ.u) || error("gs nonfinite")
+        st.gs_integ.alg isa OrdinaryDiffEqLowOrderRK.Euler || error("gs solver " * string(typeof(st.gs_integ.alg)))
+        println("lorenz-step-ok")
+        println("gs-step-ok")
+        println("de-version ", pkgversion(DifferentialEquations))
+        println("low-version ", pkgversion(OrdinaryDiffEqLowOrderRK))
+        """
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$env -e $code`
+        out = read(cmd, String)
+        @test occursin("lorenz-step-ok", out)
+        @test occursin("gs-step-ok", out)
+    end
 end
 
 function _wb_plot_cfg_same(a::PlotConfig, b::PlotConfig)::Bool

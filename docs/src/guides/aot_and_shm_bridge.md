@@ -83,7 +83,7 @@ julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate()'
 ./run.sh shm-lab
 ```
 
-Pick **Wave**, **Lorenz**, **Gray-Scott**, or **Spectrum** in the dropdown. The first time you pick Lorenz or Gray-Scott, the worker compiles DifferentialEquations. The first time you pick Spectrum, it compiles FFTW. The UI keeps drawing; the worker heartbeat continues during that compile. Later switches reuse the loaded packages. If that environment is not instantiated, or the package fails to load, the worker stays on the wave and the dropdown follows it. The status line says to instantiate `examples/shm_worker_env`. Lorenz then integrates 12 000 RK4 steps, and Gray-Scott 32 000 Euler steps, before the first painted frame, so the heatmap opens on the attractor and the worm field. The spectrum PNG is one full 128-row waterfall.
+Pick **Wave**, **Lorenz**, **Gray-Scott**, or **Spectrum** in the dropdown. The first time you pick Lorenz or Gray-Scott, the worker compiles DifferentialEquations. The first time you pick Spectrum, it compiles FFTW. The UI keeps drawing; the worker heartbeat continues during that compile. Later switches reuse the loaded packages. If that environment is not instantiated, or the package fails to load, the worker stays on the wave and the dropdown follows it. The status line then says to instantiate `examples/shm_worker_env`. A step that fails after the package has loaded also returns to the wave, and the status line names that error instead of the instantiate hint. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`. Lorenz then integrates 12 000 RK4 steps, and Gray-Scott 32 000 Euler steps, before the first painted frame, so the heatmap opens on the attractor and the worm field. The spectrum PNG is one full 128-row waterfall.
 
 Headless runs of the trimmed binary can select a simulation without the mouse. Give a heavy simulation a long `--sim-timeout-s` so the first compile can finish, and `--min-steps` so the worker has time to fill the picture before exit. `--dump` must be an absolute path made of letters, digits, `/`, `.`, `_`, and `-`. The worker writes one heatmap PNG.
 
@@ -121,7 +121,7 @@ To skip the heavy first switch as well, build a sysimage from the worker environ
 
 ```bash
 julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.add("PackageCompiler")'
-julia --project=examples/shm_worker_env -e 'using PackageCompiler; create_sysimage([:Strata, :DifferentialEquations, :FFTW]; sysimage_path="build/shm_worker_sims.so", project="examples/shm_worker_env")'
+julia --project=examples/shm_worker_env -e 'using PackageCompiler; create_sysimage([:Strata, :DifferentialEquations, :OrdinaryDiffEqLowOrderRK, :FFTW]; sysimage_path="build/shm_worker_sims.so", project="examples/shm_worker_env")'
 julia --sysimage=build/shm_worker_sims.so --project=examples/shm_worker_env \
     examples/shm_worker.jl --shm=/strata_demo
 ./run.sh shm-lab --no-spawn --shm=/strata_demo

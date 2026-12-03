@@ -29,7 +29,7 @@ mutable struct ShmWorkbenchAppState
     sim_sent_frame::Int64
 end
 
-# Shown when the worker refuses a heavy sim and stays on the wave.
+# Shown only when the worker log says the example env failed to load.
 const WB_UI_NEED_ENV = "Sim unavailable. Instantiate examples/shm_worker_env and stay on the wave."
 
 function ShmWorkbenchAppState(host::ShmBridge; owns_host::Bool = true)
@@ -200,6 +200,38 @@ function wb_reported_sim(sc)::Int32
     return unsafe_trunc(Int32, round(raw))
 end
 
+function wb_wave_fallback_status(lb::LogBuffer, opts::Vector{String}, wanted::Int32)::String
+    n = log_line_count(lb)
+    n <= 0 && return ""
+    lo = max(1, n - 11)
+    for i in n:-1:lo
+        line = log_get_line(lb, i)
+        if occursin("failed a step", line)
+            err = ""
+            if i > lo
+                for j in (i - 1):-1:lo
+                    earlier = log_get_line(lb, j)
+                    if occursin("failed a step", earlier) || occursin("examples/shm_worker_env", earlier)
+                        break
+                    end
+                    k = findfirst(" error: ", earlier)
+                    k === nothing && continue
+                    err = earlier[last(k) + 1:end]
+                    break
+                end
+            end
+            wi = Int(wanted) + 1
+            name = (1 <= wi <= length(opts)) ? opts[wi] : "Sim"
+            detail = isempty(err) ? "step failed" : err
+            return name * " failed a step: " * detail * ". Returning to the wave."
+        end
+        if occursin("examples/shm_worker_env", line)
+            return WB_UI_NEED_ENV
+        end
+    end
+    return ""
+end
+
 function wb_reconcile_worker_sim!(app::ShmWorkbenchAppState)::Nothing
     app.sim_pending && return nothing
     # The frame in flight at send time, and the next one, can still name the
@@ -221,7 +253,8 @@ function wb_reconcile_worker_sim!(app::ShmWorkbenchAppState)::Nothing
     # Re-send that sim's defaults so the sliders and the worker match.
     wb_apply_ui_sim!(app, reported; queue = true)
     if wanted != Int32(0) && reported == Int32(0)
-        app.status_msg = WB_UI_NEED_ENV
+        msg = wb_wave_fallback_status(app.log_buf, app.sim_opts, wanted)
+        isempty(msg) || (app.status_msg = msg)
     end
     return nothing
 end

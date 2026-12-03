@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
+- ShmWorkbench Lorenz and Gray-Scott load `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing `examples/shm_worker_env` package.
 
 ## [0.2.0] - 2026-12-02
 
