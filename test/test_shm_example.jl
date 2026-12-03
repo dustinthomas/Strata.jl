@@ -242,11 +242,13 @@ end
     st2.lz_burned = true
     st2.dens = Float64[1.0, 2.0]
     st2.freq = 1.0
+    st2.dumped = true
     got = wb_select_sim!(st2, bridge, WB_SIM_LORENZ; allow_load = true)
     @test got == WB_SIM_LORENZ
     @test st2.sim == WB_SIM_LORENZ
     @test st2.step_i == Int64(0)
     @test st2.sim_t == 0.0
+    @test !st2.dumped
     @test !st2.lz_burned
     @test isempty(st2.dens)
     @test st2.freq == 10.0
@@ -303,12 +305,16 @@ end
     @test st.amp == 1.0
     @test isfinite(energy_fb)
     fell_back = false
+    saw_lz_err = false
     lb_fb = LogBuffer(32)
     shm_drain_logs!(host, lb_fb)
     for i in 1:log_line_count(lb_fb)
-        occursin("failed a step. Returning to the wave.", log_get_line(lb_fb, i)) && (fell_back = true)
+        line = log_get_line(lb_fb, i)
+        occursin("failed a step. Returning to the wave.", line) && (fell_back = true)
+        occursin("Lorenz error:", line) && (saw_lz_err = true)
     end
     @test fell_back
+    @test saw_lz_err
 
     shm_close!(bridge)
     shm_close!(host)
@@ -526,6 +532,13 @@ end
     dens2 = zeros(Float64, 4)
     _wb_splat_xz!(dens2, 2, 2, 1.0e6, -1.0e6)
     @test sum(dens2) > 0.0
+    dens_in = zeros(Float64, 8 * 8)
+    _wb_splat_xz!(dens_in, 8, 8, 0.0, 20.0)
+    @test dens_in[(5 - 1) * 8 + 5] == 1.0
+    for dj in -1:1, di in -1:1
+        (di == 0 && dj == 0) && continue
+        @test dens_in[(5 + dj - 1) * 8 + (5 + di)] == 0.4
+    end
 
     n = 8
     N = n * n
