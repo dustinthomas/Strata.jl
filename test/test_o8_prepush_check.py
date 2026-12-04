@@ -97,9 +97,11 @@ class TestO8PrepushCheck(unittest.TestCase):
 
     @unittest.skipUnless(BASH_BIN is not None, "bash not found on PATH; skipping run.sh shell check")
     def test_run_sh_syntax_and_prepush_help(self):
-        syntax = subprocess.run([BASH_BIN, "-n", str(RUN_SH)], capture_output=True, text=True, timeout=10)
+        # Pass a POSIX-style path: str(RUN_SH) has backslashes on Windows, which bash treats as escapes.
+        run_sh_posix = RUN_SH.as_posix()
+        syntax = subprocess.run([BASH_BIN, "-n", run_sh_posix], capture_output=True, text=True, timeout=10)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
-        help_res = subprocess.run([BASH_BIN, str(RUN_SH), "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        help_res = subprocess.run([BASH_BIN, run_sh_posix, "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("Strictly additive pre-push sanity check", help_res.stdout)
 
