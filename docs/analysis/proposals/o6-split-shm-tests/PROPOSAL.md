@@ -1,4 +1,4 @@
-# Proposal O6: Split `test_shm_example.jl` & Fast-Fail Mutant Targeting
+# Proposal O6: Split `test_shm_example.jl` & Hardened Scoped Mutation Runner
 
 ## Motivation
 
@@ -12,9 +12,9 @@ and `wb_reported_sim`) appeared after the solver and supervision testsets:
 1. Pure-logic mutants (`L01`, `L02`, `Q05`, `Q06`, `P23`, `U*`, `B5b`–`B5d`) paid
    for the solver and parent-pid subprocesses before reaching their killing
    assertion.
-2. External `suspect.py` heuristics that treated everything after the
-   parent-pid testset as spawn-suspect misclassified pure-logic mutants
-   (`wb_reported_sim`) as suspect and triggered unnecessary confirmation reruns.
+2. Placing pure-logic testsets after subprocess-spawning testsets prevented running
+   pure-logic checks standalone without worker startup and parent-pid supervision
+   overhead.
 3. `tools/mutate/mutate.jl` hardcoded `test/runtests.jl`, discarded stdout and
    stderr to `devnull`, and counted non-zero exits and timeouts as kills without
    checking for a deterministic `Test Failed` assertion.
@@ -27,7 +27,7 @@ and `wb_reported_sim`) appeared after the solver and supervision testsets:
    - `test/test_shm_example_supervision.jl` — 2 parent-pid supervision testsets (30 asserts).
    - `test/test_shm_example.jl` — umbrella that bootstraps the worker/workbench sources once and includes `unit`, `solvers`, and `supervision` in order (zero method-overwrite warnings; `test/runtests.jl` still includes `test_shm_example.jl` once).
 2. **`test/test_m12_dnd_window.jl` kept intact:**
-   - Inspection showed the entire 3,810-line file sits inside a single outer `@testset "M12-S2: ..."`, interleaves fast ELF/pipe/predicate checks inside the Linux `mktempdir() do td` dark-mode block (sharing `td`, `stub`, `_wait_pid_dead`), and mutates 15+ shared `Strata._platform_test_*` module-level `Ref` globals while external gates reference exact line numbers. Splitting it would risk semantic and line-number drift for minimal gain, so it is intentionally left unchanged.
+   - Inspection showed the entire 3,810-line file sits inside a single outer `@testset "M12-S2: ..."`, interleaves fast ELF/pipe/predicate checks inside the Linux `mktempdir() do td` dark-mode block (sharing `td`, `stub`, `_wait_pid_dead`), and mutates 15+ shared `Strata._platform_test_*` module-level `Ref` globals, and keeping the existing test layout avoids unnecessary churn. Splitting it would risk semantic and line-number drift for minimal gain, so it is intentionally left unchanged.
 3. **`tools/mutate/mutate.jl` enhancements:**
    - Added `--test=<file>` (defaulting to `test/runtests.jl` so existing calls stay unchanged) and optional `--log-dir=<dir>`.
    - Captured subprocess stdout/stderr instead of discarding to `devnull`.
@@ -35,9 +35,7 @@ and `wb_reported_sim`) appeared after the solver and supervision testsets:
    - Fixed `compute_mutation_score` so **only** `:KILLED` counts toward the score (never `:ERROR` or `:TIMEOUT`).
 4. **Killer unit tests (`test/test_mutate_and_shm_shards.jl`):**
    - Verifies the umbrella includes each of the 3 shards exactly once, each shard contains its expected `@testset` count (`13 + 2 + 2 = 17`), and `test/runtests.jl` includes only the umbrella once.
-   - Unit-tests `classify_mutant_output`, `compute_mutation_score`, `parse_mutate_args`, `resolve_test_relpath`, and live subprocess classification in `run_unit_suite_in`.
-5. **External harness patch (`uit-fast-fail-shards.patch` + `README.md`):**
-   - Provides a ready-to-apply patch for host-managed `run_mutants.sh`, `classify.sh`, and `suspect.py` implementing primary-shard fast-fail with mandatory fallback to all remaining shards before declaring `SURVIVED`.
+   - Unit-tests `classify_mutant_output` (including `rc == 0` error classification and embedded ANSI escapes), `compute_mutation_score`, `parse_mutate_args` (including `--help`), `resolve_test_relpath` (including real outside-root path rejection), `create_isolated_workspace`, CLI script-mode `--test`/`--log-dir` plumbing, and live subprocess classification (including signal termination and log retention) in `run_unit_suite_in`.
 
 ## Measured Results (Linux, Julia 1.12.7, Warm `Strata`, N = 3 Locked Runs)
 

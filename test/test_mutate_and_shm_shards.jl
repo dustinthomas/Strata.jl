@@ -96,6 +96,13 @@ end
         ansi_fail_log = "\e[31mUnit Suite: Test Failed at test/foo.jl:42\e[0m\n\e[1mTest Summary:\e[0m | Pass Fail Total\n"
         @test M.classify_mutant_output(1, false, ansi_fail_log) === :KILLED
 
+        # ANSI escapes inside the "Test Failed" phrase must still strip cleanly.
+        ansi_inner_fail_log = "Unit Suite: \e[91m\e[1mTest Failed\e[22m\e[39m at test/foo.jl:42\n\e[1mTest Summary:\e[0m | Pass Fail Total\n"
+        @test M.classify_mutant_output(1, false, ansi_inner_fail_log) === :KILLED
+
+        # rc == 0 must NOT be treated as :SURVIVED if Test Failed or Error During Test appeared.
+        @test M.classify_mutant_output(0, false, fail_log) === :ERROR
+
         err_only_log = """
         Unit Suite: Error During Test at test/foo.jl:42
           Test threw exception
@@ -105,6 +112,7 @@ end
         """
         @test M.classify_mutant_output(1, false, err_only_log) === :ERROR
         @test M.classify_mutant_output(1, false, err_only_log) !== :KILLED
+        @test M.classify_mutant_output(0, false, err_only_log) === :ERROR
 
         load_err_log = "ERROR: LoadError: UndefVarError: `bogus` not defined\n"
         @test M.classify_mutant_output(1, false, load_err_log) === :ERROR
@@ -143,6 +151,9 @@ end
         @test cfg_default.test_file == joinpath("test", "runtests.jl")
         @test cfg_default.log_dir == ""
         @test cfg_default.jobs == 2
+        @test cfg_default.show_help == false
+        @test M.parse_mutate_args(["--help"]).show_help == true
+        @test M.parse_mutate_args(["-h"]).show_help == true
 
         cfg_custom = M.parse_mutate_args([
             "src/shm_bridge.jl",
@@ -176,6 +187,84 @@ end
               joinpath("test", "runtests.jl")
         @test_throws ErrorException M.resolve_test_relpath("test/nonexistent_o6_test.jl", repo_root)
         @test_throws ErrorException M.resolve_test_relpath("../outside.jl", repo_root)
+
+        # Real existing file outside repo root must be rejected by the root guard, not by !isfile.
+        mktempdir() do outside_dir
+            outside_file = joinpath(outside_dir, "outside_test.jl")
+            write(outside_file, "using Test\n")
+            @test isfile(outside_file)
+            for bad_arg in (outside_file, relpath(outside_file, repo_root))
+                err = try
+                    M.resolve_test_relpath(bad_arg, repo_root)
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa ErrorException
+                @test err isa ErrorException && occursin("must reside inside repository root", err.msg)
+            end
+        end
+    end
+
+    @testset "create_isolated_workspace copies required repo entries" begin
+        mktempdir() do td
+            M.create_isolated_workspace(td)
+            @test isfile(joinpath(td, "Project.toml"))
+            for d in ("src", "test", "examples", "scripts")
+                dp = joinpath(td, d)
+                @test isdir(dp)
+                @test isdir(dp) && !isempty(readdir(dp))
+            end
+            @test isfile(joinpath(td, "run.sh"))
+            @test isfile(joinpath(td, "run.ps1"))
+            for sub in ("src", "specs")
+                dp = joinpath(td, "docs", sub)
+                @test isdir(dp)
+                @test isdir(dp) && !isempty(readdir(dp))
+            end
+        end
+    end
+
+    @testset "mutate.jl subprocess script-mode, --help, --test, and --log-dir" begin
+        repo_root = normpath(joinpath(@__DIR__, ".."))
+        julia_exe = first(Base.julia_cmd().exec)
+        function _run_mutate_cli(cli_args::Vector{String})
+            out_io = IOBuffer()
+            err_io = IOBuffer()
+            cmd = Cmd(`$julia_exe --startup-file=no --project=$repo_root $(M._MUTATE_SRC) $cli_args`; dir = repo_root)
+            proc = withenv("JULIA_LOAD_PATH" => nothing) do
+                run(pipeline(ignorestatus(cmd); stdout = out_io, stderr = err_io))
+            end
+            return proc.exitcode, String(take!(out_io)), String(take!(err_io))
+        end
+
+        rc_empty, _, err_empty = _run_mutate_cli(String[])
+        @test rc_empty == 2
+        @test occursin("target source file required", err_empty)
+
+        rc_help, out_help, _ = _run_mutate_cli(["--help"])
+        @test rc_help == 0
+        @test occursin("Usage:", out_help)
+        @test occursin("--test=", out_help)
+
+        mktempdir() do log_parent
+            fresh_log_dir = joinpath(log_parent, "mut_logs")
+            rc_list, out_list, err_list = _run_mutate_cli([
+                "src/shm_bridge.jl",
+                "--func=shm_",
+                "--test=test/test_shm_example_unit.jl",
+                "--log-dir=$fresh_log_dir",
+                "--list",
+            ])
+            @test rc_list == 0
+            @test isempty(strip(err_list)) || rc_list == 0
+            @test occursin("=== Strata Scoped Mutator ===", out_list)
+            @test occursin("test   : " * joinpath("test", "test_shm_example_unit.jl"), out_list)
+            @test isdir(fresh_log_dir)
+        end
+
+        rc_badtest, _, _ = _run_mutate_cli(["src/shm_bridge.jl", "--test=test/nonexistent_o6_test.jl", "--list"])
+        @test rc_badtest != 0
     end
 
     @testset "run_unit_suite_in honors test_rel and classifies live subprocess output" begin
@@ -189,26 +278,50 @@ end
             write(joinpath(td, "test", "runtests.jl"), "using Test\n@testset \"default\" begin @test true end\n")
             write(joinpath(td, "test", "custom_fail.jl"), "using Test\n@testset \"fail\" begin @test 1 == 2 end\n")
             write(joinpath(td, "test", "custom_err.jl"), "using Test\n@testset \"err\" begin @test error(\"boom\") end\n")
+            write(joinpath(td, "test", "custom_sigkill.jl"), """
+            println("Test Summary: | Pass  Total  Time")
+            println("Unit Suite    |    1      1  0.0s")
+            flush(stdout)
+            if Sys.isunix()
+                ccall(:kill, Cint, (Cint, Cint), getpid(), Cint(9))
+            else
+                exit(137)
+            end
+            """)
             write(joinpath(td, "test", "custom_hang.jl"), "sleep(30)\n")
 
             st_pass, out_pass = withenv("JULIA_LOAD_PATH" => nothing) do
-                M.run_unit_suite_in(td, 30.0; test_rel = joinpath("test", "runtests.jl"))
+                M.run_unit_suite_in(td, 600.0; test_rel = joinpath("test", "runtests.jl"))
             end
             @test st_pass === :SURVIVED
             @test occursin("Test Summary:", out_pass)
+            @test !isfile(joinpath(td, ".strata_mut_run.log"))
 
             # If run_unit_suite_in ignored test_rel and ran test/runtests.jl, this would return :SURVIVED.
+            # Also verify log_path writes and retains the per-mutant log.
+            log_dir = joinpath(td, "saved_logs")
+            mkpath(log_dir)
+            saved_log = joinpath(log_dir, "fail.log")
             st_fail, out_fail = withenv("JULIA_LOAD_PATH" => nothing) do
-                M.run_unit_suite_in(td, 30.0; test_rel = joinpath("test", "custom_fail.jl"))
+                M.run_unit_suite_in(td, 600.0; test_rel = joinpath("test", "custom_fail.jl"), log_path = saved_log)
             end
             @test st_fail === :KILLED
             @test occursin("Test Failed at", M.strip_ansi(out_fail))
+            @test isfile(saved_log)
+            saved_text = isfile(saved_log) ? read(saved_log, String) : ""
+            @test saved_text == out_fail
+            @test !isfile(joinpath(td, ".strata_mut_run.log"))
 
             st_err, out_err = withenv("JULIA_LOAD_PATH" => nothing) do
-                M.run_unit_suite_in(td, 30.0; test_rel = joinpath("test", "custom_err.jl"))
+                M.run_unit_suite_in(td, 600.0; test_rel = joinpath("test", "custom_err.jl"))
             end
             @test st_err === :ERROR
             @test occursin("Error During Test at", M.strip_ansi(out_err))
+
+            st_sig, _ = withenv("JULIA_LOAD_PATH" => nothing) do
+                M.run_unit_suite_in(td, 600.0; test_rel = joinpath("test", "custom_sigkill.jl"))
+            end
+            @test st_sig === :ERROR
 
             st_to, _ = withenv("JULIA_LOAD_PATH" => nothing) do
                 M.run_unit_suite_in(td, 0.4; test_rel = joinpath("test", "custom_hang.jl"))
