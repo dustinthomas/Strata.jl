@@ -421,6 +421,46 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("run.sh", res_nul_mixed.stdout)
             self.assertIn("staged/committed blob contains mixed", res_nul_mixed.stdout)
 
+    def test_unmerged_mixed_blob_detected_even_when_worktree_lf(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            id_env = {
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                "GIT_COMMITTER_NAME": "Dustin Hess",
+                "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+            }
+            self.assertEqual(_git(repo, "checkout", "-b", "incoming").returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "incoming", env=id_env).returncode, 0)
+
+            self.assertEqual(_git(repo, "checkout", "-").returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "main-change", env=id_env).returncode, 0)
+
+            mres = _git(repo, "merge", "incoming", env=id_env)
+            self.assertNotEqual(mres.returncode, 0)
+
+            unmerged = _git(repo, "ls-files", "-u", "--", "src/Mini.jl")
+            self.assertEqual(unmerged.returncode, 0)
+            self.assertEqual(len(unmerged.stdout.strip().splitlines()), 3)
+            self.assertIn("src/Mini.jl", unmerged.stdout)
+
+            # Resolve worktree to clean LF WITHOUT git add; unmerged index still reports i/mixed.
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 3\nend\n")
+
+            res_all = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_all.returncode, 0)
+            self.assertIn("src/Mini.jl", res_all.stdout)
+            self.assertIn("staged/committed blob contains mixed", res_all.stdout)
+
+            res_def = _run_prepush(repo, "--base=HEAD")
+            self.assertNotEqual(res_def.returncode, 0)
+            self.assertIn("src/Mini.jl", res_def.stdout)
+            self.assertIn("staged/committed blob contains mixed", res_def.stdout)
+
     def test_docs_scrubbed_of_private_and_ci_refs(self):
         forbidden_re = re.compile(
             r"\.grok|\.gemini|herdr|/home/|sharded|GitHub CI|\bO(?:[234578]|10)\b",
