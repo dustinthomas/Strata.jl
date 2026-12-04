@@ -5,9 +5,10 @@
 # you spend minutes/hours running ./run.sh test, CI, UIT, or Windows gates.
 #
 # Checks:
-#   1. Julia syntax parse (Meta.parseall) on changed/target .jl files
-#   2. Sandboxed Project.toml & test/Project.toml dependency audit (catches
-#      missing stdlibs under Pkg.test()'s restricted JULIA_LOAD_PATH)
+#   1. Julia syntax parse (Meta.parseall) on changed/target .jl files (since merge-base)
+#   2. Sandboxed Project.toml & test/Project.toml unconditional top-level dependency
+#      audit (catches missing stdlibs under Pkg.test()'s restricted JULIA_LOAD_PATH;
+#      opt out per-import with `# prepush:allow-dep` on the import line or line above)
 #   3. Whitespace & hygiene (conflict markers, CRLF, trailing WS, final newline)
 #   4. CHANGELOG.md Keep-a-Changelog format check
 #   5. Git commit identity / email check (author == committer, valid email)
@@ -43,7 +44,7 @@ struct CheckFailure
 end
 
 function _git_lines(root::String, args::Vector{String})::Tuple{Int, Vector{String}}
-    cmd = Cmd(vcat(["git", "-C", root], args))
+    cmd = Cmd(vcat(["git", "--no-optional-locks", "-C", root], args))
     out = IOBuffer()
     err = IOBuffer()
     proc = run(pipeline(cmd; stdout = out, stderr = err); wait = false)
@@ -61,7 +62,20 @@ function _detect_base(root::String, explicit_base::String)::String
     return ""
 end
 
-function _collect_target_files(root::String, base::String, check_all::Bool)::Vector{String}
+function _resolve_merge_base(root::String, base::String)::Tuple{Bool, String, String}
+    rc_base, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "$(base)^{commit}"])
+    rc_base == 0 || return (false, "", "base ref $(repr(base)) does not exist in $root")
+
+    rc_head, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+    rc_head == 0 || return (false, "", "HEAD has no commits in $root")
+
+    rc_mb, mb_lines = _git_lines(root, ["merge-base", base, "HEAD"])
+    (rc_mb == 0 && !isempty(mb_lines)) ||
+        return (false, "", "no merge-base between $(repr(base)) and HEAD (unrelated histories or shallow clone)")
+    return (true, mb_lines[1], "")
+end
+
+function _collect_target_files(root::String, merge_base::String, check_all::Bool)::Vector{String}
     if check_all
         rc, tracked = _git_lines(root, ["ls-files"])
         rc == 0 || error("git ls-files failed in $root")
@@ -69,8 +83,8 @@ function _collect_target_files(root::String, base::String, check_all::Bool)::Vec
     end
 
     files = Set{String}()
-    if !isempty(base)
-        rc, diff_base = _git_lines(root, ["diff", "--name-only", "--diff-filter=ACMR", base])
+    if !isempty(merge_base)
+        rc, diff_base = _git_lines(root, ["diff", "--name-only", "--diff-filter=ACMR", merge_base, "HEAD"])
         rc == 0 && union!(files, diff_base)
     end
     for extra_args in (
@@ -110,17 +124,38 @@ function check_julia_parse!(failures::Vector{CheckFailure}, root::String, files:
     return length(jl_files)
 end
 
-function _extract_import_roots!(roots::Vector{String}, ex)
-    ex isa Expr || return
-    if ex.head === :using || ex.head === :import
-        for arg in ex.args
-            _extract_import_arg!(roots, arg)
+function _extract_toplevel_imports!(out::Vector{Tuple{String, Int}}, ex, cur_line::Int = 0)::Int
+    ex isa Expr || return cur_line
+    # Only descend into unconditional module/top-level containers, never into
+    # conditional/scoped bodies (if, try, for, while, let, function, macrocall, quote, etc.).
+    if ex.head === :toplevel || ex.head === :block || ex.head === :module
+        last_line = cur_line
+        for a in ex.args
+            if a isa LineNumberNode
+                last_line = a.line
+            elseif a isa Expr
+                if a.head === :using || a.head === :import
+                    roots = String[]
+                    for arg in a.args
+                        _extract_import_arg!(roots, arg)
+                    end
+                    for r in roots
+                        push!(out, (r, last_line))
+                    end
+                elseif a.head === :toplevel || a.head === :block || a.head === :module
+                    last_line = _extract_toplevel_imports!(out, a, last_line)
+                end
+            end
         end
-        return
+        return last_line
     end
-    for a in ex.args
-        _extract_import_roots!(roots, a)
-    end
+    return cur_line
+end
+
+function _dep_allowed_by_comment(lines::Vector{SubString{String}}, ln::Int)::Bool
+    (1 <= ln <= length(lines)) && occursin("prepush:allow-dep", lines[ln]) && return true
+    (ln > 1 && ln - 1 <= length(lines)) && occursin("prepush:allow-dep", lines[ln - 1]) && return true
+    return false
 end
 
 function _extract_import_arg!(roots::Vector{String}, arg)
@@ -174,25 +209,29 @@ function check_project_deps!(failures::Vector{CheckFailure}, root::String, files
         checked += 1
 
         p = joinpath(root, rel)
+        src = read(p, String)
         ast = try
-            Meta.parseall(read(p, String); filename = rel)
+            Meta.parseall(src; filename = rel)
         catch
             continue
         end
-        roots = String[]
-        _extract_import_roots!(roots, ast)
+        src_lines = split(src, '\n')
+        imports = Tuple{String, Int}[]
+        _extract_toplevel_imports!(imports, ast)
         allowed = is_src ? src_allowed : test_allowed
         target_toml = is_src ? "Project.toml" : "test/Project.toml"
-        for mod_name in unique(roots)
-            if !(mod_name in allowed)
-                push!(
-                    failures,
-                    CheckFailure(
-                        "project-deps",
-                        "$rel imports `$mod_name` which is missing from $target_toml [deps] (fails under Pkg.test() JULIA_LOAD_PATH)",
-                    ),
-                )
-            end
+        reported = Set{String}()
+        for (mod_name, ln) in imports
+            (mod_name in allowed || mod_name in reported || _dep_allowed_by_comment(src_lines, ln)) && continue
+            push!(reported, mod_name)
+            loc = ln > 0 ? "$rel:$ln" : rel
+            push!(
+                failures,
+                CheckFailure(
+                    "project-deps",
+                    "$loc imports `$mod_name` which is missing from $target_toml [deps] (fails under Pkg.test() JULIA_LOAD_PATH; add `# prepush:allow-dep` on this or the preceding line if intentional)",
+                ),
+            )
         end
     end
     return checked
@@ -424,10 +463,23 @@ function main()
     end
 
     base = _detect_base(root, explicit_base)
-    files = _collect_target_files(root, base, check_all)
+    merge_base = ""
+    if !isempty(base)
+        mb_ok, mb, mb_err = _resolve_merge_base(root, base)
+        if !mb_ok
+            println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
+            println("root=$(root)  base=$(base)  merge_base=<error>")
+            println("[FAIL] 1 issue(s) found:")
+            println("  - [git-base] $(mb_err)")
+            return 1
+        end
+        merge_base = mb
+    end
+    files = _collect_target_files(root, merge_base, check_all)
 
     println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
-    println("root=$(root)  base=$(isempty(base) ? "<none>" : base)  files=$(length(files))")
+    mb_short = isempty(merge_base) ? "<none>" : first(merge_base, min(12, length(merge_base)))
+    println("root=$(root)  base=$(isempty(base) ? "<none>" : base)  merge_base=$(mb_short)  files=$(length(files))")
 
     failures = CheckFailure[]
     n_parse = check_julia_parse!(failures, root, files)

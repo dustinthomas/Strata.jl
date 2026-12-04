@@ -220,6 +220,84 @@ class TestO8PrepushCheck(unittest.TestCase):
         self.assertEqual(schema["title"], "Strata Gate Verdict Event")
         self.assertTrue((PROPOSAL_DIR / "templates" / "round-brief-template.md").is_file())
 
+    def test_t1_conditional_imports_ignored_and_allow_dep_escape_hatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td))
+            live_test = repo / "test" / "test_live_edit.jl"
+
+            # Conditional imports inside `if` and `try` (#24 shape) must pass
+            live_test.write_text(
+                "using Test\nusing Mini\n"
+                "flag = false\n"
+                "if flag\n    try\n        import Pkg\n    catch\n    end\nend\n"
+                "if flag; import LinearAlgebra; end\n"
+                "try; using TOML; catch; end\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(_git(repo, "add", "test/test_live_edit.jl").returncode, 0)
+            res_cond = _run_prepush(repo, "--all")
+            self.assertEqual(res_cond.returncode, 0, res_cond.stdout + "\n" + res_cond.stderr)
+
+            # Same import at top level must fail and name file + package
+            live_test.write_text("using Test\nusing Mini\nimport Pkg\n", encoding="utf-8")
+            res_top = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_top.returncode, 0)
+            self.assertIn("test/test_live_edit.jl", res_top.stdout)
+            self.assertIn("Pkg", res_top.stdout)
+
+            # Escape hatch on same line passes
+            live_test.write_text("using Test\nusing Mini\nimport Pkg # prepush:allow-dep\n", encoding="utf-8")
+            res_inline = _run_prepush(repo, "--all")
+            self.assertEqual(res_inline.returncode, 0, res_inline.stdout + "\n" + res_inline.stderr)
+
+            # Escape hatch on line above passes
+            live_test.write_text("using Test\nusing Mini\n# prepush:allow-dep\nimport Pkg\n", encoding="utf-8")
+            res_above = _run_prepush(repo, "--all")
+            self.assertEqual(res_above.returncode, 0, res_above.stdout + "\n" + res_above.stderr)
+
+    def test_t2_branch_behind_base_uses_merge_base(self):
+        id_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td))
+            base_branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+
+            # Create feature branch from B1 and commit a clean change
+            self.assertEqual(_git(repo, "checkout", "-b", "feature").returncode, 0)
+            (repo / "src" / "Feature.jl").write_text("module Feature\nx = 1\nend\n", encoding="utf-8")
+            self.assertEqual(_git(repo, "add", "src/Feature.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "feat: add Feature.jl", env=id_env).returncode, 0)
+
+            # Advance base_branch with a commit touching a base-only file containing a conflict marker
+            self.assertEqual(_git(repo, "checkout", base_branch).returncode, 0)
+            marker = "<" * 7 + " HEAD"
+            (repo / "src" / "BaseOnly.jl").write_text(f"module BaseOnly\n# {marker}\nend\n", encoding="utf-8")
+            self.assertEqual(_git(repo, "add", "src/BaseOnly.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "base: advance with BaseOnly.jl", env=id_env).returncode, 0)
+
+            # Switch back to feature (now behind base_branch); prepush must inspect ONLY Feature.jl
+            self.assertEqual(_git(repo, "checkout", "feature").returncode, 0)
+            res_ok = _run_prepush(repo, f"--base={base_branch}")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + "\n" + res_ok.stderr)
+            self.assertIn("files=1", res_ok.stdout)
+
+            # Negative control: real conflict marker in branch's own file is still caught
+            (repo / "src" / "Feature.jl").write_text(f"module Feature\n{marker}\nend\n", encoding="utf-8")
+            res_bad = _run_prepush(repo, f"--base={base_branch}")
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("src/Feature.jl", res_bad.stdout)
+            self.assertIn("conflict marker", res_bad.stdout)
+
+            # Missing base ref fails cleanly with [git-base] and no LoadError stacktrace
+            res_missing = _run_prepush(repo, "--base=does-not-exist")
+            self.assertNotEqual(res_missing.returncode, 0)
+            self.assertIn("[git-base]", res_missing.stdout)
+            self.assertNotIn("LoadError", res_missing.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

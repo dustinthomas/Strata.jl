@@ -63,10 +63,10 @@ Replace fragmented addendum briefs with a single round brief per review/gate cyc
 
 ## 4. Targeted Dev-Loop + Strictly Additive `./run.sh prepush`
 
-`scripts/prepush_check.jl` (invoked via `./run.sh prepush`) is **strictly additive**: it never replaces or weakens `./run.sh test`, `./run.sh app`, `./run.sh trim`, `./run.sh crap`, or platform gates. It fails early in `<2 s` on:
+`scripts/prepush_check.jl` (invoked via `./run.sh prepush`) is **strictly additive**: it never replaces or weakens `./run.sh test`, `./run.sh app`, `./run.sh trim`, `./run.sh crap`, or platform gates. It fails early (measured `~2.4 s` in default changed-file mode, `~3.9 s` with `--all`) on:
 
-1. Julia syntax parse errors (`Meta.parseall`)
-2. Undeclared stdlib/package imports in `src/` (`Project.toml`) or `test/` (`test/Project.toml`) under `Pkg.test()`'s restricted `JULIA_LOAD_PATH`
+1. Julia syntax parse errors (`Meta.parseall`) on changed `.jl` files (diffed against `git merge-base <base> HEAD` plus staged/unstaged/untracked files, so branches behind base do not check base-only files)
+2. Sandboxed `Project.toml` & `test/Project.toml` unconditional top-level dependency audit (ignores conditional imports inside `if`/`try`/`for`/`while`/`let`/`function`; supports `# prepush:allow-dep` on the import line or immediately preceding line)
 3. Merge conflict markers, CRLF line endings, trailing whitespace in code/config files, or missing EOF newlines
 4. `CHANGELOG.md` Keep-a-Changelog format errors
 5. Invalid/mismatched commit author/committer identity or placeholder domains (`--check-project-author` / `--expected-email`)
