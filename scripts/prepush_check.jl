@@ -316,7 +316,7 @@ function _git_autocrlf(root::String)::String
 end
 
 function _git_normalizes_crlf(autocrlf::String, attr_str::String)::Bool
-    (occursin("-text", attr_str) || occursin("binary", attr_str) || occursin("eol=crlf", attr_str)) && return false
+    (occursin("-text", attr_str) || occursin("binary", attr_str)) && return false
     (occursin("eol=lf", attr_str) || occursin("text=auto", attr_str) || occursin("text", attr_str)) && return true
     return autocrlf == "true" || autocrlf == "input"
 end

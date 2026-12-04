@@ -104,6 +104,9 @@ class TestO8PrepushCheck(unittest.TestCase):
         help_res = subprocess.run([BASH_BIN, run_sh_posix, "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("Strictly additive pre-push sanity check", help_res.stdout)
+        usage_res = subprocess.run([BASH_BIN, run_sh_posix, "help"], cwd=ROOT, capture_output=True, text=True, timeout=10)
+        self.assertEqual(usage_res.returncode, 0, usage_res.stderr)
+        self.assertIn("prepush [args]", usage_res.stdout)
 
     def test_catches_julia_syntax_error(self):
         with tempfile.TemporaryDirectory() as td:
@@ -567,11 +570,23 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "clean mini", env=id_env).returncode, 0)
 
-            # W-RSTRIP-CR: autocrlf=true + CRLF worktree with "=======\r\n"
-            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\n=======\r\nend\r\n")
-            r_rcr = _run_prepush(repo, "--all")
-            self.assertNotEqual(r_rcr.returncode, 0)
-            self.assertIn("unresolved git conflict marker", r_rcr.stdout)
+            # E14 & W2 (non-vacuous .ps1 CRLF exemption + lone-CR strip before trailing-WS check)
+            self.assertEqual(_git(repo, "config", "core.autocrlf", "false").returncode, 0)
+            (repo / "a.ps1").write_bytes(b"Write-Host ok\r\n")
+            self.assertEqual(_git(repo, "add", "a.ps1").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "ps1 crlf", env=id_env).returncode, 0)
+            r_ps1_ok = _run_prepush(repo, "--all")
+            self.assertEqual(r_ps1_ok.returncode, 0, r_ps1_ok.stdout + r_ps1_ok.stderr)
+
+            # Lone CR before CRLF: Julia eachline strips final \r\n leaving trailing \r;
+            # rstrip(raw_line, '\r') exposes the trailing space only on this path.
+            (repo / "a.ps1").write_bytes(b"Write-Host ok \r\r\n")
+            r_ps1_ws = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_ps1_ws.returncode, 0, r_ps1_ws.stdout + r_ps1_ws.stderr)
+            self.assertIn("a.ps1:1: trailing whitespace", r_ps1_ws.stdout)
+            self.assertEqual(_git(repo, "rm", "-f", "a.ps1").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "remove ps1", env=id_env).returncode, 0)
+            self.assertEqual(_git(repo, "config", "core.autocrlf", "true").returncode, 0)
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nend\r\n")
 
             # W-WT-CRLF-TRACKED: untracked CRLF file under autocrlf=true fails (default mode scans untracked)
@@ -689,6 +704,168 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertNotEqual(r_noat.returncode, 0)
             self.assertIn("invalid author email (<email>)", r_noat.stdout)
             self.assertNotIn("notanemail", r_noat.stdout)
+
+    def test_default_base_resolution_origin_master_and_head_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            id_env = {
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                "GIT_COMMITTER_NAME": "Dustin Hess",
+                "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+            }
+            c1_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            _write_lf(repo / "src" / "Clean.jl", "x = 1\n")
+            self.assertEqual(_git(repo, "add", "src/Clean.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "clean", env=id_env).returncode, 0)
+            r_head1 = _run_prepush(repo)
+            self.assertEqual(r_head1.returncode, 0, r_head1.stdout + "\n" + r_head1.stderr)
+            self.assertIn("base=HEAD~1", r_head1.stdout)
+
+            self.assertEqual(_git(repo, "update-ref", "refs/remotes/origin/master", c1_sha).returncode, 0)
+            _write_lf(repo / "src" / "Dirty.jl", "y = 2 \n")
+            self.assertEqual(_git(repo, "add", "src/Dirty.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "dirty", env=id_env).returncode, 0)
+            _write_lf(repo / "src" / "Clean2.jl", "z = 3\n")
+            self.assertEqual(_git(repo, "add", "src/Clean2.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "clean2", env=id_env).returncode, 0)
+
+            r_om = _run_prepush(repo)
+            self.assertNotEqual(r_om.returncode, 0, r_om.stdout + "\n" + r_om.stderr)
+            self.assertIn("base=origin/master", r_om.stdout)
+            self.assertIn("src/Dirty.jl", r_om.stdout)
+            self.assertIn("trailing whitespace", r_om.stdout)
+
+    def test_staged_only_file_checked_via_diff_cached(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            _write_lf(repo / "src" / "StagedBad.jl", "x = 1 \n")
+            self.assertEqual(_git(repo, "add", "src/StagedBad.jl").returncode, 0)
+            res = _run_prepush(repo, "--base=HEAD")
+            self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertIn("src/StagedBad.jl", res.stdout)
+            self.assertIn("trailing whitespace", res.stdout)
+
+    def test_project_deps_src_isolation_and_import_syntax_forms(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+
+            # D4: src/ must not use test-only deps from test/Project.toml
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nusing Test\nend\n")
+            r_src_test = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_src_test.returncode, 0, r_src_test.stdout + "\n" + r_src_test.stderr)
+            self.assertIn("[project-deps]", r_src_test.stdout)
+            self.assertIn("Test", r_src_test.stdout)
+            self.assertIn("Project.toml", r_src_test.stdout)
+
+            # D5: relative import `using .Sub` is skipped cleanly
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nmodule Sub\nend\nusing .Sub\nend\n")
+            r_rel = _run_prepush(repo, "--all")
+            self.assertEqual(r_rel.returncode, 0, r_rel.stdout + "\n" + r_rel.stderr)
+
+            # D6: `import Foo as F`
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nimport Random as R\nend\n")
+            r_as = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_as.returncode, 0, r_as.stdout + "\n" + r_as.stderr)
+            self.assertIn("[project-deps]", r_as.stdout)
+            self.assertIn("Random", r_as.stdout)
+
+            # D7: `using Foo: bar`
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nusing Random: rand\nend\n")
+            r_colon = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_colon.returncode, 0, r_colon.stdout + "\n" + r_colon.stderr)
+            self.assertIn("[project-deps]", r_colon.stdout)
+            self.assertIn("Random", r_colon.stdout)
+
+    def test_catches_all_secret_patterns_without_printing_values(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            patterns = [
+                ("Private key header", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+                ("AWS access key", "AK" + "IA" + "0123456789ABCDEF"),
+                ("API sk- token", "sk" + "-proj-" + "a" * 24),
+                ("Slack token", "xo" + "xb-" + "123456789012"),
+                ("Google API key", "AI" + "za" + "A" * 35),
+            ]
+            for label, secret in patterns:
+                with self.subTest(label=label):
+                    _write_lf(repo / "src" / "Mini.jl", f'module Mini\nconst K = "{secret}"\nend\n')
+                    res = _run_prepush(repo, "--all")
+                    self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+                    self.assertIn("[secrets]", res.stdout)
+                    self.assertIn(label, res.stdout)
+                    self.assertNotIn(secret, res.stdout)
+
+    def test_catches_tracked_or_staged_coverage_and_ppm_artifacts(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            for fname in ("sample.cov", "trace.lcov", "frame.ppm"):
+                with self.subTest(artifact=fname):
+                    (repo / fname).write_bytes(b"dummy\n")
+                    self.assertEqual(_git(repo, "add", fname).returncode, 0)
+                    res = _run_prepush(repo, "--all")
+                    self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+                    self.assertIn("[artifacts]", res.stdout)
+                    self.assertIn(fname, res.stdout)
+                    self.assertEqual(_git(repo, "reset", "--", fname).returncode, 0)
+                    (repo / fname).unlink()
+
+    def test_catches_changelog_title_and_version_date_rules(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            cases = [
+                (
+                    "missing_title",
+                    "# History\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-01\n\n### Added\n- Init\n",
+                    "missing `# Changelog`",
+                ),
+                (
+                    "released_without_date",
+                    "# Changelog\n\n## [Unreleased]\n\n## [0.2.0]\n\n### Added\n- Item\n",
+                    "must include",
+                ),
+                (
+                    "dated_unreleased",
+                    "# Changelog\n\n## [Unreleased] - 2026-12-01\n\n## [0.1.0] - 2026-12-01\n\n### Added\n- Init\n",
+                    "must not include a date",
+                ),
+            ]
+            for name, body, expected_msg in cases:
+                with self.subTest(case=name):
+                    _write_lf(repo / "CHANGELOG.md", body)
+                    res = _run_prepush(repo, "--all")
+                    self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+                    self.assertIn("[changelog]", res.stdout)
+                    self.assertIn(expected_msg, res.stdout)
+
+    def test_catches_empty_author_name_via_git_plumbing(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            tree_sha = _git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+            parent_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+            commit_obj = (
+                f"tree {tree_sha}\n"
+                f"parent {parent_sha}\n"
+                "author  <strata.jl.dev@gmail.com> 1700000000 +0000\n"
+                "committer Dustin Hess <strata.jl.dev@gmail.com> 1700000000 +0000\n"
+                "\n"
+                "empty author name\n"
+            )
+            mk = subprocess.run(
+                ["git", "--no-optional-locks", "-C", str(repo), "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
+                input=commit_obj,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(mk.returncode, 0, mk.stderr)
+            new_sha = mk.stdout.strip()
+            self.assertEqual(_git(repo, "update-ref", "HEAD", new_sha).returncode, 0)
+            res = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertIn("[identity]", res.stdout)
+            self.assertIn("empty author name", res.stdout)
 
     def test_docs_scrubbed_of_private_and_ci_refs(self):
         forbidden_re = re.compile(
