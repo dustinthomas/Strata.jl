@@ -2,9 +2,7 @@ using Test
 
 const _O9_ROOT = normpath(joinpath(@__DIR__, ".."))
 const _O9_RUNNER_JL = joinpath(_O9_ROOT, "test", "jobs_runner.jl")
-const _O9_CRAP_NEEDS_JL = joinpath(_O9_ROOT, "scripts", "crap_needs_run.jl")
 const _O9_RUNTESTS_JL = joinpath(_O9_ROOT, "test", "runtests.jl")
-const _O9_CRAP_JL = joinpath(_O9_ROOT, "scripts", "crap_score.jl")
 
 function _o9_load_module(path::String, mod_sym::Symbol)
     sb = Module(mod_sym)
@@ -13,40 +11,98 @@ function _o9_load_module(path::String, mod_sym::Symbol)
     return sb
 end
 
-function _o9_git_run(repo::AbstractString, args::AbstractVector{<:AbstractString})
-    cmd = Cmd(vcat(["git", "--no-optional-locks", "-C", String(repo)], String[String(a) for a in args]))
-    out = IOBuffer()
-    proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out); wait = false)
-    wait(proc)
-    return (proc.exitcode, String(take!(out)))
+function _o9_rewrite_runtests_body(ex)
+    ex isa Expr || return ex
+    if ex.head === :macrocall && length(ex.args) >= 4 && ex.args[1] == Symbol("@testset")
+        ts_name = ex.args[3]
+        ts_body = ex.args[4]
+        if ts_name isa String && (
+            ts_name == "Runtime shard include count guard" ||
+            ts_name == "Runtime worker include count guard"
+        )
+            return quote
+                push!(_SB_GUARD_TS, $ts_name)
+                let _gts = Test.DefaultTestSet($ts_name)
+                    Test.push_testset(_gts)
+                    try
+                        $(ts_body)
+                    finally
+                        Test.pop_testset()
+                        Test.record(_SB_OUTER_TS, _gts)
+                    end
+                end
+            end
+        elseif ts_name isa String
+            return :(push!(_SB_INLINE_TS, $ts_name))
+        end
+    end
+    return Expr(ex.head, Any[_o9_rewrite_runtests_body(a) for a in ex.args]...)
 end
 
-function _o9_init_git_repo(dir::AbstractString)
-    mkpath(joinpath(dir, "src"))
-    mkpath(joinpath(dir, "test"))
-    mkpath(joinpath(dir, "scripts"))
-    write(joinpath(dir, "Project.toml"), "name = \"Mini\"\nversion = \"0.1.0\"\n")
-    write(joinpath(dir, "Manifest.toml"), "# mini\n")
-    write(joinpath(dir, "test", "Project.toml"), "[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n")
-    write(joinpath(dir, "src", "Strata.jl"), "module Strata\nend\n")
-    write(joinpath(dir, "src", "types.jl"), "struct Foo\n    x::Int\nend\n")
-    write(joinpath(dir, "src", "app_shell.jl"), "shell_ok() = 1\n")
-    write(joinpath(dir, "test", "runtests.jl"), "using Test\ninclude(\"test_a.jl\")\n")
-    write(joinpath(dir, "test", "test_a.jl"), "@test 1 == 1\n@test 2 == 2\n")
-    cp(_O9_CRAP_JL, joinpath(dir, "scripts", "crap_score.jl"); force = true)
-    cp(_O9_CRAP_NEEDS_JL, joinpath(dir, "scripts", "crap_needs_run.jl"); force = true)
+function _o9_eval_runtests_gating(rt_path::String, env_map::Dict{String, String})
+    rt_src = read(rt_path, String)
+    m_help = match(
+        r"# --- BEGIN STRATA_TEST_SHARD HELPERS ---\r?\n(.*?)\r?\n# --- END STRATA_TEST_SHARD HELPERS ---"s,
+        rt_src,
+    )
+    m_help === nothing && error("Missing STRATA_TEST_SHARD helpers block in $rt_path")
 
-    id_args = ["-c", "user.name=Test", "-c", "user.email=test@valid.org"]
-    @assert _o9_git_run(dir, ["init"])[1] == 0
-    @assert _o9_git_run(dir, ["add", "."])[1] == 0
-    @assert _o9_git_run(dir, vcat(id_args, ["commit", "-m", "init"]))[1] == 0
-    _, base_sha = _o9_git_run(dir, ["rev-parse", "HEAD"])
-    return strip(base_sha)
+    ast = Meta.parseall(rt_src; filename = rt_path)
+    outer_body = nothing
+    for arg in ast.args
+        if arg isa Expr && arg.head === :macrocall && length(arg.args) >= 4 && arg.args[1] == Symbol("@testset")
+            outer_body = arg.args[4]
+            break
+        end
+    end
+    outer_body === nothing && error("Missing outer @testset in $rt_path")
+
+    sb = Module(gensym(:_O9RuntestsGatingSandbox))
+    Base.eval(sb, :(using Test))
+    Base.include_string(sb, String(m_help.captures[1]), "runtests_helpers.jl")
+
+    inc_ref = String[]
+    inline_ref = String[]
+    guard_ref = String[]
+    out_buf = IOBuffer()
+    outer_ts = Test.DefaultTestSet("SandboxOuter")
+
+    Base.eval(sb, :(const ENV = $(copy(env_map))))
+    Base.eval(sb, :(const _SB_INCLUDED = $inc_ref))
+    Base.eval(sb, :(const _SB_INLINE_TS = $inline_ref))
+    Base.eval(sb, :(const _SB_GUARD_TS = $guard_ref))
+    Base.eval(sb, :(const _SB_OUT = $out_buf))
+    Base.eval(sb, :(const _SB_OUTER_TS = $outer_ts))
+    Base.eval(sb, :(include(f::AbstractString) = push!(_SB_INCLUDED, String(f))))
+    Base.eval(sb, :(println(args...) = write(_SB_OUT, string(args..., '\n'))))
+    Base.eval(sb, :(flush(::IO) = nothing))
+
+    rewritten = _o9_rewrite_runtests_body(outer_body)
+    Test.push_testset(outer_ts)
+    try
+        redirect_stdout(devnull) do
+            redirect_stderr(devnull) do
+                Base.eval(sb, rewritten)
+            end
+        end
+    finally
+        Test.pop_testset()
+    end
+
+    tc = Test.get_test_counts(outer_ts)
+    return (
+        included = inc_ref,
+        inline_ts = inline_ref,
+        guard_ts = guard_ref,
+        out = String(take!(out_buf)),
+        passes = tc.passes + tc.cumulative_passes,
+        fails = tc.fails + tc.cumulative_fails,
+        errors = tc.errors + tc.cumulative_errors,
+    )
 end
 
-@testset "O9 Local Multi-Worker Runner & CRAP Skip Gate" begin
+@testset "O9 Local Multi-Worker Runner" begin
     runner = _o9_load_module(_O9_RUNNER_JL, :_O9RunnerMod)
-    skipper = _o9_load_module(_O9_CRAP_NEEDS_JL, :_O9CrapNeedsMod)
 
     @testset "partition_test_lanes & _parse_test_jobs" begin
         parse_jobs = getfield(runner, :_parse_test_jobs)
@@ -109,6 +165,94 @@ end
         end
     end
 
+    @testset "runtests.jl worker-mode gating & include guard" begin
+        load_meta = getfield(runner, :_load_runtests_shard_meta)
+        meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
+        all_files = meta.all_files
+
+        # Default sequential mode: runs PART1, PART2, inline testsets, shard guard, and CI/O9 suites (kills T1-T4)
+        res_def = _o9_eval_runtests_gating(_O9_RUNTESTS_JL, Dict{String, String}())
+        @test res_def.guard_ts == ["Runtime shard include count guard"]
+        @test res_def.fails == 0
+        @test res_def.errors == 0
+        @test res_def.passes == 3
+        @test res_def.included == vcat(all_files, ["test_ci_sharding.jl", "test_o9_jobs_and_crap_skip.jl"])
+        @test "test_sprites_audio.jl" in res_def.included
+        @test "test_ci_sharding.jl" in res_def.included
+        @test "test_o9_jobs_and_crap_skip.jl" in res_def.included
+        @test "All primitives, metrics, vertices & commands are isbits" in res_def.inline_ts
+        @test "Milestone Spec & Slice Plan Gate" in res_def.inline_ts
+        @test !occursin("STRATA_WORKER_SUMMARY", res_def.out)
+
+        # Worker mode with files + INLINE=1 + CI_SHARDING=1
+        res_w1 = _o9_eval_runtests_gating(
+            _O9_RUNTESTS_JL,
+            Dict{String, String}(
+                "STRATA_TEST_WORKER_MODE" => "1",
+                "STRATA_TEST_WORKER_FILES" => "test_layout_engine.jl,test_table.jl",
+                "STRATA_TEST_WORKER_INLINE" => "1",
+                "STRATA_TEST_WORKER_CI_SHARDING" => "1",
+            ),
+        )
+        @test res_w1.guard_ts == ["Runtime worker include count guard"]
+        @test res_w1.fails == 0
+        @test res_w1.errors == 0
+        @test res_w1.passes == 4
+        @test res_w1.included == ["test_layout_engine.jl", "test_table.jl", "test_ci_sharding.jl", "test_o9_jobs_and_crap_skip.jl"]
+        @test "All primitives, metrics, vertices & commands are isbits" in res_w1.inline_ts
+        @test "Milestone Spec & Slice Plan Gate" in res_w1.inline_ts
+        @test occursin("STRATA_WORKER_SUMMARY ", res_w1.out)
+        @test occursin("files=2", res_w1.out)
+
+        # Worker mode with files + INLINE=0 + CI_SHARDING=0
+        res_w2 = _o9_eval_runtests_gating(
+            _O9_RUNTESTS_JL,
+            Dict{String, String}(
+                "STRATA_TEST_WORKER_MODE" => "1",
+                "STRATA_TEST_WORKER_FILES" => "test_table.jl",
+                "STRATA_TEST_WORKER_INLINE" => "0",
+                "STRATA_TEST_WORKER_CI_SHARDING" => "0",
+            ),
+        )
+        @test res_w2.guard_ts == ["Runtime worker include count guard"]
+        @test res_w2.fails == 0
+        @test res_w2.errors == 0
+        @test res_w2.included == ["test_table.jl"]
+        @test isempty(res_w2.inline_ts)
+        @test occursin("files=1", res_w2.out)
+
+        # Worker mode with missing/empty STRATA_TEST_WORKER_FILES must fail loudly via worker include guard
+        res_w_empty = _o9_eval_runtests_gating(
+            _O9_RUNTESTS_JL,
+            Dict{String, String}("STRATA_TEST_WORKER_MODE" => "1"),
+        )
+        @test res_w_empty.guard_ts == ["Runtime worker include count guard"]
+        @test res_w_empty.fails >= 2
+        @test res_w_empty.errors == 0
+
+        # Real subprocess check: STRATA_TEST_WORKER_MODE=1 with no STRATA_TEST_WORKER_FILES exits non-zero
+        julia_exe = first(Base.julia_cmd().exec)
+        empty_env = copy(ENV)
+        empty_env["STRATA_TEST_WORKER_MODE"] = "1"
+        empty_env["STRATA_TEST_WORKER_FILES"] = ""
+        empty_env["STRATA_TEST_WORKER_INLINE"] = "0"
+        empty_env["STRATA_TEST_WORKER_CI_SHARDING"] = "0"
+        out_empty = IOBuffer()
+        proc_empty = run(
+            pipeline(
+                ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT $_O9_RUNTESTS_JL`; env = empty_env, dir = _O9_ROOT));
+                stdout = out_empty,
+                stderr = out_empty,
+            );
+            wait = false,
+        )
+        wait(proc_empty)
+        empty_txt = String(take!(out_empty))
+        @test proc_empty.exitcode != 0
+        @test occursin("Runtime worker include count guard", empty_txt)
+        @test occursin("files=0", empty_txt)
+    end
+
     @testset "Worker exit-code propagation & count aggregation" begin
         run_jobs_fn = getfield(runner, :run_test_jobs)
         mktempdir() do td
@@ -156,6 +300,174 @@ end
                 quiet = true,
             )
             @test rc_exit != 0
+
+            # Clean summary followed by non-zero exit (atexit) must fail the run (kills R10)
+            write(joinpath(tdir, "f3.jl"), "@test 3 + 3 == 6\natexit(() -> exit(7))\n")
+            rc_atexit = Base.invokelatest(
+                run_jobs_fn;
+                root = proj,
+                n_jobs = 2,
+                files_override = String["f1.jl", "f2.jl", "f3.jl"],
+                test_dir_override = tdir,
+                fixture_mode = true,
+                quiet = true,
+            )
+            @test rc_atexit != 0
+
+            # Clean summary followed by signal termination must fail the run (kills R11)
+            if Sys.isunix()
+                write(joinpath(tdir, "f3.jl"), "@test 3 + 3 == 6\natexit(() -> ccall(:kill, Cint, (Cint, Cint), getpid(), 9))\n")
+                rc_sig = Base.invokelatest(
+                    run_jobs_fn;
+                    root = proj,
+                    n_jobs = 2,
+                    files_override = String["f1.jl", "f2.jl", "f3.jl"],
+                    test_dir_override = tdir,
+                    fixture_mode = true,
+                    quiet = true,
+                )
+                @test rc_sig != 0
+            else
+                @test_skip false
+            end
+
+            # Empty files_override must fail via total_files >= 1 guard (kills R21 & R17)
+            rc_empty = Base.invokelatest(
+                run_jobs_fn;
+                root = proj,
+                n_jobs = 2,
+                files_override = String[],
+                test_dir_override = tdir,
+                fixture_mode = true,
+                quiet = true,
+            )
+            @test rc_empty != 0
+        end
+
+        # Non-fixture worker env, empty lane 1 execution (kills R12, R13, R18), per-worker cache/home redirects (item 9)
+        mktempdir() do td
+            fake_proj = joinpath(td, "fake_proj")
+            log_dir = joinpath(td, "env_logs")
+            mkpath(joinpath(fake_proj, "src"))
+            mkpath(joinpath(fake_proj, "test"))
+            mkpath(log_dir)
+
+            write(
+                joinpath(fake_proj, "Project.toml"),
+                "name = \"MiniEnvProj\"\nuuid = \"11111111-2222-3333-4444-555555555555\"\nversion = \"0.1.0\"\n\n[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n",
+            )
+            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nend\n")
+            write(
+                joinpath(fake_proj, "test", "runtests.jl"),
+                """
+                using Test
+                log_dir = get(ENV, "O9_ENV_LOG_DIR", "")
+                w_files = filter(!isempty, split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ','))
+                keys_to_log = [
+                    "STRATA_TEST_WORKER_MODE",
+                    "STRATA_TEST_WORKER_FILES",
+                    "STRATA_TEST_WORKER_INLINE",
+                    "STRATA_TEST_WORKER_CI_SHARDING",
+                    "TMPDIR",
+                    "TEMP",
+                    "TMP",
+                    "XDG_CACHE_HOME",
+                    "LOCALAPPDATA",
+                    "HOME",
+                    "USERPROFILE",
+                    "JULIA_DEPOT_PATH",
+                ]
+                dir_keys = ["TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "LOCALAPPDATA", "HOME", "USERPROFILE"]
+                rec_path = joinpath(log_dir, "worker_\$(getpid())_\$(isempty(w_files) ? "empty" : "files").txt")
+                open(rec_path, "w") do io
+                    for k in keys_to_log
+                        println(io, k, "=", get(ENV, k, ""))
+                    end
+                    for k in dir_keys
+                        v = get(ENV, k, "")
+                        println(io, "DIR_EXISTS_", k, "=", (!isempty(v) && isdir(v)) ? "1" : "0")
+                    end
+                end
+                println("STRATA_WORKER_SUMMARY pass=1 fail=0 error=0 broken=0 files=\$(length(w_files))")
+                flush(stdout)
+                """,
+            )
+
+            # Use non-serial files so lanes[1] is empty while lanes[2] holds both files
+            rc_env = withenv("O9_ENV_LOG_DIR" => log_dir) do
+                Base.invokelatest(
+                    run_jobs_fn;
+                    root = fake_proj,
+                    n_jobs = 2,
+                    files_override = String["f1.jl", "f2.jl"],
+                    fixture_mode = false,
+                    quiet = true,
+                )
+            end
+            @test rc_env == 0
+
+            rec_files = sort(readdir(log_dir; join = true))
+            @test length(rec_files) == 2
+
+            recs = Dict{String, String}[]
+            for rf in rec_files
+                d = Dict{String, String}()
+                for ln in eachline(rf)
+                    parts = split(ln, '='; limit = 2)
+                    length(parts) == 2 && (d[String(parts[1])] = String(parts[2]))
+                end
+                push!(recs, d)
+            end
+
+            lane1_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "", recs)
+            lane2_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "f1.jl,f2.jl", recs)
+            @test length(lane1_recs) == 1
+            @test length(lane2_recs) == 1
+
+            if length(lane1_recs) == 1 && length(lane2_recs) == 1
+                r1 = lane1_recs[1]
+                r2 = lane2_recs[1]
+                @test r1["STRATA_TEST_WORKER_MODE"] == "1"
+                @test r2["STRATA_TEST_WORKER_MODE"] == "1"
+                @test r1["STRATA_TEST_WORKER_INLINE"] == "1"
+                @test r1["STRATA_TEST_WORKER_CI_SHARDING"] == "1"
+                @test r2["STRATA_TEST_WORKER_INLINE"] == "0"
+                @test r2["STRATA_TEST_WORKER_CI_SHARDING"] == "0"
+                @test !isempty(r1["JULIA_DEPOT_PATH"])
+                @test !isempty(r2["JULIA_DEPOT_PATH"])
+
+                for k in ("TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "LOCALAPPDATA", "HOME", "USERPROFILE")
+                    @test !isempty(r1[k])
+                    @test !isempty(r2[k])
+                    @test r1[k] != r2[k]
+                    @test r1[k] != get(ENV, k, "")
+                    @test r2[k] != get(ENV, k, "")
+                    @test r1["DIR_EXISTS_" * k] == "1"
+                    @test r2["DIR_EXISTS_" * k] == "1"
+                end
+            end
+
+            # Precompile failure must surface output to stderr rather than swallowing to devnull
+            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nfunction broken(\nend\n")
+            julia_exe = first(Base.julia_cmd().exec)
+            pre_err = IOBuffer()
+            pre_script = """
+            include($(repr(_O9_RUNNER_JL)))
+            rc = run_test_jobs(; root = $(repr(fake_proj)), n_jobs = 2, files_override = String["f1.jl"], fixture_mode = false, quiet = true)
+            exit(rc)
+            """
+            pre_proc = run(
+                pipeline(
+                    ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT -e $pre_script`; dir = _O9_ROOT));
+                    stdout = devnull,
+                    stderr = pre_err,
+                );
+                wait = false,
+            )
+            wait(pre_proc)
+            pre_err_txt = String(take!(pre_err))
+            @test pre_proc.exitcode != 0
+            @test !isempty(strip(pre_err_txt))
         end
 
         # Direct unit killers for _aggregate_worker_results (isolate r.rc != 0 from summary.fail > 0)
@@ -166,8 +478,8 @@ end
         agg_ok = Base.invokelatest(
             agg_fn,
             [
-                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 1), expected_files = 1),
-                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 1, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 2, files = 2), expected_files = 2),
             ],
             t_files,
             t_lanes;
@@ -175,6 +487,9 @@ end
         )
         @test agg_ok.rc == 0
         @test agg_ok.pass == 9 # 6 worker + 3 guard asserts
+        @test agg_ok.fail == 0
+        @test agg_ok.error == 0
+        @test agg_ok.broken == 3
         @test agg_ok.files == 3
 
         # Kills O9-M4 independently: rc != 0 even when summary has fail=0, error=0, matching files
@@ -189,8 +504,11 @@ end
             quiet = true,
         )
         @test agg_bad_rc.rc != 0
+        @test agg_bad_rc.fail == 0
+        @test agg_bad_rc.error == 0
+        @test agg_bad_rc.files == 3
 
-        # Kills O9-M4b independently: summary.fail > 0 even when rc == 0
+        # Kills O9-M4b & R20 independently: summary.fail > 0 on lane 1 followed by lane 2 fail=0
         agg_bad_fail = Base.invokelatest(
             agg_fn,
             [
@@ -202,8 +520,11 @@ end
             quiet = true,
         )
         @test agg_bad_fail.rc != 0
+        @test agg_bad_fail.fail == 1
+        @test agg_bad_fail.error == 0
+        @test agg_bad_fail.files == 3
 
-        # Summary error > 0, missing summary, and file count mismatch with rc == 0
+        # Kills R22 independently: summary.error > 0 on lane 1 followed by lane 2 error=0
         agg_bad_err = Base.invokelatest(
             agg_fn,
             [
@@ -215,6 +536,9 @@ end
             quiet = true,
         )
         @test agg_bad_err.rc != 0
+        @test agg_bad_err.fail == 0
+        @test agg_bad_err.error == 1
+        @test agg_bad_err.files == 3
 
         agg_missing_sum = Base.invokelatest(
             agg_fn,
@@ -227,6 +551,24 @@ end
             quiet = true,
         )
         @test agg_missing_sum.rc != 0
+        @test agg_missing_sum.fail == 1
+        @test agg_missing_sum.error == 0
+        @test agg_missing_sum.files == 2
+
+        # Kills R14 independently of union file-count guard: empty lane 1 missing summary while lane 2 covers all target_files
+        agg_missing_sum_empty_lane1 = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = nothing, expected_files = 0),
+                (lane = 2, rc = 0, out = "", summary = (pass = 6, fail = 0, error = 0, broken = 0, files = 3), expected_files = 3),
+            ],
+            t_files,
+            Vector{String}[String[], copy(t_files)];
+            quiet = true,
+        )
+        @test agg_missing_sum_empty_lane1.rc != 0
+        @test agg_missing_sum_empty_lane1.fail == 0
+        @test agg_missing_sum_empty_lane1.files == 3
 
         agg_bad_files = Base.invokelatest(
             agg_fn,
@@ -239,90 +581,38 @@ end
             quiet = true,
         )
         @test agg_bad_files.rc != 0
-    end
+        @test agg_bad_files.fail == 1
+        @test agg_bad_files.error == 0
+        @test agg_bad_files.files == 2
 
-    @testset "crap_needs_run.jl Core-change skip & fail-safe gate" begin
-        read_core_fn = getfield(skipper, :read_core_files)
-        decide_fn = getfield(skipper, :decide_crap_run)
+        # Kills R19 independently of union file-count guard: per-lane file skew sums to length(target_files)
+        agg_skewed_files = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 0, fail = 0, error = 0, broken = 0, files = 0), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 6, fail = 0, error = 0, broken = 0, files = 3), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_skewed_files.rc != 0
+        @test agg_skewed_files.fail == 0
+        @test agg_skewed_files.files == 3
 
-        core_set = Base.invokelatest(read_core_fn, _O9_CRAP_JL)
-        @test "types.jl" in core_set
-        @test !("app_shell.jl" in core_set)
-
-        mktempdir() do td
-            repo = joinpath(td, "repo")
-            base_sha = _o9_init_git_repo(repo)
-            id_args = ["-c", "user.name=Test", "-c", "user.email=test@valid.org"]
-
-            # 1. Non-Core src + test additions only -> skip (exit 0 / must_run == false)
-            write(joinpath(repo, "src", "app_shell.jl"), "shell_ok() = 1\nshell_extra() = 2\n")
-            write(joinpath(repo, "test", "test_a.jl"), "@test 1 == 1\n@test 2 == 2\n@test 3 == 3\n")
-            @assert _o9_git_run(repo, ["add", "."])[1] == 0
-            @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "non-core + add test"]))[1] == 0
-            must_run1, reason1 = Base.invokelatest(decide_fn, repo, base_sha, "HEAD")
-            @test !must_run1 || (@info "skip reason1" reason1; false)
-
-            # Verify CLI exits 0 on skip
-            julia_exe = first(Base.julia_cmd().exec)
-            proc_skip = run(pipeline(ignorestatus(`$julia_exe --startup-file=no $_O9_CRAP_NEEDS_JL --root=$repo --base=$base_sha --head=HEAD`); stdout = devnull, stderr = devnull))
-            @test proc_skip.exitcode == 0
-
-            # 2. Deleting a line in test/ -> MUST run (exit 1)
-            @assert _o9_git_run(repo, ["checkout", "-b", "del-test", base_sha])[1] == 0
-            write(joinpath(repo, "test", "test_a.jl"), "@test 1 == 1\n")
-            @assert _o9_git_run(repo, ["add", "."])[1] == 0
-            @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "delete test line"]))[1] == 0
-            must_run_del, _ = Base.invokelatest(decide_fn, repo, base_sha, "HEAD")
-            @test must_run_del
-
-            # 3. Touching a CORE_FILES file (src/types.jl) -> MUST run (exit 1)
-            @assert _o9_git_run(repo, ["checkout", "-b", "core-edit", base_sha])[1] == 0
-            write(joinpath(repo, "src", "types.jl"), "struct Foo\n    x::Int\n    y::Int\nend\n")
-            @assert _o9_git_run(repo, ["add", "."])[1] == 0
-            @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "core edit"]))[1] == 0
-            must_run_core, _ = Base.invokelatest(decide_fn, repo, base_sha, "HEAD")
-            @test must_run_core
-
-            # Verify CLI exits 1 on run
-            proc_run = run(pipeline(ignorestatus(`$julia_exe --startup-file=no $_O9_CRAP_NEEDS_JL --root=$repo --base=$base_sha --head=HEAD`); stdout = devnull, stderr = devnull))
-            @test proc_run.exitcode != 0
-
-            # 4. Touching infra files (crap_score.jl, Project.toml, Manifest.toml, test/runtests.jl, src/Strata.jl) -> MUST run
-            for (idx, (rel_p, extra)) in enumerate([
-                ("scripts/crap_score.jl", "\n# comment\n"),
-                ("Project.toml", "# touch\n"),
-                ("Manifest.toml", "# touch\n"),
-                ("test/runtests.jl", "# touch\n"),
-                ("src/Strata.jl", "# touch\n"),
-            ])
-                @assert _o9_git_run(repo, ["checkout", "-b", "infra-$idx", base_sha])[1] == 0
-                write(joinpath(repo, rel_p), read(joinpath(repo, rel_p), String) * extra)
-                @assert _o9_git_run(repo, ["add", "."])[1] == 0
-                @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "infra $idx"]))[1] == 0
-                mr, _ = Base.invokelatest(decide_fn, repo, base_sha, "HEAD")
-                @test mr
-            end
-
-            # 5. Reads CORE_FILES dynamically from scripts/crap_score.jl (not hard-coded)
-            @assert _o9_git_run(repo, ["checkout", "-b", "custom-core", base_sha])[1] == 0
-            crap_txt = read(joinpath(repo, "scripts", "crap_score.jl"), String)
-            write(joinpath(repo, "scripts", "crap_score.jl"), replace(crap_txt, "\"types.jl\"" => "\"types.jl\", \"custom_core.jl\""; count = 1))
-            @assert _o9_git_run(repo, ["add", "."])[1] == 0
-            @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "add custom_core to CORE_FILES"]))[1] == 0
-            _, custom_base = _o9_git_run(repo, ["rev-parse", "HEAD"])
-            write(joinpath(repo, "src", "custom_core.jl"), "f() = 1\n")
-            @assert _o9_git_run(repo, ["add", "."])[1] == 0
-            @assert _o9_git_run(repo, vcat(id_args, ["commit", "-m", "touch custom_core"]))[1] == 0
-            mr_custom, _ = Base.invokelatest(decide_fn, repo, strip(custom_base), "HEAD")
-            @test mr_custom
-
-            # 6. Fail-safe: unknown refs or non-git directory -> MUST run (true)
-            mr_bad_base, _ = Base.invokelatest(decide_fn, repo, "nonexistent_ref_xyz", "HEAD")
-            @test mr_bad_base
-            mr_bad_head, _ = Base.invokelatest(decide_fn, repo, base_sha, "nonexistent_ref_xyz")
-            @test mr_bad_head
-            mr_nongit, _ = Base.invokelatest(decide_fn, td, base_sha, "HEAD")
-            @test mr_nongit
-        end
+        # Kills R21 & R17 directly on _aggregate_worker_results: empty target_files must fail
+        agg_empty = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 0, fail = 0, error = 0, broken = 0, files = 0), expected_files = 0),
+            ],
+            String[],
+            Vector{String}[String[]];
+            quiet = true,
+        )
+        @test agg_empty.rc != 0
+        @test agg_empty.fail == 1
+        @test agg_empty.error == 0
+        @test agg_empty.files == 0
     end
 end

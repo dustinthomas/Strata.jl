@@ -189,9 +189,17 @@ function run_test_jobs(;
     if !fixture_mode
         # Precompile Strata once before spawning parallel workers so workers hit warm caches.
         pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
-        pre_proc = run(pipeline(pre_cmd; stdout = devnull, stderr = devnull); wait = false)
+        pre_buf = IOBuffer()
+        pre_proc = run(pipeline(ignorestatus(pre_cmd); stdout = pre_buf, stderr = pre_buf); wait = false)
         wait(pre_proc)
-        success(pre_proc) || return 1
+        if !success(pre_proc)
+            pre_out = String(take!(pre_buf))
+            if !isempty(pre_out)
+                print(stderr, pre_out)
+                endswith(pre_out, '\n') || println(stderr)
+            end
+            return 1
+        end
     end
 
     tmp_root = mktempdir(; prefix = "strata_jobs_")
@@ -215,14 +223,26 @@ function run_test_jobs(;
             Threads.@spawn begin
                 w_tmp = joinpath(tmp_root, "w$(lane_idx)")
                 w_cache = joinpath(tmp_root, "cache$(lane_idx)")
+                w_home = joinpath(tmp_root, "home$(lane_idx)")
+                w_localapp = joinpath(tmp_root, "localappdata$(lane_idx)")
                 mkpath(w_tmp)
                 mkpath(w_cache)
+                mkpath(w_home)
+                mkpath(w_localapp)
 
                 w_env = copy(ENV)
+                # Preserve parent Julia depot before redirecting HOME/USERPROFILE so
+                # workers reuse precompiled packages instead of rebuilding in w_home/.julia.
+                if isempty(strip(get(w_env, "JULIA_DEPOT_PATH", "")))
+                    w_env["JULIA_DEPOT_PATH"] = join(DEPOT_PATH, Sys.iswindows() ? ";" : ":")
+                end
                 w_env["TMPDIR"] = w_tmp
                 w_env["TEMP"] = w_tmp
                 w_env["TMP"] = w_tmp
                 w_env["XDG_CACHE_HOME"] = w_cache
+                w_env["LOCALAPPDATA"] = w_localapp
+                w_env["HOME"] = w_home
+                w_env["USERPROFILE"] = w_home
                 w_env["STRATA_TEST_WORKER_MODE"] = "1"
                 w_env["STRATA_TEST_WORKER_FILES"] = join(lane_files, ",")
                 w_env["STRATA_TEST_WORKER_INLINE"] = (is_lane1 && run_inline) ? "1" : "0"

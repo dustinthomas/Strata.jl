@@ -1,4 +1,4 @@
-# O9: Local Multi-Worker `test/runtests.jl` Runner (`STRATA_TEST_JOBS=N`) & Core-Only CRAP Skip Gate
+# O9: Local Multi-Worker `test/runtests.jl` Runner (`STRATA_TEST_JOBS=N`)
 
 > **Status:** Implemented on `perf/o9-local-test-jobs`.
 > **Stack Dependency:** Stacked on `#32` (`perf/o7-shard-ci`, O7 CI sharding), which is stacked on `#31` (`perf/o5-dedupe-full-suite`, O5). Cannot merge before `#31` and `#32`. (`#23` is already merged to `master`.)
@@ -8,14 +8,14 @@
 ## 1. Opt-In Local Multi-Worker Runner (`STRATA_TEST_JOBS=N`)
 
 - **Default (`STRATA_TEST_JOBS` unset or `1`):** `./run.sh test` runs `julia --startup-file=no --project=. test/runtests.jl` identically to before (same sequential order, same inline testsets, same runtime include-count guard).
-- **Parallel (`STRATA_TEST_JOBS=N`, `N >= 2`):** `./run.sh test` launches `test/jobs_runner.jl`, which precompiles `Strata` once in the parent and spawns `N` worker Julia processes with isolated `TMPDIR`, `TEMP`, `TMP`, and `XDG_CACHE_HOME` per worker.
+- **Parallel (`STRATA_TEST_JOBS=N`, `N >= 2`):** `./run.sh test` launches `test/jobs_runner.jl`, which precompiles `Strata` once in the parent (surfacing any precompile failure output to `stderr`) and spawns `N` worker Julia processes with isolated `TMPDIR`, `TEMP`, `TMP`, `XDG_CACHE_HOME`, `LOCALAPPDATA`, `HOME`, and `USERPROFILE` per worker (preserving `JULIA_DEPOT_PATH` so workers reuse precompiled packages).
 - **Composition with `STRATA_TEST_SHARD`:** If `STRATA_TEST_SHARD=k/M` is set, the shard bucket is selected first and `STRATA_TEST_JOBS=N` parallelizes within that shard's file list.
 - **Serial Lane (`SERIAL_LANE_FILES` in `test/jobs_runner.jl`):**
   - Process/SHM/IPC tests (`test_m12_dnd_window.jl`, `test_shm_bridge.jl`, `test_m12_shm_v2.jl`, `test_shm_example.jl`)
   - Loopback TCP/UDP/PTY/dev-server tests (`test_dev_live_e2e.jl`, `test_io_poll.jl`)
   - SDL/GL/audio context tests (`test_app_shell.jl`, `test_sprites_audio.jl`)
   - Shared SDF/PNG disk-cache tests (`test_png_cache.jl`, `test_typography.jl`, `test_m13_unicode_atlas.jl`)
-- **Output & Exit Code:** Worker stdout/stderr is buffered per worker and printed in deterministic lane order `1..N`, followed by a union summary. Any worker failure, error, missing summary, or file-count mismatch fails the run with a non-zero exit code.
+- **Output & Exit Code:** Worker stdout/stderr is buffered per worker and printed in deterministic lane order `1..N`, followed by a union summary. Each worker also enforces a runtime include-count guard (`_included_files == _w_files` and non-empty). Any worker failure, error, signal termination, missing summary, or file-count mismatch fails the run with a non-zero exit code.
 
 ### Measured Wall Time (`./run.sh test`, warm precompile, serialized under timing lock)
 
@@ -30,14 +30,9 @@
 
 ---
 
-## 2. Core-Change Skip Check (`scripts/crap_needs_run.jl`)
+## 2. Core CRAP Gate Policy
 
-`scripts/crap_needs_run.jl --base=<ref> --head=<ref>` dynamically parses `CORE_FILES` from `scripts/crap_score.jl` (no duplication) and exits `0` (skip) **only** when:
-1. Zero files in `src/<CORE_FILES>` are touched,
-2. Zero lines are deleted in `test/`, and
-3. None of `scripts/crap_score.jl`, `scripts/crap_needs_run.jl`, `Project.toml`, `Manifest.toml`, `test/Project.toml`, `test/runtests.jl`, or `src/Strata.jl` are changed.
-
-Any error, missing ref, missing merge-base, or ambiguous diff fails safe (`exit 1`, run CRAP).
+PR CI and push CI **always run** the Core CRAP gate (`crap-coverage` -> `crap` via `./run.sh crap --lcov=...`) unconditionally, identically to `#32` (`e5b15d5d`). No CRAP skip heuristic is used.
 
 ### Baseline `./run.sh crap` Verification
 

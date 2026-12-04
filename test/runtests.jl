@@ -297,11 +297,12 @@ end
     end
     end # _should_run_inline(shard_idx)
 
+    _w_files = String[]
     if _worker_mode
-        _w_files = filter(!isempty, split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ','))
+        _w_files = String[String(strip(s)) for s in split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ',') if !isempty(strip(s))]
         for _wf in _w_files
             include(_wf)
-            push!(_included_files, String(_wf))
+            push!(_included_files, _wf)
         end
     else
         _run_sharded_includes!(include, _RUNTEST_FILES_PART1, shard_idx, shard_map, _included_files)
@@ -578,9 +579,16 @@ end
             @test length(_included_files) == length(_expected_bucket)
             @test _included_files == _expected_bucket
         end
+    else
+        @testset "Runtime worker include count guard" begin
+            @test !isempty(_w_files)
+            @test length(_included_files) >= 1
+            @test length(_included_files) == length(_w_files)
+            @test _included_files == _w_files
+        end
     end
 
-    # Run CI sharding, LCOV merge, and O9 runner/skip verification unconditionally once
+    # Run CI sharding, LCOV merge, and O9 runner verification unconditionally once
     # on every shard (kept outside _RUNTEST_FILES_PART1/2 so the include guard is non-circular).
     if _worker_ci_sharding
         include("test_ci_sharding.jl")
