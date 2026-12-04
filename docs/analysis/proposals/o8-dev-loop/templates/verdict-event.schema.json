@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Strata Gate Verdict Event",
-  "description": "Machine-readable event payload emitted atomically by UIT or Windows gate runners on GATE-DONE for event-driven coordinator wakeup.",
+  "description": "Machine-readable verdict payload emitted atomically after a local or platform verification run.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,7 +28,7 @@
     },
     "gate": {
       "type": "string",
-      "enum": ["cr-static", "ci", "linux-uit", "windows"]
+      "enum": ["static-review", "linux-local", "windows-local"]
     },
     "verdict": {
       "type": "string",

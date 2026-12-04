@@ -131,7 +131,7 @@ class TestO8PrepushCheck(unittest.TestCase):
             repo = _init_mini_repo(Path(td))
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini  \r\nend")
             # Without --all, changed files check CRLF, trailing WS, and missing trailing newline
-            res = _run_prepush(repo)
+            res = _run_prepush(repo, "--base=HEAD")
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("CRLF", res.stdout)
             self.assertIn("missing trailing newline", res.stdout)
@@ -162,6 +162,10 @@ class TestO8PrepushCheck(unittest.TestCase):
             res_wrong = _run_prepush(repo, "--all", "--expected-email=other@strata.example")
             self.assertNotEqual(res_wrong.returncode, 0)
             self.assertIn("[identity]", res_wrong.stdout)
+            self.assertNotIn("other@strata.example", res_wrong.stdout)
+            self.assertNotIn("strata.jl.dev@gmail.com", res_wrong.stdout)
+            self.assertNotIn(str(repo), res_wrong.stdout)
+            self.assertIn("<email@", res_wrong.stdout)
 
             bad_env = {
                 "GIT_AUTHOR_NAME": "Someone",
@@ -176,6 +180,10 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertNotEqual(res_bad.returncode, 0)
             self.assertIn("invalid author email", res_bad.stdout)
             self.assertIn("!= committer email", res_bad.stdout)
+            self.assertNotIn("dev@example.com", res_bad.stdout)
+            self.assertNotIn("other@strata-dev.org", res_bad.stdout)
+            self.assertIn("<email@example.com>", res_bad.stdout)
+            self.assertIn("<email@strata-dev.org>", res_bad.stdout)
 
     def test_catches_secrets_and_honors_allow_comment(self):
         with tempfile.TemporaryDirectory() as td:
@@ -297,6 +305,31 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertNotEqual(res_missing.returncode, 0)
             self.assertIn("[git-base]", res_missing.stdout)
             self.assertNotIn("LoadError", res_missing.stderr)
+
+    def test_n1_empty_base_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td))
+            res = _run_prepush(repo)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("[git-base]", res.stdout)
+            self.assertIn("could not determine base ref", res.stdout)
+            self.assertNotIn("LoadError", res.stderr)
+
+    def test_docs_scrubbed_of_private_and_ci_refs(self):
+        forbidden_re = re.compile(
+            r"\.grok|\.gemini|herdr|/home/|dustyolbones|sharded|GitHub CI|\bO(?:[234578]|10)\b",
+            re.I,
+        )
+        targets = [
+            PREPUSH_JL,
+            PROPOSAL_DIR / "PROPOSAL.md",
+            PROPOSAL_DIR / "templates" / "round-brief-template.md",
+            PROPOSAL_DIR / "templates" / "verdict-event.schema.json",
+        ]
+        for p in targets:
+            with self.subTest(file=p.name):
+                txt = p.read_text(encoding="utf-8")
+                self.assertIsNone(forbidden_re.search(txt), f"Forbidden reference in {p}")
 
 
 if __name__ == "__main__":

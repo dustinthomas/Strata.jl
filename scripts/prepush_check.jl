@@ -1,8 +1,8 @@
-# Strictly additive pre-push sanity check for Strata.jl (O8).
+# Strictly additive pre-push sanity check for Strata.jl.
 #
 # This script NEVER replaces or weakens any Strata test or platform gate.
-# It only fails early (<1-2s) on cheap, deterministic local checks before
-# you spend minutes/hours running ./run.sh test, CI, UIT, or Windows gates.
+# It only fails early (a few seconds: measured ~2.6 s default, ~4.3 s with --all)
+# on cheap, deterministic local checks before running ./run.sh test or platform gates.
 #
 # Checks:
 #   1. Julia syntax parse (Meta.parseall) on changed/target .jl files (since merge-base)
@@ -64,15 +64,21 @@ end
 
 function _resolve_merge_base(root::String, base::String)::Tuple{Bool, String, String}
     rc_base, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "$(base)^{commit}"])
-    rc_base == 0 || return (false, "", "base ref $(repr(base)) does not exist in $root")
+    rc_base == 0 || return (false, "", "base ref $(repr(base)) does not exist in repository")
 
     rc_head, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-    rc_head == 0 || return (false, "", "HEAD has no commits in $root")
+    rc_head == 0 || return (false, "", "HEAD has no commits in repository")
 
     rc_mb, mb_lines = _git_lines(root, ["merge-base", base, "HEAD"])
     (rc_mb == 0 && !isempty(mb_lines)) ||
         return (false, "", "no merge-base between $(repr(base)) and HEAD (unrelated histories or shallow clone)")
     return (true, mb_lines[1], "")
+end
+
+function _display_root(root::String)::String
+    abspath(root) == abspath(pwd()) && return "."
+    b = basename(rstrip(root, ('/', '\\')))
+    return isempty(b) ? "." : b
 end
 
 function _collect_target_files(root::String, merge_base::String, check_all::Bool)::Vector{String}
@@ -325,6 +331,14 @@ function _project_author_email(root::String)::String
     return m === nothing ? "" : strip(m.captures[1])
 end
 
+function _redact_email(email::AbstractString)::String
+    s = strip(String(email))
+    idx = findfirst('@', s)
+    idx === nothing && return "<email>"
+    dom = s[nextind(s, idx):end]
+    return isempty(dom) ? "<email>" : "<email@" * dom * ">"
+end
+
 function check_identity!(
     failures::Vector{CheckFailure},
     root::String,
@@ -336,9 +350,9 @@ function check_identity!(
     for env_key in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")
         val = strip(get(ENV, env_key, ""))
         if !isempty(val)
-            _valid_email(val) || push!(failures, CheckFailure("identity", "$env_key=$(repr(val)) is invalid or uses a placeholder domain"))
+            _valid_email(val) || push!(failures, CheckFailure("identity", "$env_key ($(_redact_email(val))) is invalid or uses a placeholder domain"))
             if !isempty(expected_email) && val != expected_email
-                push!(failures, CheckFailure("identity", "$env_key=$(repr(val)) does not match expected $(repr(expected_email))"))
+                push!(failures, CheckFailure("identity", "$env_key ($(_redact_email(val))) does not match expected $(_redact_email(expected_email))"))
             end
         end
     end
@@ -350,7 +364,7 @@ function check_identity!(
         ["log", "-n", "20", "--format=%H\t%an\t%ae\t%cn\t%ce"] :
         ["log", "$(base)..HEAD", "--format=%H\t%an\t%ae\t%cn\t%ce"]
     rc, rows = _git_lines(root, log_args)
-    rc == 0 || error("git log failed in $root")
+    rc == 0 || error("git log failed in repository")
 
     for row in rows
         parts = split(row, '\t')
@@ -359,13 +373,13 @@ function check_identity!(
         short_sha = first(sha, min(7, length(sha)))
         isempty(strip(an)) && push!(failures, CheckFailure("identity", "commit $short_sha has empty author name"))
         isempty(strip(cn)) && push!(failures, CheckFailure("identity", "commit $short_sha has empty committer name"))
-        _valid_email(ae) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid author email $(repr(ae))"))
-        _valid_email(ce) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid committer email $(repr(ce))"))
+        _valid_email(ae) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid author email ($(_redact_email(ae)))"))
+        _valid_email(ce) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid committer email ($(_redact_email(ce)))"))
         if !allow_mixed_committer && ae != ce
-            push!(failures, CheckFailure("identity", "commit $short_sha has author email $(repr(ae)) != committer email $(repr(ce))"))
+            push!(failures, CheckFailure("identity", "commit $short_sha has author email ($(_redact_email(ae))) != committer email ($(_redact_email(ce)))"))
         end
         if !isempty(expected_email) && (ae != expected_email || ce != expected_email)
-            push!(failures, CheckFailure("identity", "commit $short_sha email ($ae / $ce) != expected $(repr(expected_email))"))
+            push!(failures, CheckFailure("identity", "commit $short_sha email ($(_redact_email(ae)) / $(_redact_email(ce))) != expected $(_redact_email(expected_email))"))
         end
     end
     return length(rows)
@@ -463,12 +477,20 @@ function main()
     end
 
     base = _detect_base(root, explicit_base)
+    disp_root = _display_root(root)
     merge_base = ""
+    if isempty(base) && !check_all
+        println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
+        println("root=$(disp_root)  base=<none>  merge_base=<error>")
+        println("[FAIL] 1 issue(s) found:")
+        println("  - [git-base] could not determine base ref (no origin/master or HEAD~1; pass --base=<ref> or --all)")
+        return 1
+    end
     if !isempty(base)
         mb_ok, mb, mb_err = _resolve_merge_base(root, base)
         if !mb_ok
             println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
-            println("root=$(root)  base=$(base)  merge_base=<error>")
+            println("root=$(disp_root)  base=$(base)  merge_base=<error>")
             println("[FAIL] 1 issue(s) found:")
             println("  - [git-base] $(mb_err)")
             return 1
@@ -479,7 +501,7 @@ function main()
 
     println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
     mb_short = isempty(merge_base) ? "<none>" : first(merge_base, min(12, length(merge_base)))
-    println("root=$(root)  base=$(isempty(base) ? "<none>" : base)  merge_base=$(mb_short)  files=$(length(files))")
+    println("root=$(disp_root)  base=$(isempty(base) ? "<none>" : base)  merge_base=$(mb_short)  files=$(length(files))")
 
     failures = CheckFailure[]
     n_parse = check_julia_parse!(failures, root, files)
