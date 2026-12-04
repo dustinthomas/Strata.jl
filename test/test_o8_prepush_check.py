@@ -421,7 +421,21 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("run.sh", res_nul_mixed.stdout)
             self.assertIn("staged/committed blob contains mixed", res_nul_mixed.stdout)
 
-    def test_unmerged_mixed_blob_detected_even_when_worktree_lf(self):
+        # 4. Committed blob has NUL + all-CRLF (`ieol == "-text"`, hits `bk === :crlf`), working tree restored to LF -> FAIL
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\r\n# \x00\r\necho hi\r\n")
+            self.assertEqual(_git(repo, "add", "run.sh").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "blob nul crlf", env=id_env).returncode, 0)
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\necho hi\n")
+            res_nul_crlf = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_nul_crlf.returncode, 0)
+            self.assertIn("run.sh", res_nul_crlf.stdout)
+            self.assertIn("staged/committed blob contains CRLF", res_nul_crlf.stdout)
+
+    # Note: the unmerged-index tests below depend on git ls-files --eol reporting
+    # i/mixed or i/crlf for unmerged paths (verified with the local git version).
+    def _assert_unmerged_ours_blob_detected(self, ours_bytes: bytes, expected_msg: str):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td), autocrlf="false")
             id_env = {
@@ -436,7 +450,7 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertEqual(_git(repo, "commit", "-m", "incoming", env=id_env).returncode, 0)
 
             self.assertEqual(_git(repo, "checkout", "-").returncode, 0)
-            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 2\nend\n")
+            (repo / "src" / "Mini.jl").write_bytes(ours_bytes)
             self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "main-change", env=id_env).returncode, 0)
 
@@ -448,18 +462,231 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertEqual(len(unmerged.stdout.strip().splitlines()), 3)
             self.assertIn("src/Mini.jl", unmerged.stdout)
 
-            # Resolve worktree to clean LF WITHOUT git add; unmerged index still reports i/mixed.
+            # Resolve worktree to clean LF WITHOUT git add; unmerged index still reports i/mixed or i/crlf.
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 3\nend\n")
 
             res_all = _run_prepush(repo, "--all")
             self.assertNotEqual(res_all.returncode, 0)
             self.assertIn("src/Mini.jl", res_all.stdout)
-            self.assertIn("staged/committed blob contains mixed", res_all.stdout)
+            self.assertIn(expected_msg, res_all.stdout)
 
             res_def = _run_prepush(repo, "--base=HEAD")
             self.assertNotEqual(res_def.returncode, 0)
             self.assertIn("src/Mini.jl", res_def.stdout)
-            self.assertIn("staged/committed blob contains mixed", res_def.stdout)
+            self.assertIn(expected_msg, res_def.stdout)
+
+    def test_unmerged_mixed_blob_detected_even_when_worktree_lf(self):
+        self._assert_unmerged_ours_blob_detected(
+            b"module Mini\r\nx = 2\nend\n",
+            "staged/committed blob contains mixed",
+        )
+
+    def test_unmerged_crlf_blob_detected_even_when_worktree_lf(self):
+        self._assert_unmerged_ours_blob_detected(
+            b"module Mini\r\nx = 2\r\nend\r\n",
+            "staged/committed blob contains CRLF",
+        )
+
+    def test_sweep_parse_root_and_whitespace_edge_cases(self):
+        id_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+
+            # S-ROOT-1: --root=<cwd> (no trailing slash) prints root=.
+            r_dot = subprocess.run(
+                ["julia", "--startup-file=no", f"--project={ROOT}", str(PREPUSH_JL), f"--root={repo}", "--all"],
+                cwd=repo, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_dot.returncode, 0, r_dot.stdout + r_dot.stderr)
+            self.assertIn("root=.", r_dot.stdout)
+
+            # W-EOF-EMPTY & W-TWS-EXT: 0-byte .jl file and trailing space in .md pass
+            (repo / "src" / "Empty.jl").write_bytes(b"")
+            _write_lf(repo / "NOTES.md", "# Notes  \nBody\n")
+            self.assertEqual(_git(repo, "add", "src/Empty.jl", "NOTES.md").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "empty and md", env=id_env).returncode, 0)
+            r_empty_md = _run_prepush(repo, "--base=HEAD~1")
+            self.assertEqual(r_empty_md.returncode, 0, r_empty_md.stdout + r_empty_md.stderr)
+
+            # W-EOF-FLAG: missing EOF newline passes under --all, fails in default mode
+            (repo / "src" / "Empty.jl").write_bytes(b"x = 1")
+            self.assertEqual(_git(repo, "add", "src/Empty.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "no eof", env=id_env).returncode, 0)
+            self.assertEqual(_run_prepush(repo, "--all").returncode, 0)
+            r_no_eof_def = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(r_no_eof_def.returncode, 0)
+            self.assertIn("missing trailing newline at EOF", r_no_eof_def.stdout)
+            _write_lf(repo / "src" / "Empty.jl", "")
+            self.assertEqual(_git(repo, "add", "src/Empty.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "restore empty", env=id_env).returncode, 0)
+
+            # P-ERR: complete expression with Expr(:error)
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\n1 + * 2\nend\n")
+            r_perr = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_perr.returncode, 0)
+            self.assertIn("[julia-parse]", r_perr.stdout)
+
+            # W-TWS-TAB, W-CONFLICT-EQ, W-CONFLICT-GT
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nx = 1\t\nend\n")
+            r_tab = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_tab.returncode, 0)
+            self.assertIn("trailing whitespace", r_tab.stdout)
+
+            for marker in ("=======\n", ">>>>>>> branch\n"):
+                _write_lf(repo / "src" / "Mini.jl", f"module Mini\n{marker}end\n")
+                r_m = _run_prepush(repo, "--all")
+                self.assertNotEqual(r_m.returncode, 0)
+                self.assertIn("unresolved git conflict marker", r_m.stdout)
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nend\n")
+
+            # W-CATFILE-COND-EOF: ieol=="lf" blob with lone CR, LF worktree, default mode
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\ry = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "lf+cr blob", env=id_env).returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\ny = 2\nend\n")
+            r_cf_eof = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(r_cf_eof.returncode, 0)
+            self.assertIn("staged/committed blob contains lone CR", r_cf_eof.stdout)
+
+            # W-CATFILE-COND-WT: ieol=="lf" blob with lone CR, autocrlf=true + CRLF worktree, --all
+            self.assertEqual(_git(repo, "config", "core.autocrlf", "true").returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 1\r\ny = 2\r\nend\r\n")
+            r_cf_wt = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_cf_wt.returncode, 0)
+            self.assertIn("staged/committed blob contains lone CR", r_cf_wt.stdout)
+
+            # Restore clean LF blob
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "clean mini", env=id_env).returncode, 0)
+
+            # W-RSTRIP-CR: autocrlf=true + CRLF worktree with "=======\r\n"
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\n=======\r\nend\r\n")
+            r_rcr = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_rcr.returncode, 0)
+            self.assertIn("unresolved git conflict marker", r_rcr.stdout)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nend\r\n")
+
+            # W-WT-CRLF-TRACKED: untracked CRLF file under autocrlf=true fails (default mode scans untracked)
+            (repo / "src" / "Untracked.jl").write_bytes(b"x = 1\r\n")
+            r_unt = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(r_unt.returncode, 0)
+            self.assertIn("contains CRLF", r_unt.stdout)
+            (repo / "src" / "Untracked.jl").unlink()
+
+            # E-NORM-NOTEXT, E-NORM-BIN under autocrlf=true
+            for attr in ("*.jl -text\n", "*.jl binary\n"):
+                _write_lf(repo / ".gitattributes", attr)
+                r_attr = _run_prepush(repo, "--all")
+                self.assertNotEqual(r_attr.returncode, 0, f"Expected fail for {attr!r}: {r_attr.stdout}")
+                self.assertIn("contains CRLF", r_attr.stdout)
+
+            # E-NORM-TEXT under autocrlf=false
+            self.assertEqual(_git(repo, "config", "core.autocrlf", "false").returncode, 0)
+            _write_lf(repo / ".gitattributes", "*.jl text\n")
+            r_norm = _run_prepush(repo, "--all")
+            self.assertEqual(r_norm.returncode, 0, f"Expected pass for '*.jl text': {r_norm.stdout}")
+            (repo / ".gitattributes").unlink()
+
+            # E-NORM-AC-INPUT: autocrlf=input tolerates tracked CRLF worktree (LF blob)
+            self.assertEqual(_git(repo, "config", "core.autocrlf", "input").returncode, 0)
+            self.assertEqual(_run_prepush(repo, "--all").returncode, 0)
+
+            # E-AUTOCRLF-DEF: unset core.autocrlf defaults to false -> fails CRLF worktree
+            self.assertEqual(_git(repo, "config", "--unset", "core.autocrlf").returncode, 0)
+            r_def = _run_prepush(repo, "--all")
+            self.assertNotEqual(r_def.returncode, 0)
+            self.assertIn("contains CRLF", r_def.stdout)
+
+    def test_sweep_identity_and_redaction_edge_cases(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            id_env = {
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                "GIT_COMMITTER_NAME": "Dustin Hess",
+                "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+            }
+
+            # A-ENV-INVALID & A-ENV-MISMATCH
+            r_einv = _run_prepush(repo, "--all", env={"GIT_AUTHOR_EMAIL": "bad@example.com"})
+            self.assertNotEqual(r_einv.returncode, 0)
+            self.assertIn("GIT_AUTHOR_EMAIL", r_einv.stdout)
+            r_emis = _run_prepush(repo, "--all", "--check-project-author", env={"GIT_AUTHOR_EMAIL": "other@valid.org"})
+            self.assertNotEqual(r_emis.returncode, 0)
+            self.assertIn("GIT_AUTHOR_EMAIL", r_emis.stdout)
+
+            # A-PROJ-AUTHOR: --check-project-author catches commit mismatch without --expected-email
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "other author", env={
+                "GIT_AUTHOR_NAME": "Other",
+                "GIT_AUTHOR_EMAIL": "other@valid.org",
+                "GIT_COMMITTER_NAME": "Other",
+                "GIT_COMMITTER_EMAIL": "other@valid.org",
+            }).returncode, 0)
+            r_proj = _run_prepush(repo, "--all", "--check-project-author")
+            self.assertNotEqual(r_proj.returncode, 0)
+            self.assertIn("[identity]", r_proj.stdout)
+
+            # A-MIXED-ALLOW & A-EXP-AE / A-EXP-CE
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "ae mismatch", env={
+                "GIT_AUTHOR_NAME": "Other",
+                "GIT_AUTHOR_EMAIL": "other@valid.org",
+                "GIT_COMMITTER_NAME": "Dustin Hess",
+                "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+            }).returncode, 0)
+            r_allow = _run_prepush(repo, "--all", "--allow-mixed-committer")
+            self.assertEqual(r_allow.returncode, 0, r_allow.stdout + r_allow.stderr)
+            r_exp_ae = _run_prepush(repo, "--base=HEAD~1", "--allow-mixed-committer", "--check-project-author")
+            self.assertNotEqual(r_exp_ae.returncode, 0)
+            self.assertIn("[identity]", r_exp_ae.stdout)
+
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 3\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "ce mismatch", env={
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                "GIT_COMMITTER_NAME": "Other",
+                "GIT_COMMITTER_EMAIL": "other@valid.org",
+            }).returncode, 0)
+            r_exp_ce = _run_prepush(repo, "--base=HEAD~1", "--allow-mixed-committer", "--check-project-author")
+            self.assertNotEqual(r_exp_ce.returncode, 0)
+            self.assertIn("[identity]", r_exp_ce.stdout)
+
+            # A-BAD-CE
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 4\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "bad ce", env={
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                "GIT_COMMITTER_NAME": "Other",
+                "GIT_COMMITTER_EMAIL": "bad@example.com",
+            }).returncode, 0)
+            r_bad_ce = _run_prepush(repo, "--base=HEAD~1", "--allow-mixed-committer")
+            self.assertNotEqual(r_bad_ce.returncode, 0)
+            self.assertIn("invalid committer email", r_bad_ce.stdout)
+
+            # S-REDACT-1 & A-EMAIL-RE: email without '@'
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 5\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "no at", env={
+                "GIT_AUTHOR_NAME": "Dustin Hess",
+                "GIT_AUTHOR_EMAIL": "notanemail",
+                "GIT_COMMITTER_NAME": "Dustin Hess",
+                "GIT_COMMITTER_EMAIL": "notanemail",
+            }).returncode, 0)
+            r_noat = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(r_noat.returncode, 0)
+            self.assertIn("invalid author email (<email>)", r_noat.stdout)
+            self.assertNotIn("notanemail", r_noat.stdout)
 
     def test_docs_scrubbed_of_private_and_ci_refs(self):
         forbidden_re = re.compile(
