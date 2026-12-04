@@ -33,7 +33,7 @@
 5. **GNU `timeout` non-firing proof:**
    - `pr24-4cea1b2/REPORT.md` (L110): `flake-timing-idle` ran under `timeout 900s` yet finished `rc=0` in **`1,549.9 s`** wall time without `timeout` firing.
    - `pr23-07f3142/logs/mut-A/M_seenByPidValue.meta`: ran under `timeout 360s` yet elapsed **`3,052.0 s`** wall time.
-   - *Mechanism:* GNU `timeout` uses monotonic timers (`CLOCK_MONOTONIC`) that freeze during VM pause, whereas `date +%s` and Julia `time()` use `CLOCK_REALTIME` which jumps forward on resume — which is also why `test/test_shm_example.jl:1155` `(time() - t0) < 30.0` to fail falsely on `shm-example-3` and `mut2/L01`.
+   - *Mechanism:* GNU `timeout` uses monotonic timers (`CLOCK_MONOTONIC`) that freeze during VM pause, whereas `date +%s` and Julia `time()` use `CLOCK_REALTIME` which jumps forward on resume — which also caused `test/test_shm_example.jl:1155` `(time() - t0) < 30.0` to fail falsely on `shm-example-3` and `mut2/L01`.
 6. **14-hour duty-cycle periodicity (`pr24-5ee0784/logs/gate.out`, `2026-12-03 15:11:49 -> 2026-12-04 05:12:29 MST`, `50,440 s`):**
    - **35 stalls >75 s** totalling **`38,622 s` (`10.73 h` = 76.6% of wall time)**; min `18 s`, median `1,200 s`, max `2,085 s`.
    - **25 long stalls `>=600 s`:** min `629 s` (`10.5 m`), median `1,499 s` (`25.0 m`), max `2,085 s` (`34.8 m`).
