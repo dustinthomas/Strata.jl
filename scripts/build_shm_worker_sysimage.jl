@@ -4,6 +4,7 @@
 # the worker precompile workload in `--check-only` mode (zero-dep Project.toml safe).
 
 include(joinpath(@__DIR__, "trim_build_helper.jl"))
+include(joinpath(@__DIR__, "sysimage_cache_key.jl"))
 
 using Strata
 
@@ -31,13 +32,37 @@ function _build_sysimage_inner(root::String, sys_out::String)::Int
     return 0
 end
 
+function _parse_flag_value(args::Vector{String}, prefix::String, default_val::String)::String
+    for a in args
+        if startswith(a, prefix)
+            return a[(length(prefix) + 1):end]
+        end
+    end
+    return default_val
+end
+
 function main(args::Vector{String})
     check_only = "--check-only" in args
     build_inner = "--build-inner" in args
+    print_key = "--print-cache-key" in args
     root = normpath(joinpath(@__DIR__, ".."))
+    worker_proj = _parse_flag_value(args, "--worker-project=", root)
+    if !isabspath(worker_proj)
+        worker_proj = normpath(joinpath(root, worker_proj))
+    end
+    cache_dir = _parse_flag_value(args, "--cache-dir=", get(ENV, "STRATA_SYSIMAGE_CACHE", ""))
+    key_full = compute_worker_sysimage_key(worker_proj)
+    key16 = key_full[1:16]
+
+    if print_key
+        println("key=$key_full")
+        return 0
+    end
+
     out_dir = joinpath(root, "build")
     mkpath(out_dir)
-    sys_out = joinpath(out_dir, Sys.iswindows() ? "shm_worker.dll" : Sys.isapple() ? "shm_worker.dylib" : "shm_worker.so")
+    ext = Sys.iswindows() ? ".dll" : Sys.isapple() ? ".dylib" : ".so"
+    sys_out = joinpath(out_dir, "shm_worker" * ext)
 
     if build_inner
         return _build_sysimage_inner(root, sys_out)
@@ -53,12 +78,27 @@ function main(args::Vector{String})
     shm_close!(host)
 
     if check_only
-        println("shm-sysimage check-only OK (output target: $sys_out)")
+        println("shm-sysimage check-only OK (output target: $sys_out, key=$key16)")
+        return 0
+    end
+
+    cached_path = isempty(cache_dir) ? "" : joinpath(cache_dir, "shm_worker_$(key16)$(ext)")
+    if !isempty(cached_path) && isfile(cached_path) && filesize(cached_path) > 0
+        cp(cached_path, sys_out; force = true)
+        println("Restored ShmBridge worker sysimage from cache -> $sys_out (key=$key16)")
         return 0
     end
 
     cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root $(@__FILE__) --build-inner`
     run_in_clean_tmpdir(cmd; prefix = "strata_sysimg_")
+
+    if !isempty(cached_path) && isfile(sys_out) && filesize(sys_out) > 0
+        mkpath(cache_dir)
+        tmp_cache = cached_path * ".tmp." * string(getpid())
+        cp(sys_out, tmp_cache; force = true)
+        mv(tmp_cache, cached_path; force = true)
+        println("Cached ShmBridge worker sysimage -> $cached_path (key=$key16)")
+    end
     return 0
 end
 

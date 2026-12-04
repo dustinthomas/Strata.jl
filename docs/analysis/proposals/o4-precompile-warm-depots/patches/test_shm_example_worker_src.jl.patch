@@ -1,0 +1,20 @@
+--- a/test/test_shm_example.jl
++++ b/test/test_shm_example.jl
+@@ -1135,7 +1135,7 @@
+     shm_name = "/strata_wb_ppid_$(getpid())_$(time_ns())"
+     host = shm_create(shm_name, spec)
+     root = normpath(joinpath(@__DIR__, ".."))
+-    worker_script = joinpath(root, "examples", "shm_worker.jl")
++    worker_script = get(ENV, "STRATA_SHM_WORKER_SRC", joinpath(root, "examples", "shm_worker.jl"))
+     jcmd = Base.julia_cmd()
+     jexe = jcmd.exec[1]
+     flag_parts = String[]
+@@ -1341,7 +1341,7 @@
+     tick_shm = "/strata_wb_tick_$(getpid())_$(time_ns())"
+     tick_host = shm_create(tick_shm, spec)
+     tick_root = normpath(joinpath(@__DIR__, ".."))
+-    tick_worker = joinpath(tick_root, "examples", "shm_worker.jl")
++    tick_worker = get(ENV, "STRATA_SHM_WORKER_SRC", joinpath(tick_root, "examples", "shm_worker.jl"))
+     tick_cmd = Base.julia_cmd()
+     tick_exe = tick_cmd.exec[1]
+     tick_flags = String[]

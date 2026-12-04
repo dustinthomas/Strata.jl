@@ -1,0 +1,70 @@
+--- a/scripts/run_mutants.sh
++++ b/scripts/run_mutants.sh
+@@ -10,30 +10,40 @@
+ JOBS=${1:-2}
+ MAN=${ENV_MANIFEST:-$R/work/env-manifest/Manifest.toml}
+ OUT=${MUT_OUT:-$R/logs/mut}; LISTF=${MUT_LIST:-$R/mutants/list.tsv}; mkdir -p $OUT
++BASE_RUN="$R/work/base-run"
++rm -rf "$BASE_RUN"
++cp -a "$R/trees/run" "$BASE_RUN"
++[ -f "$MAN" ] && cp "$MAN" "$BASE_RUN/examples/shm_worker_env/Manifest.toml"
++
+ run_one() {
+   id=$1
+-  T=$R/work/mt/$id
+-  rm -rf "$T"; mkdir -p "$T/test" "$T/examples/shm_workbench"
+-  mkdir -p "$T/examples/shm_worker_env" "$T/docs/src/guides"
+-  cp -a $R/trees/run/Project.toml $R/trees/run/src "$T/"
+-  cp $R/trees/run/examples/shm_worker_env/Project.toml $R/trees/run/examples/shm_worker_env/README.md "$T/examples/shm_worker_env/"
+-  # the gate's own fresh-instantiate Manifest (work/env-manifest, produced by the env-instantiate step) so the solver testset runs for real
+-  [ -f "$MAN" ] && cp "$MAN" "$T/examples/shm_worker_env/Manifest.toml"
+-  cp $R/trees/run/docs/src/guides/aot_and_shm_bridge.md "$T/docs/src/guides/"
+-  cp $R/trees/run/test/test_shm_example.jl "$T/test/"
+-  cp $R/trees/run/examples/shm_worker.jl "$T/examples/"
+-  cp $R/trees/run/examples/shm_workbench/workbench_app.jl "$T/examples/shm_workbench/"
+   tgt=$(cat "$R/mutants/files/$id/TARGET")
+-  cp "$R/mutants/files/$id/$(basename "$tgt")" "$T/$tgt"
++  mut_src="$R/mutants/files/$id/$(basename "$tgt")"
+   H=$R/work/homes/mt-$id
+   rm -rf "$H"; mkdir -p "$H/.cache" "$H/tmp"
++  if [[ "$tgt" == examples/* ]]; then
++    # Zero Strata precompile: reuse fixed-path BASE_RUN project & precompiled .ji cache.
++    T="$BASE_RUN"
++    case "$tgt" in
++      examples/shm_workbench/workbench_app.jl) export_env=(STRATA_SHM_WORKBENCH_SRC="$mut_src") ;;
++      examples/shm_worker.jl)                  export_env=(STRATA_SHM_WORKER_SRC="$mut_src") ;;
++      *) echo "ERROR: unsupported examples target $tgt" > "$OUT/$id.log"; return 1 ;;
++    esac
++    clean_T=0
++  else
++    T=$R/work/mt/$id
++    rm -rf "$T"; cp -a "$BASE_RUN" "$T"
++    cp "$mut_src" "$T/$tgt"
++    export_env=()
++    clean_T=1
++  fi
+   (
+     source $S/env.sh
+     export HOME=$H XDG_CACHE_HOME=$H/.cache TMPDIR=$H/tmp TMP=$H/tmp TEMP=$H/tmp
+     export STRATA_UIT_TAG="pr26-mut-$id"
+     cd "$T"
+     t0=$(date +%s)
+-    timeout --signal=TERM --kill-after=20s 900s setsid $J --startup-file=no --project=. test/test_shm_example.jl > $OUT/$id.log 2>&1
++    env "${export_env[@]}" timeout --signal=TERM --kill-after=20s 900s setsid $J --startup-file=no --project="$T" test/test_shm_example.jl > $OUT/$id.log 2>&1
+     rc=$?
+     t1=$(date +%s)
+     printf 'rc=%s elapsed=%s\nstart_epoch=%s\nend_epoch=%s\n' "$rc" "$(( t1-t0 ))" "$t0" "$t1" > $OUT/$id.meta
+@@ -41,10 +51,11 @@
+     $S/leak_scan.sh "mut-$id" >> $R/logs/gate-leakscan.out 2>&1 || true
+     $S/reap_tagged.sh "pr26-mut-$id" >> $R/logs/reaped.out 2>&1 || true
+   )
+-  rm -rf "$T" "$H"
++  [ "$clean_T" = 1 ] && rm -rf "$T"
++  rm -rf "$H"
+ }
+ export -f run_one
+-export R S J OUT MAN
++export R S J OUT MAN BASE_RUN
+ while IFS=$'\t' read -r id kind rounds expect line note; do
+   [ -n "$id" ] || continue
+   while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 1; done
