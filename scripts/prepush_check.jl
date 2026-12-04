@@ -248,23 +248,140 @@ function _ext(rel::String)::String
     return lowercase(ext)
 end
 
+function _git_bytes(root::String, args::Vector{String})::Tuple{Int, Vector{UInt8}}
+    cmd = Cmd(vcat(["git", "--no-optional-locks", "-C", root], args))
+    out = IOBuffer()
+    err = IOBuffer()
+    proc = run(pipeline(cmd; stdout = out, stderr = err); wait = false)
+    wait(proc)
+    return (proc.exitcode, take!(out))
+end
+
+function _classify_eol(bytes::Vector{UInt8})::Symbol
+    n = length(bytes)
+    n_crlf = 0
+    n_lone_cr = 0
+    n_bare_lf = 0
+    i = 1
+    @inbounds while i <= n
+        b = bytes[i]
+        if b == 0x0d
+            if i < n && bytes[i + 1] == 0x0a
+                n_crlf += 1
+                i += 2
+                continue
+            else
+                n_lone_cr += 1
+            end
+        elseif b == 0x0a
+            n_bare_lf += 1
+        end
+        i += 1
+    end
+    n_lone_cr > 0 && return :lone_cr
+    (n_crlf > 0 && n_bare_lf > 0) && return :mixed
+    n_crlf > 0 && return :crlf
+    return :lf
+end
+
+function _git_eol_map(root::String)::Dict{String, Tuple{String, String, String}}
+    m = Dict{String, Tuple{String, String, String}}()
+    rc, rows = _git_lines(root, ["ls-files", "--eol"])
+    rc == 0 || return m
+    for row in rows
+        tab = findfirst('\t', row)
+        tab === nothing && continue
+        meta = strip(row[1:prevind(row, tab)])
+        rel = String(row[nextind(row, tab):end])
+        parts = split(meta)
+        ieol = ""; weol = ""; attr_str = ""
+        for p in parts
+            if startswith(p, "i/")
+                ieol = String(p[3:end])
+            elseif startswith(p, "w/")
+                weol = String(p[3:end])
+            elseif startswith(p, "attr/")
+                attr_str = String(p[6:end])
+            end
+        end
+        m[rel] = (ieol, weol, attr_str)
+    end
+    return m
+end
+
+function _git_autocrlf(root::String)::String
+    rc, rows = _git_lines(root, ["config", "--get", "core.autocrlf"])
+    (rc == 0 && !isempty(rows)) || return "false"
+    return lowercase(strip(rows[1]))
+end
+
+function _git_normalizes_crlf(autocrlf::String, attr_str::String)::Bool
+    (occursin("-text", attr_str) || occursin("binary", attr_str) || occursin("eol=crlf", attr_str)) && return false
+    (occursin("eol=lf", attr_str) || occursin("text=auto", attr_str) || occursin("text", attr_str)) && return true
+    return autocrlf == "true" || autocrlf == "input"
+end
+
 function check_whitespace!(failures::Vector{CheckFailure}, root::String, files::Vector{String}; check_eof_newline::Bool = true)
+    eol_map = _git_eol_map(root)
+    autocrlf = _git_autocrlf(root)
     checked = 0
     for rel in files
         ext = _ext(rel)
         ext in TEXT_EXTS || continue
         checked += 1
         p = joinpath(root, rel)
-        raw = read(p, String)
+        raw_bytes = read(p)
+        raw = String(copy(raw_bytes))
 
-        if (ext in UNIX_LF_EXTS) && occursin("\r\n", raw)
-            push!(failures, CheckFailure("whitespace", "$rel: contains CRLF (\\r\\n) line endings"))
+        if ext in UNIX_LF_EXTS
+            wt_kind = _classify_eol(raw_bytes)
+            tracked = haskey(eol_map, rel)
+            ieol, _, attr_str = tracked ? eol_map[rel] : ("", "", "")
+            normalizes = _git_normalizes_crlf(autocrlf, attr_str)
+
+            blob_flagged = false
+            if tracked
+                if ieol == "crlf"
+                    push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains CRLF (\\r\\n) line endings"))
+                    blob_flagged = true
+                elseif ieol == "mixed"
+                    push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains mixed CRLF/LF line endings"))
+                    blob_flagged = true
+                elseif ieol != "lf" || wt_kind !== :lf || check_eof_newline
+                    rc_b, blob_bytes = _git_bytes(root, ["cat-file", "blob", ":$(rel)"])
+                    if rc_b == 0
+                        bk = _classify_eol(blob_bytes)
+                        if bk === :lone_cr
+                            push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains lone CR (\\r) line endings"))
+                            blob_flagged = true
+                        elseif bk === :mixed
+                            push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains mixed CRLF/LF line endings"))
+                            blob_flagged = true
+                        elseif bk === :crlf
+                            push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains CRLF (\\r\\n) line endings"))
+                            blob_flagged = true
+                        end
+                    end
+                end
+            end
+
+            if !blob_flagged
+                if wt_kind === :lone_cr
+                    push!(failures, CheckFailure("whitespace", "$rel: contains lone CR (\\r) line endings"))
+                elseif wt_kind === :mixed
+                    push!(failures, CheckFailure("whitespace", "$rel: contains mixed CRLF/LF line endings"))
+                elseif wt_kind === :crlf && !(tracked && normalizes)
+                    push!(failures, CheckFailure("whitespace", "$rel: contains CRLF (\\r\\n) line endings"))
+                end
+            end
         end
+
         if check_eof_newline && !isempty(raw) && !endswith(raw, '\n')
             push!(failures, CheckFailure("whitespace", "$rel: missing trailing newline at EOF"))
         end
 
-        for (idx, line) in enumerate(eachline(IOBuffer(raw)))
+        for (idx, raw_line) in enumerate(eachline(IOBuffer(raw)))
+            line = rstrip(raw_line, '\r')
             if occursin(CONFLICT_MARKER_RE, line)
                 push!(failures, CheckFailure("whitespace", "$rel:$idx: unresolved git conflict marker"))
                 break

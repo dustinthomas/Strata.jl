@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 PREPUSH_JL = ROOT / "scripts" / "prepush_check.jl"
 RUN_SH = ROOT / "run.sh"
 PROPOSAL_DIR = ROOT / "docs" / "analysis" / "proposals" / "o8-dev-loop"
+BASH_BIN = shutil.which("bash")
+
+
+def _write_lf(path: Path, text: str) -> None:
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
 def _git(cwd: Path, *args: str, env=None) -> subprocess.CompletedProcess:
@@ -18,7 +24,7 @@ def _git(cwd: Path, *args: str, env=None) -> subprocess.CompletedProcess:
     if env:
         merged_env.update(env)
     return subprocess.run(
-        ["git", "-C", str(cwd), *args],
+        ["git", "--no-optional-locks", "-C", str(cwd), *args],
         capture_output=True,
         text=True,
         env=merged_env,
@@ -26,32 +32,33 @@ def _git(cwd: Path, *args: str, env=None) -> subprocess.CompletedProcess:
     )
 
 
-def _init_mini_repo(td: Path) -> Path:
+def _init_mini_repo(td: Path, autocrlf: str = "false") -> Path:
     repo = td / "repo"
     (repo / "src").mkdir(parents=True)
     (repo / "test").mkdir(parents=True)
-    (repo / "Project.toml").write_text(
+    _write_lf(
+        repo / "Project.toml",
         'name = "Mini"\nauthors = ["Dustin Hess <strata.jl.dev@gmail.com>"]\nversion = "0.1.0"\n',
-        encoding="utf-8",
     )
-    (repo / "test" / "Project.toml").write_text(
+    _write_lf(
+        repo / "test" / "Project.toml",
         '[deps]\nTest = "8dfed614-e22c-5e08-85e1-65c5234f0b40"\n',
-        encoding="utf-8",
     )
-    (repo / "src" / "Mini.jl").write_text("module Mini\nend\n", encoding="utf-8")
-    (repo / "test" / "runtests.jl").write_text("using Test\nusing Mini\n@test true\n", encoding="utf-8")
-    (repo / "CHANGELOG.md").write_text(
+    _write_lf(repo / "src" / "Mini.jl", "module Mini\nend\n")
+    _write_lf(repo / "test" / "runtests.jl", "using Test\nusing Mini\n@test true\n")
+    _write_lf(
+        repo / "CHANGELOG.md",
         "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-01\n\n### Added\n- Init\n",
-        encoding="utf-8",
     )
-    _git(repo, "init")
+    assert _git(repo, "init").returncode == 0
+    assert _git(repo, "config", "core.autocrlf", autocrlf).returncode == 0
     id_env = {
         "GIT_AUTHOR_NAME": "Dustin Hess",
         "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
         "GIT_COMMITTER_NAME": "Dustin Hess",
         "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
     }
-    _git(repo, "add", ".")
+    assert _git(repo, "add", ".").returncode == 0
     res = _git(repo, "commit", "-m", "init", env=id_env)
     assert res.returncode == 0, res.stderr
     return repo
@@ -81,21 +88,25 @@ def _run_prepush(repo: Path, *extra_args: str, env=None) -> subprocess.Completed
 
 class TestO8PrepushCheck(unittest.TestCase):
     def test_worktree_passes_prepush_all(self):
-        res = _run_prepush(ROOT, "--all", "--check-project-author")
-        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
-        self.assertIn("[PASS]", res.stdout)
+        # Isolated clean repo so test never depends on developer's live repo state
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            res = _run_prepush(repo, "--all", "--check-project-author")
+            self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertIn("[PASS]", res.stdout)
 
+    @unittest.skipUnless(BASH_BIN is not None, "bash not found on PATH; skipping run.sh shell check")
     def test_run_sh_syntax_and_prepush_help(self):
-        syntax = subprocess.run(["bash", "-n", str(RUN_SH)], capture_output=True, text=True, timeout=10)
+        syntax = subprocess.run([BASH_BIN, "-n", str(RUN_SH)], capture_output=True, text=True, timeout=10)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
-        help_res = subprocess.run([str(RUN_SH), "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        help_res = subprocess.run([BASH_BIN, str(RUN_SH), "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("Strictly additive pre-push sanity check", help_res.stdout)
 
     def test_catches_julia_syntax_error(self):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))
-            (repo / "src" / "Mini.jl").write_text("module Mini\nf(x = \n", encoding="utf-8")
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nf(x = \n")
             res = _run_prepush(repo, "--all")
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("[julia-parse]", res.stdout)
@@ -103,9 +114,9 @@ class TestO8PrepushCheck(unittest.TestCase):
     def test_catches_undeclared_test_and_src_stdlib_deps(self):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))
-            (repo / "test" / "runtests.jl").write_text(
+            _write_lf(
+                repo / "test" / "runtests.jl",
                 "using Test\nusing Mini\nusing LinearAlgebra\n@test true\n",
-                encoding="utf-8",
             )
             res = _run_prepush(repo, "--all")
             self.assertNotEqual(res.returncode, 0)
@@ -113,22 +124,22 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("LinearAlgebra", res.stdout)
 
             # Once declared in test/Project.toml, it passes
-            (repo / "test" / "Project.toml").write_text(
+            _write_lf(
+                repo / "test" / "Project.toml",
                 '[deps]\nLinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"\nTest = "8dfed614-e22c-5e08-85e1-65c5234f0b40"\n',
-                encoding="utf-8",
             )
             res_ok = _run_prepush(repo, "--all")
             self.assertEqual(res_ok.returncode, 0, res_ok.stdout)
 
             # Undeclared dep in src/ is caught against Project.toml
-            (repo / "src" / "Mini.jl").write_text("module Mini\nusing TOML\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nusing TOML\nend\n")
             res_src = _run_prepush(repo, "--all")
             self.assertNotEqual(res_src.returncode, 0)
             self.assertIn("Project.toml [deps]", res_src.stdout)
 
     def test_catches_whitespace_crlf_eof_and_conflicts(self):
         with tempfile.TemporaryDirectory() as td:
-            repo = _init_mini_repo(Path(td))
+            repo = _init_mini_repo(Path(td), autocrlf="false")
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini  \r\nend")
             # Without --all, changed files check CRLF, trailing WS, and missing trailing newline
             res = _run_prepush(repo, "--base=HEAD")
@@ -138,17 +149,68 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("trailing whitespace", res.stdout)
 
             marker = "<" * 7 + " HEAD"
-            (repo / "src" / "Mini.jl").write_text(f"module Mini\n# {marker}\n{marker}\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "Mini.jl", f"module Mini\n# {marker}\n{marker}\nend\n")
             res_conf = _run_prepush(repo, "--all")
             self.assertNotEqual(res_conf.returncode, 0)
             self.assertIn("conflict marker", res_conf.stdout)
 
+    def test_crlf_autocrlf_tolerance_and_real_bad_endings(self):
+        # 1. core.autocrlf=true: LF blob in index + CRLF working tree -> PASS
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="true")
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nend\r\n")
+            res_norm = _run_prepush(repo, "--all")
+            self.assertEqual(res_norm.returncode, 0, res_norm.stdout + "\n" + res_norm.stderr)
+
+            # 2. Mixed CRLF + LF in working tree even with autocrlf=true -> FAIL
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 1\nend\r\n")
+            res_mixed = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_mixed.returncode, 0)
+            self.assertIn("mixed", res_mixed.stdout)
+
+            # 3. Lone CR -> FAIL
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\rend\n")
+            res_cr = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_cr.returncode, 0)
+            self.assertIn("lone CR", res_cr.stdout)
+
+        # 4. core.autocrlf=false: CRLF committed/staged in blob -> FAIL
+        id_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nend\r\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "crlf blob", env=id_env).returncode, 0)
+            res_blob = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_blob.returncode, 0)
+            self.assertIn("contains CRLF", res_blob.stdout)
+
+            # 5. .sh file with CRLF in blob -> FAIL
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\r\necho hi\r\n")
+            self.assertEqual(_git(repo, "add", "run.sh").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "sh crlf", env=id_env).returncode, 0)
+            res_sh = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_sh.returncode, 0)
+            self.assertIn("run.sh", res_sh.stdout)
+            self.assertIn("contains CRLF", res_sh.stdout)
+
+            # 6. Staged/committed CRLF blob even when working tree was overwritten with LF -> FAIL
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\necho hi\n")
+            res_blob_only = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_blob_only.returncode, 0)
+            self.assertIn("staged/committed blob contains CRLF", res_blob_only.stdout)
+
     def test_catches_bad_changelog_format(self):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))
-            (repo / "CHANGELOG.md").write_text(
+            _write_lf(
+                repo / "CHANGELOG.md",
                 "# Changelog\n\n## [0.1.0]\n\n### Stuff\n- bad\n",
-                encoding="utf-8",
             )
             res = _run_prepush(repo, "--all")
             self.assertNotEqual(res.returncode, 0)
@@ -173,7 +235,7 @@ class TestO8PrepushCheck(unittest.TestCase):
                 "GIT_COMMITTER_NAME": "Other",
                 "GIT_COMMITTER_EMAIL": "other@strata-dev.org",
             }
-            (repo / "src" / "Mini.jl").write_text("module Mini\nx = 1\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nx = 1\nend\n")
             _git(repo, "add", "src/Mini.jl")
             _git(repo, "commit", "-m", "bad id", env=bad_env)
             res_bad = _run_prepush(repo, "--all")
@@ -189,14 +251,14 @@ class TestO8PrepushCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))
             fake_pat = "gh" + "p_" + "A" * 24
-            (repo / "src" / "Mini.jl").write_text(f'module Mini\nconst K = "{fake_pat}"\nend\n', encoding="utf-8")
+            _write_lf(repo / "src" / "Mini.jl", f'module Mini\nconst K = "{fake_pat}"\nend\n')
             res = _run_prepush(repo, "--all")
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("[secrets]", res.stdout)
 
-            (repo / "src" / "Mini.jl").write_text(
+            _write_lf(
+                repo / "src" / "Mini.jl",
                 f'module Mini\nconst K = "{fake_pat}" # prepush:allow-secret\nend\n',
-                encoding="utf-8",
             )
             res_ok = _run_prepush(repo, "--all")
             self.assertEqual(res_ok.returncode, 0, res_ok.stdout)
@@ -204,13 +266,13 @@ class TestO8PrepushCheck(unittest.TestCase):
     def test_catches_forbidden_rga_export_and_staged_artifacts(self):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))
-            (repo / "rga_export.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            _write_lf(repo / "rga_export.csv", "a,b\n1,2\n")
             res = _run_prepush(repo, "--all")
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("rga_export.csv", res.stdout)
             (repo / "rga_export.csv").unlink()
 
-            (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+            _write_lf(repo / ".env", "SECRET=1\n")
             _git(repo, "add", "-f", ".env")
             res_env = _run_prepush(repo, "--all")
             self.assertNotEqual(res_env.returncode, 0)
@@ -234,32 +296,32 @@ class TestO8PrepushCheck(unittest.TestCase):
             live_test = repo / "test" / "test_live_edit.jl"
 
             # Conditional imports inside `if` and `try` (#24 shape) must pass
-            live_test.write_text(
+            _write_lf(
+                live_test,
                 "using Test\nusing Mini\n"
                 "flag = false\n"
                 "if flag\n    try\n        import Pkg\n    catch\n    end\nend\n"
                 "if flag; import LinearAlgebra; end\n"
                 "try; using TOML; catch; end\n",
-                encoding="utf-8",
             )
             self.assertEqual(_git(repo, "add", "test/test_live_edit.jl").returncode, 0)
             res_cond = _run_prepush(repo, "--all")
             self.assertEqual(res_cond.returncode, 0, res_cond.stdout + "\n" + res_cond.stderr)
 
             # Same import at top level must fail and name file + package
-            live_test.write_text("using Test\nusing Mini\nimport Pkg\n", encoding="utf-8")
+            _write_lf(live_test, "using Test\nusing Mini\nimport Pkg\n")
             res_top = _run_prepush(repo, "--all")
             self.assertNotEqual(res_top.returncode, 0)
             self.assertIn("test/test_live_edit.jl", res_top.stdout)
             self.assertIn("Pkg", res_top.stdout)
 
             # Escape hatch on same line passes
-            live_test.write_text("using Test\nusing Mini\nimport Pkg # prepush:allow-dep\n", encoding="utf-8")
+            _write_lf(live_test, "using Test\nusing Mini\nimport Pkg # prepush:allow-dep\n")
             res_inline = _run_prepush(repo, "--all")
             self.assertEqual(res_inline.returncode, 0, res_inline.stdout + "\n" + res_inline.stderr)
 
             # Escape hatch on line above passes
-            live_test.write_text("using Test\nusing Mini\n# prepush:allow-dep\nimport Pkg\n", encoding="utf-8")
+            _write_lf(live_test, "using Test\nusing Mini\n# prepush:allow-dep\nimport Pkg\n")
             res_above = _run_prepush(repo, "--all")
             self.assertEqual(res_above.returncode, 0, res_above.stdout + "\n" + res_above.stderr)
 
@@ -276,14 +338,14 @@ class TestO8PrepushCheck(unittest.TestCase):
 
             # Create feature branch from B1 and commit a clean change
             self.assertEqual(_git(repo, "checkout", "-b", "feature").returncode, 0)
-            (repo / "src" / "Feature.jl").write_text("module Feature\nx = 1\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "Feature.jl", "module Feature\nx = 1\nend\n")
             self.assertEqual(_git(repo, "add", "src/Feature.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "feat: add Feature.jl", env=id_env).returncode, 0)
 
             # Advance base_branch with a commit touching a base-only file containing a conflict marker
             self.assertEqual(_git(repo, "checkout", base_branch).returncode, 0)
             marker = "<" * 7 + " HEAD"
-            (repo / "src" / "BaseOnly.jl").write_text(f"module BaseOnly\n# {marker}\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "BaseOnly.jl", f"module BaseOnly\n# {marker}\nend\n")
             self.assertEqual(_git(repo, "add", "src/BaseOnly.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "base: advance with BaseOnly.jl", env=id_env).returncode, 0)
 
@@ -294,7 +356,7 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("files=1", res_ok.stdout)
 
             # Negative control: real conflict marker in branch's own file is still caught
-            (repo / "src" / "Feature.jl").write_text(f"module Feature\n{marker}\nend\n", encoding="utf-8")
+            _write_lf(repo / "src" / "Feature.jl", f"module Feature\n{marker}\nend\n")
             res_bad = _run_prepush(repo, f"--base={base_branch}")
             self.assertNotEqual(res_bad.returncode, 0)
             self.assertIn("src/Feature.jl", res_bad.stdout)
