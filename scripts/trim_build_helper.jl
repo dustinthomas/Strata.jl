@@ -99,8 +99,182 @@ function run_in_clean_tmpdir(cmd::Cmd; prefix::AbstractString = "strata_trim_")
     end
 end
 
+const _SHA256_K = UInt32[
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]
+
+@inline _rotr32(x::UInt32, n::Int)::UInt32 = (x >> n) | (x << (32 - n))
+
+# Pure-Julia FIPS 180-4 SHA-256 so trim_build_helper.jl stays 100% zero-import
+# (required because test/test_temp_cleanup.jl includes this file under Pkg.test()'s restricted LOAD_PATH).
+function _sha256_bytes(data::AbstractVector{UInt8})::String
+    n = length(data)
+    bit_len = UInt64(n) * UInt64(8)
+    pad_zeros = mod(56 - mod(n + 1, 64), 64)
+    total = n + 1 + pad_zeros + 8
+    buf = Vector{UInt8}(undef, total)
+    if n > 0
+        copyto!(buf, 1, data, 1, n)
+    end
+    buf[n + 1] = 0x80
+    for i in (n + 2):(total - 8)
+        buf[i] = 0x00
+    end
+    for k in 0:7
+        buf[total - k] = UInt8((bit_len >> (8 * k)) & 0xff)
+    end
+
+    h0 = 0x6a09e667; h1 = 0xbb67ae85; h2 = 0x3c6ef372; h3 = 0xa54ff53a
+    h4 = 0x510e527f; h5 = 0x9b05688c; h6 = 0x1f83d9ab; h7 = 0x5be0cd19
+    w = Vector{UInt32}(undef, 64)
+
+    for off in 1:64:total
+        for i in 1:16
+            j = off + (i - 1) * 4
+            w[i] = (UInt32(buf[j]) << 24) | (UInt32(buf[j + 1]) << 16) | (UInt32(buf[j + 2]) << 8) | UInt32(buf[j + 3])
+        end
+        for i in 17:64
+            s0 = _rotr32(w[i - 15], 7) ⊻ _rotr32(w[i - 15], 18) ⊻ (w[i - 15] >> 3)
+            s1 = _rotr32(w[i - 2], 17) ⊻ _rotr32(w[i - 2], 19) ⊻ (w[i - 2] >> 10)
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1
+        end
+
+        a = h0; b = h1; c = h2; d = h3; e = h4; f = h5; g = h6; h = h7
+        for i in 1:64
+            S1 = _rotr32(e, 6) ⊻ _rotr32(e, 11) ⊻ _rotr32(e, 25)
+            ch = (e & f) ⊻ ((~e) & g)
+            temp1 = h + S1 + ch + _SHA256_K[i] + w[i]
+            S0 = _rotr32(a, 2) ⊻ _rotr32(a, 13) ⊻ _rotr32(a, 22)
+            maj = (a & b) ⊻ (a & c) ⊻ (b & c)
+            temp2 = S0 + maj
+            h = g; g = f; f = e; e = d + temp1
+            d = c; c = b; b = a; a = temp1 + temp2
+        end
+        h0 += a; h1 += b; h2 += c; h3 += d
+        h4 += e; h5 += f; h6 += g; h7 += h
+    end
+
+    io = IOBuffer()
+    for hv in (h0, h1, h2, h3, h4, h5, h6, h7)
+        print(io, string(hv; base = 16, pad = 8))
+    end
+    return String(take!(io))
+end
+
+_sha256_file(path::AbstractString)::String = _sha256_bytes(read(path))
+
+function _trim_collect_tree_files(dir::AbstractString, rel_prefix::String)::Vector{Tuple{String, String}}
+    isdir(dir) || return Tuple{String, String}[]
+    out = Tuple{String, String}[]
+    for (rpath, _, files) in walkdir(dir; follow_symlinks = false)
+        rrel = relpath(rpath, dir)
+        for fn in files
+            (startswith(fn, ".") || endswith(fn, ".cov") || endswith(fn, ".lcov")) && continue
+            rel = rrel == "." ? join((rel_prefix, fn), "/") : join((rel_prefix, replace(rrel, '\\' => '/'), fn), "/")
+            full = joinpath(rpath, fn)
+            isfile(full) && !islink(full) && push!(out, (rel, full))
+        end
+    end
+    sort!(out; by = first)
+    return out
+end
+
+function _trim_build_fingerprint(
+    root::String,
+    entry_rel::Tuple{Vararg{String}},
+    out_name::String;
+    build_script::String = "",
+    juliac_path::String = "",
+    julia_version::String = string(VERSION),
+    julia_commit::String = string(Base.GIT_VERSION_INFO.commit),
+)::String
+    io = IOBuffer()
+    println(io, "schema=1")
+    println(io, "julia_version=", julia_version)
+    println(io, "julia_commit=", julia_commit)
+    println(io, "arch=", Sys.ARCH)
+    println(io, "kernel=", Sys.KERNEL)
+    println(io, "word_size=", Sys.WORD_SIZE)
+    println(io, "out_name=", out_name)
+    println(io, "entry=", join(entry_rel, "/"))
+    println(io, "flags=--experimental --trim=safe")
+
+    inputs = Tuple{String, String}[]
+    proj = joinpath(root, "Project.toml")
+    isfile(proj) && push!(inputs, ("Project.toml", proj))
+    append!(inputs, _trim_collect_tree_files(joinpath(root, "src"), "src"))
+    append!(inputs, _trim_collect_tree_files(joinpath(root, "examples"), "examples"))
+
+    entry_abs = joinpath(root, entry_rel...)
+    entry_key = join(entry_rel, "/")
+    if isfile(entry_abs) && !any(p -> p[1] == entry_key, inputs)
+        push!(inputs, (entry_key, entry_abs))
+    end
+
+    helper_path = abspath(@__FILE__)
+    isfile(helper_path) && push!(inputs, ("__helper__/trim_build_helper.jl", helper_path))
+
+    bs = isempty(build_script) ? (isempty(PROGRAM_FILE) ? "" : abspath(PROGRAM_FILE)) : abspath(build_script)
+    !isempty(bs) && isfile(bs) && push!(inputs, ("__build_script__/" * basename(bs), bs))
+
+    !isempty(juliac_path) && isfile(juliac_path) && push!(inputs, ("__juliac__/juliac.jl", juliac_path))
+
+    sort!(inputs; by = first)
+    for (label, abs_p) in inputs
+        sz = filesize(abs_p)
+        digest = _sha256_file(abs_p)
+        println(io, label, "|", sz, "|", digest)
+    end
+    return _sha256_bytes(take!(io))
+end
+
+_trim_stamp_path(out_bin::AbstractString)::String = String(out_bin) * ".trim-stamp"
+
+function _read_trim_stamp(stamp_path::AbstractString)::Dict{String, String}
+    d = Dict{String, String}()
+    isfile(stamp_path) || return d
+    for raw in eachline(stamp_path)
+        idx = findfirst('=', raw)
+        idx === nothing && continue
+        k = strip(raw[1:prevind(raw, idx)])
+        v = strip(raw[nextind(raw, idx):end])
+        d[String(k)] = String(v)
+    end
+    return d
+end
+
+function _write_trim_stamp(stamp_path::AbstractString, fingerprint::String, binary_sha256::String, julia_version::String)
+    tmp = String(stamp_path) * ".tmp." * string(getpid())
+    open(tmp, "w") do io
+        println(io, "schema=1")
+        println(io, "fingerprint=", fingerprint)
+        println(io, "binary_sha256=", binary_sha256)
+        println(io, "julia_version=", julia_version)
+    end
+    mv(tmp, stamp_path; force = true)
+end
+
+function _try_trim_carryover(out_bin::AbstractString, expected_fingerprint::String)::Bool
+    (isfile(out_bin) && !islink(out_bin)) || return false
+    stamp_path = _trim_stamp_path(out_bin)
+    stamp = _read_trim_stamp(stamp_path)
+    get(stamp, "schema", "") == "1" || return false
+    get(stamp, "fingerprint", "") == expected_fingerprint || return false
+    expected_bin = get(stamp, "binary_sha256", "")
+    isempty(expected_bin) && return false
+    return _sha256_file(out_bin) == expected_bin
+end
+
 function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_name::String;
-                           root::String = normpath(joinpath(@__DIR__, "..")))::String
+                           root::String = normpath(joinpath(@__DIR__, "..")),
+                           build_script::String = "")::String
     build_dir = joinpath(root, "build")
     mkpath(build_dir)
 
@@ -110,7 +284,16 @@ function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_
     exe_name = Sys.iswindows() && !endswith(lowercase(out_name), ".exe") ? out_name * ".exe" : out_name
     out_bin = joinpath(build_dir, exe_name)
     entry = joinpath(root, entry_rel...)
+    stamp_path = _trim_stamp_path(out_bin)
+    fp = _trim_build_fingerprint(root, entry_rel, out_name; build_script = build_script, juliac_path = juliac)
 
+    if get(ENV, "STRATA_TRIM_CARRYOVER", "0") == "1" && _try_trim_carryover(out_bin, fp)
+        sz_mb = round(filesize(out_bin) / (1024 * 1024); digits = 2)
+        println("Carry-over HIT (byte-identical source/script/Julia + verified binary): $out_bin ($(sz_mb) MiB)")
+        return out_bin
+    end
+
+    isfile(stamp_path) && rm(stamp_path; force = true)
     println("Building $label with Julia $(VERSION)...")
     println("  entry : $entry")
     println("  output: $out_bin")
@@ -118,6 +301,7 @@ function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_
     t0 = time()
     cmd = `$(Base.julia_cmd()) --project=$root $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`
     run_in_clean_tmpdir(cmd)
+    _write_trim_stamp(stamp_path, fp, _sha256_file(out_bin), string(VERSION))
     dt = round(time() - t0; digits = 2)
     sz_mb = round(filesize(out_bin) / (1024 * 1024); digits = 2)
     println("\nDone in $(dt)s -> $out_bin ($(sz_mb) MiB)")
