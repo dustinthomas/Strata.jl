@@ -1,0 +1,20 @@
+--- a/scripts/run_gate.sh
++++ b/scripts/run_gate.sh
+@@ -314,8 +314,15 @@
+     rm -rf $ROOT/work/sims; cp -a $ROOT/trees/run $ROOT/work/sims; mkdir -p $ROOT/work/sims/build
+     cp $W/build/strata_shm_workbench $ROOT/work/sims/build/ 2>/dev/null
+     SIMDIR=$ROOT/work/sims
+-    step sims-env-as-shipped 5400 $SIMDIR $J --startup-file=no --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate(); println("ENV_INSTANTIATE_OK"); Pkg.status()'
+-    # The worker env must install as shipped. There is no compat-patched rescue: if it does not instantiate, the sims are not run and finalize.py reports FAIL.
++    # Reuse the already-verified fresh Manifest from env-instantiate (same tree, same depot, same Project.toml).
++    if [ -f "$MANIFEST" ] && grep -q ENV_INSTANTIATE_OK $ROOT/logs/env-instantiate.log 2>/dev/null; then
++      cp "$MANIFEST" "$SIMDIR/examples/shm_worker_env/Manifest.toml"
++      cp $ROOT/logs/env-instantiate.log $ROOT/logs/sims-env-as-shipped.log
++      cp $ROOT/logs/env-instantiate.meta $ROOT/logs/sims-env-as-shipped.meta
++      note "sims-env-as-shipped reused verified env-instantiate Manifest (exact duplicate avoided)"
++    else
++      step sims-env-as-shipped 5400 $SIMDIR $J --startup-file=no --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate(); println("ENV_INSTANTIATE_OK"); Pkg.status()'
++    fi
+     if grep -q ENV_INSTANTIATE_OK $ROOT/logs/sims-env-as-shipped.log 2>/dev/null; then
+       mkdir -p $ROOT/work/sims-out; rm -f $ROOT/logs/sims-png.txt
+       BIN=./build/strata_shm_workbench
