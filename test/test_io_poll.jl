@@ -509,6 +509,20 @@ using Strata
             n2 = io_poll_read!(acc; timeout_ms = Int32(200))
             @test n2 == 2
             @test acc.rx_buf[1:2] == UInt8[0x58, 0x59]
+
+            # Non-blocking TCP EAGAIN contract: io_write routes via io_send_tcp and returns 0 (not -1) on full send buffer
+            fill_buf = fill(UInt8(0x5a), 65536)
+            hit_eagain = false
+            last_rc = 1
+            for _ in 1:2048
+                last_rc = io_write(cli, fill_buf, length(fill_buf))
+                if last_rc <= 0
+                    hit_eagain = true
+                    break
+                end
+            end
+            @test hit_eagain
+            @test last_rc == 0
         finally
             io_close!(cli); io_close!(acc); io_close!(srv)
         end

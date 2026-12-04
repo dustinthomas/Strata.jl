@@ -272,9 +272,11 @@ end
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\.", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\.\\x", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\./x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("//srv/./x", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\..", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\..\\x", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\../x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("//srv/../x", 3, true) === false
 
         # Valid 1-, 2-, and 3-char share names (including "?" and "..x")
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\a", 3, true) === true
