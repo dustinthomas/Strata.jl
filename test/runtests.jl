@@ -141,11 +141,30 @@ end
 _should_run_inline(shard_idx::Int)::Bool = (shard_idx == 0 || shard_idx == 1)
 _should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, Int})::Bool =
     (shard_idx == 0 || shard_map[String(file)] == shard_idx)
+
+function _run_sharded_includes!(
+    include_fn::Function,
+    files::AbstractVector{<:AbstractString},
+    shard_idx::Int,
+    shard_map::Dict{String, Int},
+    included::Vector{String},
+)::Int
+    n = 0
+    for f in files
+        if _should_run_file(f, shard_idx, shard_map)
+            include_fn(f)
+            push!(included, String(f))
+            n += 1
+        end
+    end
+    return n
+end
 # --- END STRATA_TEST_SHARD HELPERS ---
 
 @testset "Strata Core, Layout, SDF Font, Tiled CPU & GPU Tessellation Proofs" begin
     shard_idx, n_shards = _parse_test_shard(get(ENV, "STRATA_TEST_SHARD", ""))
     shard_map = shard_idx == 0 ? Dict{String, Int}() : _assign_test_shards(vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2), n_shards)
+    _included_files = String[]
 
     if _should_run_inline(shard_idx)
     @testset "All primitives, metrics, vertices & commands are isbits" begin
@@ -272,9 +291,7 @@ _should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, I
     end
     end # _should_run_inline(shard_idx)
 
-    for _f in _RUNTEST_FILES_PART1
-        _should_run_file(_f, shard_idx, shard_map) && include(_f)
-    end
+    _run_sharded_includes!(include, _RUNTEST_FILES_PART1, shard_idx, shard_map, _included_files)
 
     if _should_run_inline(shard_idx)
     @testset "Interactive demo helpers stay unexported" begin
@@ -537,7 +554,17 @@ _should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, I
 
     # finish() throws on the outer @testset line when anything failed, so an
     # include after `end` never runs. Keep later suites inside the testset.
-    for _f in _RUNTEST_FILES_PART2
-        _should_run_file(_f, shard_idx, shard_map) && include(_f)
+    _run_sharded_includes!(include, _RUNTEST_FILES_PART2, shard_idx, shard_map, _included_files)
+
+    @testset "Runtime shard include count guard" begin
+        _all_sharded = vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2)
+        _expected_bucket = shard_idx == 0 ? _all_sharded : String[f for f in _all_sharded if shard_map[f] == shard_idx]
+        @test length(_included_files) >= 1
+        @test length(_included_files) == length(_expected_bucket)
+        @test _included_files == _expected_bucket
     end
+
+    # Run CI sharding & LCOV merge verification unconditionally once on every shard
+    # (kept outside _RUNTEST_FILES_PART1/2 so the runtime include guard is non-circular).
+    include("test_ci_sharding.jl")
 end
