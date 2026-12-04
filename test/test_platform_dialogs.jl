@@ -260,23 +260,27 @@ end
         @test Strata._platform_is_valid_unc_rest("\\\\?\\share", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\..\\share", 3, true) === false
 
-        # Valid 1- and 2-char server names
+        # Valid 1- and 2-char server names and 3-char "..x" (not rejected as "..")
         @test Strata._platform_is_valid_unc_rest("\\\\a\\sh", 3, true) === true
         @test Strata._platform_is_valid_unc_rest("\\\\.a\\sh", 3, true) === true
         @test Strata._platform_is_valid_unc_rest("\\\\a.\\sh", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\..x\\sh", 3, true) === true
 
-        # Empty share or rejected share names: ".", ".."
+        # Empty share or rejected share names: ".", ".." (including allow_fwd '/' terminator)
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\\\dir", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\.", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\.\\x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\./x", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\..", 3, true) === false
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\..\\x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\../x", 3, true) === false
 
-        # Valid 1- and 2-char share names (including "?" on share component)
+        # Valid 1-, 2-, and 3-char share names (including "?" and "..x")
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\a", 3, true) === true
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\.a", 3, true) === true
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\a.", 3, true) === true
         @test Strata._platform_is_valid_unc_rest("\\\\srv\\?", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\..x", 3, true) === true
     end
 end

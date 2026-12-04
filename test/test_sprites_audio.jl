@@ -306,14 +306,49 @@
         @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", UInt8[])])))
         @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("JUNK", UInt8[1, 2, 3, 4])])))
 
+        # Single-byte magic corruptions for all 4 headers ("RIFF", "WAVE", "fmt ", "data")
+        wav_base = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(Int16[1000, -2000]))])
+        @test parse_wav_pcm16(wav_base) == Int16[1000, -2000]
+        for idx in (1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 37, 38, 39, 40)
+            bad = copy(wav_base)
+            bad[idx] = bad[idx] ⊻ 0x01
+            @test isempty(parse_wav_pcm16(bad))
+        end
+
+        # Truncated "fmt " at EOF (body + 15 > n) and 7 trailing bytes (pos + 7 > n)
+        wav_trunc_fmt = _make_wav([("JUNK", zeros(UInt8, 20)), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)[1:15])])
+        @test isempty(parse_wav_pcm16(wav_trunc_fmt))
+        wav_trail7 = vcat(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))]), UInt8[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])
+        @test isempty(parse_wav_pcm16(wav_trail7))
+
+        # avail = min(sz, n - body + 1): clamped by remaining bytes when sz > remaining
+        wav_hdr = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))])
+        trunc_data = copy(wav_hdr)
+        append!(trunc_data, codeunits("data"))
+        _le_u32!(trunc_data, UInt32(100))
+        append!(trunc_data, _pcm_bytes(Int16[111, -222]))
+        @test parse_wav_pcm16(trunc_data) == Int16[111, -222]
+
+        # avail = min(sz, n - body + 1): clamped by declared sz when extra trailing bytes follow
+        over_data = copy(wav_hdr)
+        append!(over_data, codeunits("data"))
+        _le_u32!(over_data, UInt32(4))
+        append!(over_data, _pcm_bytes(Int16[111, -222, 333, 444]))
+        @test parse_wav_pcm16(over_data) == Int16[111, -222]
+
         # Odd-sized unknown chunk + mono decode
         mono_in = Int16[1000, -2000, 32767]
         wav_mono = _make_wav([("JUNK", UInt8[0xaa, 0xbb, 0xcc]), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(mono_in))])
         @test parse_wav_pcm16(wav_mono) == mono_in
 
-        # Stereo 16-bit PCM downmix: (L + R) >> 1
-        stereo_in = Int16[1000, 3000, -1000, 3000, -30000, -30000, 1, 0]
+        # Stereo 16-bit PCM downmix: non-extreme pairs (kills Int16(l+r) by value and ÷ 2 via (-1, 0) => -1)
+        stereo_in = Int16[1000, 3000, -1000, 3000, -1, 0, 1, 0]
         wav_stereo = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0002, 0x0010)), ("data", _pcm_bytes(stereo_in))])
-        @test parse_wav_pcm16(wav_stereo) == Int16[2000, 1000, -30000, 0]
+        @test parse_wav_pcm16(wav_stereo) == Int16[2000, 1000, -1, 0]
+
+        # Extreme stereo pairs in their own parse call (verifies no Int16 overflow on ±30000)
+        stereo_ext = Int16[-30000, -30000, 30000, 30000]
+        wav_ext = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0002, 0x0010)), ("data", _pcm_bytes(stereo_ext))])
+        @test parse_wav_pcm16(wav_ext) == Int16[-30000, 30000]
     end
 end

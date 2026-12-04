@@ -43,6 +43,13 @@
     @test parse_app_args(base, ["--dev"]).dev_port == 9449
     @test parse_app_args(base, ["--ui-scale=0.2"]).ui_scale == 0.75f0
     @test parse_app_args(base, ["--ui-scale=4.0"]).ui_scale == 2.0f0
+    # NB-3: --backend=cpu standalone (not masked by --backend=gl), --dev preserves >= 0 port, bad --dev-token ignored
+    cfg_cpu = parse_app_args(AppConfig(; backend = BACKEND_GL), ["--backend=cpu"])
+    @test cfg_cpu.backend == BACKEND_CPU
+    cfg_keep_port = parse_app_args(AppConfig(; dev_port = 8080), ["--dev"])
+    @test cfg_keep_port.dev_enabled && cfg_keep_port.dev_port == 8080
+    cfg_bad_tok = parse_app_args(AppConfig(; dev_token = UInt64(0xbeef)), ["--dev-token=bad"])
+    @test cfg_bad_tok.dev_token == UInt64(0xbeef)
 
     # Safe PNG capture & Dev Inspector window rendering at 0 B/frame
     cap_fb = Framebuffer(64, 64)
@@ -156,41 +163,57 @@
         ui_s4 = UIContext(atlas_s4, InputState())
         list_s4 = DrawList(8192)
 
-        # Tab 2: _render_scene4_telemetry! with check_grid toggled false -> true
+        # Tab 2: _render_scene4_telemetry! with check_grid toggled false -> true (reset! before every render)
+        reset!(list_s4)
         st.active_tab = Int32(2)
         st.check_grid = false
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
         n_no_grid = Int(list_s4.count)
+        cols_no_grid = Set(UInt32[c.color.argb for c in list_s4.commands[1:n_no_grid]])
+        @test !(rgba(56, 189, 248, 190).argb in cols_no_grid)
+
+        reset!(list_s4)
         st.check_grid = true
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
         n_with_grid = Int(list_s4.count)
         @test n_with_grid > n_no_grid
-        grid_cols = UInt32[c.color.argb for c in list_s4.commands[1:n_with_grid]]
+        grid_cols = Set(UInt32[c.color.argb for c in list_s4.commands[1:n_with_grid]])
         @test rgba(56, 189, 248, 190).argb in grid_cols
+        @test rgba(167, 139, 250, 190).argb in grid_cols
+        @test rgba(52, 211, 153, 190).argb in grid_cols
         @test rgba(251, 146, 60, 190).argb in grid_cols
 
         # Tab 3: virtual list
+        reset!(list_s4)
         st.active_tab = Int32(3)
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
         @test list_s4.count > Int32(0)
+        @test any(ui_s4.layout.nodes[i].id == widget_id("vlist_full") for i in 1:ui_s4.layout.count)
 
         # Tab 4: _render_scene4_typography! exact 4 swatch colors
+        reset!(list_s4)
         st.active_tab = Int32(4)
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
-        typo_cols = UInt32[c.color.argb for c in list_s4.commands[1:Int(list_s4.count)]]
+        typo_cols = Set(UInt32[c.color.argb for c in list_s4.commands[1:Int(list_s4.count)]])
         @test rgba(56, 189, 248, 200).argb in typo_cols
         @test rgba(167, 139, 250, 200).argb in typo_cols
         @test rgba(52, 211, 153, 200).argb in typo_cols
         @test rgba(251, 146, 60, 200).argb in typo_cols
 
         # Tab 5: heatmap + light_mode + show_modal branches
+        reset!(list_s4)
         st.active_tab = Int32(5)
         st.light_mode = true
+        st.show_modal = false
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
         @test ui_s4.theme.bg == light_theme().bg
+        @test any(ui_s4.layout.nodes[i].id == widget_id("scene4_hm") for i in 1:ui_s4.layout.count)
         n_no_modal = Int(list_s4.count)
+
+        reset!(list_s4)
         st.show_modal = true
         Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
         @test Int(list_s4.count) > n_no_modal
+        @test any(ui_s4.layout.nodes[i].id == widget_id("btn_modal_close") for i in 1:ui_s4.layout.count)
     end
 end

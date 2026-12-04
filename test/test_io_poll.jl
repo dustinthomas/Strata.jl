@@ -513,6 +513,7 @@ using Strata
             io_close!(cli); io_close!(acc); io_close!(srv)
         end
 
+        # POSIX PTY serial tests run only on non-Windows hosts
         if !Sys.iswindows()
             master_fd = ccall(:posix_openpt, Cint, (Cint,), Strata._O_RDWR | Strata._O_NOCTTY)
             @test master_fd >= Cint(0)
@@ -527,14 +528,26 @@ using Strata
             try
                 tx_before = pty_ep.bytes_tx
                 payload = Vector{UInt8}(codeunits("BYTE!\n"))
-                @test io_write(pty_ep, payload, 6) == 6
+                w = io_write(pty_ep, payload, 6)
+                @test w == 6
                 @test pty_ep.bytes_tx == tx_before + Int64(6)
 
-                rbuf = zeros(UInt8, 16)
-                r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
-                                            master_fd, pointer(rbuf), Csize_t(16))
-                @test r == 6
-                @test String(rbuf[1:6]) == "BYTE!\n"
+                # Poll with a 200 ms timeout before reading so a failed write cannot hang on read()
+                if w == 6
+                    pfd = zeros(UInt8, 8)
+                    GC.@preserve pfd begin
+                        p = pointer(pfd)
+                        unsafe_store!(Ptr{Cint}(p), master_fd)
+                        unsafe_store!(Ptr{Int16}(p + 4), Strata.PLATFORM_POLLIN)
+                        prc = ccall(:poll, Cint, (Ptr{Cvoid}, Culong, Cint), p, Culong(1), Cint(200))
+                        @test prc == Cint(1)
+                    end
+                    rbuf = zeros(UInt8, 16)
+                    r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                master_fd, pointer(rbuf), Csize_t(16))
+                    @test r == 6
+                    @test String(rbuf[1:6]) == "BYTE!\n"
+                end
             finally
                 io_close!(pty_ep)
                 ccall(:close, Cint, (Cint,), master_fd)
