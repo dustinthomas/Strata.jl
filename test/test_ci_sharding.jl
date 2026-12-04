@@ -213,116 +213,158 @@ end
     @testset "CI gates, timeouts, caches, shard env & aggregator result logic" begin
         ci_txt = read(_O7_CI_YML, String)
         jobs = _o7_extract_jobs(ci_txt)
-        @test !isempty(jobs)
+        @test length(jobs) >= 1
 
         for (jname, jtxt) in jobs
+            m_ro = match(r"(?m)^    runs-on:\s*([^\s#]+)\s*$", jtxt)
+            @test m_ro !== nothing
+            if m_ro !== nothing
+                @test String(m_ro.captures[1]) == "ubuntu-latest"
+            end
+
             m_tmo = match(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jtxt)
             @test m_tmo !== nothing
-            @test parse(Int, m_tmo.captures[1]) >= 1
+            if m_tmo !== nothing
+                tmo = parse(Int, m_tmo.captures[1])
+                max_tmo = jname == "gauntlet" ? 60 : 30
+                @test 1 <= tmo <= max_tmo
+            end
         end
 
         # Aggregator job: preserved required check name, needs, if: always(), and result loop
         @test haskey(jobs, "gauntlet")
-        gtxt = jobs["gauntlet"]
-        m_needs = match(r"(?m)^    needs:\s*(\[[^\]]+\])\s*$", gtxt)
-        @test m_needs !== nothing
-        g_needs = _o7_parse_bracket_list(m_needs.captures[1])
-        @test g_needs == ["unit-tests", "examples-and-app", "trim-matrix", "crap"]
-        @test occursin(r"(?m)^    if:\s*always\(\)\s*$", gtxt)
+        if haskey(jobs, "gauntlet")
+            gtxt = jobs["gauntlet"]
+            m_needs = match(r"(?m)^    needs:\s*(\[[^\]]+\])\s*$", gtxt)
+            @test m_needs !== nothing
+            g_needs = m_needs !== nothing ? _o7_parse_bracket_list(m_needs.captures[1]) : String[]
+            @test g_needs == ["unit-tests", "examples-and-app", "trim-matrix", "crap"]
+            @test occursin(r"(?m)^    if:\s*always\(\)\s*$", gtxt)
 
-        m_loop = match(r"(?s)for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?);\s*do\s+(.*?)\bdone\b", gtxt)
-        @test m_loop !== nothing
-        loop_var = String(m_loop.captures[1])
-        loop_items = String(m_loop.captures[2])
-        loop_body = String(m_loop.captures[3])
-        checked_jobs = String[String(m.captures[1]) for m in eachmatch(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}", loop_items)]
-        @test length(checked_jobs) == length(g_needs)
-        @test Set(checked_jobs) == Set(g_needs)
-        @test occursin(Regex("\\[\\s*\"?\\\$" * loop_var * "\"?\\s*!=\\s*\"success\"\\s*\\]"), loop_body)
-        @test occursin(r"\bexit\s+1\b", loop_body)
+            m_loop = match(r"(?s)for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?);\s*do\s+(.*?)\bdone\b", gtxt)
+            @test m_loop !== nothing
+            if m_loop !== nothing
+                loop_var = String(m_loop.captures[1])
+                loop_items = String(m_loop.captures[2])
+                loop_body = String(m_loop.captures[3])
+                checked_jobs = String[String(m.captures[1]) for m in eachmatch(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}", loop_items)]
+                @test length(checked_jobs) == length(g_needs)
+                @test Set(checked_jobs) == Set(g_needs)
+                @test occursin(Regex("\\[\\s*\"?\\\$" * loop_var * "\"?\\s*!=\\s*\"success\"\\s*\\]"), loop_body)
+                @test occursin(r"\bexit\s+1\b", loop_body)
+            end
+        end
 
         # 1. unit-tests: dynamic shard count, STRATA_TEST_SHARD, Pkg.test(), ./run.sh test, test-png-bounds on shard 1
         @test haskey(jobs, "unit-tests")
-        utxt = jobs["unit-tests"]
-        m_ush = match(r"(?m)^        shard:\s*(\[[^\]]+\])\s*$", utxt)
-        @test m_ush !== nothing
-        u_shards = parse.(Int, _o7_parse_bracket_list(m_ush.captures[1]))
-        n_unit = length(u_shards)
-        @test n_unit >= 2
-        @test u_shards == collect(1:n_unit)
+        if haskey(jobs, "unit-tests")
+            utxt = jobs["unit-tests"]
+            m_ush = match(r"(?m)^        shard:\s*(\[[^\]]+\])\s*$", utxt)
+            @test m_ush !== nothing
+            if m_ush !== nothing
+                u_shards = parse.(Int, _o7_parse_bracket_list(m_ush.captures[1]))
+                n_unit = length(u_shards)
+                @test n_unit >= 2
+                @test u_shards == collect(1:n_unit)
 
-        u_steps = _o7_extract_steps(utxt)
-        test_steps = filter(s -> occursin("Pkg.test()", s) && occursin("./run.sh test", s), u_steps)
-        @test length(test_steps) == 1
-        @test occursin(Regex("STRATA_TEST_SHARD:\\s*\\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/$(n_unit)\\b"), test_steps[1])
+                u_steps = _o7_extract_steps(utxt)
+                test_steps = filter(s -> occursin("Pkg.test()", s) && occursin("./run.sh test", s), u_steps)
+                @test length(test_steps) == 1
+                if length(test_steps) == 1
+                    @test occursin(Regex("STRATA_TEST_SHARD:\\s*\\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/$(n_unit)\\b"), test_steps[1])
+                end
 
-        png_steps = filter(s -> occursin("./run.sh test-png-bounds", s), u_steps)
-        @test length(png_steps) == 1
-        @test occursin(r"(?m)^\s*if:\s*matrix\.shard\s*==\s*1\s*$", png_steps[1])
+                png_steps = filter(s -> occursin("./run.sh test-png-bounds", s), u_steps)
+                @test length(png_steps) == 1
+                if length(png_steps) == 1
+                    @test occursin(r"(?m)^\s*if:\s*matrix\.shard\s*==\s*1\s*$", png_steps[1])
+                end
+            end
+        end
 
         # 2. examples-and-app: all example suites, app + visual-check + e2e-ui; docs in docs.yml, showcase in runtests.jl
         @test haskey(jobs, "examples-and-app")
-        etxt = jobs["examples-and-app"]
-        @test !occursin("./run.sh docs", etxt)
-        @test !occursin("test_showcase_example.jl", etxt)
-        @test occursin("test_showcase_example.jl", read(_O7_RUNTESTS_JL, String))
-        for ex in _O7_EXPECTED_EXAMPLES
-            @test occursin(ex, etxt)
+        if haskey(jobs, "examples-and-app")
+            etxt = jobs["examples-and-app"]
+            @test !occursin("./run.sh docs", etxt)
+            @test !occursin("test_showcase_example.jl", etxt)
+            @test occursin("test_showcase_example.jl", read(_O7_RUNTESTS_JL, String))
+            for ex in _O7_EXPECTED_EXAMPLES
+                @test occursin(ex, etxt)
+            end
+            @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
-        @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
 
         # 3. trim-matrix: covers all 10 trim targets without drops or duplicates
         @test haskey(jobs, "trim-matrix")
-        ttxt = jobs["trim-matrix"]
-        seen_targets = String[]
-        for m in eachmatch(r"(?m)^\s+targets:\s*\"([^\"]+)\"\s*$", ttxt)
-            append!(seen_targets, split(m.captures[1]))
+        if haskey(jobs, "trim-matrix")
+            ttxt = jobs["trim-matrix"]
+            seen_targets = String[]
+            for m in eachmatch(r"(?m)^\s+targets:\s*\"([^\"]+)\"\s*$", ttxt)
+                append!(seen_targets, split(m.captures[1]))
+            end
+            @test length(seen_targets) == length(_O7_EXPECTED_TRIM_TARGETS)
+            @test Set(seen_targets) == _O7_EXPECTED_TRIM_TARGETS
         end
-        @test length(seen_targets) == length(_O7_EXPECTED_TRIM_TARGETS)
-        @test Set(seen_targets) == _O7_EXPECTED_TRIM_TARGETS
 
         # 4. crap-coverage -> crap: dynamic shard count matches STRATA_TEST_SHARD and --lcov count
         @test haskey(jobs, "crap-coverage")
         @test haskey(jobs, "crap")
-        cctxt = jobs["crap-coverage"]
-        m_csh = match(r"(?m)^        shard:\s*(\[[^\]]+\])\s*$", cctxt)
-        @test m_csh !== nothing
-        c_shards = parse.(Int, _o7_parse_bracket_list(m_csh.captures[1]))
-        n_crap = length(c_shards)
-        @test n_crap >= 2
-        @test c_shards == collect(1:n_crap)
-        @test occursin(Regex("STRATA_TEST_SHARD:\\s*\\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/$(n_crap)\\b"), cctxt)
-        @test occursin("include(\"test/runtests.jl\"); include(\"test/visual_regression.jl\")", cctxt)
-        @test occursin("include(\"test/runtests.jl\")", cctxt)
-        @test occursin(r"name:\s*crap-lcov-shard-\$\{\{\s*matrix\.shard\s*\}\}", cctxt)
+        c_shards = Int[]
+        if haskey(jobs, "crap-coverage")
+            cctxt = jobs["crap-coverage"]
+            m_csh = match(r"(?m)^        shard:\s*(\[[^\]]+\])\s*$", cctxt)
+            @test m_csh !== nothing
+            if m_csh !== nothing
+                c_shards = parse.(Int, _o7_parse_bracket_list(m_csh.captures[1]))
+                n_crap = length(c_shards)
+                @test n_crap >= 2
+                @test c_shards == collect(1:n_crap)
+                @test occursin(Regex("STRATA_TEST_SHARD:\\s*\\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/$(n_crap)\\b"), cctxt)
+            end
+            @test occursin("include(\"test/runtests.jl\"); include(\"test/visual_regression.jl\")", cctxt)
+            @test occursin("include(\"test/runtests.jl\")", cctxt)
+            @test occursin(r"name:\s*crap-lcov-shard-\$\{\{\s*matrix\.shard\s*\}\}", cctxt)
+        end
 
-        ctxt = jobs["crap"]
-        m_cneeds = match(r"(?m)^    needs:\s*(\[[^\]]+\])\s*$", ctxt)
-        @test m_cneeds !== nothing
-        @test _o7_parse_bracket_list(m_cneeds.captures[1]) == ["crap-coverage"]
-        lcov_ids = Int[parse(Int, String(m.captures[1])) for m in eachmatch(r"--lcov=build/crap-lcov/lcov-shard-(\d+)\.info", ctxt)]
-        @test length(lcov_ids) == n_crap
-        @test Set(lcov_ids) == Set(c_shards)
+        if haskey(jobs, "crap")
+            ctxt = jobs["crap"]
+            m_cneeds = match(r"(?m)^    needs:\s*(\[[^\]]+\])\s*$", ctxt)
+            @test m_cneeds !== nothing
+            if m_cneeds !== nothing
+                @test _o7_parse_bracket_list(m_cneeds.captures[1]) == ["crap-coverage"]
+            end
+            if !isempty(c_shards)
+                lcov_ids = Int[parse(Int, String(m.captures[1])) for m in eachmatch(r"--lcov=build/crap-lcov/lcov-shard-(\d+)\.info", ctxt)]
+                @test length(lcov_ids) == length(c_shards)
+                @test Set(lcov_ids) == Set(c_shards)
+            end
+        end
 
         # 5. Apt and Julia caches + cache keys on heavy jobs
         for jname in ("unit-tests", "examples-and-app", "trim-matrix", "crap-coverage")
+            haskey(jobs, jname) || continue
             jsteps = _o7_extract_steps(jobs[jname])
             apt_steps = filter(s -> occursin("Cache apt archives", s), jsteps)
             @test length(apt_steps) == 1
-            @test occursin("apt-sdl2-ft-dejavu-", apt_steps[1])
-            @test occursin("hashFiles('.github/workflows/ci.yml')", apt_steps[1])
+            if length(apt_steps) == 1
+                @test occursin("apt-sdl2-ft-dejavu-", apt_steps[1])
+                @test occursin("hashFiles('.github/workflows/ci.yml')", apt_steps[1])
+            end
 
             jl_steps = filter(s -> occursin("Cache Julia", s), jsteps)
             @test length(jl_steps) == 1
-            @test occursin("Project.toml", jl_steps[1])
-            @test occursin("test/Project.toml", jl_steps[1])
-            @test occursin("Manifest.toml", jl_steps[1])
-            if jname == "crap-coverage"
-                @test occursin(r"(?m)^\s+key:\s*.*julia-1\.12-deps-", jl_steps[1])
-                @test occursin(r"(?m)^\s+restore-keys:.*\r?\n\s+.*julia-1\.12-deps-", jl_steps[1])
-                @test !occursin("~/.julia/compiled", jl_steps[1])
-            else
-                @test occursin(r"(?m)^\s+key:\s*.*julia-1\.12-\$\{\{", jl_steps[1])
+            if length(jl_steps) == 1
+                @test occursin("Project.toml", jl_steps[1])
+                @test occursin("test/Project.toml", jl_steps[1])
+                @test occursin("Manifest.toml", jl_steps[1])
+                if jname == "crap-coverage"
+                    @test occursin(r"(?m)^\s+key:\s*.*julia-1\.12-deps-", jl_steps[1])
+                    @test occursin(r"(?m)^\s+restore-keys:.*\r?\n\s+.*julia-1\.12-deps-", jl_steps[1])
+                    @test !occursin("~/.julia/compiled", jl_steps[1])
+                else
+                    @test occursin(r"(?m)^\s+key:\s*.*julia-1\.12-\$\{\{", jl_steps[1])
+                end
             end
         end
     end
@@ -493,11 +535,19 @@ end
             @test get(da_rep, ln_a, -1) == 2
             @test get(da_rep, ln_b, -1) == 3
 
-            res = Base.invokelatest(collect_fn, String["src/types.jl", "src/snapshot.jl"], merged)
-            r_types = first(filter(r -> r.file == "src/types.jl" && r.line == m_types.line, res))
-            r_snap = first(filter(r -> r.file == "src/snapshot.jl" && r.line == m_snap.line, res))
-            @test r_types.inst_lines == 3 && r_types.hit_lines == 3 && r_types.cov == 1.0
-            @test r_snap.inst_lines == 2 && r_snap.hit_lines == 2 && r_snap.cov == 1.0
+        res = Base.invokelatest(collect_fn, String["src/types.jl", "src/snapshot.jl"], merged)
+            r_types_list = filter(r -> r.file == "src/types.jl" && r.line == m_types.line, res)
+            r_snap_list = filter(r -> r.file == "src/snapshot.jl" && r.line == m_snap.line, res)
+            @test length(r_types_list) == 1
+            @test length(r_snap_list) == 1
+            if length(r_types_list) == 1
+                r_types = r_types_list[1]
+                @test r_types.inst_lines == 3 && r_types.hit_lines == 3 && r_types.cov == 1.0
+            end
+            if length(r_snap_list) == 1
+                r_snap = r_snap_list[1]
+                @test r_snap.inst_lines == 2 && r_snap.hit_lines == 2 && r_snap.cov == 1.0
+            end
 
             # End-to-end CLI check: multiple --lcov= flags must merge rather than last-wins
             julia_exe = first(Base.julia_cmd().exec)
