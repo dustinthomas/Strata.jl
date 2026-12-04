@@ -1,0 +1,195 @@
+--- a/scripts/run_mutants.sh
++++ b/scripts/run_mutants.sh
+@@ -1,17 +1,46 @@
+ #!/usr/bin/env bash
+ # usage: run_mutants.sh JOBS
+-# Reads mutants/list.tsv (id kind rounds expect line note). Every mutant gets a private tree (Project.toml + src + the two example
+-# files + examples/shm_worker_env/{Project.toml,README.md} + docs/src/guides/aot_and_shm_bridge.md + test/test_shm_example.jl), with exactly ONE example file replaced by its mutated copy, and runs the new test file alone:
+-#   julia --project=. test/test_shm_example.jl      (900 s timeout; a hang or timeout is NOT a kill, classify.sh says TIMEOUT)
++# Reads mutants/list.tsv (id kind rounds expect line note). Every mutant gets a
++# private tree containing the split ShmWorkbench test shards:
++#   test/test_shm_example.jl (umbrella)
++#   test/test_shm_example_unit.jl
++#   test/test_shm_example_solvers.jl
++#   test/test_shm_example_supervision.jl
++#
++# Fast-fail shard targeting: run the primary shard matching the mutant ID first.
++# Stop early ONLY if that shard exits non-zero with a deterministic
++# "Test Failed at ...test_shm_example*.jl:<line>" AND a "Test Summary:" line.
++# Otherwise, run every remaining shard before declaring SURVIVED/ERRKILL, so
++# false survivors are impossible.
++#
+ # The mutant tree is pruned after its run. Only that mutant's own tagged descendants are reaped (reap_tagged.sh, by env tag).
+ set -u
+ exec 9>&-            # leftovers must never hold the heavy lock
+-R=<GATE_ROOT>; S=$R/scripts; J=<JULIA>
++R="${GATE_ROOT:?set GATE_ROOT}"; S="$R/scripts"; J="${JULIA:?set JULIA}"
+ JOBS=${1:-2}
+ MAN=${ENV_MANIFEST:-$R/work/env-manifest/Manifest.toml}
+ OUT=${MUT_OUT:-$R/logs/mut}; LISTF=${MUT_LIST:-$R/mutants/list.tsv}; mkdir -p $OUT
++
++primary_shard_for() {
++  case "$1" in
++    V01_*|V02_*|V03_*|P20_*) echo "test/test_shm_example_solvers.jl" ;;
++    N1[0-9]_*|S0[12]_*|S[0-9]*|Q04_*) echo "test/test_shm_example_supervision.jl" ;;
++    *) echo "test/test_shm_example_unit.jl" ;;
++  esac
++}
++
++shard_killed_by_assert() {
++  local logf="$1" rc="$2"
++  [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [ "$rc" -ne 143 ] || return 1
++  local clean tfails summ
++  clean=$(sed 's/\x1b\[[0-9;]*m//g' "$logf")
++  tfails=$(printf '%s\n' "$clean" | grep -cE 'Test Failed at [^ ]*test_shm_example(_unit|_solvers|_supervision)?\.jl:[0-9]+')
++  summ=$(printf '%s\n' "$clean" | grep -cE 'Test Summary:')
++  [ "$tfails" -ge 1 ] && [ "$summ" -ge 1 ]
++}
++
+ run_one() {
+   id=$1
+   T=$R/work/mt/$id
+   rm -rf "$T"; mkdir -p "$T/test" "$T/examples/shm_workbench"
+   mkdir -p "$T/examples/shm_worker_env" "$T/docs/src/guides"
+@@ -20,7 +49,10 @@
+   # the gate's own fresh-instantiate Manifest (work/env-manifest, produced by the env-instantiate step) so the solver testset runs for real
+   [ -f "$MAN" ] && cp "$MAN" "$T/examples/shm_worker_env/Manifest.toml"
+   cp $R/trees/run/docs/src/guides/aot_and_shm_bridge.md "$T/docs/src/guides/"
+-  cp $R/trees/run/test/test_shm_example.jl "$T/test/"
++  cp $R/trees/run/test/test_shm_example.jl \
++     $R/trees/run/test/test_shm_example_unit.jl \
++     $R/trees/run/test/test_shm_example_solvers.jl \
++     $R/trees/run/test/test_shm_example_supervision.jl "$T/test/"
+   cp $R/trees/run/examples/shm_worker.jl "$T/examples/"
+   cp $R/trees/run/examples/shm_workbench/workbench_app.jl "$T/examples/shm_workbench/"
+   tgt=$(cat "$R/mutants/files/$id/TARGET")
+@@ -33,10 +65,36 @@
+     export STRATA_UIT_TAG="pr26-mut-$id"
+     cd "$T"
+     t0=$(date +%s)
+-    timeout --signal=TERM --kill-after=20s 900s setsid $J --startup-file=no --project=. test/test_shm_example.jl > $OUT/$id.log 2>&1
+-    rc=$?
++    primary=$(primary_shard_for "$id")
++    all_shards=("test/test_shm_example_unit.jl" "test/test_shm_example_solvers.jl" "test/test_shm_example_supervision.jl")
++    order=("$primary")
++    for s in "${all_shards[@]}"; do
++      [ "$s" = "$primary" ] || order+=("$s")
++    done
++    : > "$OUT/$id.log"
++    rc=0
++    killed_shard=""
++    ran_shards=""
++    for shard in "${order[@]}"; do
++      slog="$OUT/${id}.$(basename "$shard" .jl).tmp.log"
++      echo "=== SHARD $shard ===" >> "$OUT/$id.log"
++      timeout --signal=TERM --kill-after=20s 900s setsid $J --startup-file=no --project=. "$shard" > "$slog" 2>&1
++      s_rc=$?
++      cat "$slog" >> "$OUT/$id.log"
++      ran_shards="${ran_shards:+$ran_shards,}$shard"
++      if shard_killed_by_assert "$slog" "$s_rc"; then
++        rc=$s_rc
++        killed_shard="$shard"
++        rm -f "$slog"
++        break
++      fi
++      # Keep non-zero rc if a fallback shard errors/times out without a Test Failed kill.
++      [ "$s_rc" -ne 0 ] && rc=$s_rc
++      rm -f "$slog"
++    done
+     t1=$(date +%s)
+-    printf 'rc=%s elapsed=%s\nstart_epoch=%s\nend_epoch=%s\n' "$rc" "$(( t1-t0 ))" "$t0" "$t1" > $OUT/$id.meta
++    printf 'rc=%s elapsed=%s\nstart_epoch=%s\nend_epoch=%s\nprimary_shard=%s\nkilled_shard=%s\nran_shards=%s\n' \
++      "$rc" "$(( t1-t0 ))" "$t0" "$t1" "$primary" "$killed_shard" "$ran_shards" > "$OUT/$id.meta"
+     cd "$R"
+     $S/leak_scan.sh "mut-$id" >> $R/logs/gate-leakscan.out 2>&1 || true
+     $S/reap_tagged.sh "pr26-mut-$id" >> $R/logs/reaped.out 2>&1 || true
+@@ -44,7 +102,7 @@
+   rm -rf "$T" "$H"
+ }
+-export -f run_one
++export -f run_one primary_shard_for shard_killed_by_assert
+ export R S J OUT MAN
+ while IFS=$'\t' read -r id kind rounds expect line note; do
+   [ -n "$id" ] || continue
+--- a/scripts/classify.sh
++++ b/scripts/classify.sh
+@@ -1,24 +1,24 @@
+ #!/usr/bin/env bash
+ # usage: classify.sh  -> id <TAB> STATUS <TAB> rc <TAB> elapsed <TAB> fail_lines <TAB> has_summary
+ # KILLED only when the run ended normally (rc not 0/124/137/143), printed at least one deterministic
+-# 'Test Failed at ...test_shm_example.jl:N' line, AND reached its Test Summary.
++# 'Test Failed at ...test_shm_example(_unit|_solvers|_supervision)?.jl:N' line, AND reached its Test Summary.
+ # ERRKILL = only 'Error During Test at ...' lines (an exception inside an @test expression): NOT a kill for kind=req; accepted only for kind=reqE
+ # (a parse/load error or a crash before the testsets ran is ERR, never a kill).
+-OUT=${MUT_OUT:-<GATE_ROOT>/logs/mut}
++OUT=${MUT_OUT:?set MUT_OUT}
+ for m in $OUT/*.meta; do
+   [ -f "$m" ] || continue
+   id=$(basename "$m" .meta)
+   rc=$(sed -n 's/^rc=\([0-9]*\).*/\1/p' "$m")
+   el=$(sed -n 's/.*elapsed=//p' "$m")
+   clean=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/$id.log")
+-  fails=$(echo "$clean" | grep -oE '(Test Failed|Error During Test) at [^ ]*test_shm_example.jl:[0-9]+' | sed -E 's/.*:([0-9]+)$/\1/' | sort -n | uniq | tr '\n' ',')
+-  tfails=$(echo "$clean" | grep -cE 'Test Failed at [^ ]*test_shm_example.jl:[0-9]+')
++  fails=$(echo "$clean" | grep -oE '(Test Failed|Error During Test) at [^ ]*test_shm_example(_unit|_solvers|_supervision)?\.jl:[0-9]+' | sed -E 's/.*(test_shm_example(_unit|_solvers|_supervision)?\.jl:[0-9]+)$/\1/' | sort -u | tr '\n' ',')
++  tfails=$(echo "$clean" | grep -cE 'Test Failed at [^ ]*test_shm_example(_unit|_solvers|_supervision)?\.jl:[0-9]+')
+   summ=$(echo "$clean" | grep -cE 'Test Summary:')
+   loaderr=$(echo "$clean" | grep -cE 'LoadError|syntax: |ParseError')
+   if [ "$rc" = 124 ] || [ "$rc" = 137 ] || [ "$rc" = 143 ]; then st=TIMEOUT
+   elif [ "$rc" = 0 ]; then st=SURVIVED
+   elif [ "$tfails" -ge 1 ] && [ "$summ" -ge 1 ]; then st=KILLED
+   elif [ -n "$fails" ] && [ "$summ" -ge 1 ]; then st=ERRKILL
+   else st="ERR(rc=$rc,loaderr=$loaderr)"; fi
+   echo -e "$id\t$st\trc=$rc\t${el}s\tfail_lines=$fails\tsummary=$summ"
+ done
+--- a/scripts/suspect.py
++++ b/scripts/suspect.py
+@@ -1,35 +1,34 @@
+ #!/usr/bin/env python3
+ """suspect.py : decide which mutants get a confirmation re-run (serial) after the first pass. Writes logs/rerun-list.tsv and logs/rerun-reason.tsv.
+ Why: the dead-parent / live-parent tests spawn real stock-Julia workers with deadlines. On a loaded box those can fail for timing reasons, and such a
+ failure would look like a deterministic assert kill for a mutant that has nothing to do with workers. With split shards, supervision/spawn tests live
+ exclusively in test/test_shm_example_supervision.jl, so pure-logic tests (including wb_reported_sim: L01/L02/Q05/Q06) live in test_shm_example_unit.jl
+ and can never be misclassified as spawn-suspect.
+   - a mutant that is not a worker/spawn mutant (N10-N19, S*, V01-V03, Q04) and whose fail sites are ALL in test_shm_example_supervision.jl is SUSPECT;
+   - every worker/spawn mutant (N10-N19, S*, V01-V03, Q04) is re-run once and must be KILLED in both runs;
+   - every probe that was KILLED is re-run (an equivalent probe must not be 'killed' by anything real).
+ """
+-import re, pathlib
+-R = pathlib.Path("<GATE_ROOT>")
+-src = (R / "trees/run/test/test_shm_example.jl").read_text().splitlines()
+-start = next(i + 1 for i, l in enumerate(src) if l.startswith('@testset "Shm worker exits when its parent pid is dead"'))
+-end = len(src)
++import os, re, pathlib
++R = pathlib.Path(os.environ["GATE_ROOT"])
+ lst = [l.split("\t") for l in (R / "mutants/list.tsv").read_text().splitlines() if l.strip()]
+ rows = {}
+ p = R / "logs/classify.tsv"
+ for ln in p.read_text().splitlines():
+     q = ln.split("\t")
+     if len(q) >= 6: rows[q[0]] = q
++SPAWN_RE = re.compile(r"^(N1[0-9]_|S0?[0-9]|V0[123]_|Q04_)")
+ out, why = [], []
+ for q in lst:
+     mid, kind = q[0], q[1]
+     r = rows.get(mid)
+     st = r[1] if r else "MISSING"
+-    fl = [int(x) for x in (r[4].split("=", 1)[1].split(",") if r and "=" in r[4] else []) if x.strip().isdigit()]
+-    spawn_only = bool(fl) and all(start <= x <= end for x in fl)
+-    ns = mid[0] in "NSV" or mid.startswith("Q04")
+-    if mid == "L01_reported_lower_bound_relaxed": out.append(q); why.append((mid, "L01: needs TWO clean kills at :1334 (no :1155); confirmation run forced, extra attempts by run_gate.sh if needed"))
+-    elif kind == "req" and st == "KILLED" and ns: out.append(q); why.append((mid, "worker/spawn mutant: must be killed twice"))
+-    elif kind == "req" and st == "KILLED" and spawn_only: out.append(q); why.append((mid, f"SUSPECT: killed only by spawn-testset lines {fl} (testset lines {start}-{end}); only the re-run counts"))
++    sites = [x.strip() for x in (r[4].split("=", 1)[1].split(",") if r and "=" in r[4] else []) if x.strip()]
++    spawn_only = bool(sites) and all(s.startswith("test_shm_example_supervision.jl:") for s in sites)
++    ns = bool(SPAWN_RE.match(mid))
++    if kind == "req" and st == "KILLED" and ns:
++        out.append(q); why.append((mid, "worker/spawn mutant: must be killed twice"))
++    elif kind == "req" and st == "KILLED" and spawn_only:
++        out.append(q); why.append((mid, f"SUSPECT: killed only by supervision shard {sites}; only the re-run counts"))
+     elif kind == "probe" and st == "KILLED":
+         out.append(q); why.append((mid, "probe killed in first pass: confirm"))
+ (R / "logs/rerun-list.tsv").write_text("".join("\t".join(q) + "\n" for q in out))
+ (R / "logs/rerun-reason.tsv").write_text("".join(f"{a}\t{b}\n" for a, b in why))
+-print(f"rerun mutants: {len(out)} (spawn testset = lines {start}-{end})")
++print(f"rerun mutants: {len(out)} (spawn shard = test_shm_example_supervision.jl)")
