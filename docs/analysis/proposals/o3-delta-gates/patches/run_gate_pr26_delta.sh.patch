@@ -1,0 +1,47 @@
+--- a/scripts/run_gate.sh
++++ b/scripts/run_gate.sh
+@@ -221,9 +221,33 @@
+   $S/run_iso.sh "$name" "$@" 9>&-
+ }
+ 
+-# ---- 1. docs. CARRY=0 (default): everything is re-run, nothing is carried over.
++# ---- 1. docs & verified delta-gate planning (provably sound byte-identity carry-over).
+ CARRY=${CARRY:-0}
+-if [ "$CARRY" = 1 ]; then printf "%s\n" docs run-app e2e-ui trim shm-lab-trim sims > $ROOT/logs/CARRIED-OVER.txt; note "carried over from the 9b733cd gate (strata-stress/pr26 @ 9b733cd) by byte-identity: $(tr '\n' ' ' < $ROOT/logs/CARRIED-OVER.txt)"; else printf "NONE: nothing is carried over from f8fc3eb8 or 9b733cd. docs, golden, e2e-ui, trim, shm-lab-trim, the 4 sims, env install, baseline, mutants, Pkg.test, run.sh test, apps, crap and DE7 are all re-run on a05024b1.\nReference only (byte-identity proven by verify_tree.sh, logs/verify-at-start.txt): src/ and examples/ identical to 9b733cd and f8fc3eb8 (70 files, notes/ref/src-examples.sha256); test/test_shm_example.jl differs from f8fc3eb8 only at line 1152 (30.0 -> 120.0).\n" > $ROOT/logs/CARRIED-OVER.txt; note "CARRIED-OVER: none, everything re-run"; fi
++DELTA_FROM=${DELTA_FROM:-}
++MUT_LIST_P1="$ROOT/mutants/list.tsv"
++if [ -n "$DELTA_FROM" ] && [ -d "$DELTA_FROM/trees/run" ]; then
++  python3 $ROOT/trees/run/scripts/delta_gate.py extract-uit --gate-dir "$DELTA_FROM" --out-json "$ROOT/logs/prev-results.json"
++  python3 $ROOT/trees/run/scripts/delta_gate.py plan \
++    --prev-tree "$DELTA_FROM/trees/run" \
++    --curr-tree "$ROOT/trees/run" \
++    --prev-results "$ROOT/logs/prev-results.json" \
++    --mutants-tsv "$ROOT/mutants/list.tsv" \
++    --prev-mutants-dir "$DELTA_FROM/mutants/files" \
++    --curr-mutants-dir "$ROOT/mutants/files" \
++    --out-json "$ROOT/logs/delta-plan.json" \
++    --out-carry-txt "$ROOT/logs/CARRIED-OVER.txt" \
++    --out-run-mutants "$ROOT/logs/delta-mutants.tsv" \
++    --out-carried-mutants "$ROOT/logs/carried-mutants.tsv"
++  CARRY=1
++  MUT_LIST_P1="$ROOT/logs/delta-mutants.tsv"
++  note "delta-gate planned from $DELTA_FROM: carried=$(tr '\n' ' ' < $ROOT/logs/CARRIED-OVER.txt)"
++elif [ "$CARRY" = 1 ]; then
++  printf "%s\n" docs run-app e2e-ui trim shm-lab-trim sims > $ROOT/logs/CARRIED-OVER.txt
++  note "carried over by byte-identity: $(tr '\n' ' ' < $ROOT/logs/CARRIED-OVER.txt)"
++else
++  printf "NONE\n" > $ROOT/logs/CARRIED-OVER.txt
++  note "CARRIED-OVER: none, everything re-run"
++fi
+ if [ "$CARRY" != 1 ] && ! step_done docs; then
+   rm -rf $ROOT/work/docs; cp -a $ROOT/trees/run $ROOT/work/docs
+   step docs 3000 $ROOT/work/docs bash $S/docs_step.sh $ROOT/work/docs
+@@ -264,7 +288,7 @@
+ 
+ # ---- 3. mutants (examples/ code, killed by test/test_shm_example.jl asserts)
+ if ! step_done mutants; then
+-  $S/run_mutants.sh 1 9>&-; $S/classify.sh > $ROOT/logs/classify.tsv
++  MUT_LIST="$MUT_LIST_P1" $S/run_mutants.sh 1 9>&-; $S/classify.sh > $ROOT/logs/classify.tsv
+   # confirmation pass (serial): spawn mutants twice, suspect timing kills re-judged (see scripts/suspect.py)
+   python3 $S/suspect.py | tee -a $P
+   if [ -s $ROOT/logs/rerun-list.tsv ]; then

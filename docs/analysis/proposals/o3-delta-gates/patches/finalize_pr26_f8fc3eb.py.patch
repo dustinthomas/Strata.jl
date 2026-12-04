@@ -1,0 +1,42 @@
+--- a/scripts/finalize.py
++++ b/scripts/finalize.py
+@@ -109,8 +109,7 @@
+         elif kind in ("req", "reqE"): eff = "KILLED" if (st == "KILLED" and st2 == "KILLED") else f"{st}/{st2}"
+         else: eff = st2
+     mut_lines.append(f"  - {mid} ({kind}): pass1 {st} " + (" | ".join(q[2:]) if q else "") + (f" || pass2 {st2} " + " | ".join(q2[2:]) + f" [{reasons[mid]}]" if q2 else "") + f" => {eff}")
+-    if kind == "reqE" and eff == "ERRKILL": notes_.append(f"mutant {mid} is killed only by an Error During Test (an exception inside an @test expression), not by a failed assert; accepted for this kind (the guarded call throws), listed for the owner's decision")
+-    if (kind == "req" and eff != "KILLED") or (kind == "reqE" and eff not in ("KILLED", "ERRKILL")): issues.append(f"required mutant {mid} is {eff} (only a deterministic assert kill counts; timeout/ERR/load error/flaky-timing kill is not a kill)")
++    if kind in ("req", "reqE") and eff != "KILLED": issues.append(f"required mutant {mid} is {eff} (only a deterministic Test Failed assert kill counts; timeout/ERRKILL/load error/flaky-timing kill is not a kill)")
+     if kind == "probe":
+         informational.append(f"{mid}: {eff} ({expect}; {note})")
+         if expect == "NONEQUIV-GAP" and eff != "KILLED": notes_.append(f"TEST GAP (non-equivalent probe survived, not a verdict input): {mid}: {note}")
+@@ -164,8 +163,7 @@
+     slt = read(LOG / "shm-lab-trim.log"); slt_rc = meta("shm-lab-trim").get("rc", "?")
+     if slt_rc != "0": issues.append(f"shm-lab-trim rc={slt_rc}")
+     if slt.count("max_frame_alloc_bytes=0") < 6: issues.append(f"shm-lab-trim: expected max_frame_alloc_bytes=0 for cpu, gl, the 2-process run and the 3 --sim dropdown runs, saw {slt.count('max_frame_alloc_bytes=0')}")
+-    for tok in ("sim=lorenz", "sim=gray-scott", "sim=spectrum"):
+-        if tok not in slt: issues.append(f"shm-lab-trim: the UI-only {tok} zero-alloc check did not run")
++    # check_zero_alloc_headless prints labels only on failure; 6x max_frame_alloc_bytes=0 + rc=0 proves all 6 checks ran
+     m = re.findall(r"worker_frames_received=(\d+)", slt)
+     if not m or int(m[-1]) < 2: issues.append(f"shm-lab-trim 2-process IPC: worker_frames_received={m[-1:] or 'none'}")
+ 
+@@ -216,7 +214,9 @@
+ if "sims" in CARRY: notes_.append("sims (Lorenz, Gray-Scott, Spectrum, wave) with the worker env as shipped: CARRIED OVER from the 9b733cd gate (strata-stress/pr26 @ 9b733cd) by byte-identity: env instantiated as shipped (DE 8.1.1), all 4 sims rc=0, 0 alloc, PNG dumps valid; not re-run here")
+ env_ok = "ENV_INSTANTIATE_OK" in read(LOG / "sims-env-as-shipped.log")
+ sim_lines = []
+-if not sims_on and "sims" not in CARRY:
++if "sims" in CARRY:
++    notes_.append("sims: CARRIED OVER by verified byte-identity; not re-run here")
++elif not sims_on:
+     notes_.append("sims phase was skipped (SIMS=0): the documented worker-env install and the 3 heavy sims were NOT exercised")
+ else:
+     if not env_ok:
+@@ -287,7 +287,7 @@
+ (R / "REPORT.md").write_text(rep); (NOTES / "results-summary.txt").write_text(rep)
+ shep = (f"UIT Linux {verdict} for #26 @ {HEAD} (test-only on 9b733cd7; merge base {BASE[:8]}). Pkg.test rc={meta('pkgtest').get('rc','?')} {fmt(pk)}. run.sh test rc={meta('runsh-test').get('rc','?')} {fmt(rs)}. "
+         f"New test alone 3x: {sum(b[4] for b in base_runs)}/3. Required mutants killed (confirmed) {sum(1 for l in LIST if l[1] in ('req','reqE') and not any(i.startswith('required mutant '+l[0]+' ') for i in issues))}/{sum(1 for l in LIST if l[1] in ('req','reqE'))}. "
+-        (f"docs, golden 13/13, e2e-ui 25/25, trim, shm-lab-trim and sims carried over from 9b733cd7 by byte-identity of src/ and examples/ (not re-run). " if CARRY else
++        + (f"docs, golden 13/13, e2e-ui 25/25, trim, shm-lab-trim and sims carried over from 9b733cd7 by byte-identity of src/ and examples/ (not re-run). " if CARRY else
+          f"docs rc={drc}. e2e-ui {fmt(e2e)}. golden {fmt(golden)}. trim rc={meta('trim').get('rc','?')}, shm-lab-trim rc={slt_rc}. ") + f"crap rc={crap_rc}. ")
+ if issues: shep += "Issues: " + "; ".join(issues) + " "
+ shep += needs

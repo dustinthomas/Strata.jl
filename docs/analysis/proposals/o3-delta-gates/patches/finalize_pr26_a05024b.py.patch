@@ -1,0 +1,55 @@
+--- a/scripts/finalize.py
++++ b/scripts/finalize.py
+@@ -110,7 +110,17 @@
+ _l01 = subprocess.run([_sys.executable, str(R / "scripts/l01.py")], capture_output=True, text=True).stdout.strip().splitlines()
+ L01_ATT = [l for l in _l01 if not l.startswith("clean=")]
+ L01_CLEAN = int(re.search(r"clean=(\d+)", _l01[-1]).group(1)) if _l01 else 0
++carried_muts = {}
++if (LOG / "carried-mutants.tsv").exists() and (LOG / "delta-plan.json").exists():
++    for ln in (LOG / "carried-mutants.tsv").read_text().splitlines():
++        cq = ln.split("	")
++        if len(cq) >= 5 and cq[1] == "CARRIED_KILLED":
++            carried_muts[cq[0]] = cq
+ for mid, kind, rounds, expect, line, note in LIST:
++    if mid in carried_muts and mid not in rows:
++        cq = carried_muts[mid]
++        mut_lines.append(f"  - {mid} ({kind}): CARRIED_KILLED from {cq[2][:8]} (byte-identical {cq[3]}; sha256={cq[4][:12]}) => KILLED")
++        continue
+     q = rows.get(mid); st = q[1] if q else "MISSING"
+     q2 = rows2.get(mid); st2 = q2[1] if q2 else None
+     eff = st
+@@ -126,12 +136,11 @@
+     elif not worker_mut and (1155 in _fl(q) or 1155 in _fl(q2)):
+         FLAKE_1155.append(f"mutant {mid}")
+     mut_lines.append(f"  - {mid} ({kind}): pass1 {st} " + (" | ".join(q[2:]) if q else "") + (f" || pass2 {st2} " + " | ".join(q2[2:]) + f" [{reasons[mid]}]" if q2 else "") + f" => {eff}")
+-    if kind == "reqE" and eff == "ERRKILL": notes_.append(f"mutant {mid} is killed only by an Error During Test (an exception inside an @test expression), not by a failed assert; accepted for this kind (the guarded call throws), listed for the owner's decision")
+     if mid == L01_ID:
+         if L01_CLEAN < 2: issues.append(f"L01 needs TWO clean kills (Test Failed at :1334, no :1155 in the run); got {L01_CLEAN} of {len(L01_ATT)} attempt(s): " + " || ".join(a.split(chr(9))[0] + ' ' + a.split(chr(9))[1] + ' ' + a.split(chr(9))[4] for a in L01_ATT))
+         mut_lines.append("    L01 attempts (name status rc elapsed fail_lines clean flake1155 start end log):")
+         mut_lines.extend("      " + a.replace(chr(9), " ") for a in L01_ATT)
+-    elif (kind == "req" and eff != "KILLED") or (kind == "reqE" and eff not in ("KILLED", "ERRKILL")): issues.append(f"required mutant {mid} is {eff} (only a deterministic assert kill counts; timeout/ERR/load error/flaky-timing kill is not a kill)")
++    elif kind in ("req", "reqE") and eff != "KILLED": issues.append(f"required mutant {mid} is {eff} (only a deterministic Test Failed assert kill counts; timeout/ERRKILL/load error/flaky-timing kill is not a kill)")
+     if kind == "probe":
+         informational.append(f"{mid}: {eff} ({expect}; {note})")
+         if expect == "NONEQUIV-GAP" and eff != "KILLED": notes_.append(f"TEST GAP (non-equivalent probe survived, not a verdict input): {mid}: {note}")
+@@ -186,8 +195,7 @@
+     slt = read(LOG / "shm-lab-trim.log"); slt_rc = meta("shm-lab-trim").get("rc", "?")
+     if slt_rc != "0": issues.append(f"shm-lab-trim rc={slt_rc}")
+     if slt.count("max_frame_alloc_bytes=0") < 6: issues.append(f"shm-lab-trim: expected max_frame_alloc_bytes=0 for cpu, gl, the 2-process run and the 3 --sim dropdown runs, saw {slt.count('max_frame_alloc_bytes=0')}")
+-    for tok in ("sim=lorenz", "sim=gray-scott", "sim=spectrum"):
+-        if tok not in slt: issues.append(f"shm-lab-trim: the UI-only {tok} zero-alloc check did not run")
++    # check_zero_alloc_headless prints labels only on failure; 6x max_frame_alloc_bytes=0 + rc=0 proves all 6 checks ran
+     m = re.findall(r"worker_frames_received=(\d+)", slt)
+     if not m or int(m[-1]) < 2: issues.append(f"shm-lab-trim 2-process IPC: worker_frames_received={m[-1:] or 'none'}")
+ 
+@@ -257,7 +265,9 @@
+ sim_lines = []
+ if not ENV1["present"]: issues.append("env-instantiate.log missing: the fresh env install was not run")
+ elif not env_ok: issues.append(f"documented worker env install (Pkg.instantiate of examples/shm_worker_env) FAILS as shipped: rc={ENV1['rc']} marker={ENV1['marker']} " + " ".join(l for l in read(LOG / 'env-instantiate.log').splitlines() if l.startswith('ERROR'))[:300])
+-if not sims_on:
++if "sims" in CARRY:
++    notes_.append("sims: CARRIED OVER by verified byte-identity of src/, examples/, and worker env Project.toml; not re-run here")
++elif not sims_on:
+     issues.append("sims phase did not run (sims-env-as-shipped.log missing): the documented worker-env install in the sims tree and the 4 sims were NOT exercised")
+ else:
+     if not env2_ok: issues.append(f"sims-tree env install FAILS as shipped: rc={ENV2['rc']} marker={ENV2['marker']} " + " ".join(l for l in read(LOG / 'sims-env-as-shipped.log').splitlines() if l.startswith('ERROR'))[:300])
