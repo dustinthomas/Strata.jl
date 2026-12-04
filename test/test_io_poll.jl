@@ -556,11 +556,14 @@ using Strata
                         prc = ccall(:poll, Cint, (Ptr{Cvoid}, Culong, Cint), p, Culong(1), Cint(200))
                         @test prc == Cint(1)
                     end
-                    rbuf = zeros(UInt8, 16)
-                    r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
-                                                master_fd, pointer(rbuf), Csize_t(16))
-                    @test r == 6
-                    @test String(rbuf[1:6]) == "BYTE!\n"
+                    # Only read once poll reports data, so a missing byte fails the test instead of hanging read()
+                    if prc == Cint(1)
+                        rbuf = zeros(UInt8, 16)
+                        r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                    master_fd, pointer(rbuf), Csize_t(16))
+                        @test r == 6
+                        @test String(rbuf[1:6]) == "BYTE!\n"
+                    end
                 end
             finally
                 io_close!(pty_ep)
