@@ -157,6 +157,88 @@ end
             )
             @test rc_exit != 0
         end
+
+        # Direct unit killers for _aggregate_worker_results (isolate r.rc != 0 from summary.fail > 0)
+        agg_fn = getfield(runner, :_aggregate_worker_results)
+        t_files = String["a.jl", "b.jl", "c.jl"]
+        t_lanes = Vector{String}[String["a.jl"], String["b.jl", "c.jl"]]
+
+        agg_ok = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_ok.rc == 0
+        @test agg_ok.pass == 9 # 6 worker + 3 guard asserts
+        @test agg_ok.files == 3
+
+        # Kills O9-M4 independently: rc != 0 even when summary has fail=0, error=0, matching files
+        agg_bad_rc = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 2, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_bad_rc.rc != 0
+
+        # Kills O9-M4b independently: summary.fail > 0 even when rc == 0
+        agg_bad_fail = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 1, fail = 1, error = 0, broken = 0, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_bad_fail.rc != 0
+
+        # Summary error > 0, missing summary, and file count mismatch with rc == 0
+        agg_bad_err = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 1, fail = 0, error = 1, broken = 0, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_bad_err.rc != 0
+
+        agg_missing_sum = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = nothing, expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_missing_sum.rc != 0
+
+        agg_bad_files = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 0), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_bad_files.rc != 0
     end
 
     @testset "crap_needs_run.jl Core-change skip & fail-safe gate" begin

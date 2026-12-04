@@ -50,11 +50,12 @@ function partition_test_lanes(
     weights::AbstractDict{String, Float64} = _RUNNER_DEFAULT_WEIGHTS,
 )::Vector{Vector{String}}
     n_jobs >= 1 || error("n_jobs must be >= 1, got $n_jobs")
-    if n_jobs == 1
+    n_lanes = n_jobs
+    if n_lanes == 1
         return [String[String(f) for f in files]]
     end
 
-    lanes = [String[] for _ in 1:n_jobs]
+    lanes = [String[] for _ in 1:n_lanes]
     parallel_candidates = Tuple{Int, String}[]
     for (idx, raw_f) in enumerate(files)
         f = String(raw_f)
@@ -66,7 +67,7 @@ function partition_test_lanes(
     end
 
     sort!(parallel_candidates; by = x -> (-get(weights, x[2], 1.0), x[1]))
-    loads = fill(0.0, n_jobs - 1)
+    loads = fill(0.0, n_lanes - 1)
     for (_, f) in parallel_candidates
         rel_lane = argmin(loads)
         push!(lanes[1 + rel_lane], f)
@@ -194,10 +195,10 @@ function run_test_jobs(;
     end
 
     tmp_root = mktempdir(; prefix = "strata_jobs_")
-    worker_results = Vector{NamedTuple{(:lane, :rc, :out, :summary, :expected_files), Tuple{Int, Int, String, Any, Int}}}(undef, n_jobs)
+    worker_results = Vector{NamedTuple{(:lane, :rc, :out, :summary, :expected_files), Tuple{Int, Int, String, Any, Int}}}(undef, length(lanes))
 
     try
-        @sync for lane_idx in 1:n_jobs
+        @sync for lane_idx in 1:length(lanes)
             lane_files = lanes[lane_idx]
             is_lane1 = (lane_idx == 1)
             if !is_lane1 && isempty(lane_files)
@@ -252,7 +253,15 @@ function run_test_jobs(;
     finally
         rm(tmp_root; recursive = true, force = true)
     end
+    return _aggregate_worker_results(worker_results, target_files, lanes; quiet = quiet).rc
+end
 
+function _aggregate_worker_results(
+    worker_results,
+    target_files::AbstractVector{<:AbstractString},
+    lanes::AbstractVector{<:AbstractVector{<:AbstractString}};
+    quiet::Bool = false,
+)
     total_pass = 0
     total_fail = 0
     total_err = 0
@@ -266,15 +275,11 @@ function run_test_jobs(;
             print(r.out)
             endswith(r.out, '\n') || println()
         end
-        if r.rc != 0 || r.summary === nothing
+        if r.rc != 0
             any_failed = true
-            if r.summary !== nothing
-                total_pass += r.summary.pass
-                total_fail += r.summary.fail
-                total_err += r.summary.error
-                total_broken += r.summary.broken
-                total_files += r.summary.files
-            end
+        end
+        if r.summary === nothing
+            any_failed = true
         else
             total_pass += r.summary.pass
             total_fail += r.summary.fail
@@ -302,10 +307,17 @@ function run_test_jobs(;
     total_fail += guard_fail
 
     if !quiet
-        println("\n=== Strata Union Test Summary (jobs=$(n_jobs), files=$(total_files)/$(length(target_files))) ===")
+        println("\n=== Strata Union Test Summary (jobs=$(length(lanes)), files=$(total_files)/$(length(target_files))) ===")
         println("Union Totals: $(total_pass) passed, $(total_fail) failed, $(total_err) errored, $(total_broken) broken")
     end
-    return any_failed ? 1 : 0
+    return (
+        rc = any_failed ? 1 : 0,
+        pass = total_pass,
+        fail = total_fail,
+        error = total_err,
+        broken = total_broken,
+        files = total_files,
+    )
 end
 
 function main()
