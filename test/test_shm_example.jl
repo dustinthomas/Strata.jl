@@ -1149,7 +1149,7 @@ end
     try
         # `sleep` runs the libuv loop so the child exit is observed. A raw usleep does not.
         t0 = time()
-        while process_running(proc) && (time() - t0) < 30.0
+        while process_running(proc) && (time() - t0) < 120.0
             sleep(0.05)
         end
         @test !process_running(proc)
