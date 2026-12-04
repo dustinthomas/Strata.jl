@@ -162,11 +162,17 @@ end
 # --- END STRATA_TEST_SHARD HELPERS ---
 
 @testset "Strata Core, Layout, SDF Font, Tiled CPU & GPU Tessellation Proofs" begin
+    _worker_mode = get(ENV, "STRATA_TEST_WORKER_MODE", "") == "1"
+    _worker_inline = !_worker_mode || get(ENV, "STRATA_TEST_WORKER_INLINE", "1") == "1"
+    _worker_ci_sharding = !_worker_mode || get(ENV, "STRATA_TEST_WORKER_CI_SHARDING", "1") == "1"
+    _outer_ts = Test.get_testset()
+
     shard_idx, n_shards = _parse_test_shard(get(ENV, "STRATA_TEST_SHARD", ""))
     shard_map = shard_idx == 0 ? Dict{String, Int}() : _assign_test_shards(vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2), n_shards)
     _included_files = String[]
 
-    if _should_run_inline(shard_idx)
+    try
+    if (_worker_mode ? _worker_inline : _should_run_inline(shard_idx))
     @testset "All primitives, metrics, vertices & commands are isbits" begin
         @test isbitstype(Vec2)
         @test isbitstype(ColorRGBA)
@@ -291,9 +297,17 @@ end
     end
     end # _should_run_inline(shard_idx)
 
-    _run_sharded_includes!(include, _RUNTEST_FILES_PART1, shard_idx, shard_map, _included_files)
+    if _worker_mode
+        _w_files = filter(!isempty, split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ','))
+        for _wf in _w_files
+            include(_wf)
+            push!(_included_files, String(_wf))
+        end
+    else
+        _run_sharded_includes!(include, _RUNTEST_FILES_PART1, shard_idx, shard_map, _included_files)
+    end
 
-    if _should_run_inline(shard_idx)
+    if (_worker_mode ? _worker_inline : _should_run_inline(shard_idx))
     @testset "Interactive demo helpers stay unexported" begin
         for name in (:DemoState, :init_particles, :step_demo!, :build_demo_list!,
                      :render_demo!, :render_demo_tiled!, :record_frame_time!)
@@ -554,17 +568,29 @@ end
 
     # finish() throws on the outer @testset line when anything failed, so an
     # include after `end` never runs. Keep later suites inside the testset.
-    _run_sharded_includes!(include, _RUNTEST_FILES_PART2, shard_idx, shard_map, _included_files)
+    if !_worker_mode
+        _run_sharded_includes!(include, _RUNTEST_FILES_PART2, shard_idx, shard_map, _included_files)
 
-    @testset "Runtime shard include count guard" begin
-        _all_sharded = vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2)
-        _expected_bucket = shard_idx == 0 ? _all_sharded : String[f for f in _all_sharded if shard_map[f] == shard_idx]
-        @test length(_included_files) >= 1
-        @test length(_included_files) == length(_expected_bucket)
-        @test _included_files == _expected_bucket
+        @testset "Runtime shard include count guard" begin
+            _all_sharded = vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2)
+            _expected_bucket = shard_idx == 0 ? _all_sharded : String[f for f in _all_sharded if shard_map[f] == shard_idx]
+            @test length(_included_files) >= 1
+            @test length(_included_files) == length(_expected_bucket)
+            @test _included_files == _expected_bucket
+        end
     end
 
-    # Run CI sharding & LCOV merge verification unconditionally once on every shard
-    # (kept outside _RUNTEST_FILES_PART1/2 so the runtime include guard is non-circular).
-    include("test_ci_sharding.jl")
+    # Run CI sharding, LCOV merge, and O9 runner/skip verification unconditionally once
+    # on every shard (kept outside _RUNTEST_FILES_PART1/2 so the include guard is non-circular).
+    if _worker_ci_sharding
+        include("test_ci_sharding.jl")
+        include("test_o9_jobs_and_crap_skip.jl")
+    end
+    finally
+        if _worker_mode
+            _tc = Test.get_test_counts(_outer_ts)
+            println("STRATA_WORKER_SUMMARY pass=$(_tc.passes + _tc.cumulative_passes) fail=$(_tc.fails + _tc.cumulative_fails) error=$(_tc.errors + _tc.cumulative_errors) broken=$(_tc.broken + _tc.cumulative_broken) files=$(length(_included_files))")
+            flush(stdout)
+        end
+    end
 end

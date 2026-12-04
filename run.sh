@@ -225,7 +225,11 @@ EOF
 cmd="${1:-help}"
 case "$cmd" in
     test)
-        julia --startup-file=no --project=. test/runtests.jl
+        if [[ "${STRATA_TEST_JOBS:-1}" =~ ^[2-9][0-9]*$ || "${STRATA_TEST_JOBS:-1}" =~ ^1[0-9]+$ ]]; then
+            julia --startup-file=no --project=. test/jobs_runner.jl
+        else
+            julia --startup-file=no --project=. test/runtests.jl
+        fi
         ;;
     test-png-bounds)
         julia --startup-file=no --check-bounds=yes --project=. test/test_png_decode.jl
