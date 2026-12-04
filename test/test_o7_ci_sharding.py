@@ -23,7 +23,6 @@ EXPECTED_EXAMPLES = [
     "test/test_hmi_example.jl",
     "test/test_studio_example.jl",
     "test/test_shm_example.jl",
-    "test/test_showcase_example.jl",
 ]
 
 EXPECTED_TRIM_TARGETS = {
@@ -106,12 +105,16 @@ class TestO7CISharding(unittest.TestCase):
         self.assertEqual(len(png_steps), 1)
         self.assertIn("matrix.shard == 1", str(png_steps[0].get("if", "")))
 
-        # 2. examples-and-app: docs, all 8 example suites, app + visual-check + e2e-ui
+        # 2. examples-and-app: all example suites, app + visual-check + e2e-ui
+        #    (the docs build runs in docs.yml, not in ci.yml)
         ex = jobs["examples-and-app"]
         ex_runs = "\n".join(
             s.get("run", "") for s in ex["steps"] if isinstance(s, dict)
         )
-        self.assertIn("./run.sh docs", ex_runs)
+        self.assertNotIn("./run.sh docs", ex_runs)
+        # the showcase example is covered by runtests.jl (unit-tests job), not run separately
+        self.assertNotIn("test_showcase_example.jl", ex_runs)
+        self.assertIn("test_showcase_example.jl", RUNTESTS_JL.read_text())
         for example_test in EXPECTED_EXAMPLES:
             self.assertIn(example_test, ex_runs)
         self.assertIn("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", ex_runs)
