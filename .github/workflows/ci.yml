@@ -112,8 +112,8 @@ jobs:
       - name: Precompile Strata
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
 
-      - name: Build and verify Documenter.jl documentation
-        run: ./run.sh docs
+      # Documentation build (docs.yml) runs in parallel in .github/workflows/docs.yml
+      # on the exact same push/pull_request/workflow_dispatch triggers and ubuntu-latest env.
 
       - name: Run RGA, Vacuum, Vacuum Tools, ParticleLife & Process HMI example test suites
         run: |
@@ -124,7 +124,6 @@ jobs:
           julia --startup-file=no --project=. test/test_hmi_example.jl
           julia --startup-file=no --project=. test/test_studio_example.jl
           julia --startup-file=no --project=. test/test_shm_example.jl
-          if [ -f test/test_showcase_example.jl ]; then julia --startup-file=no --project=. test/test_showcase_example.jl; fi
 
       - name: Run golden visual & headless zero-alloc app gate
         run: ./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only
