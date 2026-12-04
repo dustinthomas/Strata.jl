@@ -1,0 +1,45 @@
+--- a/scripts/run_mutants.sh
++++ b/scripts/run_mutants.sh
+@@ -7,11 +7,11 @@
+ set -u
+ exec 9>&-            # leftovers must never hold /workspace/reviews/.heavy.lock
+ R=/workspace/strata-stress/pr26-a05024b; S=$R/scripts; J=/home/box/.local/bin/julia
+-JOBS=${1:-2}
++JOBS=${1:-4}
+ MAN=${ENV_MANIFEST:-$R/work/env-manifest/Manifest.toml}
+ OUT=${MUT_OUT:-$R/logs/mut}; LISTF=${MUT_LIST:-$R/mutants/list.tsv}; mkdir -p $OUT
+ run_one() {
+-  id=$1
++  id=$1; slot=$2
+   T=$R/work/mt/$id
+   rm -rf "$T"; mkdir -p "$T/test" "$T/examples/shm_workbench"
+   mkdir -p "$T/examples/shm_worker_env" "$T/docs/src/guides"
+@@ -28,6 +28,7 @@
+   H=$R/work/homes/mt-$id
+   rm -rf "$H"; mkdir -p "$H/.cache" "$H/tmp"
+   (
++    export GATE_DEPOT_FIRST="$R/depots/w$slot"
+     source $S/env.sh
+     export HOME=$H XDG_CACHE_HOME=$H/.cache TMPDIR=$H/tmp TMP=$H/tmp TEMP=$H/tmp
+     export STRATA_UIT_TAG="pr26-mut-$id"
+@@ -45,10 +46,18 @@
+ }
+ export -f run_one
+ export R S J OUT MAN
++SLOT_FIFO="$R/tmp/mut-slots.$$.fifo"
++rm -f "$SLOT_FIFO"; mkfifo "$SLOT_FIFO"
++exec 8<>"$SLOT_FIFO"; rm -f "$SLOT_FIFO"
++for s in $(seq 1 "$JOBS"); do printf '%s\n' "$s" >&8; done
+ while IFS=$'\t' read -r id kind rounds expect line note; do
+   [ -n "$id" ] || continue
+-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 1; done
+-  run_one "$id" &
++  IFS= read -r slot <&8
++  (
++    run_one "$id" "$slot"
++    printf '%s\n' "$slot" >&8
++  ) 8>&- &
+ done < "$LISTF"
+ wait
++exec 8>&-
+ echo MUT_DONE

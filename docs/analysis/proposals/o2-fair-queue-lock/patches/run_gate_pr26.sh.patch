@@ -1,0 +1,49 @@
+--- a/scripts/run_gate.sh
++++ b/scripts/run_gate.sh
+@@ -179,21 +179,18 @@
+ 
+ # ---------- queue order on the box lane: the #23 gate (pid 1161880) first, then the #24 gate (pid 846107), THEN this gate (names and pid matches live in queue_run_gate.sh).
+ # queue_run_gate.sh (the poller) does the waiting and takes the flock; it then execs this script with PRELOCKED=1 (same pid, fd 9 inherited and flocked).
+-if [ "$PRELOCKED" = 1 ]; then
+-  [ "$(readlink /proc/$$/fd/9 2>/dev/null)" = "$LOCK" ] || { note "PRELOCKED=1 but fd 9 is not $LOCK"; exit 5; }
+-  LOCK_FD=9
+-  note "queue: PRELOCKED, flock on fd 9 held since the poller took it (pid $$)"
+-  note "LOCK ACQUIRED (by the poller, same pid)"
+-  while cr_live; do note "CR live after lock, waiting (lock held)"; sleep 30 9>&-; done
+-else
+-  while cr_live; do echo "CR live, waiting $(date +%T)"; sleep 30; done
+-  note "standalone: waiting on flock $LOCK (plain wait, no timeout); no busy file written yet"
+-  exec 9>>"$LOCK"
+-  LOCK_FD=9
+-  flock 9                       # plain blocking wait, no timeout
+-  note "LOCK ACQUIRED"
+-  while cr_live; do note "CR live after lock, waiting (lock held)"; sleep 30 9>&-; done
++UIT_QUEUE=${UIT_QUEUE:-/workspace/reviews/uit_queue.py}
++if [ "${UIT_QUEUED:-0}" != 1 ]; then
++  note "enqueuing via uit_queue.py (class=${UIT_LOCK_CLASS:-exclusive}, monotonic FIFO, no wall-clock timeout)"
++  exec env UIT_QUEUED=1 python3 "$UIT_QUEUE" run \
++    --class "${UIT_LOCK_CLASS:-exclusive}" \
++    --tag "#26 @ $H7" \
++    --busy-file /workspace/strata-stress/BOX-BUSY-UI-TESTER.txt \
++    --legacy-lock "$LOCK" \
++    --cr-proc-check \
++    -- "$0" "$@"
+ fi
++note "LOCK ACQUIRED via uit_queue.py (class=${UIT_LOCK_CLASS:-exclusive}, pid=$$)"
+ # BOX-BUSY-UI-TESTER.txt is shared with my other gates; busy.sh waits if a LIVE other gate still owns it and never overwrites it.
+ $S/busy.sh on "#26 @ $H7 full Linux gate (nothing carried over): fresh env install, docs, golden, e2e, trim, shm-lab-trim, 4 sims (+wave dump), baseline x3 + baseline10, mutants x90 (+1 probe) + L01 two clean kills, Pkg.test, run.sh test, apps, crap, DE7, 1 Hz stall sampler" $$ 2>&1 | tee -a $P
+ BUSY_ON=1
+@@ -264,11 +261,11 @@
+ 
+ # ---- 3. mutants (examples/ code, killed by test/test_shm_example.jl asserts)
+ if ! step_done mutants; then
+-  $S/run_mutants.sh 1 9>&-; $S/classify.sh > $ROOT/logs/classify.tsv
++  $S/run_mutants.sh 4 9>&-; $S/classify.sh > $ROOT/logs/classify.tsv
+   # confirmation pass (serial): spawn mutants twice, suspect timing kills re-judged (see scripts/suspect.py)
+   python3 $S/suspect.py | tee -a $P
+   if [ -s $ROOT/logs/rerun-list.tsv ]; then
+-    MUT_OUT=$ROOT/logs/mut2 MUT_LIST=$ROOT/logs/rerun-list.tsv $S/run_mutants.sh 1 9>&-
++    MUT_OUT=$ROOT/logs/mut2 MUT_LIST=$ROOT/logs/rerun-list.tsv $S/run_mutants.sh 2 9>&-
+     MUT_OUT=$ROOT/logs/mut2 $S/classify.sh > $ROOT/logs/classify2.tsv
+   fi
+   # L01 (L01_reported_lower_bound_relaxed) needs TWO clean kills at :1334 (suspect.py forced the confirmation run). A :1155 flake or a timeout is not a kill.
