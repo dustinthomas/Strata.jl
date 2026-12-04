@@ -1620,4 +1620,17 @@ end
             shm_close!(host)
         end
     end
+
+    @testset "_shm_win_quote exact Windows argv escaping" begin
+        @test Strata._shm_win_quote("") == "\"\""
+        @test Strata._shm_win_quote("abc") == "\"abc\""
+        @test Strata._shm_win_quote("a b") == "\"a b\""
+        @test Strata._shm_win_quote("a\\b") == "\"a\\b\""
+        @test Strata._shm_win_quote("a\\\\b") == "\"a\\\\b\""
+        @test Strata._shm_win_quote("a\"b") == "\"a\\\"b\""
+        @test Strata._shm_win_quote("a\\\"b") == "\"a\\\\\\\"b\""
+        @test Strata._shm_win_quote("a\\\\\"b") == "\"a\\\\\\\\\\\"b\""
+        @test Strata._shm_win_quote("tail\\") == "\"tail\\\\\""
+        @test Strata._shm_win_quote("tail\\\\") == "\"tail\\\\\\\\\""
+    end
 end

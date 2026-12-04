@@ -29,6 +29,21 @@
     @test cfg_dev.dev_enabled && cfg_dev.dev_port == 0 && cfg_dev.dev_token == UInt64(0x1234)
     @test cfg_dev.dev_no_auth && cfg_dev.dev_caps == DEV_CAP_INSPECT
 
+    cfg_full = parse_app_args(base, [
+        "--backend=cpu", "--backend=gl", "--frames=0", "--width=10", "--height=10",
+        "--dev", "--dev-port=9555", "--dev-port=-5", "--font=/f.ttf", "--mono-font=/m.ttf",
+        "--bold-font=/b.ttf", "--ui-scale=0.2", "--ui-scale=4.0", "--ui-scale=1.5", "-h",
+        "--frames=bad", "--width=bad", "--height=bad", "--dev-port=bad", "--dev-token=bad", "--ui-scale=bad", "--unknown"
+    ])
+    @test cfg_full.backend == BACKEND_GL
+    @test cfg_full.frames == 1 && cfg_full.width == 64 && cfg_full.height == 64
+    @test cfg_full.dev_enabled && cfg_full.dev_port == 0
+    @test cfg_full.font_path == "/f.ttf" && cfg_full.mono_font_path == "/m.ttf" && cfg_full.bold_font_path == "/b.ttf"
+    @test cfg_full.ui_scale == 1.5f0 && cfg_full.show_help
+    @test parse_app_args(base, ["--dev"]).dev_port == 9449
+    @test parse_app_args(base, ["--ui-scale=0.2"]).ui_scale == 0.75f0
+    @test parse_app_args(base, ["--ui-scale=4.0"]).ui_scale == 2.0f0
+
     # Safe PNG capture & Dev Inspector window rendering at 0 B/frame
     cap_fb = Framebuffer(64, 64)
     clear!(cap_fb, rgba(10, 20, 30))
@@ -134,4 +149,48 @@
         Strata._run_app_headless_gl!,
         (SampleShellState, typeof(sample_shell_render!), typeof(sample_shell_step!), AppConfig, AppMetrics, Bool)
     )
+
+    @testset "Scene 4 tabs (telemetry, vlist, typography, heatmap), modal & theme" begin
+        st = Strata.DemoState(640, 360; scene = 4)
+        atlas_s4 = empty_sdf_atlas()
+        ui_s4 = UIContext(atlas_s4, InputState())
+        list_s4 = DrawList(8192)
+
+        # Tab 2: _render_scene4_telemetry! with check_grid toggled false -> true
+        st.active_tab = Int32(2)
+        st.check_grid = false
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        n_no_grid = Int(list_s4.count)
+        st.check_grid = true
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        n_with_grid = Int(list_s4.count)
+        @test n_with_grid > n_no_grid
+        grid_cols = UInt32[c.color.argb for c in list_s4.commands[1:n_with_grid]]
+        @test rgba(56, 189, 248, 190).argb in grid_cols
+        @test rgba(251, 146, 60, 190).argb in grid_cols
+
+        # Tab 3: virtual list
+        st.active_tab = Int32(3)
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test list_s4.count > Int32(0)
+
+        # Tab 4: _render_scene4_typography! exact 4 swatch colors
+        st.active_tab = Int32(4)
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        typo_cols = UInt32[c.color.argb for c in list_s4.commands[1:Int(list_s4.count)]]
+        @test rgba(56, 189, 248, 200).argb in typo_cols
+        @test rgba(167, 139, 250, 200).argb in typo_cols
+        @test rgba(52, 211, 153, 200).argb in typo_cols
+        @test rgba(251, 146, 60, 200).argb in typo_cols
+
+        # Tab 5: heatmap + light_mode + show_modal branches
+        st.active_tab = Int32(5)
+        st.light_mode = true
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test ui_s4.theme.bg == light_theme().bg
+        n_no_modal = Int(list_s4.count)
+        st.show_modal = true
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test Int(list_s4.count) > n_no_modal
+    end
 end

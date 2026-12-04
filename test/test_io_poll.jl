@@ -478,4 +478,67 @@ using Strata
         @test Strata._win_serial_open_path("COMa1") == "COMa1"
         @test Strata._win_serial_open_path("COM1x") == "COM1x"
     end
+
+    @testset "io_write(::IOPollEndpoint, ::Vector{UInt8}, len) TCP, PTY & guards" begin
+        closed_ep = IOPollEndpoint()
+        @test io_write(closed_ep, UInt8[0x01, 0x02], 2) == 0
+
+        srv = IOPollEndpoint()
+        cli = IOPollEndpoint()
+        acc = IOPollEndpoint()
+        @test io_listen_tcp!(srv; host = "127.0.0.1", port = UInt16(0))
+        port = io_local_port(srv)
+        @test io_begin_connect_tcp!(cli, "127.0.0.1", port)
+        for _ in 1:50
+            io_poll_connect_tcp!(cli) == Int32(1) && break
+            Libc.systemsleep(0.002)
+        end
+        @test io_accept_tcp!(srv, acc)
+        try
+            @test io_write(cli, UInt8[0x48, 0x49], 0) == 0
+            @test io_write(cli, UInt8[0x48, 0x49], -3) == 0
+
+            # Respects explicit len < length(data)
+            @test io_write(cli, UInt8[0x48, 0x49, 0x21, 0x3f], 2) == 2
+            n1 = io_poll_read!(acc; timeout_ms = Int32(200))
+            @test n1 == 2
+            @test acc.rx_buf[1:2] == UInt8[0x48, 0x49]
+
+            # Clamps len > length(data)
+            @test io_write(cli, UInt8[0x58, 0x59], 99) == 2
+            n2 = io_poll_read!(acc; timeout_ms = Int32(200))
+            @test n2 == 2
+            @test acc.rx_buf[1:2] == UInt8[0x58, 0x59]
+        finally
+            io_close!(cli); io_close!(acc); io_close!(srv)
+        end
+
+        if !Sys.iswindows()
+            master_fd = ccall(:posix_openpt, Cint, (Cint,), Strata._O_RDWR | Strata._O_NOCTTY)
+            @test master_fd >= Cint(0)
+            @test ccall(:grantpt, Cint, (Cint,), master_fd) == Cint(0)
+            @test ccall(:unlockpt, Cint, (Cint,), master_fd) == Cint(0)
+            pts_ptr = ccall(:ptsname, Cstring, (Cint,), master_fd)
+            @test pts_ptr != Cstring(C_NULL)
+            pts_path = unsafe_string(pts_ptr)
+
+            pty_ep = IOPollEndpoint(; rx_capacity = 256)
+            @test io_open_serial!(pty_ep, pts_path; baud = Int32(115200))
+            try
+                tx_before = pty_ep.bytes_tx
+                payload = Vector{UInt8}(codeunits("BYTE!\n"))
+                @test io_write(pty_ep, payload, 6) == 6
+                @test pty_ep.bytes_tx == tx_before + Int64(6)
+
+                rbuf = zeros(UInt8, 16)
+                r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                            master_fd, pointer(rbuf), Csize_t(16))
+                @test r == 6
+                @test String(rbuf[1:6]) == "BYTE!\n"
+            finally
+                io_close!(pty_ep)
+                ccall(:close, Cint, (Cint,), master_fd)
+            end
+        end
+    end
 end
