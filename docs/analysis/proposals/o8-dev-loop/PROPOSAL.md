@@ -35,18 +35,18 @@ When multiple review or platform-test findings arrive for the same commit:
 
 `scripts/prepush_check.jl` runs in **a few seconds** (measured `~2.6 s` in default changed-file mode, `~4.3 s` with `--all` across the repository) using only Julia's `TOML` standard library:
 
-1. **Julia syntax parse (`Meta.parseall`):** Checks changed `.jl` files (diffed against `git merge-base <base> HEAD` plus staged, unstaged, and untracked new files, so a branch behind its base does not inspect base-only files; fails loudly if no base ref can be resolved unless `--all` is passed).
+1. **Julia syntax parse (`Meta.parseall`):** Checks changed `.jl` files (diffed against `git merge-base <base> HEAD` plus staged, unstaged, and untracked new files, so a branch behind its base does not inspect base-only files; fails loudly if no base ref can be resolved unless `--all` is passed). Git invocations pass `--no-optional-locks` to avoid optional index locks, though `git diff --name-only` may still refresh `.git/index` stat info while leaving index content and staging untouched.
 2. **Unconditional top-level dependency audit (`project-deps`):**
    - Scans unconditional top-level `using`/`import` statements (`:toplevel`, `:block`, `:module`) in `src/*.jl` against `Project.toml [deps]` and in `test/*.jl` against `Project.toml [deps]` + `test/Project.toml [deps]`.
    - Conditional imports inside `if`, `try`, `for`, `while`, `let`, `function`, or macro/quote bodies are ignored; `[extras]`/`[targets]`, `ext/`, `examples/`, and `docs/` are not scanned.
    - An intentional top-level import can be opted out with `# prepush:allow-dep` on the import line or the immediately preceding line.
 3. **Whitespace & line endings (whole-file semantics):**
    - Inspects every line of each touched file ("fix the whole file you touch": even a one-line edit fails if the touched file has pre-existing trailing whitespace or a missing EOF newline).
-   - Respects `core.autocrlf=true` working-tree normalization while still failing CRLF or lone CR in staged/committed blobs, mixed CRLF/LF endings, lone CR, and un-normalized CRLF.
+   - Respects `core.autocrlf=true` working-tree normalization on tracked files while still failing CRLF or lone CR in staged/committed blobs, mixed CRLF/LF endings, lone CR, and un-normalized CRLF. Note: an **untracked** CRLF file under `core.autocrlf=true` is flagged until staged (`git add`), after which Git normalizes its index blob to LF and prepush passes (expected for new files on Windows).
 4. **`CHANGELOG.md` format:** Validates Keep-a-Changelog 1.1.0 headings and categories.
 5. **Commit identity (`identity`):** Checks author/committer names, email validity, author == committer email, and optional `--expected-email` / `--check-project-author` match (redacting full email addresses in output).
 6. **Secrets scan:** Scans `TEXT_EXTS` files for high-confidence token/key patterns (with `# prepush:allow-secret` opt-out; automated tests currently cover the GitHub-token pattern and allow-comment).
-7. **Forbidden scratch artifacts:** Flags `rga_export.csv` anywhere in the repo and tracked/staged `.env`, `*.cov`, `*.lcov`, `*.ppm`, or `BOX-BUSY*` files.
+7. **Forbidden scratch artifacts:** Flags `rga_export.csv` anywhere in the repo and tracked/staged `.env`, `*.cov`, `*.lcov`, or `*.ppm` files.
 
 ---
 
@@ -69,4 +69,4 @@ The standalone Python test suite for `prepush_check.jl` is run directly via:
 python3 test/test_o8_prepush_check.py
 ```
 
-*(Run directly rather than `python3 -m unittest`, which collides with Julia's `test/` directory name; these Python tests are not wired into `test/runtests.jl` or `./run.sh test`.)*
+*(Run directly rather than `python3 -m unittest`, which collides with Python's stdlib `test` package; these Python tests are not wired into `test/runtests.jl` or `./run.sh test`.)*

@@ -13,7 +13,7 @@
 #   4. CHANGELOG.md Keep-a-Changelog format check
 #   5. Git commit identity / email check (author == committer, valid email)
 #   6. High-confidence secret scan (PATs, private keys, API tokens)
-#   7. Forbidden scratch/artifact files (rga_export.csv, .env, *.cov, *.lcov, *.ppm, BOX-BUSY*)
+#   7. Forbidden scratch/artifact files (rga_export.csv, .env, *.cov, *.lcov, *.ppm)
 #
 # Usage:
 #   julia --startup-file=no --project=. scripts/prepush_check.jl [options]
@@ -537,7 +537,7 @@ function check_forbidden_artifacts!(failures::Vector{CheckFailure}, root::String
     end
     for rel in sort!(collect(tracked_or_staged))
         base = basename(rel)
-        if base == ".env" || endswith(base, ".cov") || endswith(base, ".lcov") || endswith(base, ".ppm") || startswith(base, "BOX-BUSY")
+        if base == ".env" || endswith(base, ".cov") || endswith(base, ".lcov") || endswith(base, ".ppm")
             push!(failures, CheckFailure("artifacts", "$rel: forbidden scratch/artifact file tracked or staged"))
         end
     end

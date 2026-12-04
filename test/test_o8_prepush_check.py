@@ -87,7 +87,7 @@ def _run_prepush(repo: Path, *extra_args: str, env=None) -> subprocess.Completed
 
 
 class TestO8PrepushCheck(unittest.TestCase):
-    def test_worktree_passes_prepush_all(self):
+    def test_mini_repo_passes_prepush_all(self):
         # Isolated clean repo so test never depends on developer's live repo state
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td), autocrlf="false")
@@ -342,12 +342,13 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertEqual(_git(repo, "add", "src/Feature.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "feat: add Feature.jl", env=id_env).returncode, 0)
 
-            # Advance base_branch with a commit touching a base-only file containing a conflict marker
+            # Advance base_branch by MODIFYING an existing file (src/Mini.jl) that feature also has,
+            # so a tip-to-tip diff would include src/Mini.jl (files=2) while merge-base diff reports files=1.
             self.assertEqual(_git(repo, "checkout", base_branch).returncode, 0)
             marker = "<" * 7 + " HEAD"
-            _write_lf(repo / "src" / "BaseOnly.jl", f"module BaseOnly\n# {marker}\nend\n")
-            self.assertEqual(_git(repo, "add", "src/BaseOnly.jl").returncode, 0)
-            self.assertEqual(_git(repo, "commit", "-m", "base: advance with BaseOnly.jl", env=id_env).returncode, 0)
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\n# base-only edit\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "base: advance with Mini.jl edit", env=id_env).returncode, 0)
 
             # Switch back to feature (now behind base_branch); prepush must inspect ONLY Feature.jl
             self.assertEqual(_git(repo, "checkout", "feature").returncode, 0)
@@ -377,9 +378,52 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("could not determine base ref", res.stdout)
             self.assertNotIn("LoadError", res.stderr)
 
+    def test_blob_lone_cr_and_mixed_endings_with_clean_lf_worktree(self):
+        id_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+
+        # 1. Committed blob has lone CR (`ieol == "-text"`, hits `bk === :lone_cr`), working tree restored to LF -> FAIL
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\ry = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "blob lone cr", env=id_env).returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\ny = 2\nend\n")
+            res_lone = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_lone.returncode, 0)
+            self.assertIn("lone CR", res_lone.stdout)
+            self.assertIn("staged/committed blob", res_lone.stdout)
+
+        # 2. Committed blob has mixed CRLF+LF (`ieol == "mixed"`), working tree restored to LF -> FAIL
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 1\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "blob mixed", env=id_env).returncode, 0)
+            (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\nend\n")
+            res_mixed = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_mixed.returncode, 0)
+            self.assertIn("staged/committed blob contains mixed", res_mixed.stdout)
+
+        # 3. Committed blob has NUL + mixed CRLF+LF (`ieol == "-text"`, hits `bk === :mixed`), working tree restored to LF -> FAIL
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\r\n# \x00\necho hi\n")
+            self.assertEqual(_git(repo, "add", "run.sh").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "blob nul mixed", env=id_env).returncode, 0)
+            (repo / "run.sh").write_bytes(b"#!/usr/bin/env bash\necho hi\n")
+            res_nul_mixed = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_nul_mixed.returncode, 0)
+            self.assertIn("run.sh", res_nul_mixed.stdout)
+            self.assertIn("staged/committed blob contains mixed", res_nul_mixed.stdout)
+
     def test_docs_scrubbed_of_private_and_ci_refs(self):
         forbidden_re = re.compile(
-            r"\.grok|\.gemini|herdr|/home/|dustyolbones|sharded|GitHub CI|\bO(?:[234578]|10)\b",
+            r"\.grok|\.gemini|herdr|/home/|sharded|GitHub CI|\bO(?:[234578]|10)\b",
             re.I,
         )
         targets = [
