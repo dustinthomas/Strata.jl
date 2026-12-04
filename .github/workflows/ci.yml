@@ -200,8 +200,24 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Check whether Core CRAP can be skipped
+        id: crap-check
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && julia --startup-file=no scripts/crap_needs_run.jl --base="${{ github.event.pull_request.base.sha }}" --head="${{ github.event.pull_request.head.sha }}"; then
+            echo "run_crap=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_crap=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Cache apt archives for native SDL2, FreeType, and TrueType fonts
+        if: steps.crap-check.outputs.run_crap != 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/strata-apt-archives
@@ -210,6 +226,7 @@ jobs:
             ${{ runner.os }}-apt-sdl2-ft-dejavu-
 
       - name: Install native SDL2, FreeType, and TrueType fonts
+        if: steps.crap-check.outputs.run_crap != 'false'
         run: |
           mkdir -p "$HOME/.cache/strata-apt-archives/partial"
           sudo apt-get update
@@ -219,11 +236,8 @@ jobs:
             libsdl2-dev libfreetype6-dev fonts-dejavu-core
           sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/strata-apt-archives"
 
-      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
-        with:
-          version: '1.12'
-
       - name: Cache Julia packages, artifacts, and registries
+        if: steps.crap-check.outputs.run_crap != 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -235,6 +249,7 @@ jobs:
             ${{ runner.os }}-julia-1.12-deps-
 
       - name: Collect sharded line coverage (pkgimages=no)
+        if: steps.crap-check.outputs.run_crap != 'false'
         env:
           STRATA_TEST_SHARD: ${{ matrix.shard }}/2
         run: |
@@ -243,6 +258,10 @@ jobs:
           else
             julia --startup-file=no --pkgimages=no --code-coverage=lcov-shard-2.info --project=. -e 'include("test/runtests.jl")'
           fi
+
+      - name: Emit CRAP skip marker when Core CRAP skipped
+        if: steps.crap-check.outputs.run_crap == 'false'
+        run: echo "# STRATA_CRAP_SKIPPED" > "lcov-shard-${{ matrix.shard }}.info"
 
       - name: Upload shard LCOV tracefile
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -271,7 +290,12 @@ jobs:
           path: build/crap-lcov
 
       - name: Enforce Core CRAP score <= 30
-        run: ./run.sh crap --lcov=build/crap-lcov/lcov-shard-1.info --lcov=build/crap-lcov/lcov-shard-2.info
+        run: |
+          if [ "$(tr -d '\r\n' < build/crap-lcov/lcov-shard-1.info)" = "# STRATA_CRAP_SKIPPED" ] && [ "$(tr -d '\r\n' < build/crap-lcov/lcov-shard-2.info)" = "# STRATA_CRAP_SKIPPED" ]; then
+            echo "Core CRAP skipped cleanly (0 CORE_FILES/infra changes and 0 test deletions)."
+          else
+            ./run.sh crap --lcov=build/crap-lcov/lcov-shard-1.info --lcov=build/crap-lcov/lcov-shard-2.info
+          fi
 
   gauntlet:
     runs-on: ubuntu-latest
