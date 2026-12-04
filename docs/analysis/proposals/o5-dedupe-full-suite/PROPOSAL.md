@@ -15,12 +15,21 @@
 | **`ci.yml` Step 8 (`test_shm_example.jl`) & `windows_gauntlet.ps1` `[4/9]`** | **KEPT** | **Not duplicates on `origin/master`** | None of those 7 example test files are `include`d in `origin/master:test/runtests.jl`. |
 | **UIT `run_gate.sh`: `sims-env-as-shipped`** | **Proposal patch** (`patches/run_gate_pr26_dedupe.sh.patch`) | **Exact duplicate** of `env-instantiate` | Same tree, same `examples/shm_worker_env/Project.toml`, same depot. Reusing `$MANIFEST` saves **`18.8–71.8 s`** unstalled (`6,447 s` when stalled on `6923333`). |
 | **UIT `run_gate.sh`: `pkgtest` vs `runsh-test`** | **KEPT** | **Similar, NOT identical** | Different `JULIA_LOAD_PATH` (`Pkg.test()` caught the `TOML`/`LinearAlgebra` bug on `#26` that `./run.sh test` missed). *(Optional future dedupe: saves `333–1,012 s` unstalled.)* |
-| **Windows `#26` checklist: `Pkg.test off` + `shm-example 1..3`** | **Proposal** (`patches/windows_pr26_checklist_dedupe.md`) | **Exact duplicate** of 54 untouched test files (`Pkg.test off`) + 3x redundant solver runs | Replacing `Pkg.test off` (`1,261.1 s`) with 1x standalone `test_shm_example.jl` without Manifest (`~30 s` estimate) saves **`~1,231 s` (`20.5 min`)**; with **O6**, 3x `_supervision.jl` (`~34 s`) replaces 3x full `shm-example` (`315.8 s`), saving **`~282 s` (`4.7 min`)**. |
 
 ---
 
 ## 2. How to Apply External Proposals
 
 - **Linux UIT:** Apply `patches/run_gate_pr26_dedupe.sh.patch` to `scripts/run_gate.sh`.
-- **Windows Laptop:** Follow `patches/windows_pr26_checklist_dedupe.md` on the next PR #26 gate.
 - **No heavy workflow/test runs were executed locally**; YAML was validated with PyYAML and the UIT patch with `patch --dry-run` + `bash -n`.
+
+---
+
+## 3. Dropped Per Lead Eng (2026-12-04)
+
+The Windows #26 checklist dedupe (replacing a full `Pkg.test` run with a standalone `test_shm_example.jl`) was removed: no full `Pkg.test` run is replaced. The `Pkg.test off` and `Pkg.test with worker env` Windows runs stay as they are.
+
+## 4. Read-Only Repo Checks (2026-12-04, no settings changed)
+
+- Branch protection for `master`: none (`gh api .../branches/master/protection` returns 404). The only ruleset, "master protection" (active, id 28612453), has these rules: no deletion, no non-fast-forward, and pull_request with 0 required approvals. It has NO required status checks, so "Cross-Platform Matrix" and `gauntlet` are not required checks.
+- `.github/workflows/docs.yml` triggers on `push` (master/main, v* tags), `pull_request` and `workflow_dispatch`. Its `build` job runs on ubuntu-latest with checkout, apt SDL2/FreeType/fonts, Julia 1.12 and `./run.sh docs`, the same as the `ci.yml` docs step that was removed.
