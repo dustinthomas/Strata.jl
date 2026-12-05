@@ -855,6 +855,7 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
             @test !any(startswith("RUN visual-check"), g.log)
             @test "RUN docs carry=<unset>" in g.log
             @test !any(startswith("END docs"), g.log)
+            @test !("BARRIER_TIMEOUT docs" in g.log)  # stopped by the gauntlet, not by its own bound
             @test g.leftover_tmp == String[]
         end
 
