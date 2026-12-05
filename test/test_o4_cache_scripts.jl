@@ -87,16 +87,27 @@ end
 # Drives scripts/build_shm_worker_sysimage.jl in a child process: includes it (its
 # `exit(main(ARGS))` only runs as a program) and calls `main` once per scenario line
 # `name<TAB>out_dir<TAB>env<TAB>args`, where env items are `K=V` and args are separated
-# by \x1f, and a value of <unset> deletes the variable. The ShmBridge workload is
+# by \x1f, and a value of <unset> deletes the variable. The env item `@fresh=TEXT`
+# instead writes TEXT to the fresh build path main() uses in this process
+# (out_dir/shm_worker.building.<pid><ext>) before main runs. The ShmBridge workload is
 # replaced by a counter; the inner build step is a real subprocess.
 const _O4_BUILD_DRIVER = raw"""
 include(ARGS[1])
+const DRIVER_EXT = Sys.iswindows() ? ".dll" : Sys.isapple() ? ".dylib" : ".so"
 for line in eachline(ARGS[2])
     isempty(line) && continue
     name, outdir, envs, argstr = split(line, '\t')
     saved = Dict{String, Union{Nothing, String}}()
+    precreated = String[]
     for kv in split(envs, '\x1f'; keepempty = false)
         k, v = split(kv, '='; limit = 2)
+        if k == "@fresh"
+            mkpath(outdir)
+            fresh = joinpath(outdir, "shm_worker.building.$(getpid())$(DRIVER_EXT)")
+            write(fresh, v)
+            push!(precreated, fresh)
+            continue
+        end
         saved[String(k)] = get(ENV, String(k), nothing)
         if v == "<unset>"
             delete!(ENV, String(k))
@@ -107,6 +118,7 @@ for line in eachline(ARGS[2])
     args = String[split(argstr, '\x1f'; keepempty = false)...]
     workload = Ref(0)
     println("BEGIN ", name)
+    foreach(f -> println("PRECREATED ", f, " ", filesize(f)), precreated)
     rc = try
         main(args; out_dir = String(outdir), run_workload = () -> (workload[] += 1; nothing))
     catch e
@@ -322,12 +334,31 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
         )
         sdl_zip_name = "SDL2-2.30.11-win32-x64.zip"
 
-        function temp_dir(name, zip_bytes)
+        # TEMP for one run. By default the download targets are directories (unwritable);
+        # zip_bytes pre-seeds the SDL2 archive; clean_temp leaves TEMP empty so that a
+        # download from a file:// URL can land there.
+        function temp_dir(name, zip_bytes, clean_temp)
             t = joinpath(td, "tmp_$(name)")
+            mkpath(t)
+            clean_temp && return t
             mkpath(joinpath(t, "freetype-windows-binaries-2.13.3.zip"))
             zip_bytes === nothing ? mkpath(joinpath(t, sdl_zip_name)) : write(joinpath(t, sdl_zip_name), zip_bytes)
             return t
         end
+        # A file:// URL for a local file (PowerShell parses it with System.Uri).
+        function file_url(path)
+            p = replace(abspath(path), '\\' => '/', ' ' => "%20")
+            return startswith(p, "/") ? "file://" * p : "file:///" * p
+        end
+        function serve(name, bytes)
+            d = joinpath(td, "srv")
+            mkpath(d)
+            write(joinpath(d, name), bytes)
+            return file_url(joinpath(d, name))
+        end
+        manifest_entries(root) = (m = joinpath(root, tag, "cache-manifest.txt");
+            isfile(m) ? sort([(String(x[2]), String(x[1])) for x in (split(l, "  "; limit = 2) for l in eachline(m)) if length(x) == 2]) :
+            Tuple{String, String}[])
         function make_cache(root, entries::Dict, manifest = Dict{String, String}())
             d = joinpath(root, tag)
             mkpath(d)
@@ -346,8 +377,8 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
             end
             return d
         end
-        function run_ps1(name, args; extra = Dict{String, Union{Nothing, String}}(), zip_bytes = nothing)
-            t = temp_dir(name, zip_bytes)
+        function run_ps1(name, args; extra = Dict{String, Union{Nothing, String}}(), zip_bytes = nothing, clean_temp = false)
+            t = temp_dir(name, zip_bytes, clean_temp)
             env = merge(base_env, Dict{String, Union{Nothing, String}}("TEMP" => t, "TMP" => t), extra)
             r = _o4_run(`$shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $args`; env = env)
             return r.rc, r.out * "\n" * r.err
@@ -485,6 +516,168 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
         @test rc != 0
         @test occursin("SDL2.dll SHA-256 mismatch", outp)
         @test !ispath(joinpath(dest_k, "SDL2.dll"))
+
+        # B, round trip: the manifest B wrote is read back, so a second run with an empty
+        # DestDir and the same cache restores both DLLs.
+        dest_b_rt = make_dest("dest_b_rt")
+        rc, outp = run_ps1("b_rt", ["-DestDir", dest_b_rt, "-CacheDir", cache_b, pins...])
+        @test rc == 0
+        @test occursin("Restored SDL2.dll from cache", outp)
+        @test occursin("Restored freetype.dll from cache", outp)
+        @test !occursin("Downloading", outp)
+        _o4_assert_file_bytes(joinpath(dest_b_rt, "SDL2.dll"), sdl)
+        _o4_assert_file_bytes(joinpath(dest_b_rt, "freetype.dll"), ft)
+
+        # I: saving the fresh SDL2.dll keeps the existing freetype.dll manifest entry.
+        @test manifest_entries(cache_i) == [("SDL2.dll", sha(zsdl)), ("freetype.dll", sha(ft))]
+
+        # L: a cached DLL with no manifest entry is not restored, even when its bytes match the pin.
+        cache_l = joinpath(td, "cache_l")
+        mkpath(joinpath(cache_l, tag))
+        write(joinpath(cache_l, tag, "SDL2.dll"), sdl)
+        write(joinpath(cache_l, tag, "freetype.dll"), ft)
+        write(joinpath(cache_l, tag, "cache-manifest.txt"), "$(sha(ft))  freetype.dll\n")
+        dest_l = make_dest("dest_l")
+        rc, outp = run_ps1("l", ["-DestDir", dest_l, "-CacheDir", cache_l, pins...])
+        @test rc != 0
+        @test !occursin("Restored SDL2.dll", outp)
+        @test occursin("Downloading SDL2", outp)
+        @test !ispath(joinpath(dest_l, "SDL2.dll"))
+
+        # M: a local freetype.dll with other contents is kept; the cached copy is not restored over it.
+        cache_m = make_cache(joinpath(td, "cache_m"), Dict("SDL2.dll" => sdl, "freetype.dll" => ft))
+        dest_m = make_dest("dest_m", Dict("SDL2.dll" => sdl, "freetype.dll" => b("local-freetype")))
+        rc, outp = run_ps1("m", ["-DestDir", dest_m, "-CacheDir", cache_m, pins...])
+        @test rc == 0
+        @test !occursin("Restored freetype.dll", outp)
+        _o4_assert_file_bytes(joinpath(dest_m, "freetype.dll"), b("local-freetype"))
+        _o4_assert_file_bytes(joinpath(cache_m, tag, "freetype.dll"), ft)
+
+        # N: a cached freetype.dll that matches its manifest entry but not the FreeType pin is
+        # not restored; with no artifact and no network the FreeType download then fails.
+        cache_n = make_cache(joinpath(td, "cache_n"), Dict("SDL2.dll" => sdl, "freetype.dll" => b("other-freetype")))
+        dest_n = make_dest("dest_n")
+        rc, outp = run_ps1("n", ["-DestDir", dest_n, "-CacheDir", cache_n, pins...])
+        @test rc != 0
+        @test occursin("Restored SDL2.dll from cache", outp)
+        @test !occursin("Restored freetype.dll", outp)
+        @test occursin("Downloading FreeType", outp)
+        @test !ispath(joinpath(dest_n, "freetype.dll"))
+
+        # O: SDL2 downloaded from -Sdl2ZipUrl. An archive that fails -Sdl2ZipSha256 is
+        # rejected and nothing is installed or cached, even though the SDL2.dll inside it
+        # matches the DLL pin; the archive that matches is accepted, installed and cached.
+        bad_zip = _o4_make_zip("x64/SDL2.dll", zsdl)
+        @test sha(bad_zip) != sha(zbytes)
+        for (name, served, ok) in (("o_bad", bad_zip, false), ("o_good", zbytes, true))
+            cache_x = joinpath(td, "cache_$(name)")
+            dest_x = make_dest("dest_$(name)", Dict("freetype.dll" => ft))
+            url = serve("$(name)-SDL2.zip", served)
+            rc, outp = run_ps1(name, ["-DestDir", dest_x, "-CacheDir", cache_x, "-Sdl2ZipUrl", url, zpins...]; clean_temp = true)
+            @test occursin("Downloading SDL2", outp)
+            if ok
+                @test rc == 0
+                rc == 0 || @info "ps1 scenario $(name)" outp
+                _o4_assert_file_bytes(joinpath(dest_x, "SDL2.dll"), zsdl)
+                _o4_assert_file_bytes(joinpath(cache_x, tag, "SDL2.dll"), zsdl)
+                @test manifest_entries(cache_x) == [("SDL2.dll", sha(zsdl)), ("freetype.dll", sha(ft))]
+            else
+                @test rc != 0
+                @test occursin("SDL2 archive SHA-256 mismatch", outp)
+                @test !ispath(joinpath(dest_x, "SDL2.dll"))
+                @test cached_names(cache_x) == String[]
+            end
+        end
+
+        # P: FreeType downloaded from -FreetypeZipUrl. An archive whose x64 freetype.dll
+        # fails -FreetypeSha256 is rejected and nothing is installed or cached; the archive
+        # with the pinned DLL is accepted, installed and cached.
+        for (name, dll, ok) in (("p_bad", b("wrong-freetype"), false), ("p_good", ft, true))
+            cache_x = joinpath(td, "cache_$(name)")
+            dest_x = make_dest("dest_$(name)", Dict("SDL2.dll" => sdl))
+            url = serve("$(name)-ft.zip", _o4_make_zip("ft-2.13.3/release dll/win64/freetype.dll", dll))
+            rc, outp = run_ps1(name, ["-DestDir", dest_x, "-CacheDir", cache_x, "-FreetypeZipUrl", url, pins...]; clean_temp = true)
+            @test occursin("Downloading FreeType", outp)
+            if ok
+                @test rc == 0
+                rc == 0 || @info "ps1 scenario $(name)" outp
+                _o4_assert_file_bytes(joinpath(dest_x, "freetype.dll"), ft)
+                _o4_assert_file_bytes(joinpath(cache_x, tag, "freetype.dll"), ft)
+                @test manifest_entries(cache_x) == [("SDL2.dll", sha(sdl)), ("freetype.dll", sha(ft))]
+            else
+                @test rc != 0
+                @test occursin("freetype.dll SHA-256 mismatch", outp)
+                @test !ispath(joinpath(dest_x, "freetype.dll"))
+                @test cached_names(cache_x) == String[]
+            end
+        end
+
+        # Q: FreeType from Julia artifacts comes only from the Windows x86_64 artifact of a
+        # FreeType2_jll whose version is 2.13.3, never from the first libfreetype-6.dll found.
+        # Artifact DLLs are cached only when libfreetype-6.dll matches the FreeType pin.
+        function make_profile(name, jlls)
+            prof = joinpath(td, "profile_$(name)")
+            for (slug, version, arts) in jlls
+                pkg = joinpath(prof, ".julia", "packages", "FreeType2_jll", slug)
+                mkpath(pkg)
+                write(joinpath(pkg, "Project.toml"), "name = \"FreeType2_jll\"\nuuid = \"d7e528f0-a631-5988-bf34-fe36492bcfd7\"\nversion = \"$(version)\"\n")
+                toml = IOBuffer()
+                for (os, arch, tree, dlls) in arts
+                    print(toml, "[[FreeType2]]\narch = \"$(arch)\"\ngit-tree-sha1 = \"$(tree)\"\nos = \"$(os)\"\n\n",
+                          "    [[FreeType2.download]]\n    sha256 = \"$(repeat("0", 64))\"\n    url = \"https://example.invalid/$(tree).tar.gz\"\n\n")
+                    bin = joinpath(prof, ".julia", "artifacts", tree, "bin")
+                    mkpath(bin)
+                    for (n, x) in dlls
+                        write(joinpath(bin, n), x)
+                    end
+                end
+                write(joinpath(pkg, "Artifacts.toml"), take!(toml))
+            end
+            return prof
+        end
+        art_ok = b("artifact-freetype-2.13.3-x64")
+        jlls = [
+            # Sorts first, and its tree sorts first under artifacts/: the wrong version.
+            ("Aaaaa", "2.12.1+0", [("windows", "x86_64", repeat("1", 40), Dict("libfreetype-6.dll" => b("artifact-freetype-2.12.1"), "zlib1.dll" => b("old-zlib")))]),
+            ("Bbbbb", "2.13.3+1", [("linux", "x86_64", repeat("2", 40), Dict("libfreetype-6.dll" => b("artifact-freetype-linux"))),
+                                   ("windows", "i686", repeat("3", 40), Dict("libfreetype-6.dll" => b("artifact-freetype-i686"))),
+                                   ("windows", "x86_64", repeat("4", 40), Dict("libfreetype-6.dll" => art_ok, "libpng16.dll" => b("artifact-png")))]),
+        ]
+        prof_q = make_profile("q", jlls)
+        for (name, ftpin, cached) in (("q", sha(ft), false), ("q_pinned", sha(art_ok), true))
+            cache_x = joinpath(td, "cache_$(name)")
+            dest_x = make_dest("dest_$(name)", Dict("SDL2.dll" => sdl))
+            rc, outp = run_ps1(name, ["-DestDir", dest_x, "-CacheDir", cache_x, "-Sdl2Sha256", sha(sdl), "-FreetypeSha256", ftpin];
+                               extra = Dict{String, Union{Nothing, String}}("USERPROFILE" => prof_q))
+            @test rc == 0
+            rc == 0 || @info "ps1 scenario $(name)" outp
+            @test occursin("Using FreeType 2.13.3 from Julia artifact", outp)
+            @test !occursin("Downloading", outp)
+            _o4_assert_file_bytes(joinpath(dest_x, "freetype.dll"), art_ok)
+            _o4_assert_file_bytes(joinpath(dest_x, "libfreetype-6.dll"), art_ok)
+            _o4_assert_file_bytes(joinpath(dest_x, "libpng16.dll"), b("artifact-png"))
+            @test !ispath(joinpath(dest_x, "zlib1.dll"))
+            if cached
+                @test cached_names(cache_x) == ["SDL2.dll", "cache-manifest.txt", "freetype.dll", "libfreetype-6.dll", "libpng16.dll"]
+                @test manifest_entries(cache_x) == sort([("SDL2.dll", sha(sdl)), ("freetype.dll", sha(art_ok)),
+                                                         ("libfreetype-6.dll", sha(art_ok)), ("libpng16.dll", sha(b("artifact-png")))])
+            else
+                @test occursin("Not caching FreeType artifact DLLs", outp)
+                @test cached_names(cache_x) == ["SDL2.dll", "cache-manifest.txt"]
+                @test manifest_entries(cache_x) == [("SDL2.dll", sha(sdl))]
+            end
+        end
+        # Q2: only other FreeType versions, other platforms, or a 2.13.3 x86_64 artifact that
+        # is not installed: no artifact is used and FreeType is downloaded instead.
+        prof_q2 = make_profile("q2", [jlls[1], ("Ccccc", "2.13.3+0", [("windows", "i686", repeat("5", 40), Dict("libfreetype-6.dll" => b("i686-only"))),
+                                                                ("windows", "x86_64", repeat("6", 40), Dict{String, Vector{UInt8}}())])])
+        dest_q2 = make_dest("dest_q2", Dict("SDL2.dll" => sdl))
+        rc, outp = run_ps1("q2", ["-DestDir", dest_q2, "-NoCache", pins...]; extra = Dict{String, Union{Nothing, String}}("USERPROFILE" => prof_q2))
+        @test rc != 0
+        @test !occursin("from Julia artifact", outp)
+        @test occursin("Downloading FreeType", outp)
+        @test !ispath(joinpath(dest_q2, "freetype.dll"))
+        @test !ispath(joinpath(dest_q2, "zlib1.dll"))
     end
 end
 
@@ -557,6 +750,9 @@ end
             check()
             write(joinpath(pdir, "src", "d.jl"), "")
             check()
+            # A root file sorting after sub/: walkdir lists it before sub/c.jl, the key sorts it after.
+            write(joinpath(pdir, "src", "z.jl"), "z = 26\n")
+            check()
             write(joinpath(sdir, "build_shm_worker_sysimage.jl"), "# build v2\n")
             check()
             write(joinpath(sdir, "trim_build_helper.jl"), "# helper\n")
@@ -600,10 +796,11 @@ end
             name_worker = "shm_worker_$(first(key_worker, 16))$(ext)"
 
             out(n) = joinpath(td, "out_$(n)")
-            cache = Dict(n => joinpath(td, "cache_$(n)") for n in ("env", "restore", "empty", "missing", "emptybuild", "worker"))
+            cache = Dict(n => joinpath(td, "cache_$(n)") for n in ("env", "restore", "empty", "missing", "missing_fresh", "emptybuild", "worker"))
             mkpath(cache["restore"]); write(joinpath(cache["restore"], name_root), "cached-sysimage")
             mkpath(cache["empty"]); write(joinpath(cache["empty"], name_root), "")
             mkpath(out("missing")); write(joinpath(out("missing"), "shm_worker$(ext)"), "stale-sysimage")
+            mkpath(out("missing_fresh")); write(joinpath(out("missing_fresh"), "shm_worker$(ext)"), "stale-sysimage")
 
             scenarios = [
                 ("print_root", "", ["--print-cache-key"]),
@@ -614,6 +811,9 @@ end
                 ("restore", "", ["--cache-dir=$(cache["restore"])"]),
                 ("empty", "", ["--cache-dir=$(cache["empty"])"]),
                 ("missing", "JULIA_LOAD_PATH=$(lp_nostub)", ["--cache-dir=$(cache["missing"])"]),
+                ("missing_fresh", "JULIA_LOAD_PATH=$(lp_nostub)\x1f@fresh=leftover-fresh-sysimage", ["--cache-dir=$(cache["missing_fresh"])"]),
+                ("inner_noout", "JULIA_LOAD_PATH=$(lp_nostub)", ["--build-inner"]),
+                ("inner_noout_stub", "", ["--build-inner", "--worker-project=$(worker)"]),
                 ("emptybuild", "O4_STUB_MODE=empty", ["--cache-dir=$(cache["emptybuild"])"]),
                 ("worker", "", ["--worker-project=$(worker)", "--cache-dir=$(cache["worker"])"]),
             ]
@@ -710,6 +910,28 @@ end
             _o4_assert_file_bytes(joinpath(out("missing"), sysimg), "stale-sysimage")
             @test files(cache["missing"]) == String[]
 
+            # A file already at this run's fresh build path (left by an earlier run with the
+            # same pid) is removed before building, so it is neither installed nor cached.
+            text, tail = block("missing_fresh")
+            @test tail == "rc=0 workload=1"
+            # (The driver really did put a 23-byte file at this run's fresh build path.)
+            @test occursin("PRECREATED " * joinpath(out("missing_fresh"), "shm_worker.building."), text)
+            @test occursin(Regex("shm_worker\\.building\\.[0-9]+\\Q$(ext)\\E 23\$", "m"), text)
+            @test occursin("No ShmBridge worker sysimage was built", text)
+            @test isempty(stub_calls["missing_fresh"])
+            @test files(out("missing_fresh")) == [sysimg]
+            _o4_assert_file_bytes(joinpath(out("missing_fresh"), sysimg), "stale-sysimage")
+            @test files(cache["missing_fresh"]) == String[]
+
+            # --build-inner needs --sysimage-out; without it nothing is built, with or without PackageCompiler.
+            for n in ("inner_noout", "inner_noout_stub")
+                text, tail = block(n)
+                @test tail == "rc=-1 workload=0"
+                @test occursin("EXCEPTION --build-inner requires --sysimage-out=PATH", text)
+                @test !occursin("PackageCompiler not installed", text)
+            end
+            @test !(isfile(stub_log) && any(occursin("|out=\n", l * "\n") for l in eachline(stub_log)))
+
             # An empty build output is not installed or cached.
             text, tail = block("emptybuild")
             @test tail == "rc=0 workload=1"
@@ -741,6 +963,9 @@ end
         for tok in ("\$CacheDir", "\$NoCache", "STRATA_WIN_DEPS_CACHE", "Restore-CachedDll", "Save-CachedDll", "SDL2.dll", "freetype.dll", "dlopen")
             @test occursin(tok, ps1)
         end
+        # The download URLs default to the upstream releases for the pinned versions.
+        @test occursin("\$Sdl2ZipUrl = \"https://github.com/libsdl-org/SDL/releases/download/release-\$sdlVer/SDL2-\$sdlVer-win32-x64.zip\"", ps1)
+        @test occursin("\$FreetypeZipUrl = \"https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v\$ftVer.zip\"", ps1)
     end
 
     @testset "setup_windows_deps.ps1 cache behaviour" begin
