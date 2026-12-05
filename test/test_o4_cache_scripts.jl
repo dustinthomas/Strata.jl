@@ -678,6 +678,37 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
         @test occursin("Downloading FreeType", outp)
         @test !ispath(joinpath(dest_q2, "freetype.dll"))
         @test !ispath(joinpath(dest_q2, "zlib1.dll"))
+
+        # Q3: a 2.13.3 windows/x86_64 block whose git-tree-sha1 is empty, or is not
+        # 40 lowercase hex (here "..\x"), must not be used. Without the format
+        # guard those values leave artifacts/ (empty -> artifacts/bin/libfreetype-6.dll,
+        # "..\x" -> artifacts/../x/bin/...). A bait DLL is planted at each path
+        # the script would resolve; FreeType must fall back to the file:// download.
+        bait_empty = b("artifact-freetype-empty-sha1")
+        bait_dotdot = b("artifact-freetype-dotdot-sha1")
+        prof_q3 = make_profile("q3", [("Ddddd", "2.13.3+0", [
+            ("windows", "x86_64", "", Dict("libfreetype-6.dll" => bait_empty)),
+            ("windows", "x86_64", "..\\x", Dict("libfreetype-6.dll" => bait_dotdot)),
+        ])])
+        # make_profile plants empty sha1 at artifacts/bin (joinpath drops "").
+        # Also plant the "..\x" bait at the Windows-resolved location and at the
+        # literal backslash name PowerShell's Join-Path uses on Linux.
+        for bin in (joinpath(prof_q3, ".julia", "x", "bin"),
+                    joinpath(prof_q3, ".julia", "artifacts", raw"..\x", "bin"))
+            mkpath(bin)
+            write(joinpath(bin, "libfreetype-6.dll"), bait_dotdot)
+        end
+        dest_q3 = make_dest("dest_q3", Dict("SDL2.dll" => sdl))
+        url_q3 = serve("q3-ft.zip", _o4_make_zip("ft-2.13.3/release dll/win64/freetype.dll", ft))
+        rc, outp = run_ps1("q3", ["-DestDir", dest_q3, "-NoCache", "-FreetypeZipUrl", url_q3, pins...];
+                           extra = Dict{String, Union{Nothing, String}}("USERPROFILE" => prof_q3),
+                           clean_temp = true)
+        @test rc == 0
+        rc == 0 || @info "ps1 scenario q3" outp
+        @test !occursin("from Julia artifact", outp)
+        @test occursin("Downloading FreeType", outp)
+        _o4_assert_file_bytes(joinpath(dest_q3, "freetype.dll"), ft)
+        @test !ispath(joinpath(dest_q3, "libfreetype-6.dll"))
     end
 end
 
