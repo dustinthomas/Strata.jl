@@ -680,27 +680,38 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
         @test !ispath(joinpath(dest_q2, "zlib1.dll"))
 
         # Q3: a 2.13.3 windows/x86_64 block whose git-tree-sha1 is empty, is not
-        # 40 lowercase hex (here "..\x"), or is 40 hex plus a path-escaping
-        # suffix, must not be used. Without the format guard those values leave
-        # the intended artifact tree (empty -> artifacts/bin/libfreetype-6.dll,
-        # "..\x" -> artifacts/../x/bin/..., 40 hex + "/../x" -> artifacts/x/bin,
-        # 40 hex + "\..\..\q3bs" -> artifacts/../../q3bs/bin). A bait DLL is
-        # planted at each path the script would resolve; FreeType must fall back
-        # to the file:// download. The 40-hex-plus-suffix baits also kill an
-        # unanchored `[0-9a-f]{40}` guard, which the empty and "..\x" baits do not.
+        # 40 lowercase hex (here "..\x"), is 40 hex plus a path-escaping suffix,
+        # or is a path-escaping prefix plus 40 hex, must not be used. Without
+        # the format guard those values leave the intended artifact tree
+        # (empty -> artifacts/bin/libfreetype-6.dll, "..\x" -> artifacts/../x/bin/...,
+        # 40 hex + "/../x" -> artifacts/x/bin, 40 hex + "\..\..\q3bs" ->
+        # artifacts/../../q3bs/bin, "../"+40 hex -> artifacts/../<hex>/bin,
+        # "..\"+40 hex -> artifacts/../<hex>/bin). A bait DLL is planted at each
+        # path the script would resolve; FreeType must fall back to the file://
+        # download. The 40-hex-plus-suffix baits also kill an unanchored
+        # `[0-9a-f]{40}` guard and a start-only `^[0-9a-f]{40}` guard. The
+        # prefix-plus-40-hex baits kill an end-only `[0-9a-f]{40}$` guard, which
+        # the suffix baits do not.
         bait_empty = b("artifact-freetype-empty-sha1")
         bait_dotdot = b("artifact-freetype-dotdot-sha1")
         bait_hex_slash = b("artifact-freetype-hex-slash-sha1")
         bait_hex_backslash = b("artifact-freetype-hex-backslash-sha1")
+        bait_hex_prefix_slash = b("artifact-freetype-hex-prefix-slash-sha1")
+        bait_hex_prefix_backslash = b("artifact-freetype-hex-prefix-backslash-sha1")
         hex_slash = repeat("7", 40) * "/../x"
         hex_backslash = repeat("8", 40) * raw"\..\..\q3bs"
+        hex_prefix_slash = "../" * repeat("9", 40)
+        hex_prefix_backslash = "..\\" * repeat("6", 40)
         prof_q3 = make_profile("q3", [("Ddddd", "2.13.3+0", [
             ("windows", "x86_64", "", Dict("libfreetype-6.dll" => bait_empty)),
             ("windows", "x86_64", "..\\x", Dict("libfreetype-6.dll" => bait_dotdot)),
             ("windows", "x86_64", hex_slash, Dict("libfreetype-6.dll" => bait_hex_slash)),
             ("windows", "x86_64", hex_backslash, Dict("libfreetype-6.dll" => bait_hex_backslash)),
+            ("windows", "x86_64", hex_prefix_slash, Dict("libfreetype-6.dll" => bait_hex_prefix_slash)),
+            ("windows", "x86_64", hex_prefix_backslash, Dict("libfreetype-6.dll" => bait_hex_prefix_backslash)),
         ])])
         # make_profile plants empty sha1 at artifacts/bin (joinpath drops "").
+        # joinpath also plants hex_prefix_slash at .julia/<40 nines>/bin.
         # Also plant baits at the resolved escaped locations and at the literal
         # backslash names PowerShell's Join-Path uses on Linux.
         for (bin, bait) in (
@@ -709,6 +720,9 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
             (joinpath(prof_q3, ".julia", "artifacts", "x", "bin"), bait_hex_slash),
             (joinpath(prof_q3, ".julia", "q3bs", "bin"), bait_hex_backslash),
             (joinpath(prof_q3, ".julia", "artifacts", hex_backslash, "bin"), bait_hex_backslash),
+            (joinpath(prof_q3, ".julia", repeat("9", 40), "bin"), bait_hex_prefix_slash),
+            (joinpath(prof_q3, ".julia", repeat("6", 40), "bin"), bait_hex_prefix_backslash),
+            (joinpath(prof_q3, ".julia", "artifacts", hex_prefix_backslash, "bin"), bait_hex_prefix_backslash),
         )
             mkpath(bin)
             write(joinpath(bin, "libfreetype-6.dll"), bait)
