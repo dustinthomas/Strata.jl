@@ -881,6 +881,8 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
 
         if patched === nothing
             @test_skip "patched windows_gauntlet.ps1 (-TrimJobs) execution (needs git or patch)" == ""
+        elseif isempty(patched)
+            @test !isempty(patched)  # the proposal patch did not apply, so it cannot be executed
         else
             @testset "patched -TrimJobs 3: trims run in batches of 3, all with carry-over" begin
                 g = _o10_gauntlet(shell, base, "trimjobs", patched, ["-TrimJobs", "3", "-TrimCarryOver"];
@@ -897,7 +899,7 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
                     @test sort(filter(startswith("RUN "), chunk)) == sort(["RUN $(t) carry=1" for t in batch])
                     @test sort(filter(startswith("END "), chunk)) == sort(["END $(t) rc=0" for t in batch])
                 end
-                @test findfirst(==("RUN crap carry=<unset>"), g.log) > something(findlast(is_trim, g.log), typemax(Int) - 1)
+                @test something(findfirst(==("RUN crap carry=<unset>"), g.log), 0) > something(findlast(is_trim, g.log), typemax(Int))
                 for t in _O10_TRIM_CMDS
                     @test occursin("--- run.ps1 $(t) (parallel worker) ---", g.out)
                     k = _o10_index(g.out, "--- output: run.ps1 $(t) (exit=0) ---")
@@ -953,7 +955,7 @@ end
             @test get(kv, "HAS_IMPORT", "") == "false"
             shas = [String(strip(l[5:end])) for l in split(r.out, '\n') if startswith(l, "SHA=")]
             @test shas == [_o10_ref_sha256(v) for v in vectors]
-            @test shas[1:length(_O10_SHA_EXPECTED)] == _O10_SHA_EXPECTED
+            @test first(shas, length(_O10_SHA_EXPECTED)) == _O10_SHA_EXPECTED
         end
     end
 
@@ -1000,7 +1002,8 @@ end
                 @test fp_a.captures[1] == base_fp
                 @test fp_b.captures[1] != base_fp  # editing trim_build_helper.jl changes the fingerprint
             end
-            @test String(hex2bytes(get(kv, "STAMP_HEX", ""))) == _o10_stamp_text(base_fp, "FAKE_EXE_BYTES_v1", "1.12.7")
+            stamp_hex = get(kv, "STAMP_HEX", "")
+            @test stamp_hex == bytes2hex(Vector{UInt8}(_o10_stamp_text(base_fp, "FAKE_EXE_BYTES_v1", "1.12.7")))
             @test get(kv, "TMP_LEFT", "") == "0"
             @test get(kv, "HIT_BASE", "") == "1"
             for key in ("HIT_TAMPERED", "HIT_SCHEMA2", "HIT_NO_BINSHA", "HIT_EMPTY_BINSHA", "HIT_NO_FP",
@@ -1064,7 +1067,7 @@ end
                     buf = IOBuffer()
                 elseif startswith(line, "STEP ")
                     f = split(line, ' ')
-                    steps[f[2]] = Dict(String(a) => String(b) for (a, b) in (split(x, '='; limit = 2) for x in f[3:end]))
+                    steps[f[2]] = Dict(String(kv[1]) => String(kv[2]) for kv in (split(x, '='; limit = 2) for x in f[3:end]) if length(kv) == 2)
                     seg[f[2]] = String(take!(buf))
                 elseif !isempty(cur)
                     println(buf, line)
@@ -1119,7 +1122,8 @@ end
             @test length(calls) == 9
             entry = joinpath(root, "examples", "app.jl")
             for c in calls
-                a, t = split(c, '\x1e'; limit = 2)
+                parts = split(c, '\x1e'; limit = 2)
+                a, t = length(parts) == 2 ? (parts[1], parts[2]) : (c, "")
                 @test split(a, '\x1f') == ["--output-exe", out_bin, "--experimental", "--trim=safe", "--verbose", entry]
                 @test normpath(dirname(t)) == normpath(tmp)
                 @test startswith(basename(t), "strata_trim_")
@@ -1157,7 +1161,7 @@ end
             else
                 @test _o10_ps51_problems(patched) == String[]
                 @test occursin(r"\[int\]\$TrimJobs\s*=\s*1\b", patched)
-                isempty(patched) || (patched_ref[] = patched)
+                patched_ref[] = patched
             end
         end
     end
