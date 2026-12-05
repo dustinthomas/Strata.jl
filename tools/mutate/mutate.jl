@@ -8,6 +8,8 @@
 #
 # Options:
 #   --func=<substr>      Scope mutations to methods whose name matches <substr>
+#   --test=<file>        Test entrypoint relative to repo root (default: test/runtests.jl)
+#   --log-dir=<dir>      Optional directory to save per-mutant stdout/stderr logs
 #   --max-mutants=<int>  Cap number of mutants executed (0 = all)
 #   --jobs=<int>         Parallel worker processes (default: min(4, CPU_THREADS))
 #   --timeout=<sec>      Per-mutant timeout in seconds (default: 30.0)
@@ -419,47 +421,81 @@ function _has_parse_error(ex)::Bool
     return false
 end
 
-function create_isolated_workspace(tmp_dir::String)::Nothing
-    cp(joinpath(ROOT, "Project.toml"), joinpath(tmp_dir, "Project.toml"); force = true)
-    cp(joinpath(ROOT, "src"), joinpath(tmp_dir, "src"); force = true)
-    cp(joinpath(ROOT, "test"), joinpath(tmp_dir, "test"); force = true)
-    return nothing
+struct MutateConfig
+    target_arg::String
+    func_filter::String
+    test_file::String
+    log_dir::String
+    max_mutants::Int
+    jobs::Int
+    timeout_sec::Float64
+    min_score::Float64
+    list_only::Bool
+    allow_driver::Bool
+    show_help::Bool
 end
 
-function run_unit_suite_in(workdir::String, timeout_sec::Float64)::Symbol
-    julia_exe = first(Base.julia_cmd().exec)
-    runtests = joinpath(workdir, "test", "runtests.jl")
-    cmd = Cmd(`$julia_exe --startup-file=no --compiled-modules=no --project=$workdir $runtests`; dir = workdir)
-    proc = run(pipeline(cmd; stdout = devnull, stderr = devnull); wait = false)
-    deadline = time() + timeout_sec
-    while process_running(proc)
-        if time() >= deadline
-            try
-                kill(proc, Base.SIGKILL)
-            catch
-            end
-            wait(proc)
-            return :TIMEOUT
-        end
-        sleep(0.05)
+const DEFAULT_TEST_FILE = joinpath("test", "runtests.jl")
+const ANSI_ESCAPE_RE = r"\e\[[0-9;]*[A-Za-z]"
+
+strip_ansi(s::AbstractString)::String = replace(String(s), ANSI_ESCAPE_RE => "")
+
+"""
+Classify a mutant test run from exit code, timeout flag, and captured stdout/stderr.
+
+Only a deterministic `"Test Failed at ..."` assertion with a `"Test Summary:"`
+counts as `:KILLED`. Exceptions (`Error During Test` without a `Test Failed`
+assert, `LoadError`, crashes) classify as `:ERROR`, and timeouts classify as
+`:TIMEOUT`. Neither `:ERROR` nor `:TIMEOUT` counts as a kill.
+"""
+function classify_mutant_output(rc::Int, timed_out::Bool, output::AbstractString)::Symbol
+    timed_out && return :TIMEOUT
+    clean = strip_ansi(output)
+    has_test_failed = occursin(r"(?:^|\s)Test Failed at "m, clean)
+    has_error_during = occursin(r"(?:^|\s)Error During Test at "m, clean)
+    has_summary = occursin("Test Summary:", clean)
+    if rc == 0
+        return (!has_test_failed && !has_error_during) ? :SURVIVED : :ERROR
     end
-    wait(proc)
-    return success(proc) ? :SURVIVED : :KILLED
+    if has_test_failed && has_summary
+        return :KILLED
+    end
+    return :ERROR
 end
 
-function main()
+function compute_mutation_score(outcomes::AbstractVector{Symbol})::Float64
+    total = length(outcomes)
+    total == 0 && return 100.0
+    killed = count(==(:KILLED), outcomes)
+    return killed / total * 100.0
+end
+
+function parse_mutate_args(args::AbstractVector{<:AbstractString};
+                           default_jobs::Int = min(4, max(Sys.CPU_THREADS, 1)))::MutateConfig
     target_arg = ""
     func_filter = ""
+    test_file = DEFAULT_TEST_FILE
+    log_dir = ""
     max_mutants = 0
-    jobs = min(4, max(Sys.CPU_THREADS, 1))
+    jobs = default_jobs
     timeout_sec = 30.0
     min_score = 0.0
     list_only = false
     allow_driver = false
+    show_help = false
 
-    for a in ARGS
+    for a_raw in args
+        a = String(a_raw)
         if startswith(a, "--func=")
             func_filter = String(split(a, '='; limit = 2)[2])
+        elseif startswith(a, "--test=")
+            val = strip(String(split(a, '='; limit = 2)[2]))
+            isempty(val) && error("--test= requires a non-empty path")
+            test_file = val
+        elseif startswith(a, "--log-dir=")
+            val = strip(String(split(a, '='; limit = 2)[2]))
+            isempty(val) && error("--log-dir= requires a non-empty path")
+            log_dir = val
         elseif startswith(a, "--max-mutants=")
             v = tryparse(Int, split(a, '='; limit = 2)[2])
             v !== nothing && (max_mutants = v)
@@ -477,8 +513,7 @@ function main()
         elseif a == "--allow-driver"
             allow_driver = true
         elseif a == "--help" || a == "-h"
-            println("Usage: julia --startup-file=no --project=. tools/mutate/mutate.jl <src/file.jl> [--func=substr] [--max-mutants=N] [--jobs=4] [--timeout=30] [--min-score=0] [--list] [--allow-driver]")
-            return
+            show_help = true
         elseif !startswith(a, "-") && isempty(target_arg)
             target_arg = a
         else
@@ -486,31 +521,122 @@ function main()
         end
     end
 
-    if isempty(target_arg)
+    return MutateConfig(
+        target_arg,
+        func_filter,
+        test_file,
+        log_dir,
+        max_mutants,
+        jobs,
+        timeout_sec,
+        min_score,
+        list_only,
+        allow_driver,
+        show_help,
+    )
+end
+
+function resolve_test_relpath(test_arg::AbstractString, root::AbstractString = ROOT)::String
+    abs_root = abspath(normpath(String(root)))
+    abs_test = abspath(normpath(isabspath(test_arg) ? String(test_arg) : joinpath(abs_root, String(test_arg))))
+    isfile(abs_test) || error("Test file not found: $abs_test")
+    rel = relpath(abs_test, abs_root)
+    (rel == ".." || startswith(rel, ".." * Base.Filesystem.path_separator)) &&
+        error("Test file must reside inside repository root: $test_arg")
+    return rel
+end
+
+function create_isolated_workspace(tmp_dir::String)::Nothing
+    cp(joinpath(ROOT, "Project.toml"), joinpath(tmp_dir, "Project.toml"); force = true)
+    cp(joinpath(ROOT, "src"), joinpath(tmp_dir, "src"); force = true)
+    cp(joinpath(ROOT, "test"), joinpath(tmp_dir, "test"); force = true)
+    for opt_dir in ("examples", "scripts")
+        src_p = joinpath(ROOT, opt_dir)
+        isdir(src_p) && cp(src_p, joinpath(tmp_dir, opt_dir); force = true)
+    end
+    for opt_file in ("run.sh", "run.ps1")
+        src_p = joinpath(ROOT, opt_file)
+        isfile(src_p) && cp(src_p, joinpath(tmp_dir, opt_file); force = true)
+    end
+    docs_root = joinpath(ROOT, "docs")
+    if isdir(docs_root)
+        mkpath(joinpath(tmp_dir, "docs"))
+        for sub in ("src", "specs")
+            sp = joinpath(docs_root, sub)
+            isdir(sp) && cp(sp, joinpath(tmp_dir, "docs", sub); force = true)
+        end
+    end
+    return nothing
+end
+
+function run_unit_suite_in(workdir::String, timeout_sec::Float64;
+                           test_rel::String = DEFAULT_TEST_FILE,
+                           log_path::String = "")::Tuple{Symbol, String}
+    julia_exe = first(Base.julia_cmd().exec)
+    test_entry = joinpath(workdir, test_rel)
+    cmd = Cmd(`$julia_exe --startup-file=no --compiled-modules=no --project=$workdir $test_entry`; dir = workdir)
+    own_log = isempty(log_path)
+    out_file = own_log ? joinpath(workdir, ".strata_mut_run.log") : log_path
+    proc = open(out_file, "w") do io
+        run(pipeline(cmd; stdout = io, stderr = io); wait = false)
+    end
+    deadline = time() + timeout_sec
+    timed_out = false
+    while process_running(proc)
+        if time() >= deadline
+            timed_out = true
+            try
+                kill(proc, Base.SIGKILL)
+            catch
+            end
+            wait(proc)
+            break
+        end
+        sleep(0.05)
+    end
+    !timed_out && wait(proc)
+    output = isfile(out_file) ? read(out_file, String) : ""
+    own_log && rm(out_file; force = true)
+    rc = timed_out ? -1 : (proc.exitcode != 0 ? Int(proc.exitcode) : (proc.termsignal != 0 ? 128 + Int(proc.termsignal) : 0))
+    return classify_mutant_output(rc, timed_out, output), output
+end
+
+function main(args::AbstractVector{<:AbstractString} = ARGS)
+    cfg = parse_mutate_args(args)
+    if cfg.show_help
+        println("Usage: julia --startup-file=no --project=. tools/mutate/mutate.jl <src/file.jl> [--func=substr] [--test=test/runtests.jl] [--log-dir=DIR] [--max-mutants=N] [--jobs=4] [--timeout=30] [--min-score=0] [--list] [--allow-driver]")
+        return
+    end
+
+    if isempty(cfg.target_arg)
         println(stderr, "ERROR: target source file required (e.g. ./run.sh mutate src/drawlist.jl --func=hit_test)")
         exit(2)
     end
 
-    abs_target = abspath(normpath(isabspath(target_arg) ? target_arg : joinpath(ROOT, target_arg)))
+    abs_target = abspath(normpath(isabspath(cfg.target_arg) ? cfg.target_arg : joinpath(ROOT, cfg.target_arg)))
     isfile(abs_target) || error("Target file not found: $abs_target")
     rel_target = relpath(abs_target, ROOT)
     startswith(rel_target, "src" * Base.Filesystem.path_separator) || error("Target must reside under src/: $rel_target")
 
-    if basename(abs_target) in DRIVER_FILES && !allow_driver
+    if basename(abs_target) in DRIVER_FILES && !cfg.allow_driver
         println(stderr, "ERROR: Refusing to mutate platform/GPU driver '$rel_target' without --allow-driver (unit-suite guardrail).")
         exit(2)
     end
 
-    mutants = generate_mutants(abs_target, func_filter)
-    if max_mutants > 0 && length(mutants) > max_mutants
-        mutants = mutants[1:max_mutants]
+    test_rel = resolve_test_relpath(cfg.test_file, ROOT)
+    !isempty(cfg.log_dir) && mkpath(cfg.log_dir)
+
+    mutants = generate_mutants(abs_target, cfg.func_filter)
+    if cfg.max_mutants > 0 && length(mutants) > cfg.max_mutants
+        mutants = mutants[1:cfg.max_mutants]
     end
 
     println("=== Strata Scoped Mutator ===")
-    println("  target : $rel_target" * (isempty(func_filter) ? "" : " (func ~ '$func_filter')"))
+    println("  target : $rel_target" * (isempty(cfg.func_filter) ? "" : " (func ~ '$(cfg.func_filter)')"))
+    println("  test   : $test_rel")
     println("  mutants: $(length(mutants))")
 
-    if list_only
+    if cfg.list_only
         for m in mutants
             println("  [M$(lpad(m.id, 3, '0'))] $(rel_target):$(m.line) ($(m.func_name)): `$(strip(m.orig_op))` -> `$(strip(m.mut_op))` | $(strip(m.orig_line))")
         end
@@ -528,7 +654,9 @@ function main()
         create_isolated_workspace(base_tmp)
         print("Running baseline pre-flight in isolated workspace... ")
         flush(stdout)
-        base_status = run_unit_suite_in(base_tmp, max(timeout_sec, 60.0))
+        base_log = isempty(cfg.log_dir) ? "" : joinpath(cfg.log_dir, "baseline.log")
+        base_status, _ = run_unit_suite_in(base_tmp, max(cfg.timeout_sec, 60.0);
+                                           test_rel = test_rel, log_path = base_log)
         if base_status != :SURVIVED
             println("FAILED ($base_status)")
             println(stderr, "ERROR: Baseline test suite failed before mutation; aborting.")
@@ -539,7 +667,7 @@ function main()
     end
     base_ok || exit(1)
 
-    n_workers = min(jobs, length(mutants))
+    n_workers = min(cfg.jobs, length(mutants))
     outcomes = Vector{Symbol}(undef, length(mutants))
     ch = Channel{Int}(length(mutants))
     for i in 1:length(mutants)
@@ -556,10 +684,13 @@ function main()
                 for idx in ch
                     m = mutants[idx]
                     write(w_target, m.source)
-                    res = run_unit_suite_in(wtmp, timeout_sec)
+                    mut_log = isempty(cfg.log_dir) ? "" : joinpath(cfg.log_dir, "M$(lpad(m.id, 3, '0')).log")
+                    res, _ = run_unit_suite_in(wtmp, cfg.timeout_sec; test_rel = test_rel, log_path = mut_log)
                     outcomes[idx] = res
                     lock(print_lock) do
-                        tag = res == :KILLED ? "KILLED  " : (res == :TIMEOUT ? "TIMEOUT " : "SURVIVED")
+                        tag = res == :KILLED ? "KILLED  " :
+                              res == :ERROR ? "ERROR   " :
+                              res == :TIMEOUT ? "TIMEOUT " : "SURVIVED"
                         println("  [$tag] M$(lpad(m.id, 3, '0')) $(rel_target):$(m.line) ($(m.func_name)) `$(strip(m.orig_op))` -> `$(strip(m.mut_op))`")
                     end
                 end
@@ -569,18 +700,31 @@ function main()
 
     elapsed = round(time() - t0; digits = 2)
     killed = count(==(:KILLED), outcomes)
+    errored_idxs = findall(==(:ERROR), outcomes)
+    errored = length(errored_idxs)
     timed_out = count(==(:TIMEOUT), outcomes)
     survived_idxs = findall(==(:SURVIVED), outcomes)
     survived = length(survived_idxs)
     total = length(mutants)
-    score = total > 0 ? ((killed + timed_out) / total * 100.0) : 100.0
+    score = compute_mutation_score(outcomes)
 
     println("\n=== Mutation Summary ($rel_target) ===")
     println("  Total   : $total")
     println("  Killed  : $killed")
-    println("  Timeout : $timed_out")
+    println("  Error   : $errored (NOT counted as kills)")
+    println("  Timeout : $timed_out (NOT counted as kills)")
     println("  Survived: $survived")
     println("  Score   : $(round(score; digits=1))% ($(elapsed)s, jobs=$n_workers)")
+
+    if !isempty(errored_idxs)
+        println("\n--- Errored Mutants (not kills; add a Test Failed assert) ---")
+        for idx in errored_idxs
+            m = mutants[idx]
+            println("  $(rel_target):$(m.line) ($(m.func_name)): `$(strip(m.orig_op))` -> `$(strip(m.mut_op))`")
+            println("    - $(strip(m.orig_line))")
+            println("    + $(strip(m.mut_line))")
+        end
+    end
 
     if !isempty(survived_idxs)
         println("\n--- Surviving Mutants ---")
@@ -592,11 +736,13 @@ function main()
         end
     end
 
-    if score + 1e-9 < min_score
-        println(stderr, "\nERROR: Mutation score $(round(score; digits=1))% is below --min-score=$(min_score)%.")
+    if score + 1e-9 < cfg.min_score
+        println(stderr, "\nERROR: Mutation score $(round(score; digits=1))% is below --min-score=$(cfg.min_score)%.")
         exit(1)
     end
     return nothing
 end
 
-main()
+if abspath(PROGRAM_FILE) == abspath(@__FILE__)
+    main()
+end
