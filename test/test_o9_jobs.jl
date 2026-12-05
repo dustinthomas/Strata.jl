@@ -255,8 +255,10 @@ end
 
         # Unset: leave unset (default load path already has @stdlib)
         @test Base.invokelatest(lp_fn, Dict{String, String}()) === nothing
-        # Empty value / empty entries already mean the default path
-        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "")) == ""
+        # Fully empty yields String[], not the default path: prefix a default-path
+        # entry and append @stdlib so `using Pkg; Pkg.precompile()` can see both.
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "")) == sep * "@stdlib"
+        # Empty entries inside a non-empty value already mean the default path
         @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => sep)) == sep
         @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "@" * sep)) == "@" * sep
         # Already present: do not duplicate
@@ -650,6 +652,22 @@ end
                 )
             end
             @test rc_stdlib == 0
+
+            # Fully empty JULIA_LOAD_PATH must still let the precompile child
+            # `using Pkg; Pkg.precompile()` (kills leaving "" unchanged, or
+            # returning only "@stdlib" without a default-path entry).
+            lp_fn = getfield(runner, :_load_path_with_stdlib)
+            empty_lp = Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => ""))
+            @test empty_lp == (Sys.iswindows() ? ";" : ":") * "@stdlib"
+            julia_exe = first(Base.julia_cmd().exec)
+            empty_pre = addenv(
+                Cmd(`$julia_exe --startup-file=no --project=$fake_proj -e "using Pkg; Pkg.precompile()"`; dir = fake_proj),
+                "JULIA_LOAD_PATH" => empty_lp,
+            )
+            empty_buf = IOBuffer()
+            empty_proc = run(pipeline(ignorestatus(empty_pre); stdout = empty_buf, stderr = empty_buf); wait = false)
+            wait(empty_proc)
+            @test success(empty_proc)
 
             # Precompile failure must surface output to stderr rather than swallowing to devnull
             write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nfunction broken(\nend\n")

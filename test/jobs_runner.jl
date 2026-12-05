@@ -153,13 +153,19 @@ end
 
 # Ensure a precompile child can `using Pkg` under Pkg.test, where
 # JULIA_LOAD_PATH is `@:<sandbox>` with no `@stdlib`. An unset value is
-# left unset (Julia's default load path already includes `@stdlib`). An
-# empty value or an empty entry (a leading, trailing, or doubled
-# separator) also means the default load path, so it is left unchanged.
+# left unset (Julia's default load path already includes `@stdlib`).
+# A fully empty value yields String[] -- not the default path — so the
+# child has neither `@stdlib` nor the current project; prefix an empty
+# default-path entry and append `@stdlib` (e.g. ":@stdlib"). An empty
+# entry inside a non-empty value (a leading, trailing, or doubled
+# separator) already expands to the default path and is left unchanged.
 function _load_path_with_stdlib(env = ENV)
     sep = Sys.iswindows() ? ";" : ":"
     haskey(env, "JULIA_LOAD_PATH") || return nothing
     lp = String(env["JULIA_LOAD_PATH"])
+    if isempty(lp)
+        return sep * "@stdlib"
+    end
     entries = split(lp, sep; keepempty = true)
     if any(isempty, entries) || any(isequal("@stdlib"), entries)
         return lp
