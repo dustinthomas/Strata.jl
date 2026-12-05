@@ -84,6 +84,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_png_cache.jl",
     "test_temp_cleanup.jl",
     "test_run_ps1_julia_bin_path.jl",
+    "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
     "test_sprites_audio.jl",
 ]
