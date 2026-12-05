@@ -67,6 +67,15 @@ function _o6_runtests_suite_files(path::AbstractString)::Vector{String}
     return vcat(_o6_extract_includes(path), _o6_extract_runtest_file_lists(path))
 end
 
+_o6_exactly_once(files, name) = count(==(name), files) == 1
+_o6_never(files, name) = count(==(name), files) == 0
+
+# Single call site for the umbrella/shard membership guard so a lists-only
+# swap is exercised by the fixtures below, not only by runtests.jl.
+function _o6_runtests_guard_files(path::AbstractString)::Vector{String}
+    return _o6_runtests_suite_files(path)
+end
+
 @testset "ShmWorkbench test shard umbrella integrity" begin
     test_dir = @__DIR__
     umbrella_path = get(ENV, "STRATA_SHM_UMBRELLA_SRC", joinpath(test_dir, "test_shm_example.jl"))
@@ -95,11 +104,21 @@ end
     # test/runtests.jl must include the umbrella exactly once (a literal
     # include(...) and/or a _RUNTEST_FILES_PART1/PART2 entry) and never
     # double-include shards. Missing or duplicated entries fail these counts.
-    runtests_incs = _o6_runtests_suite_files(joinpath(test_dir, "runtests.jl"))
-    @test count(==("test_shm_example.jl"), runtests_incs) == 1
+    runtests_incs = _o6_runtests_guard_files(joinpath(test_dir, "runtests.jl"))
+    @test _o6_exactly_once(runtests_incs, "test_shm_example.jl")
     for (fname, _) in expected_shards
-        @test count(==(fname), runtests_incs) == 0
+        @test _o6_never(runtests_incs, fname)
     end
+end
+
+@testset "o6 membership helpers accept only exact empty/once/twice counts" begin
+    x = "test_shm_example.jl"
+    @test !_o6_exactly_once(String[], x)
+    @test _o6_exactly_once(String[x], x)
+    @test !_o6_exactly_once(String[x, x], x)
+    @test _o6_never(String[], x)
+    @test !_o6_never(String[x], x)
+    @test !_o6_never(String[x, x], x)
 end
 
 @testset "runtests umbrella membership counts includes and shard lists" begin
@@ -139,6 +158,51 @@ end
         const _RUNTEST_FILES_PART2 = String[]
         """)
         @test count(==("test_shm_example.jl"), _o6_runtests_suite_files(dup_list)) == 2
+
+        # PART2-only umbrella entry: must count (narrowing the extractor to
+        # PART1 would report 0). The umbrella check passes.
+        part2_only = joinpath(td, "part2_only.jl")
+        write(part2_only, """
+        include("other.jl")
+        const _RUNTEST_FILES_PART1 = String["x.jl"]
+        const _RUNTEST_FILES_PART2 = String["test_shm_example.jl"]
+        """)
+        part2_files = _o6_runtests_guard_files(part2_only)
+        @test count(==("test_shm_example.jl"), part2_files) == 1
+        @test _o6_exactly_once(part2_files, "test_shm_example.jl")
+
+        # Same name in PART1 and PART2: combined count 2, umbrella check fails.
+        part1_and_part2 = joinpath(td, "part1_and_part2.jl")
+        write(part1_and_part2, """
+        const _RUNTEST_FILES_PART1 = String["test_shm_example.jl"]
+        const _RUNTEST_FILES_PART2 = String["test_shm_example.jl"]
+        """)
+        both_parts_files = _o6_runtests_guard_files(part1_and_part2)
+        @test count(==("test_shm_example.jl"), both_parts_files) == 2
+        @test !_o6_exactly_once(both_parts_files, "test_shm_example.jl")
+
+        # RHS is not a :ref (e.g. a call). The extractor must ignore it;
+        # dropping the :ref guard would collect the string argument.
+        not_ref = joinpath(td, "not_ref.jl")
+        write(not_ref, """
+        const _RUNTEST_FILES_PART1 = not_a_ref_list("test_shm_example.jl")
+        const _RUNTEST_FILES_PART2 = String["y.jl"]
+        """)
+        @test count(==("test_shm_example.jl"), _o6_extract_runtest_file_lists(not_ref)) == 0
+
+        # Literal include plus a list entry of the umbrella must fail the guard.
+        @test !_o6_exactly_once(_o6_runtests_guard_files(both), "test_shm_example.jl")
+
+        # Literal include of a shard must fail the never-shard check.
+        shard_lit = joinpath(td, "shard_lit.jl")
+        write(shard_lit, """
+        include("test_shm_example_unit.jl")
+        const _RUNTEST_FILES_PART1 = String["test_shm_example.jl"]
+        const _RUNTEST_FILES_PART2 = String[]
+        """)
+        shard_files = _o6_runtests_guard_files(shard_lit)
+        @test _o6_exactly_once(shard_files, "test_shm_example.jl")
+        @test !_o6_never(shard_files, "test_shm_example_unit.jl")
     finally
         rm(td; recursive = true, force = true)
     end
