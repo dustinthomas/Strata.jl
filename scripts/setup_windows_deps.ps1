@@ -17,9 +17,19 @@ $ErrorActionPreference = "Stop"
 $sdlVer = "2.30.11"
 $ftVer = "2.13.3"
 
+# .NET directly rather than Get-FileHash: Windows PowerShell started from PowerShell 7
+# can inherit a module path under which Get-FileHash is unavailable.
 function Get-Sha256 {
     param([string]$Path)
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $bytes = $sha.ComputeHash($stream)
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+    return -join ($bytes | ForEach-Object { $_.ToString("x2") })
 }
 
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
