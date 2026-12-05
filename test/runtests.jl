@@ -207,6 +207,7 @@ include("test_heatmap.jl")
 include("test_png_cache.jl")
 include("test_temp_cleanup.jl")
 include("test_run_ps1_julia_bin_path.jl")
+include("test_o10_windows_gauntlet.jl")
 include("test_showcase_example.jl")
 
     @testset "Interactive demo helpers stay unexported" begin
