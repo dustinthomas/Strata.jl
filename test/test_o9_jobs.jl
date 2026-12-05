@@ -176,10 +176,10 @@ end
         @test res_def.fails == 0
         @test res_def.errors == 0
         @test res_def.passes == 3
-        @test res_def.included == vcat(all_files, ["test_ci_sharding.jl", "test_o9_jobs_and_crap_skip.jl"])
+        @test res_def.included == vcat(all_files, ["test_ci_sharding.jl", "test_o9_jobs.jl"])
         @test "test_sprites_audio.jl" in res_def.included
         @test "test_ci_sharding.jl" in res_def.included
-        @test "test_o9_jobs_and_crap_skip.jl" in res_def.included
+        @test "test_o9_jobs.jl" in res_def.included
         @test "All primitives, metrics, vertices & commands are isbits" in res_def.inline_ts
         @test "Milestone Spec & Slice Plan Gate" in res_def.inline_ts
         @test !occursin("STRATA_WORKER_SUMMARY", res_def.out)
@@ -198,7 +198,7 @@ end
         @test res_w1.fails == 0
         @test res_w1.errors == 0
         @test res_w1.passes == 4
-        @test res_w1.included == ["test_layout_engine.jl", "test_table.jl", "test_ci_sharding.jl", "test_o9_jobs_and_crap_skip.jl"]
+        @test res_w1.included == ["test_layout_engine.jl", "test_table.jl", "test_ci_sharding.jl", "test_o9_jobs.jl"]
         @test "All primitives, metrics, vertices & commands are isbits" in res_w1.inline_ts
         @test "Milestone Spec & Slice Plan Gate" in res_w1.inline_ts
         @test occursin("STRATA_WORKER_SUMMARY ", res_w1.out)
@@ -217,6 +217,7 @@ end
         @test res_w2.guard_ts == ["Runtime worker include count guard"]
         @test res_w2.fails == 0
         @test res_w2.errors == 0
+        @test res_w2.passes == 4
         @test res_w2.included == ["test_table.jl"]
         @test isempty(res_w2.inline_ts)
         @test occursin("files=1", res_w2.out)
@@ -227,7 +228,7 @@ end
             Dict{String, String}("STRATA_TEST_WORKER_MODE" => "1"),
         )
         @test res_w_empty.guard_ts == ["Runtime worker include count guard"]
-        @test res_w_empty.fails >= 2
+        @test res_w_empty.fails == 2
         @test res_w_empty.errors == 0
 
         # Real subprocess check: STRATA_TEST_WORKER_MODE=1 with no STRATA_TEST_WORKER_FILES exits non-zero
@@ -237,17 +238,38 @@ end
         empty_env["STRATA_TEST_WORKER_FILES"] = ""
         empty_env["STRATA_TEST_WORKER_INLINE"] = "0"
         empty_env["STRATA_TEST_WORKER_CI_SHARDING"] = "0"
+        # Put the top-level child in its own process group so timeout cleanup kills any
+        # recursive descendants too; nested children stay in that same group (detach = false).
+        is_nested_child = get(ENV, "_O9_WORKER_SUBPROC_DETACHED", "") == "1"
+        empty_env["_O9_WORKER_SUBPROC_DETACHED"] = "1"
         out_empty = IOBuffer()
         proc_empty = run(
             pipeline(
-                ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT $_O9_RUNTESTS_JL`; env = empty_env, dir = _O9_ROOT));
+                ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT $_O9_RUNTESTS_JL`; env = empty_env, dir = _O9_ROOT, detach = !is_nested_child));
                 stdout = out_empty,
                 stderr = out_empty,
             );
             wait = false,
         )
+        child_pgid = (Sys.isunix() && !is_nested_child) ? (try Int(getpid(proc_empty)) catch; 0 end) : 0
+        # Normal unmutated child median is ~7.24 s; 120 s (~16.6x) bounds hangs/recursion (e.g. T1b) cleanly.
+        worker_subproc_timeout_s = 120.0
+        timed_out = timedwait(() -> !process_running(proc_empty), worker_subproc_timeout_s; pollint = 0.05) === :timed_out
+        if timed_out
+            if Sys.isunix() && child_pgid > 1
+                try
+                    ccall(:kill, Cint, (Cint, Cint), -child_pgid, 9)
+                catch
+                end
+            end
+            try
+                kill(proc_empty, Base.SIGKILL)
+            catch
+            end
+        end
         wait(proc_empty)
         empty_txt = String(take!(out_empty))
+        @test !timed_out
         @test proc_empty.exitcode != 0
         @test occursin("Runtime worker include count guard", empty_txt)
         @test occursin("files=0", empty_txt)

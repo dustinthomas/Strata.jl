@@ -592,7 +592,7 @@ end
     # on every shard (kept outside _RUNTEST_FILES_PART1/2 so the include guard is non-circular).
     if _worker_ci_sharding
         include("test_ci_sharding.jl")
-        include("test_o9_jobs_and_crap_skip.jl")
+        include("test_o9_jobs.jl")
     end
     finally
         if _worker_mode
