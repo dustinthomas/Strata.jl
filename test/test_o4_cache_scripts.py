@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import pathlib
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -48,6 +51,8 @@ def _run_julia(args: list[str]) -> subprocess.CompletedProcess[str]:
         ["julia", "--startup-file=no", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=JULIA_TIMEOUT_S,
         check=False,
     )
@@ -60,6 +65,10 @@ def _run_julia_snippet(td: pathlib.Path, name: str, code: str, args: list[str]) 
 
 
 class TestO4CacheScripts(unittest.TestCase):
+    def _assert_file_bytes(self, path: pathlib.Path, expected: bytes) -> None:
+        self.assertTrue(path.is_file(), msg=f"missing file: {path}")
+        self.assertEqual(path.read_bytes() if path.is_file() else None, expected)
+
     def test_sysimage_cache_key_deterministic_and_sensitive(self) -> None:
         key_script = str(WT / "scripts/sysimage_cache_key.jl")
         with tempfile.TemporaryDirectory(prefix="o4_key_") as td:
@@ -154,6 +163,83 @@ class TestO4CacheScripts(unittest.TestCase):
         self.assertEqual(ps1.count("("), ps1.count(")"))
         for tok in ("$CacheDir", "$NoCache", "STRATA_WIN_DEPS_CACHE", "Restore-CachedDll", "Save-CachedDll", "SDL2.dll", "freetype.dll", "dlopen"):
             self.assertIn(tok, ps1)
+
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("pwsh") is not None, "needs Windows with PowerShell 7 (pwsh)")
+    def test_setup_windows_deps_ps1_cache_behaviour(self) -> None:
+        ps1 = str(WT / "scripts/setup_windows_deps.ps1")
+        with tempfile.TemporaryDirectory(prefix="o4_ps1_") as td:
+            tdp = pathlib.Path(td)
+            stub = tdp / "stub"
+            stub.mkdir()
+            # Stand-in for the final `julia ... dlopen` verification: the DLLs here are fake bytes.
+            (stub / "julia.cmd").write_text("@echo off\r\necho Windows_native_deps_OK\r\nexit /b 0\r\n", encoding="ascii", newline="")
+            for sub in ("tmp", "profile", "localappdata"):
+                (tdp / sub).mkdir()
+            env = dict(os.environ)
+            env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+            env["TEMP"] = env["TMP"] = str(tdp / "tmp")
+            env["USERPROFILE"] = str(tdp / "profile")
+            env["LOCALAPPDATA"] = str(tdp / "localappdata")
+            # Any download attempt must fail fast instead of reaching the network.
+            env["HTTP_PROXY"] = env["HTTPS_PROXY"] = env["ALL_PROXY"] = "http://127.0.0.1:9"
+            env.pop("NO_PROXY", None)
+            env.pop("STRATA_WIN_DEPS_CACHE", None)
+
+            def _ps(args: list[str], extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+                run_env = dict(env)
+                if extra_env:
+                    run_env.update(extra_env)
+                return subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1, *args],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=JULIA_TIMEOUT_S,
+                    check=False,
+                    env=run_env,
+                )
+
+            # A: empty DestDir restores both DLLs from an explicit -CacheDir.
+            cache_a = tdp / "cache_a"
+            cache_a.mkdir()
+            (cache_a / "SDL2.dll").write_bytes(b"cached-sdl2")
+            (cache_a / "freetype.dll").write_bytes(b"cached-freetype")
+            dest_a = tdp / "dest_a"
+            res = _ps(["-DestDir", str(dest_a), "-CacheDir", str(cache_a)])
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            self._assert_file_bytes(dest_a / "SDL2.dll", b"cached-sdl2")
+            self._assert_file_bytes(dest_a / "freetype.dll", b"cached-freetype")
+            self.assertIn("Restored SDL2.dll from cache", res.stdout)
+            self.assertIn("Restored freetype.dll from cache", res.stdout)
+
+            # B: existing DestDir DLLs are saved into an empty cache.
+            cache_b = tdp / "cache_b"
+            dest_b = tdp / "dest_b"
+            dest_b.mkdir()
+            (dest_b / "SDL2.dll").write_bytes(b"local-sdl2")
+            (dest_b / "freetype.dll").write_bytes(b"local-freetype")
+            res = _ps(["-DestDir", str(dest_b), "-CacheDir", str(cache_b)])
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            self._assert_file_bytes(cache_b / "SDL2.dll", b"local-sdl2")
+
+            # C: -NoCache neither creates nor fills the cache.
+            cache_c = tdp / "cache_c"
+            res = _ps(["-DestDir", str(dest_b), "-CacheDir", str(cache_c), "-NoCache"])
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            self.assertFalse(cache_c.exists())
+
+            # D: STRATA_WIN_DEPS_CACHE is the default cache when -CacheDir is omitted.
+            cache_d = tdp / "cache_d"
+            cache_d.mkdir()
+            (cache_d / "SDL2.dll").write_bytes(b"env-sdl2")
+            (cache_d / "freetype.dll").write_bytes(b"env-freetype")
+            dest_d = tdp / "dest_d"
+            res = _ps(["-DestDir", str(dest_d)], {"STRATA_WIN_DEPS_CACHE": str(cache_d)})
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            self._assert_file_bytes(dest_d / "SDL2.dll", b"env-sdl2")
+            self._assert_file_bytes(dest_d / "freetype.dll", b"env-freetype")
 
 
 if __name__ == "__main__":
