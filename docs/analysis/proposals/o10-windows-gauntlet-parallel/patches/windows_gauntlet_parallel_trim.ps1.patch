@@ -10,7 +10,7 @@
  )
  
  $ErrorActionPreference = "Stop"
-@@ -123,9 +124,52 @@
+@@ -127,9 +128,55 @@
      $env:STRATA_TRIM_CARRYOVER = "1"
  }
  try {
@@ -54,8 +54,11 @@
 +                }
 +            } finally {
 +                foreach ($item in $batch) {
-+                    if ($null -ne $item.Proc -and -not $item.Proc.HasExited) {
-+                        try { $item.Proc.Kill() } catch {}
++                    if ($null -ne $item.Proc) {
++                        if (-not $item.Proc.HasExited) {
++                            try { $item.Proc.Kill() } catch {}
++                        }
++                        # Wait even when it has exited, or PowerShell can still hold its stdout log.
 +                        try { $item.Proc.WaitForExit() } catch {}
 +                    }
 +                    if (Test-Path $item.Out) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Out }

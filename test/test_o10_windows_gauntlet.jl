@@ -859,6 +859,16 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
             @test g.leftover_tmp == String[]
         end
 
+        @testset "-ParallelDocs: a gate failing after docs finished still removes the docs logs" begin
+            # app fails only once docs is done, so the cleanup meets an already-exited docs process.
+            g = _o10_gauntlet(shell, base, "parallel_app_fail_after_docs", ps1, ["-ParallelDocs"];
+                              env = E("O10_WAITS" => "app=done-docs", "O10_STUB_FAIL" => "app:5"))
+            @test g.rc == 5
+            @test filter(_o10_is_docs, g.log) == ["RUN docs carry=<unset>", "END docs rc=0"]
+            @test !any(startswith("RUN visual-check"), g.log)
+            @test g.leftover_tmp == String[]
+        end
+
         @testset "a failing trim target stops [8/9] with its exit code" begin
             g = _o10_gauntlet(shell, base, "trim_fail", ps1, ["-TrimCarryOver"];
                               env = E("O10_STUB_FAIL" => "vtools-trim:3"))
@@ -914,8 +924,12 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
 
             @testset "patched -TrimJobs 3: a failing target fails the gauntlet after its batch" begin
                 g = _o10_gauntlet(shell, base, "trimjobs_fail", patched, ["-TrimJobs", "3"];
-                                  env = E("O10_TRIM_BATCH" => "3", "O10_STUB_FAIL" => "vacuum-trim:6"))
+                                  # vacuum-trim fails only after its batch-mates finished, so the cleanup
+                                  # meets already-exited workers.
+                                  env = E("O10_TRIM_BATCH" => "3", "O10_STUB_FAIL" => "vacuum-trim:6",
+                                          "O10_WAITS" => "vacuum-trim=done-vtools-trim;vacuum-trim=done-plife-trim"))
                 @test g.rc == 6
+                @test "END vtools-trim rc=0" in g.log && "END plife-trim rc=0" in g.log
                 runs = filter(l -> startswith(l, "RUN ") && any(t -> startswith(l, "RUN $(t) "), _O10_TRIM_CMDS), g.log)
                 @test sort(runs) == sort(["RUN $(t) carry=<unset>" for t in _O10_TRIM_CMDS[1:6]])
                 @test !any(startswith("RUN crap"), g.log)

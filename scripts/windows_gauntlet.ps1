@@ -108,9 +108,13 @@ try {
         $gatesPassed++
     }
 } finally {
-    if ($null -ne $docsProc -and -not $docsProc.HasExited) {
-        # Kill() throws for a process that is already exiting, so wait separately.
-        try { $docsProc.Kill() } catch {}
+    if ($null -ne $docsProc) {
+        if (-not $docsProc.HasExited) {
+            # Kill() throws for a process that is already exiting, so wait separately.
+            try { $docsProc.Kill() } catch {}
+        }
+        # Wait even when it has exited: until WaitForExit() returns, PowerShell can still
+        # hold the redirected stdout log open, and Remove-Item would silently leave it.
         try { $docsProc.WaitForExit() } catch {}
     }
     if ($null -ne $docsOut -and (Test-Path $docsOut)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsOut }
