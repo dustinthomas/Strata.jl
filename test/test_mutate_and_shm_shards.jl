@@ -32,6 +32,41 @@ function _o6_count_top_testsets(path::AbstractString)::Int
     return n
 end
 
+function _o6_extract_runtest_file_lists(path::AbstractString)::Vector{String}
+    src = read(path, String)
+    ex = Meta.parseall(src; filename = String(path))
+    found = String[]
+    function walk(node)
+        node isa Expr || return nothing
+        if node.head === :const && !isempty(node.args)
+            assign = node.args[1]
+            if assign isa Expr && assign.head === :(=) && length(assign.args) >= 2
+                lhs, rhs = assign.args[1], assign.args[2]
+                if lhs in (:_RUNTEST_FILES_PART1, :_RUNTEST_FILES_PART2) &&
+                   rhs isa Expr && rhs.head === :ref
+                    for a in Iterators.drop(rhs.args, 1)
+                        if a isa String
+                            push!(found, a)
+                        end
+                    end
+                end
+            end
+        end
+        for a in node.args
+            walk(a)
+        end
+        return nothing
+    end
+    walk(ex)
+    return found
+end
+
+# Literal include(...) plus O7 shard-list entries. Duplicates are preserved so
+# a file recorded both ways (or twice in a list) fails the exact-count asserts.
+function _o6_runtests_suite_files(path::AbstractString)::Vector{String}
+    return vcat(_o6_extract_includes(path), _o6_extract_runtest_file_lists(path))
+end
+
 @testset "ShmWorkbench test shard umbrella integrity" begin
     test_dir = @__DIR__
     umbrella_path = get(ENV, "STRATA_SHM_UMBRELLA_SRC", joinpath(test_dir, "test_shm_example.jl"))
@@ -57,11 +92,55 @@ end
     included_total = sum(get(counts_by_file, f, 0) for f in incs if startswith(f, "test_shm_example_"); init = 0)
     @test included_total == 17
 
-    # test/runtests.jl must include the umbrella exactly once and never double-include shards.
-    runtests_incs = _o6_extract_includes(joinpath(test_dir, "runtests.jl"))
+    # test/runtests.jl must include the umbrella exactly once (a literal
+    # include(...) and/or a _RUNTEST_FILES_PART1/PART2 entry) and never
+    # double-include shards. Missing or duplicated entries fail these counts.
+    runtests_incs = _o6_runtests_suite_files(joinpath(test_dir, "runtests.jl"))
     @test count(==("test_shm_example.jl"), runtests_incs) == 1
     for (fname, _) in expected_shards
         @test count(==(fname), runtests_incs) == 0
+    end
+end
+
+@testset "runtests umbrella membership counts includes and shard lists" begin
+    td = mktempdir()
+    try
+        only_list = joinpath(td, "only_list.jl")
+        write(only_list, """
+        include("other.jl")
+        const _RUNTEST_FILES_PART1 = String["test_shm_example.jl", "x.jl"]
+        const _RUNTEST_FILES_PART2 = String["y.jl"]
+        """)
+        only_list_files = _o6_runtests_suite_files(only_list)
+        @test count(==("test_shm_example.jl"), only_list_files) == 1
+        # Killer: an includes-only extractor would report 0 here.
+        @test count(==("test_shm_example.jl"), _o6_extract_includes(only_list)) == 0
+        @test count(==("test_shm_example.jl"), _o6_extract_runtest_file_lists(only_list)) == 1
+
+        missing = joinpath(td, "missing.jl")
+        write(missing, """
+        include("other.jl")
+        const _RUNTEST_FILES_PART1 = String["x.jl"]
+        const _RUNTEST_FILES_PART2 = String["y.jl"]
+        """)
+        @test count(==("test_shm_example.jl"), _o6_runtests_suite_files(missing)) == 0
+
+        both = joinpath(td, "both.jl")
+        write(both, """
+        include("test_shm_example.jl")
+        const _RUNTEST_FILES_PART1 = String["test_shm_example.jl"]
+        const _RUNTEST_FILES_PART2 = String[]
+        """)
+        @test count(==("test_shm_example.jl"), _o6_runtests_suite_files(both)) == 2
+
+        dup_list = joinpath(td, "dup_list.jl")
+        write(dup_list, """
+        const _RUNTEST_FILES_PART1 = String["test_shm_example.jl", "test_shm_example.jl"]
+        const _RUNTEST_FILES_PART2 = String[]
+        """)
+        @test count(==("test_shm_example.jl"), _o6_runtests_suite_files(dup_list)) == 2
+    finally
+        rm(td; recursive = true, force = true)
     end
 end
 
