@@ -154,7 +154,7 @@ end
 # Ensure a precompile child can `using Pkg` under Pkg.test, where
 # JULIA_LOAD_PATH is `@:<sandbox>` with no `@stdlib`. An unset value is
 # left unset (Julia's default load path already includes `@stdlib`).
-# A fully empty value yields String[] -- not the default path — so the
+# A fully empty value yields String[] -- not the default path -- so the
 # child has neither `@stdlib` nor the current project; prefix an empty
 # default-path entry and append `@stdlib` (e.g. ":@stdlib"). An empty
 # entry inside a non-empty value (a leading, trailing, or doubled
