@@ -1,6 +1,12 @@
 using Test
 using Strata
 
+# Pkg.test sets JULIA_LOAD_PATH to the test env and drops stdlib. The stock
+# worker imports LinearAlgebra, which stays out of the root project.
+_shm_test_stdlib_env(body::Function) = withenv("JULIA_LOAD_PATH" => nothing) do
+    return body()
+end
+
 @testset "M9-S1..S3: Zero-Copy Shared-Memory Worker Bridge (ShmBridge)" begin
     @testset "M9-S1: Pure-Core ShmSpec, ShmLayout & ShmCommand" begin
         @test isbitstype(ShmCommand)
@@ -564,8 +570,10 @@ using Strata
             end
             qfn = Sys.iswindows() ? Strata._shm_win_quote : Strata._platform_shell_quote
             jflags = join((qfn(a) for a in flag_parts), " ")
-            @test shm_spawn_worker(worker_script, shm_name; project_dir = root, julia_exe = jexe,
-                                   julia_flags = jflags, extra_args = "--max-steps=300", log_path = worker_log)
+            @test _shm_test_stdlib_env() do
+                shm_spawn_worker(worker_script, shm_name; project_dir = root, julia_exe = jexe,
+                                 julia_flags = jflags, extra_args = "--max-steps=300", log_path = worker_log)
+            end
 
             # Deadlines are unchanged from the original test (15 s startup, 5 s per command ack).
             # The worker now reuses this process's compile cache, so it attaches in about a second;
@@ -675,10 +683,14 @@ using Strata
             h = shm_create($(repr(host_kill_name)), spec)
             wpid = UInt32(0)
             if Sys.iswindows()
-                ok = shm_spawn_worker($(repr(worker_script)), $(repr(host_kill_name));
+                # The host is itself a Pkg.test child. Unset LOAD_PATH here so the
+                # grandchild worker can import LinearAlgebra from stdlib.
+                ok = withenv("JULIA_LOAD_PATH" => nothing) do
+                    shm_spawn_worker($(repr(worker_script)), $(repr(host_kill_name));
                                       project_dir = $(repr(root)), julia_exe = $(repr(jexe)),
                                       julia_flags = $(repr(jflags)), extra_args = "--max-steps=0",
                                       log_path = $(repr(worker_log)), host = h)
+                end
                 ok || error("host failed to spawn worker")
                 t0 = time()
                 while time() - t0 < 15.0
@@ -699,7 +711,9 @@ using Strata
             end
             """)
 
-            host_proc = run(`$jexe $flag_parts --startup-file=no --project=$root $host_script`; wait = false)
+            host_proc = _shm_test_stdlib_env() do
+                run(`$jexe $flag_parts --startup-file=no --project=$root $host_script`; wait = false)
+            end
             obs_worker = C_NULL
             client_live = nothing
             spec_rec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 16, tex_h = 16, log_cap_bytes = 2048, cmd_ring_cap = 16)
@@ -1009,8 +1023,10 @@ using Strata
                     end
                     jflags = join((Strata._shm_win_quote(a) for a in flag_parts), " ")
 
-                    @test shm_spawn_worker(worker_script, kill_name; project_dir = root, julia_exe = jexe,
-                                           julia_flags = jflags, extra_args = "--max-steps=0", log_path = worker_log, host = host)
+                    @test _shm_test_stdlib_env() do
+                        shm_spawn_worker(worker_script, kill_name; project_dir = root, julia_exe = jexe,
+                                         julia_flags = jflags, extra_args = "--max-steps=0", log_path = worker_log, host = host)
+                    end
                     @test host.win_job_handle != C_NULL
                     @test host.win_worker_handle != C_NULL
                     @test host.win_worker_pid > UInt32(0)

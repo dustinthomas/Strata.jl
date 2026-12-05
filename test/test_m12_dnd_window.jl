@@ -1,7 +1,110 @@
 using Test
 using Strata
 
+# Child pids listed for `pid`, including stopped ones. setsid does not drop
+# them from this list while the parent is alive.
+function _proc_child_pids_136(pid::Int32)::Vector{Int32}
+    raw = try
+        read("/proc/$(pid)/task/$(pid)/children", String)
+    catch
+        ""
+    end
+    out = Int32[]
+    for tok in split(raw)
+        child = tryparse(Int32, tok)
+        if child !== nothing && child > Int32(1)
+            push!(out, child)
+        end
+    end
+    return out
+end
+
+# `root` and every descendant. Other sessions are not in this tree.
+function _tree_pids_136(root::Int32)::Vector{Int32}
+    out = Int32[]
+    root > Int32(1) || return out
+    seen = Set{Int32}()
+    stack = Int32[root]
+    while !isempty(stack)
+        pid = pop!(stack)
+        (pid <= Int32(1) || pid in seen) && continue
+        push!(seen, pid)
+        push!(out, pid)
+        append!(stack, _proc_child_pids_136(pid))
+    end
+    return out
+end
+
+function _descendant_set_136(root::Int32)::Set{Int32}
+    found = Set{Int32}()
+    for pid in _tree_pids_136(root)
+        pid == root || push!(found, pid)
+    end
+    return found
+end
+
+# SIGKILL descendants of this process that appeared after `before`, plus each
+# recorded root and its tree. A failed assert still reaches the caller finally.
+function _reap_owned_136(before::Set{Int32}, extra::Vector{Int32})::Nothing
+    victims = Set{Int32}()
+    for pid in _descendant_set_136(Int32(getpid()))
+        pid in before || push!(victims, pid)
+    end
+    for root in extra
+        for pid in _tree_pids_136(root)
+            push!(victims, pid)
+        end
+    end
+    for pid in victims
+        ccall(:kill, Cint, (Cint, Cint), pid, Cint(9))
+    end
+    return nothing
+end
+
+# NUL-separated argv. `split` stops at the first NUL, so walk the bytes.
+function _cmdline_argv_136(raw::Vector{UInt8})::Vector{String}
+    out = String[]
+    i = 1
+    n = length(raw)
+    while i <= n
+        j = i
+        while j <= n && raw[j] != UInt8(0)
+            j += 1
+        end
+        j > i && push!(out, String(raw[i:j - 1]))
+        i = j + 1
+    end
+    return out
+end
+
 @testset "M12-S2: Smooth Scroll, Widget Drag-and-Drop & Window Ergonomics" begin
+    # Load-time copies. A test that writes the Refs first, or Pkg.test running
+    # this file later, still sees the module default. Ref(64) and Ref(1) fail.
+    @testset "freeze loop cap default is off" begin
+        @test Strata._platform_test_loop_cap_init == 0
+        @test Strata._platform_test_loop_n_init == 0
+        slots = Cint[]
+        nseen = Ref(0)
+        # A pid-sized table is megabytes here. A throw is a failed length check.
+        high = Cint(1_000_003)
+        sized = try
+            Strata._platform_mark_seen!(slots, nseen, high)
+            length(slots)
+        catch
+            typemax(Int)
+        end
+        @test sized == 16
+        @test nseen[] == 1
+        again = try
+            Strata._platform_mark_seen!(slots, nseen, high)
+        catch
+            nothing
+        end
+        @test again == true
+        @test nseen[] == 1
+        @test length(slots) == 16
+    end
+
     @testset "Smooth Inertial Scrolling" begin
         atlas = empty_sdf_atlas()
         inp = InputState()
@@ -468,10 +571,18 @@ using Strata
                         dead_2b || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2b), Cint(9))
                     end
 
-                    # 2c: double-forked setsid grandchild reparented to PID 1 / subreaper with stdout closed
+                    # 2c: double-forked setsid grandchild. The probe is a child subreaper,
+                    # so the grandchild's parent argv is the stub, not the session manager.
                     pidfile_2c = joinpath(td, "setsid_2c.pid")
-                    write(stub, "#!/bin/sh\n(setsid sleep 10 >/dev/null 2>&1 & echo \$! > \"\$STRATA_TEST_GCPID_FILE\")\nsleep 10\n")
+                    kernfile_2c = pidfile_2c * ".kern"
+                    write(stub, "#!/bin/sh\n(setsid sleep 10 >/dev/null 2>&1 & echo \$! > \"\$STRATA_TEST_GCPID_FILE\")\npid=\$(cat \"\$STRATA_TEST_GCPID_FILE\")\nppid=\$(awk '/^PPid:/{print \$2}' /proc/\$pid/status)\ncat /proc/\$ppid/cmdline > \"\$STRATA_TEST_GCPID_FILE.cmd\"\nsleep 10\n")
                     chmod(stub, 0o755)
+                    kernwatch = joinpath(td, "kernwatch.sh")
+                    # Deadline is a loop bound only. The inner spin notices the
+                    # pidfile; the clock check stops the wait if it never appears.
+                    write(kernwatch, "#!/bin/sh\npidf=\"\$1\"\nout=\"\$2\"\ndeadline=\$((\$(date +%s) + 5))\nwhile [ ! -s \"\$pidf\" ]; do\n  i=0\n  while [ \"\$i\" -lt 10000 ] && [ ! -s \"\$pidf\" ]; do\n    i=\$((i+1))\n  done\n  [ -s \"\$pidf\" ] && break\n  now=\$(date +%s) || break\n  [ -n \"\$now\" ] && [ \"\$now\" -ge \"\$deadline\" ] && break\ndone\npid=\$(cat \"\$pidf\" 2>/dev/null || true)\nppid=\$(awk '/^PPid:/{print \$2}' \"/proc/\$pid/status\" 2>/dev/null || true)\nif [ -n \"\$ppid\" ] && [ -r \"/proc/\$ppid/cmdline\" ]; then\n  cat \"/proc/\$ppid/cmdline\" > \"\$out\"\n  exit 0\nfi\nexit 1\n")
+                    chmod(kernwatch, 0o755)
+                    kernproc = run(`$kernwatch $pidfile_2c $kernfile_2c`; wait = false)
                     withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing,
                             "STRATA_TEST_GCPID_FILE" => pidfile_2c) do
                         t0 = time_ns()
@@ -480,15 +591,127 @@ using Strata
                         @test res == false
                         @test elapsed_s < 1.0
                     end
+                    wait(kernproc)
+                    helper_opened_2c = Strata._platform_test_helper_opened[]
                     @test isfile(pidfile_2c)
                     pid_2c = parse(Int32, strip(read(pidfile_2c, String)))
                     @test pid_2c > Int32(1)
+                    if !(Sys.islinux() && Sys.ARCH === :x86_64)
+                        @test_skip "child subreaper helper requires x86_64"
+                    else
+                        @test helper_opened_2c
+                        # timeout_ms <= 0 returns on the line after the entry
+                        # reset, before the helper store overwrites the flag.
+                        Strata._platform_popen_read_timeout(
+                            "gsettings get org.gnome.desktop.interface color-scheme", 0)
+                        @test Strata._platform_test_helper_opened[] == false
+                        @test isfile(pidfile_2c * ".cmd")
+                        @test isfile(kernfile_2c)
+                        stub_cmd_2c = read(pidfile_2c * ".cmd")
+                        kern_cmd_2c = read(kernfile_2c)
+                        parent_argv_2c = ["/bin/sh", stub, "get", "org.gnome.desktop.interface", "color-scheme"]
+                        @test _cmdline_argv_136(kern_cmd_2c) == parent_argv_2c
+                        @test _cmdline_argv_136(stub_cmd_2c) == parent_argv_2c
+                        @test stub_cmd_2c == kern_cmd_2c
+                    end
                     dead_2c = false
                     try
-                        dead_2c = _wait_pid_dead(pid_2c)
-                        @test dead_2c
+                        if Sys.islinux() && Sys.ARCH === :x86_64
+                            dead_2c = _wait_pid_dead(pid_2c)
+                            @test dead_2c
+                        else
+                            @test_skip "child subreaper helper requires x86_64"
+                        end
                     finally
                         dead_2c || ccall(:kill, Cint, (Cint, Cint), Cint(pid_2c), Cint(9))
+                    end
+
+                    # One ELF image, rewound to 0. Advancing the write offset by
+                    # one byte still leaves a valid header, so exec succeeds,
+                    # but the memfd is longer than the image.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        probe_fd = Strata._platform_open_subreaper_helper()
+                        try
+                            @test probe_fd >= Cint(0)
+                            elf = Strata._PLATFORM_SUBREAPER_ELF
+                            here = ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(1))
+                            @test here == Int64(0)
+                            sz = ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(2))
+                            @test sz == Int64(length(elf))
+                            @test ccall(:lseek, Int64, (Cint, Int64, Cint), probe_fd, Int64(0), Cint(0)) == Int64(0)
+                            need = (sz >= Int64(0) && sz <= Int64(1 << 20)) ? Int(sz) : 0
+                            got = Vector{UInt8}(undef, need)
+                            filled = 0
+                            while filled < need
+                                nread = GC.@preserve got ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                               probe_fd, pointer(got) + filled, Csize_t(need - filled))
+                                nread <= Cssize_t(0) && break
+                                filled += Int(nread)
+                            end
+                            @test filled == length(elf)
+                            @test got == elf
+                        finally
+                            probe_fd >= Cint(0) && ccall(:close, Cint, (Cint,), probe_fd)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
+                    # MFD_CLOEXEC (flag 1). Without it the probe tree inherits the memfd.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        cloexec_fd = Strata._platform_open_subreaper_helper()
+                        try
+                            @test cloexec_fd >= Cint(0)
+                            @test (ccall(:fcntl, Cint, (Cint, Cint), cloexec_fd, Cint(1)) & 1) != 0
+                        finally
+                            cloexec_fd >= Cint(0) && ccall(:close, Cint, (Cint,), cloexec_fd)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
+                    # The parent closes the helper after spawn. Each missed close
+                    # leaves one memfd in this process. Both listings include the
+                    # directory fd readdir opens, so the lengths compare exactly.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
+                        chmod(stub, 0o755)
+                        withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing) do
+                            platform_is_dark_mode()
+                            before_fds = Vector{String}(readdir("/proc/self/fd"))
+                            for _ in 1:20
+                                platform_is_dark_mode()
+                            end
+                            after_fds = Vector{String}(readdir("/proc/self/fd"))
+                            @test length(after_fds) <= length(before_fds)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
+                    end
+
+                    # Helper created but not executable. Retry /bin/sh and keep the stub output.
+                    if Sys.islinux() && Sys.ARCH === :x86_64
+                        write(stub, "#!/bin/sh\necho \"'prefer-dark'\"\n")
+                        chmod(stub, 0o755)
+                        Strata._platform_test_fail_helper[] = true
+                        Strata._platform_test_spawn_n[] = 0
+                        Strata._platform_test_helper_spawn_rc[] = Cint(0)
+                        try
+                            withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing) do
+                                out = Strata._platform_popen_read_timeout(
+                                    "gsettings get org.gnome.desktop.interface color-scheme", 200)
+                                @test occursin("prefer-dark", out)
+                                @test Strata._platform_test_helper_spawn_rc[] != Cint(0)
+                                @test Strata._platform_test_spawn_n[] == 2
+                                @test platform_is_dark_mode() == true
+                            end
+                        finally
+                            Strata._platform_test_fail_helper[] = false
+                            Strata._platform_test_spawn_n[] = 0
+                            Strata._platform_test_helper_spawn_rc[] = Cint(0)
+                        end
+                    else
+                        @test_skip "child subreaper helper requires x86_64"
                     end
 
                     # 2d: setsid grandchild holding stdout pipe open after wrapper exits immediately
@@ -964,26 +1187,28 @@ using Strata
                             pidfile_m10 = joinpath(td, "m10.pids")
                             write(stub, "#!/bin/sh\n\"" * m10_bin * "\" \"\$\$\" \"\$STRATA_TEST_GCPID_FILE\" >/dev/null 2>&1 &\nwait\n")
                             chmod(stub, 0o755)
-                            withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing,
-                                    "STRATA_TEST_GCPID_FILE" => pidfile_m10) do
-                                res = platform_is_dark_mode(; timeout_ms = 60)
-                                @test res == false
-                            end
-                            @test isfile(pidfile_m10)
                             pids_m10 = Int32[]
-                            for ln in eachline(pidfile_m10)
-                                v = tryparse(Int32, strip(ln))
-                                v !== nothing && v > Int32(1) && push!(pids_m10, v)
-                            end
-                            @test !isempty(pids_m10)
+                            before_m10 = _descendant_set_136(Int32(getpid()))
                             try
+                                withenv("PATH" => new_path, "STRATA_THEME" => nothing, "GTK_THEME" => nothing,
+                                        "STRATA_TEST_GCPID_FILE" => pidfile_m10) do
+                                    res = platform_is_dark_mode(; timeout_ms = 60)
+                                    @test res == false
+                                end
+                                @test isfile(pidfile_m10)
+                                for ln in eachline(pidfile_m10)
+                                    v = tryparse(Int32, strip(ln))
+                                    v !== nothing && v > Int32(1) && push!(pids_m10, v)
+                                end
+                                @test !isempty(pids_m10)
                                 for p in pids_m10
                                     @test _wait_pid_dead_88(p)
                                 end
                             finally
-                                for p in pids_m10
-                                    ccall(:kill, Cint, (Cint, Cint), Cint(p), Cint(9))
-                                end
+                                # Pidfile misses a child stopped before it logged.
+                                # The tree is this process's new descendants, not
+                                # every m10_forker on the machine.
+                                _reap_owned_136(before_m10, pids_m10)
                             end
 
                             # 6. SIGSTOP freeze (kills m04: remove the SIGSTOP freeze)
@@ -1080,6 +1305,8 @@ using Strata
             withenv("STRATA_THEME" => nothing, "GTK_THEME" => nothing) do
                 @test platform_is_dark_mode() == (ok_reg && v_reg == UInt32(0))
             end
+        else
+            @test_skip "requires Linux or Windows"
         end
 
         if @isdefined(assert_zero_dynamic_dispatch)
@@ -1237,6 +1464,193 @@ using Strata
                     end
                 end
 
+                function _proc_state(pid::Int32)::UInt8
+                    stat_s = try
+                        read("/proc/$(pid)/stat", String)
+                    catch
+                        return UInt8(0)
+                    end
+                    cu = codeunits(stat_s)
+                    rp = findlast(==(UInt8(')')), cu)
+                    rp === nothing && return UInt8(0)
+                    (rp + 2 <= ncodeunits(stat_s)) || return UInt8(0)
+                    return codeunit(stat_s, rp + 2)
+                end
+
+                function _stopped_now(pid::Int32)::Bool
+                    # One /proc sample. Do not poll. Freeze success already
+                    # observed T, t, Z, X, or a pid that is already gone.
+                    st = _proc_state(pid)
+                    return st == UInt8('T') || st == UInt8('t') ||
+                           st == UInt8('Z') || st == UInt8('X') || st == UInt8(0)
+                end
+
+                # The children file returns at most one page per read(). Loop
+                # until EOF so a forker with more than one page is fully checked.
+                function _read_all_children(pid::Int32)::String
+                    raw = "/proc/$(pid)/task/$(pid)/children"
+                    path = Vector{UInt8}(raw * "\0")
+                    fd = GC.@preserve path ccall(:open, Cint, (Ptr{UInt8}, Cint), pointer(path), Cint(0))
+                    fd < Cint(0) && return ""
+                    buf = Vector{UInt8}(undef, 4096)
+                    chunks = UInt8[]
+                    try
+                        while true
+                            n = GC.@preserve buf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                       fd, pointer(buf), Csize_t(length(buf)))
+                            if n > Cssize_t(0)
+                                append!(chunks, @view buf[1:Int(n)])
+                                # A live forker never hits EOF. Stop past any tree this test builds.
+                                length(chunks) > 8_000_000 && break
+                            elseif n == Cssize_t(0)
+                                break
+                            else
+                                Libc.errno() == Strata.PLATFORM_EINTR && continue
+                                break
+                            end
+                        end
+                    finally
+                        ccall(:close, Cint, (Cint,), fd)
+                    end
+                    return String(chunks)
+                end
+
+                # True when the children file has any bytes. One read, so a tight
+                # forker is not left running for a full-file slurp.
+                function _children_nonempty(pid::Int32)::Bool
+                    raw = "/proc/$(pid)/task/$(pid)/children"
+                    path = Vector{UInt8}(raw * "\0")
+                    fd = GC.@preserve path ccall(:open, Cint, (Ptr{UInt8}, Cint), pointer(path), Cint(0))
+                    fd < Cint(0) && return false
+                    buf = Vector{UInt8}(undef, 64)
+                    n = Cssize_t(0)
+                    try
+                        n = GC.@preserve buf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                   fd, pointer(buf), Csize_t(length(buf)))
+                    finally
+                        ccall(:close, Cint, (Cint,), fd)
+                    end
+                    return n > Cssize_t(0)
+                end
+
+                function _reset_kill_hooks!()
+                    Strata._platform_test_hide_children[] = false
+                    Strata._PLATFORM_TEST_EXPIRE_AFTER_FREEZE[] = false
+                    Strata._PLATFORM_TEST_THROW_AFTER_FREEZE[] = false
+                    Strata._platform_test_clock_script[] = UInt64[]
+                    Strata._platform_test_clock_i[] = 1
+                    Strata._platform_test_freeze_pass_cap[] = Strata._PLATFORM_FREEZE_PASS_CAP
+                    Strata._platform_test_child_read_cap[] = Strata._PLATFORM_CHILD_READ_CAP
+                    Strata._platform_test_force_state[] = UInt8(0)
+                    Strata._platform_test_force_script[] = UInt8[]
+                    Strata._platform_last_stop_wait_ok[] = true
+                    Strata._platform_test_yield_n[] = 0
+                    Strata._platform_test_yield_rc[] = Cint(-1)
+                    Strata._platform_test_sigkill_n[] = 0
+                    Strata._platform_test_loop_cap[] = 0
+                    Strata._platform_test_loop_n[] = 0
+                    Strata._platform_test_wait_n[] = 0
+                    Strata._platform_test_watch_pid[] = Cint(0)
+                    Strata._platform_test_watch_seen[] = false
+                    Strata._platform_test_watch_opens[] = 0
+                    Strata._platform_test_extra_child[] = Cint(0)
+                    Strata._PLATFORM_TEST_SKIP_PASS1_KILL[] = false
+                    Strata._platform_test_seen_scan_start[] = UInt64(0)
+                    Strata._platform_test_seen_freeze_deadline[] = UInt64(0)
+                    Strata._platform_last_wait_pending[] = false
+                    Strata._platform_test_scan_entered[] = false
+                    return nothing
+                end
+
+                # Long enough for SIGSTOP to become visible, short enough that a
+                # wait which never treats T as settled returns and fails the assert.
+                _wait_deadline() = time_ns() + UInt64(2_000_000_000)
+
+                # Scripted clocks return on a fixed sample. A live deadline fits
+                # in the larger bound. Both sit above the real return, so only a
+                # deleted pass-loop deadline check reaches them.
+                _SCRIPT_LOOP_BOUND = 64
+                _LIVE_LOOP_BOUND = 100_000
+                function _arm_freeze_loop_bound!(bound::Int)
+                    Strata._platform_test_loop_cap[] = bound
+                    return bound
+                end
+
+                # Sample i is `deadline + (i - cross_at) * step`. Samples before
+                # `cross_at` stay under the deadline. There is no wall-clock assert.
+                function _step_clock(deadline::UInt64, step::UInt64, n::Int, cross_at::Int)::Vector{UInt64}
+                    clock = Vector{UInt64}(undef, n)
+                    for i in 1:n
+                        if i <= cross_at
+                            clock[i] = deadline - UInt64(cross_at - i) * step
+                        else
+                            clock[i] = deadline + UInt64(i - cross_at) * step
+                        end
+                    end
+                    return clock
+                end
+
+                # Every sample is strictly before the deadline, including the
+                # last one, so a stuck tail does not expire the call.
+                function _step_clock_before(deadline::UInt64, step::UInt64, n::Int)::Vector{UInt64}
+                    clock = Vector{UInt64}(undef, n)
+                    for i in 1:n
+                        clock[i] = deadline - UInt64(n - i + 1) * step
+                    end
+                    return clock
+                end
+
+                function _wait_shell_sleep(sh_pf::String, sl_pf::String)
+                    sh = Int32(0)
+                    sl = Int32(0)
+                    for _ in 1:500
+                        if isfile(sh_pf) && isfile(sl_pf)
+                            # `echo` creates the file before the pid bytes land.
+                            shg = tryparse(Int32, strip(read(sh_pf, String)))
+                            slg = tryparse(Int32, strip(read(sl_pf, String)))
+                            if shg === nothing || slg === nothing
+                                sh = Int32(0)
+                                sl = Int32(0)
+                            else
+                                sh = shg
+                                sl = slg
+                            end
+                            if sh > Int32(1) && sl > Int32(1) && _proc_state(sl) == UInt8('S')
+                                kids = try
+                                    read("/proc/$(sh)/task/$(sh)/children", String)
+                                catch
+                                    ""
+                                end
+                                occursin(string(sl), kids) && return (sh, sl)
+                            end
+                        end
+                        ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                    end
+                    return (sh, sl)
+                end
+
+                function _sigkill_stopped!(stopped::Vector{Cint})
+                    Strata._platform_sigkill_pids!(stopped, Cint(getpid()))
+                    return nothing
+                end
+
+                function _kill_live_children!(pid::Int32)
+                    pid > Int32(1) || return nothing
+                    for name in readdir("/proc")
+                        c = tryparse(Int32, name)
+                        c === nothing && continue
+                        stat_s = try
+                            read("/proc/$(c)/stat", String)
+                        catch
+                            continue
+                        end
+                        buf = Vector{UInt8}(codeunits(stat_s))
+                        ok, ppid, _, _, _ = Strata._platform_parse_proc_stat(buf, length(buf))
+                        ok && ppid == Cint(pid) && ccall(:kill, Cint, (Cint, Cint), Cint(c), Cint(9))
+                    end
+                    return nothing
+                end
+
                 # Subtest A: 0 ns budget bypasses /proc scan and falls back to kill(-pgid)
                 mktempdir() do td
                     tag_kv = "budget_a_$(getpid())_$(time_ns())"
@@ -1256,19 +1670,45 @@ using Strata
                     end
                 end
 
-                # Subtest B: 1 ns non-zero budget expires immediately, never leaves child SIGSTOPped
+                # Subtest B: a budget under the 4 ms floor gives freeze 0. The
+                # unsigned subtract does not wrap, and the scan still SIGKILLs.
                 mktempdir() do td
+                    under = Strata._PLATFORM_SCAN_TAIL_FLOOR_NS - UInt64(1)
+                    @test Strata._platform_scan_tail_ns(under) == under
+                    @test Strata._platform_freeze_budget_ns(under) == UInt64(0)
+                    @test Strata._platform_freeze_deadline(under, under) == UInt64(0)
+                    @test Strata._platform_scan_tail_ns(UInt64(1)) == UInt64(1)
+                    @test Strata._platform_freeze_budget_ns(UInt64(1)) == UInt64(0)
+                    prod = Strata._PLATFORM_PROC_SCAN_BUDGET_NS
+                    prod_tail = prod ÷ UInt64(4)
+                    @test Strata._platform_scan_tail_ns(prod) == prod_tail
+                    @test Strata._platform_freeze_budget_ns(prod) == prod - prod_tail
+                    start = UInt64(1_000_000_000_000)
+                    @test Strata._platform_freeze_deadline(start + prod, prod) == start + prod - prod_tail
+                    # A deadline already inside the tail must not wrap. Dropping
+                    # the saturate flag is raw subtraction.
+                    @test Strata._platform_freeze_deadline(UInt64(1), prod) == UInt64(0)
+                    # M_fullDeadline returns the scan deadline unchanged.
+                    @test Strata._platform_freeze_limit(under, under) == UInt64(0)
+                    @test Strata._platform_freeze_limit(UInt64(1), prod) == UInt64(0)
+                    @test Strata._platform_freeze_limit(start + prod, prod) == start + prod - prod_tail
                     tag_kv = "budget_b_$(getpid())_$(time_ns())"
                     tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=" * tag_kv * "\0")
                     proc, child_pid, pgrp_pid, esc_pid = _spawn_budget_tree(td, tag_kv)
                     try
                         @test child_pid > Int32(1) && pgrp_pid > Int32(1) && esc_pid > Int32(1)
-                        Strata._platform_kill_tree_linux!(Cint(child_pid), tag_buf, UInt64(1))
+                        scanned = Strata._platform_kill_tree_linux_scan!(Cint(child_pid), tag_buf, UInt64(1))
+                        @test scanned == false
+                        @test Strata._platform_last_freeze_ok[] == false
+                        # The 1 ns budget is already gone, and pass 1 still enters.
+                        # Skipping that pass leaves scan_entered false.
+                        @test Strata._platform_test_scan_entered[] == true
                         @test _budget_wait_pid_dead(child_pid)
                         @test _budget_wait_pid_dead(pgrp_pid)
                         @test !_budget_is_pid_dead(esc_pid)
                     finally
                         _cleanup_budget_tree(proc, child_pid, pgrp_pid, esc_pid)
+                        _reset_kill_hooks!()
                     end
                 end
 
@@ -1279,7 +1719,9 @@ using Strata
                     proc, child_pid, pgrp_pid, esc_pid = _spawn_budget_tree(td, tag_kv)
                     try
                         @test child_pid > Int32(1) && pgrp_pid > Int32(1) && esc_pid > Int32(1)
+                        _arm_freeze_loop_bound!(_LIVE_LOOP_BOUND)
                         Strata._platform_kill_tree_linux!(Cint(child_pid), tag_buf, UInt64(250_000))
+                        @test Strata._platform_test_loop_n[] <= _LIVE_LOOP_BOUND
                         @test _budget_wait_pid_dead(child_pid)
                         @test _budget_wait_pid_dead(pgrp_pid)
                         @test !_budget_has_open_proc_fd()
@@ -1295,7 +1737,15 @@ using Strata
                     proc, child_pid, pgrp_pid, esc_pid = _spawn_budget_tree(td, tag_kv)
                     try
                         @test child_pid > Int32(1) && pgrp_pid > Int32(1) && esc_pid > Int32(1)
+                        # The budget stays typemax so the saturation branch runs. The
+                        # scripted clock is already at that deadline, so a wait which
+                        # does not accept T returns instead of spinning. The /proc
+                        # scan still uses time_ns() against the saturated deadline.
+                        Strata._platform_test_clock_script[] = UInt64[typemax(UInt64)]
+                        Strata._platform_test_clock_i[] = 1
                         Strata._platform_kill_tree_linux!(Cint(child_pid), tag_buf, typemax(UInt64))
+                        Strata._platform_test_clock_script[] = UInt64[]
+                        Strata._platform_test_clock_i[] = 1
                         @test _budget_wait_pid_dead(child_pid)
                         @test _budget_wait_pid_dead(pgrp_pid)
                         @test _budget_wait_pid_dead(esc_pid)
@@ -1320,7 +1770,1513 @@ using Strata
                         _cleanup_budget_tree(proc, child_pid, pgrp_pid, esc_pid)
                     end
                 end
+
+                # Issue #136: descendants must die even when the /proc walk never runs.
+                # The hook expires the scan budget after the freeze, so this does not
+                # depend on how fast the machine walks /proc. On a build without the
+                # hook the same asserts use a 0 budget, which skips the scan.
+                @testset "setsid descendants die when /proc scan budget expires (#136)" begin
+                    mktempdir() do td
+                        child_pf = joinpath(td, "child.pid")
+                        mid_pf = joinpath(td, "mid.pid")
+                        gc_pf = joinpath(td, "gc.pid")
+                        script = "echo \$\$ > \"$child_pf\"; setsid /bin/sh -c 'echo \$\$ > \"$mid_pf\"; sleep 30 & echo \$! > \"$gc_pf\"; wait' >/dev/null 2>&1 & wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local child = Int32(0)
+                        local mid = Int32(0)
+                        local gc = Int32(0)
+                        hooked = isdefined(Strata, :_PLATFORM_TEST_EXPIRE_AFTER_FREEZE)
+                        try
+                            for _ in 1:500
+                                if isfile(child_pf) && isfile(mid_pf) && isfile(gc_pf)
+                                    childg = tryparse(Int32, strip(read(child_pf, String)))
+                                    midg = tryparse(Int32, strip(read(mid_pf, String)))
+                                    gcg = tryparse(Int32, strip(read(gc_pf, String)))
+                                    if childg !== nothing && midg !== nothing && gcg !== nothing
+                                        child = childg
+                                        mid = midg
+                                        gc = gcg
+                                        try
+                                            read("/proc/$(gc)/stat", String)
+                                            break
+                                        catch
+                                        end
+                                    end
+                                end
+                                ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                            end
+                            @test child > Int32(1) && mid > Int32(1) && gc > Int32(1)
+                            if hooked
+                                Strata._PLATFORM_TEST_EXPIRE_AFTER_FREEZE[] = true
+                            end
+                            budget = hooked ? UInt64(20_000_000) : UInt64(0)
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136\0")
+                            Strata._platform_kill_tree_linux!(Cint(child), tag_buf, budget)
+                            @test _budget_wait_pid_dead(child)
+                            @test _budget_wait_pid_dead(mid)
+                            @test _budget_wait_pid_dead(gc)
+                            hooked && @test Strata._platform_last_freeze_ok[]
+                        finally
+                            _cleanup_budget_tree(proc, child, mid, gc)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    out = Cint[]
+                    Strata._platform_push_pid_if_ok!(out, Int64(2), 1)
+                    @test out == Cint[2]
+                    empty!(out)
+                    Strata._platform_push_pid_if_ok!(out, Int64(1), 1)
+                    @test isempty(out)
+                    Strata._platform_push_pid_if_ok!(out, Int64(0), 0)
+                    @test isempty(out)
+                    Strata._platform_push_pid_if_ok!(out, Int64(typemax(Cint)), 10)
+                    @test out == Cint[typemax(Cint)]
+                    empty!(out)
+                    Strata._platform_push_pid_if_ok!(out, Int64(typemax(Cint)), 11)
+                    @test isempty(out)
+                    Strata._platform_push_pid_if_ok!(out, Int64(typemax(Cint)) + Int64(1), 10)
+                    @test isempty(out)
+
+                    chunk_out = Cint[]
+                    carry, digits = Strata._platform_consume_pid_chunk!(Vector{UInt8}("12 34 "), 6, chunk_out, Int64(0), 0)
+                    @test chunk_out == Cint[12, 34] && carry == Int64(0) && digits == 0
+                    split_out = Cint[]
+                    carry, digits = Strata._platform_consume_pid_chunk!(Vector{UInt8}("12"), 2, split_out, Int64(0), 0)
+                    @test isempty(split_out) && carry == Int64(12) && digits == 2
+                    carry, digits = Strata._platform_consume_pid_chunk!(Vector{UInt8}("345 "), 4, split_out, carry, digits)
+                    @test split_out == Cint[12345] && carry == Int64(0) && digits == 0
+                    long_out = Cint[]
+                    Strata._platform_consume_pid_chunk!(Vector{UInt8}("12345678901 "), 12, long_out, Int64(0), 0)
+                    @test isempty(long_out)
+                    Strata._platform_push_pid_if_ok!(long_out, carry, digits)
+                    @test isempty(long_out)
+                    # Zero digits must not push, even when the leftover carry looks like a pid.
+                    Strata._platform_push_pid_if_ok!(out, Int64(2), 0)
+                    @test isempty(out)
+                    # '0' and '9' are digits. An 11th digit must not keep shifting the carry.
+                    zn = Cint[]
+                    zc, zd = Strata._platform_consume_pid_chunk!(Vector{UInt8}("10 90 "), 6, zn, Int64(0), 0)
+                    @test zn == Cint[10, 90] && zc == Int64(0) && zd == 0
+                    sat = Cint[]
+                    sc, sd = Strata._platform_consume_pid_chunk!(Vector{UInt8}("21474836471"), 11, sat, Int64(0), 0)
+                    @test isempty(sat) && sd == 11 && sc == Int64(2147483647)
+
+                    @test Strata._platform_pid_in_list(Cint(3), Cint[Cint(1), Cint(3), Cint(5)])
+                    @test !Strata._platform_pid_in_list(Cint(4), Cint[Cint(1), Cint(3), Cint(5)])
+                    @test !Strata._platform_pid_in_list(Cint(9), Cint[])
+
+                    # EOF must flush a pending pid even when errno is stale EINTR.
+                    # A hard error must not. EINTR must keep the carry and not stop.
+                    take_buf = Vector{UInt8}("12 34 ")
+                    take_out = Cint[]
+                    stop, tc, td = Strata._platform_take_child_read!(take_buf, 6, Cint(0), take_out, Int64(0), 0)
+                    @test stop == false && take_out == Cint[12, 34] && tc == Int64(0) && td == 0
+                    take_out = Cint[]
+                    stop, tc, td = Strata._platform_take_child_read!(take_buf, 0, Strata.PLATFORM_EINTR, take_out, Int64(12), 2)
+                    @test stop == true && take_out == Cint[12] && tc == Int64(0) && td == 0
+                    take_out = Cint[]
+                    stop, tc, td = Strata._platform_take_child_read!(take_buf, -1, Strata.PLATFORM_EINTR, take_out, Int64(12), 2)
+                    @test stop == false && isempty(take_out) && tc == Int64(12) && td == 2
+                    take_out = Cint[]
+                    stop, tc, td = Strata._platform_take_child_read!(take_buf, -1, Cint(0), take_out, Int64(12), 2)
+                    @test stop == true && isempty(take_out) && tc == Int64(12) && td == 2
+
+                    # A childless pid reports no new stop, including when the deadline is already past.
+                    sleeper = run(pipeline(`sleep 30`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                    try
+                        spid = Cint(getpid(sleeper))
+                        @test spid > Cint(1)
+                        path = Vector{UInt8}(undef, 96)
+                        buf = Vector{UInt8}(undef, 1024)
+                        kids = Cint[]
+                        stopped = Cint[]
+                        my = Cint(getpid())
+                        clean = Strata._platform_read_child_pids!(path, buf, kids, spid)
+                        @test clean == true && isempty(kids)
+                        @test Strata._platform_last_child_read_n[] < Strata._PLATFORM_CHILD_READ_CAP
+                        pending = UInt8[]
+                        found = Strata._platform_stop_unseen_children!(spid, my, _wait_deadline(), stopped, path, buf, kids, pending)
+                        @test found == false && isempty(stopped)
+                        found0 = Strata._platform_stop_unseen_children!(spid, my, UInt64(0), stopped, path, buf, kids, pending)
+                        @test found0 == false && isempty(stopped)
+                    finally
+                        kill(sleeper, Base.SIGKILL)
+                        wait(sleeper)
+                    end
+
+                    # open() returns fd 0 once stdin is closed. That fd is a real children file.
+                    holder = run(pipeline(`sleep 30`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                    saved_in = Cint(-1)
+                    try
+                        hpid = Cint(getpid(holder))
+                        path = Vector{UInt8}(undef, 96)
+                        buf = Vector{UInt8}(undef, 1024)
+                        kids = Cint[]
+                        seen = false
+                        clean_fd = false
+                        for _ in 1:50
+                            clean_fd = Strata._platform_read_child_pids!(path, buf, kids, Cint(getpid()))
+                            if hpid in kids
+                                seen = true
+                                break
+                            end
+                            ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                        end
+                        @test seen
+                        @test clean_fd == true
+                        @test Strata._platform_last_child_read_n[] < Strata._PLATFORM_CHILD_READ_CAP
+                        saved_in = ccall(:dup, Cint, (Cint,), Cint(0))
+                        @test saved_in >= Cint(0)
+                        if saved_in >= Cint(0)
+                            @test ccall(:close, Cint, (Cint,), Cint(0)) == Cint(0)
+                            clean0 = Strata._platform_read_child_pids!(path, buf, kids, Cint(getpid()))
+                            @test clean0 == true && hpid in kids
+                        end
+                    finally
+                        if saved_in >= Cint(0)
+                            ccall(:dup2, Cint, (Cint, Cint), saved_in, Cint(0))
+                            ccall(:close, Cint, (Cint,), saved_in)
+                        end
+                        kill(holder, Base.SIGKILL)
+                        wait(holder)
+                    end
+
+                    # A short buffer must keep reading until EOF. One chunk is not the whole list.
+                    shorts = [run(pipeline(`sleep 30`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false) for _ in 1:4]
+                    try
+                        spids = Cint[Cint(getpid(p)) for p in shorts]
+                        path = Vector{UInt8}(undef, 96)
+                        buf = Vector{UInt8}(undef, 8)
+                        kids = Cint[]
+                        seen_all = false
+                        clean_short = false
+                        for _ in 1:50
+                            clean_short = Strata._platform_read_child_pids!(path, buf, kids, Cint(getpid()))
+                            if all(p -> p in kids, spids)
+                                seen_all = true
+                                break
+                            end
+                            ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                        end
+                        @test seen_all
+                        @test clean_short == true
+                        @test Strata._platform_last_child_read_n[] < Strata._PLATFORM_CHILD_READ_CAP
+                    finally
+                        for p in shorts
+                            kill(p, Base.SIGKILL)
+                            wait(p)
+                        end
+                    end
+
+                    # A read cap of one chunk must report that EOF was not reached.
+                    capped = [run(pipeline(`sleep 30`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false) for _ in 1:4]
+                    try
+                        Strata._platform_test_child_read_cap[] = 1
+                        path = Vector{UInt8}(undef, 96)
+                        buf = Vector{UInt8}(undef, 8)
+                        kids = Cint[]
+                        clean_cap = false
+                        ready = false
+                        for _ in 1:50
+                            clean_cap = Strata._platform_read_child_pids!(path, buf, kids, Cint(getpid()))
+                            if all(p -> Cint(getpid(p)) in kids, capped) || length(kids) > 0 && Strata._platform_last_child_read_n[] == 1
+                                ready = Strata._platform_last_child_read_n[] == 1
+                                ready && break
+                            end
+                            ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                        end
+                        @test ready
+                        @test clean_cap == false
+                        @test Strata._platform_last_child_read_n[] == 1
+                    finally
+                        for p in capped
+                            kill(p, Base.SIGKILL)
+                            wait(p)
+                        end
+                        _reset_kill_hooks!()
+                    end
+
+                    # Equal-nanosecond deadlines are expired. A later clock sample
+                    # would still stop the child, so `>=` flipped to `>` fails.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            path = Vector{UInt8}(undef, 96)
+                            buf = Vector{UInt8}(undef, 1024)
+                            kids = Cint[]
+                            stopped = Cint[]
+                            my = Cint(getpid())
+                            D = UInt64(5_000_000_000)
+                            # Stick on the deadline. A later 0 would look like time
+                            # remaining and the `>` mutant would spin.
+                            Strata._platform_test_clock_script[] = UInt64[D, D - UInt64(1), D - UInt64(1), D]
+                            Strata._platform_test_clock_i[] = 1
+                            pending = UInt8[]
+                            found = Strata._platform_stop_unseen_children!(Cint(sh), my, D, stopped, path, buf, kids, pending)
+                            @test found == false && isempty(stopped)
+                            @test _proc_state(sl) == UInt8('S')
+                            _reset_kill_hooks!()
+                            Strata._platform_test_clock_script[] = UInt64[D - UInt64(1), D]
+                            Strata._platform_test_clock_i[] = 1
+                            empty!(stopped)
+                            empty!(pending)
+                            found = Strata._platform_stop_unseen_children!(Cint(sh), my, D, stopped, path, buf, kids, pending)
+                            @test found == false && isempty(stopped)
+                            @test _proc_state(sl) == UInt8('S')
+                        finally
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            D = UInt64(5_000_000_000)
+                            Strata._platform_test_clock_script[] = UInt64[D]
+                            Strata._platform_test_clock_i[] = 1
+                            empty!(stopped)
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), D, stopped)
+                            @test ok == false && isempty(stopped)
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test _proc_state(sl) == UInt8('S')
+                            _sigkill_stopped!(stopped)
+                            _reset_kill_hooks!()
+                            # Entry is before the deadline. The pass-loop check is the
+                            # equal timestamp, and the script sticks there. `>=`
+                            # returns with loop_n == 1. `>` does not, so the loop
+                            # cap trips and the count assert fails.
+                            Strata._platform_test_clock_script[] = UInt64[D - UInt64(1), D]
+                            Strata._platform_test_clock_i[] = 1
+                            empty!(stopped)
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), D, stopped)
+                            @test ok == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_test_loop_n[] == 1
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                            @test _proc_state(sl) == UInt8('S')
+                            @test !(Cint(sl) in stopped)
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Equal deadline is not 'T', even if the forced state already is.
+                    # `>=` flipped to `>` falls through and returns true.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sl = Int32(0)
+                        try
+                            _, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sl > Int32(1)
+                            D = UInt64(5_000_000_000)
+                            Strata._platform_test_clock_script[] = UInt64[D]
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            waited = Strata._platform_wait_until_stopped!(Cint(sl), D)
+                            @test waited == false
+                            # One sample, no yield. An equal deadline is not pending.
+                            # `>=` flipped to `>` reads the live 'S' and marks it pending.
+                            _reset_kill_hooks!()
+                            @test _proc_state(sl) == UInt8('S')
+                            Strata._platform_test_clock_script[] = UInt64[D]
+                            Strata._platform_test_clock_i[] = 1
+                            slept = Strata._platform_wait_until_stopped!(Cint(sl), D)
+                            @test slept == false
+                            @test Strata._platform_test_yield_n[] == 0
+                            @test Strata._platform_last_wait_pending[] == false
+                        finally
+                            _cleanup_budget_tree(proc, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # A child that never reaches 'T' is a failed freeze, not a stable pass.
+                    # Removing the wait, or making it return true unconditionally, fails here.
+                    # The deadline is a script. A 2 ms wall clock can expire inside the
+                    # /proc read under load, before any wait records the failure.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Strata._platform_test_force_state[] = UInt8('R')
+                            Dfail = UInt64(5_000_000_000)
+                            # Fixed step per sample. Sample 17 is the deadline. Sample 18
+                            # is one step past, so `>=` flipped to `>` still returns.
+                            # The iteration bound is the hang stop, not a wall clock.
+                            Strata._platform_test_clock_script[] = _step_clock(Dfail, UInt64(1_000), 18, 17)
+                            Strata._platform_test_clock_i[] = 1
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), Dfail, stopped)
+                            @test ok == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            # 'R' stays pending. The sweep's deadline return does not
+                            # clear stop_ok. The direct record call below kills
+                            # `stop_ok = false` flipped to `true`.
+                            @test Strata._platform_last_stop_wait_ok[] == true
+                            # The pass-loop deadline check returned. Deleting it
+                            # runs until the loop bound and this count fails.
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # The shell is already listed, so it is not pushed again.
+                    # Forced 'R' on every sample still fails the freeze. Same
+                    # scripted deadline as the test above: the /proc read must
+                    # not be what expires the budget. stop_ok stays true.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            push!(stopped, Cint(sh))
+                            Strata._platform_test_force_state[] = UInt8('R')
+                            Dfail = UInt64(5_000_000_000)
+                            Strata._platform_test_clock_script[] = _step_clock(Dfail, UInt64(1_000), 18, 17)
+                            Strata._platform_test_clock_i[] = 1
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), Dfail, stopped)
+                            @test ok == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_last_stop_wait_ok[] == true
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # The root ignores SIGSTOP: every sample stays 'R'. The pass
+                    # cap does not end the freeze. The deadline check does, and
+                    # the partial set is SIGKILL'd. Deleting that check reaches
+                    # the loop bound and the count assert fails.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Strata._platform_test_force_script[] = UInt8[UInt8('R')]
+                            Dfail = UInt64(5_000_000_000)
+                            Strata._platform_test_clock_script[] = _step_clock(Dfail, UInt64(1_000), 18, 17)
+                            Strata._platform_test_clock_i[] = 1
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), Dfail, stopped)
+                            @test ok == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                            @test Cint(sh) in stopped
+                            @test Cint(sl) in stopped
+                            _sigkill_stopped!(stopped)
+                            @test _budget_wait_pid_dead(sh)
+                            @test _budget_wait_pid_dead(sl)
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Armed cap 2 trips on the third iteration. The clock stays
+                    # before the deadline until sample 400, so a cap that ignores
+                    # the armed value returns on the deadline with a large count.
+                    # Unarmed (0) still reaches the two empty passes.
+                    let
+                        # Above pid_max, so the pid is not a process. A table sized by
+                        # this value is still a few megabytes, not the address space.
+                        fake = Cint(4_194_304)
+                        Dcap = UInt64(5_000_000_000)
+                        stopped_cap = Cint[]
+                        _reset_kill_hooks!()
+                        try
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_clock_script[] = _step_clock_before(Dcap, UInt64(1_000), 64)
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._platform_test_loop_cap[] = 0
+                            ok_off = Strata._platform_freeze_descendants!(fake, Cint(getpid()), Dcap, stopped_cap)
+                            @test ok_off == true
+                            @test Strata._platform_last_freeze_ok[] == true
+                            @test Strata._platform_test_loop_n[] == 3
+                            _reset_kill_hooks!()
+                            Strata._platform_test_force_state[] = UInt8('R')
+                            Strata._platform_test_clock_script[] = _step_clock(Dcap, UInt64(1_000), 400, 400)
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._platform_test_loop_cap[] = 2
+                            empty!(stopped_cap)
+                            ok_arm = Strata._platform_freeze_descendants!(fake, Cint(getpid()), Dcap, stopped_cap)
+                            @test ok_arm == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_test_loop_n[] == 3
+                            # Entry zeros the counter. A second call that skips
+                            # that store starts at 3 and trips as 4.
+                            Strata._platform_test_clock_script[] = _step_clock(Dcap, UInt64(1_000), 400, 400)
+                            Strata._platform_test_clock_i[] = 1
+                            empty!(stopped_cap)
+                            ok_again = Strata._platform_freeze_descendants!(fake, Cint(getpid()), Dcap, stopped_cap)
+                            @test ok_again == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_test_loop_n[] == 3
+                        finally
+                            _sigkill_stopped!(stopped_cap)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # stop_ok is cleared, then a freeze that should succeed must
+                    # set it again at entry. Dropping that store hits the cap.
+                    let
+                        # Above pid_max, so the pid is not a process. A table sized by
+                        # this value is still a few megabytes, not the address space.
+                        fake = Cint(4_194_304)
+                        Dwait = UInt64(5_000_000_000)
+                        stopped_w = Cint[]
+                        _reset_kill_hooks!()
+                        try
+                            held = UInt8[0]
+                            Strata._platform_last_wait_pending[] = false
+                            Strata._platform_record_child_wait!(held, 1, false)
+                            @test Strata._platform_last_stop_wait_ok[] == false
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_clock_script[] = _step_clock_before(Dwait, UInt64(1_000), 64)
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._platform_test_loop_cap[] = 8
+                            ok_w = Strata._platform_freeze_descendants!(fake, Cint(getpid()), Dwait, stopped_w)
+                            @test ok_w == true
+                            @test Strata._platform_last_stop_wait_ok[] == true
+                        finally
+                            _sigkill_stopped!(stopped_w)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # The state byte can be the last byte of a short stat. A missing
+                    # ')' is not a state. `>` to `>=`, and `||` to `&&`, fail these.
+                    exact = Vector{UInt8}("1 (x) T")
+                    @test Strata._platform_proc_state_byte(exact, length(exact)) == UInt8('T')
+                    longer = Vector{UInt8}("12 (sh) S rest")
+                    @test Strata._platform_proc_state_byte(longer, length(longer)) == UInt8('S')
+                    bare = Vector{UInt8}("no-paren-here!!")
+                    @test Strata._platform_proc_state_byte(bare, length(bare)) == UInt8(0)
+                    @test Strata._platform_proc_state_byte(exact, 0) == UInt8(0)
+                    # Cut off before the state byte. `rp + 2` flipped to `rp - 2` still reads it.
+                    @test Strata._platform_proc_state_byte(exact, 6) == UInt8(0)
+                    # Each settled state is accepted on the one sample before the deadline.
+                    # Flipping the `||` in front of that state to `&&` misses it and
+                    # leaves the pid pending. 'D', 'R', and 'S' are not settled and
+                    # do not yield. A missing pid is state 0. An empty list does not
+                    # contain pid 2.
+                    Ds = UInt64(5_000_000_000)
+                    for st in (UInt8('T'), UInt8('t'), UInt8('Z'), UInt8('X'))
+                        _reset_kill_hooks!()
+                        Strata._platform_test_force_state[] = st
+                        Strata._platform_test_clock_script[] = UInt64[Ds - UInt64(1), Ds, Ds + UInt64(1)]
+                        Strata._platform_test_clock_i[] = 1
+                        @test Strata._platform_wait_until_stopped!(Cint(1), Ds) == true
+                    end
+                    _reset_kill_hooks!()
+                    Strata._platform_test_force_state[] = UInt8('D')
+                    Strata._platform_test_clock_script[] = UInt64[Ds - UInt64(1), Ds, Ds + UInt64(1)]
+                    Strata._platform_test_clock_i[] = 1
+                    @test Strata._platform_wait_until_stopped!(Cint(1), Ds) == false
+                    @test Strata._platform_test_yield_n[] == 0
+                    @test Strata._platform_last_wait_pending[] == true
+                    for unsettled in (UInt8('R'), UInt8('S'))
+                        _reset_kill_hooks!()
+                        Strata._platform_test_force_state[] = unsettled
+                        Strata._platform_test_clock_script[] = UInt64[Ds - UInt64(1)]
+                        Strata._platform_test_clock_i[] = 1
+                        @test Strata._platform_wait_until_stopped!(Cint(1), Ds) == false
+                        @test Strata._platform_test_yield_n[] == 0
+                        @test Strata._platform_last_wait_pending[] == true
+                    end
+                    # A deadline miss is not pending. Flipping that assignment to
+                    # `true` leaves stop_ok set.
+                    _reset_kill_hooks!()
+                    miss = UInt8[0]
+                    Strata._platform_last_wait_pending[] = false
+                    Strata._platform_record_child_wait!(miss, 1, false)
+                    @test Strata._platform_last_stop_wait_ok[] == false
+                    @test miss[1] == UInt8(0)
+                    _reset_kill_hooks!()
+                    Strata._platform_test_clock_script[] = UInt64[Ds - UInt64(1), Ds, Ds + UInt64(1)]
+                    Strata._platform_test_clock_i[] = 1
+                    @test Strata._platform_wait_until_stopped!(Cint(2147483646), Ds) == true
+                    _reset_kill_hooks!()
+                    @test Strata._platform_pid_in_list(Cint(2), Cint[]) == false
+
+                    # Childless sleeper, state forced to T. Pass 1 sees the root
+                    # stopped and does not count. Passes 2 and 3 are the two empty
+                    # passes. The root is sampled once: sampling it again on a
+                    # later pass counts 3. Forgetting to restart the empty-pass
+                    # count succeeds on pass 2 and yields once.
+                    mktempdir() do td
+                        pf = joinpath(td, "s.pid")
+                        scriptp = "echo \$\$ > \"$pf\"; exec sleep 30"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $scriptp`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local pid = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            for _ in 1:500
+                                if isfile(pf)
+                                    got = tryparse(Int32, strip(read(pf, String)))
+                                    if got !== nothing && got > Int32(1) && _proc_state(got) == UInt8('S')
+                                        pid = got
+                                        break
+                                    end
+                                end
+                                ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                            end
+                            @test pid > Int32(1)
+                            _reset_kill_hooks!()
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            ok = Strata._platform_freeze_descendants!(Cint(pid), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok == true
+                            @test Strata._platform_test_wait_n[] == 1
+                            # One yield after pass 1 and pass 2. Pass 3 returns
+                            # before the yield. `+` flipped to `-` counts down.
+                            # Dropping only `sched_yield` leaves the counter at 2
+                            # and the result at -1.
+                            @test Strata._platform_test_yield_n[] == 2
+                            @test Strata._platform_test_yield_rc[] == Cint(0)
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, pid)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # The root wait is the only wait on a childless sleeper.
+                    # Dropping that call leaves watch_seen false while freeze
+                    # still reports success.
+                    mktempdir() do td
+                        pf = joinpath(td, "s.pid")
+                        script = "echo \$\$ > \"$pf\"; exec sleep 30"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local pid = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            for _ in 1:500
+                                if isfile(pf)
+                                    got = tryparse(Int32, strip(read(pf, String)))
+                                    if got !== nothing && got > Int32(1) && _proc_state(got) == UInt8('S')
+                                        pid = got
+                                        break
+                                    end
+                                end
+                                ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                            end
+                            @test pid > Int32(1)
+                            _reset_kill_hooks!()
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_watch_pid[] = Cint(pid)
+                            ok = Strata._platform_freeze_descendants!(Cint(pid), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok == true
+                            @test Strata._platform_test_watch_seen[] == true
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, pid)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Settled non-root: its children file is opened once. Reading
+                    # it again on the two empty passes counts 3.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Dset = UInt64(5_000_000_000)
+                            _reset_kill_hooks!()
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_watch_pid[] = Cint(sl)
+                            Strata._platform_test_clock_script[] = _step_clock_before(Dset, UInt64(1_000), 128)
+                            Strata._platform_test_clock_i[] = 1
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), Dset, stopped)
+                            @test ok == true
+                            @test Strata._platform_test_watch_opens[] == 1
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # A pending non-root is opened again. The second open lists
+                    # an extra pid that is not a real process. Skipping that
+                    # read leaves the extra pid out of the stopped set.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        extra = Cint(4_194_304)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Dpend = UInt64(5_000_000_000)
+                            _reset_kill_hooks!()
+                            Strata._platform_test_force_state[] = UInt8('R')
+                            Strata._platform_test_watch_pid[] = Cint(sl)
+                            Strata._platform_test_extra_child[] = extra
+                            Strata._platform_test_loop_cap[] = 2
+                            Strata._platform_test_clock_script[] = _step_clock(Dpend, UInt64(1_000), 400, 400)
+                            Strata._platform_test_clock_i[] = 1
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), Dpend, stopped)
+                            @test ok == false
+                            @test Strata._platform_test_watch_opens[] >= 2
+                            @test extra in stopped
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # `(c == my_pid || c == root)` flipped to `&&` SIGSTOPs the child
+                    # when my_pid is that child and root is its parent.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            @test _proc_state(sl) == UInt8('S')
+                            path = Vector{UInt8}(undef, 96)
+                            buf = Vector{UInt8}(undef, 1024)
+                            kids = Cint[]
+                            stopped = Cint[]
+                            pending = UInt8[]
+                            found = Strata._platform_stop_unseen_children!(Cint(sh), Cint(sl), _wait_deadline(), stopped, path, buf, kids, pending)
+                            @test found == false
+                            @test !(Cint(sl) in stopped)
+                            @test _proc_state(sl) == UInt8('S')
+                            empty!(stopped)
+                            empty!(pending)
+                            found_stop = Strata._platform_stop_unseen_children!(Cint(sh), Cint(getpid()), _wait_deadline(), stopped, path, buf, kids, pending)
+                            @test found_stop == true
+                            @test Cint(sl) in stopped
+                            # One sample may return before 'T' is visible. The
+                            # SIGSTOP still has to show up under a bounded poll.
+                            saw_stop = false
+                            stop_deadline = time_ns() + UInt64(2_000_000_000)
+                            while time_ns() < stop_deadline
+                                if _stopped_now(sl)
+                                    saw_stop = true
+                                    break
+                                end
+                                ccall(:sched_yield, Cint, ())
+                            end
+                            @test saw_stop
+                        finally
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # One sample per sweep, state forced to T so the pass count does
+                    # not wait on the kernel. Pass 1 grows and sees the root.
+                    # Pass 2 is the first later empty pass. Pass 3 is the second
+                    # and the first success. Cap 1 stops on the grow pass. Cap 2
+                    # is that single empty pass. `>=` flipped to `>` runs one
+                    # more pass and succeeds. The real stopped state is checked
+                    # with the default cap, after SIGSTOP is actually visible.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_freeze_pass_cap[] = 1
+                            empty!(stopped)
+                            ok1 = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok1 == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            _sigkill_stopped!(stopped)
+                            @test _proc_state(sh) != UInt8('T')
+                            @test _proc_state(sl) != UInt8('T')
+                            _cleanup_budget_tree(proc, sh, sl)
+                            sh = Int32(0)
+                            sl = Int32(0)
+                            proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_freeze_pass_cap[] = 2
+                            empty!(stopped)
+                            ok2 = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok2 == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            _sigkill_stopped!(stopped)
+                            @test _budget_wait_pid_dead(sh)
+                            @test _budget_wait_pid_dead(sl)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            sh = Int32(0)
+                            sl = Int32(0)
+                            proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            Strata._platform_test_force_state[] = UInt8(0)
+                            Strata._platform_test_freeze_pass_cap[] = Strata._PLATFORM_FREEZE_PASS_CAP
+                            empty!(stopped)
+                            ok3 = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok3 == true
+                            @test Strata._platform_last_freeze_ok[] == true
+                            @test Cint(sl) in stopped
+                            @test _stopped_now(sl)
+                            @test _stopped_now(sh)
+                            _sigkill_stopped!(stopped)
+                            @test _budget_wait_pid_dead(sh)
+                            @test _budget_wait_pid_dead(sl)
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # The root stays 'R' for longer than the pass cap, then 'T'.
+                    # Sweeps spent waiting on SIGSTOP must not consume the cap.
+                    # Leaving the counter alone fails on the pass that first
+                    # sees 'T', before the two empty passes.
+                    mktempdir() do td
+                        pf = joinpath(td, "s.pid")
+                        scriptp = "echo \$\$ > \"$pf\"; exec sleep 30"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $scriptp`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local pid = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            for _ in 1:500
+                                if isfile(pf)
+                                    got = tryparse(Int32, strip(read(pf, String)))
+                                    if got !== nothing && got > Int32(1) && _proc_state(got) == UInt8('S')
+                                        pid = got
+                                        break
+                                    end
+                                end
+                                ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                            end
+                            @test pid > Int32(1)
+                            _reset_kill_hooks!()
+                            late = fill(UInt8('R'), Strata._PLATFORM_FREEZE_PASS_CAP + 4)
+                            push!(late, UInt8('T'))
+                            Strata._platform_test_force_script[] = late
+                            Dlate = UInt64(5_000_000_000)
+                            # Fixed step, every sample before the deadline, so the
+                            # late 'T' still succeeds. The iteration bound is only
+                            # the hang stop. No wall-clock deadline.
+                            Strata._platform_test_clock_script[] = _step_clock_before(Dlate, UInt64(1_000), 512)
+                            Strata._platform_test_clock_i[] = 1
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok = Strata._platform_freeze_descendants!(Cint(pid), Cint(getpid()), Dlate, stopped)
+                            @test ok == true
+                            @test Strata._platform_test_wait_n[] > Strata._PLATFORM_FREEZE_PASS_CAP
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                            # Same root held at 'R'. The clock crosses the deadline.
+                            # The call returns false there, before the iteration bound.
+                            empty!(stopped)
+                            Strata._platform_test_force_script[] = UInt8[UInt8('R')]
+                            Strata._platform_test_clock_script[] = _step_clock(Dlate, UInt64(1_000), 18, 17)
+                            Strata._platform_test_clock_i[] = 1
+                            _arm_freeze_loop_bound!(_SCRIPT_LOOP_BOUND)
+                            ok_r = Strata._platform_freeze_descendants!(Cint(pid), Cint(getpid()), Dlate, stopped)
+                            @test ok_r == false
+                            @test Strata._platform_last_freeze_ok[] == false
+                            @test Strata._platform_test_loop_n[] <= _SCRIPT_LOOP_BOUND
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, pid)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Missing children file: do not throw, and the tagged /proc scan still kills.
+                    mktempdir() do td
+                        tag_kv = "hide_$(getpid())_$(time_ns())"
+                        tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=" * tag_kv * "\0")
+                        proc, child_pid, pgrp_pid, esc_pid = _spawn_budget_tree(td, tag_kv)
+                        try
+                            @test child_pid > Int32(1) && esc_pid > Int32(1)
+                            Strata._platform_test_hide_children[] = true
+                            path = Vector{UInt8}(undef, 96)
+                            buf = Vector{UInt8}(undef, 64)
+                            kids = Cint[]
+                            clean = Strata._platform_read_child_pids!(path, buf, kids, Cint(child_pid))
+                            @test clean == true && isempty(kids)
+                            Strata._platform_kill_tree_linux!(Cint(child_pid), tag_buf, UInt64(2_000_000_000))
+                            @test _budget_wait_pid_dead(child_pid)
+                            @test _budget_wait_pid_dead(pgrp_pid)
+                            @test _budget_wait_pid_dead(esc_pid)
+                        finally
+                            _cleanup_budget_tree(proc, child_pid, pgrp_pid, esc_pid)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # A non-main thread's child is invisible in task/<pid>/children.
+                    cc_bin = Sys.which("cc")
+                    if cc_bin === nothing
+                        @test_skip "cc is required to build the non-main-thread forker"
+                    else
+                        mktempdir() do td
+                            srcp = joinpath(td, "thread_fork.c")
+                            bin = joinpath(td, "thread_fork")
+                            write(srcp, """
+                            #include <pthread.h>
+                            #include <stdio.h>
+                            #include <unistd.h>
+                            #include <stdlib.h>
+                            static void *worker(void *arg) {
+                                pid_t pid = fork();
+                                if (pid == 0) { sleep(30); _exit(0); }
+                                if (pid > 0) {
+                                    FILE *f = fopen((char *)arg, "w");
+                                    if (f) { fprintf(f, "%d\\n", (int)pid); fclose(f); }
+                                }
+                                sleep(30);
+                                return NULL;
+                            }
+                            int main(int argc, char **argv) {
+                                pthread_t th;
+                                if (argc < 2) return 2;
+                                if (pthread_create(&th, NULL, worker, argv[1]) != 0) return 3;
+                                sleep(30);
+                                return 0;
+                            }
+                            """)
+                            compile = run(pipeline(`$cc_bin -O2 -pthread -o $bin $srcp`; stdout = devnull, stderr = devnull); wait = true)
+                            if compile.exitcode != 0
+                                @test_skip "cc could not build the non-main-thread forker"
+                            else
+                                kid_pf = joinpath(td, "kid.pid")
+                                proc = run(pipeline(`$bin $kid_pf`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                                local main_pid = Int32(getpid(proc))
+                                local kid = Int32(0)
+                                stopped = Cint[]
+                                try
+                                    for _ in 1:500
+                                        if isfile(kid_pf)
+                                            kidg = tryparse(Int32, strip(read(kid_pf, String)))
+                                            if kidg !== nothing
+                                                kid = kidg
+                                                kid > Int32(1) && _proc_state(kid) == UInt8('S') && break
+                                            end
+                                        end
+                                        ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                                    end
+                                    @test kid > Int32(1)
+                                    main_kids = try
+                                        read("/proc/$(main_pid)/task/$(main_pid)/children", String)
+                                    catch
+                                        ""
+                                    end
+                                    @test !occursin(string(kid), main_kids)
+                                    listed = false
+                                    taskdir = "/proc/$(main_pid)/task"
+                                    if isdir(taskdir)
+                                        for tid in readdir(taskdir)
+                                            tid == string(main_pid) && continue
+                                            body = try
+                                                read(joinpath(taskdir, tid, "children"), String)
+                                            catch
+                                                ""
+                                            end
+                                            if occursin(string(kid), body)
+                                                listed = true
+                                                break
+                                            end
+                                        end
+                                    end
+                                    @test listed
+                                    ok = Strata._platform_freeze_descendants!(Cint(main_pid), Cint(getpid()), _wait_deadline(), stopped)
+                                    @test ok == true
+                                    @test Cint(kid) in stopped && _stopped_now(kid) && _stopped_now(main_pid)
+                                    _sigkill_stopped!(stopped)
+                                    @test _budget_wait_pid_dead(kid)
+                                    @test _budget_wait_pid_dead(main_pid)
+                                finally
+                                    _sigkill_stopped!(stopped)
+                                    _cleanup_budget_tree(proc, main_pid, kid)
+                                    _reset_kill_hooks!()
+                                end
+                            end
+                        end
+                    end
+
+                    # A root stuck in vfork (state D) must not hide its child or
+                    # grandchild. SIGSTOP does not clear D, and the sweep still
+                    # SIGKILLs both when the directory scan is expired.
+                    if cc_bin === nothing
+                        @test_skip "cc is required to build the vfork parent"
+                    else
+                        mktempdir() do td
+                            srcp = joinpath(td, "vfork_hang.c")
+                            bin = joinpath(td, "vfork_hang")
+                            mid_pf = joinpath(td, "mid.pid")
+                            gc_pf = joinpath(td, "gc.pid")
+                            write(srcp, """
+                            #include <unistd.h>
+                            #include <fcntl.h>
+                            #include <stdio.h>
+                            static void write_pid(const char *path, int pid) {
+                                char buf[32];
+                                int n = snprintf(buf, sizeof(buf), "%d\\n", pid);
+                                int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                                if (fd >= 0) { if (write(fd, buf, n) < 0) {} close(fd); }
+                            }
+                            int main(int argc, char **argv) {
+                                if (argc < 3) return 2;
+                                pid_t mid = vfork();
+                                if (mid < 0) return 1;
+                                if (mid == 0) {
+                                    pid_t gc = fork();
+                                    if (gc == 0) { sleep(30); _exit(0); }
+                                    write_pid(argv[1], (int)getpid());
+                                    write_pid(argv[2], (int)gc);
+                                    sleep(30);
+                                    _exit(0);
+                                }
+                                sleep(30);
+                                return 0;
+                            }
+                            """)
+                            compile = run(pipeline(`$cc_bin -O2 -o $bin $srcp`; stdout = devnull, stderr = devnull); wait = true)
+                            if compile.exitcode != 0
+                                @test_skip "cc could not build the vfork parent"
+                            else
+                                proc = run(pipeline(`$bin $mid_pf $gc_pf`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                                local root = Int32(getpid(proc))
+                                local mid = Int32(0)
+                                local gc = Int32(0)
+                                try
+                                    for _ in 1:500
+                                        if isfile(mid_pf) && isfile(gc_pf) && _proc_state(root) == UInt8('D')
+                                            mg = tryparse(Int32, strip(read(mid_pf, String)))
+                                            gg = tryparse(Int32, strip(read(gc_pf, String)))
+                                            if mg !== nothing && gg !== nothing && mg > Int32(1) && gg > Int32(1)
+                                                mid = mg
+                                                gc = gg
+                                                break
+                                            end
+                                        end
+                                        ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                                    end
+                                    @test mid > Int32(1) && gc > Int32(1)
+                                    @test _proc_state(root) == UInt8('D')
+                                    Strata._PLATFORM_TEST_EXPIRE_AFTER_FREEZE[] = true
+                                    tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136vfork\0")
+                                    _arm_freeze_loop_bound!(_LIVE_LOOP_BOUND)
+                                    Strata._platform_kill_tree_linux!(Cint(root), tag_buf, UInt64(200_000_000))
+                                    @test Strata._platform_last_freeze_ok[] == false
+                                    @test Strata._platform_test_loop_n[] <= _LIVE_LOOP_BOUND
+                                    @test _budget_wait_pid_dead(mid)
+                                    @test _budget_wait_pid_dead(gc)
+                                finally
+                                    _cleanup_budget_tree(proc, root, mid, gc)
+                                    _reset_kill_hooks!()
+                                end
+                            end
+                        end
+                    end
+
+                    # root forks mid; mid vforks vchild and stays in 'D'; vchild
+                    # setsid()s and forks gc. Production budget. On 0088f023 the
+                    # wait on mid burned the deadline, so vchild and gc survived.
+                    # vchild and gc must be in the freeze stopped set: a blocking
+                    # 'D' wait, or skipping children of a pending pid, leaves them
+                    # out. scan_entered stays false if the tag-scan reserve is removed,
+                    # because the pending pid then holds the freeze until the scan deadline.
+                    if cc_bin === nothing
+                        @test_skip "cc is required to build the mid-level vfork tree"
+                    else
+                        mktempdir() do td
+                            srcp = joinpath(td, "midd.c")
+                            bin = joinpath(td, "midd")
+                            write(srcp, """
+                            #define _GNU_SOURCE
+                            #include <unistd.h>
+                            #include <fcntl.h>
+                            #include <stdio.h>
+                            static void wpid(const char *p, int v) {
+                                char b[32];
+                                int n = snprintf(b, sizeof(b), "%d\\n", v);
+                                int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                                if (fd >= 0) { if (write(fd, b, n) < 0) {} close(fd); }
+                            }
+                            int main(int argc, char **argv) {
+                                if (argc < 4) return 2;
+                                pid_t m = fork();
+                                if (m == 0) {
+                                    wpid(argv[1], (int)getpid());
+                                    pid_t v = vfork();
+                                    if (v == 0) {
+                                        setsid();
+                                        pid_t g = fork();
+                                        if (g == 0) { wpid(argv[3], (int)getpid()); sleep(30); _exit(0); }
+                                        wpid(argv[2], (int)getpid());
+                                        sleep(30);
+                                        _exit(0);
+                                    }
+                                    sleep(30);
+                                    _exit(0);
+                                }
+                                sleep(30);
+                                return 0;
+                            }
+                            """)
+                            compile = run(pipeline(`$cc_bin -O2 -o $bin $srcp`; stdout = devnull, stderr = devnull); wait = true)
+                            if compile.exitcode != 0
+                                @test_skip "cc could not build the mid-level vfork tree"
+                            else
+                                @test Strata._PLATFORM_SCAN_TAIL_FLOOR_NS == UInt64(4_000_000)
+                                @test Strata._platform_scan_tail_ns(Strata._PLATFORM_PROC_SCAN_BUDGET_NS) ==
+                                      Strata._PLATFORM_PROC_SCAN_BUDGET_NS ÷ UInt64(4)
+                                @test Strata._platform_scan_tail_ns(UInt64(1)) == UInt64(1)
+                                @test Strata._platform_freeze_budget_ns(UInt64(1)) == UInt64(0)
+                                @test Strata._platform_scan_tail_ns(Strata._PLATFORM_PROC_SCAN_BUDGET_NS) <
+                                      Strata._PLATFORM_PROC_SCAN_BUDGET_NS
+                                function _spawn_midd(tag::String)
+                                    k = time_ns()
+                                    mp = joinpath(td, "m$(k)")
+                                    vp = joinpath(td, "v$(k)")
+                                    gp = joinpath(td, "g$(k)")
+                                    env = copy(ENV)
+                                    env["_STRATA_PROBE_TAG"] = tag
+                                    proc = run(pipeline(setenv(`$bin $mp $vp $gp`, env); stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                                    root = Int32(getpid(proc))
+                                    mid = Int32(0)
+                                    vchild = Int32(0)
+                                    gc = Int32(0)
+                                    for _ in 1:500
+                                        if isfile(mp) && isfile(vp) && isfile(gp)
+                                            mg = tryparse(Int32, strip(read(mp, String)))
+                                            vg = tryparse(Int32, strip(read(vp, String)))
+                                            gg = tryparse(Int32, strip(read(gp, String)))
+                                            if mg !== nothing && vg !== nothing && gg !== nothing &&
+                                               mg > Int32(1) && vg > Int32(1) && gg > Int32(1) &&
+                                               _proc_state(mg) == UInt8('D')
+                                                mid = mg
+                                                vchild = vg
+                                                gc = gg
+                                                break
+                                            end
+                                        end
+                                        ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                                    end
+                                    return (proc, root, mid, vchild, gc)
+                                end
+                                proc, root, mid, vchild, gc = _spawn_midd("mfrz$(getpid())_$(time_ns())")
+                                local stopped = Cint[]
+                                try
+                                    @test mid > Int32(1) && vchild > Int32(1) && gc > Int32(1)
+                                    @test _proc_state(mid) == UInt8('D')
+                                    freeze_deadline = Strata._platform_freeze_deadline(
+                                        time_ns() + Strata._PLATFORM_PROC_SCAN_BUDGET_NS,
+                                        Strata._PLATFORM_PROC_SCAN_BUDGET_NS)
+                                    _arm_freeze_loop_bound!(_LIVE_LOOP_BOUND)
+                                    ok = Strata._platform_freeze_descendants!(Cint(root), Cint(getpid()), freeze_deadline, stopped)
+                                    @test ok == false
+                                    @test Strata._platform_last_freeze_ok[] == false
+                                    @test Strata._platform_test_loop_n[] <= _LIVE_LOOP_BOUND
+                                    @test Cint(mid) in stopped
+                                    @test Cint(vchild) in stopped
+                                    @test Cint(gc) in stopped
+                                    _sigkill_stopped!(stopped)
+                                    @test _budget_wait_pid_dead(root)
+                                    @test _budget_wait_pid_dead(mid)
+                                    @test _budget_wait_pid_dead(vchild)
+                                    @test _budget_wait_pid_dead(gc)
+                                finally
+                                    _sigkill_stopped!(stopped)
+                                    _cleanup_budget_tree(proc, root, mid, vchild, gc)
+                                    _reset_kill_hooks!()
+                                end
+                                kill_tag = "mkill$(getpid())_$(time_ns())"
+                                proc, root, mid, vchild, gc = _spawn_midd(kill_tag)
+                                try
+                                    @test mid > Int32(1) && vchild > Int32(1) && gc > Int32(1)
+                                    @test _proc_state(mid) == UInt8('D')
+                                    tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=$(kill_tag)\0")
+                                    # Freeze fails while mid stays in 'D'. The tail still
+                                    # scans and SIGKILLs. `&&` flipped to `||` returns true.
+                                    _arm_freeze_loop_bound!(_LIVE_LOOP_BOUND)
+                                    scanned = Strata._platform_kill_tree_linux_scan!(Cint(root), tag_buf, Strata._PLATFORM_PROC_SCAN_BUDGET_NS)
+                                    @test scanned == false
+                                    @test Strata._platform_last_freeze_ok[] == false
+                                    @test Strata._platform_test_loop_n[] <= _LIVE_LOOP_BOUND
+                                    @test Strata._platform_test_scan_entered[] == true
+                                    @test _budget_wait_pid_dead(root)
+                                    @test _budget_wait_pid_dead(mid)
+                                    @test _budget_wait_pid_dead(vchild)
+                                    @test _budget_wait_pid_dead(gc)
+                                finally
+                                    _cleanup_budget_tree(proc, root, mid, vchild, gc)
+                                    _reset_kill_hooks!()
+                                end
+                            end
+                        end
+                    end
+
+                    # A tight forker keeps creating children until it is stopped.
+                    # After two stable passes every live child is in the stopped set,
+                    # and SIGKILL leaves none behind.
+                    if cc_bin === nothing
+                        @test_skip "cc is required to build the tight forker"
+                    else
+                        mktempdir() do td
+                            srcp = joinpath(td, "tight_fork.c")
+                            bin = joinpath(td, "tight_fork")
+                            write(srcp, """
+                            #include <unistd.h>
+                            #include <signal.h>
+                            #include <stdlib.h>
+                            int main(void) {
+                                alarm(20);
+                                for (;;) {
+                                    pid_t p = fork();
+                                    if (p == 0) { sleep(30); _exit(0); }
+                                    if (p < 0) { usleep(1000); }
+                                }
+                                return 0;
+                            }
+                            """)
+                            compile = run(pipeline(`$cc_bin -O2 -o $bin $srcp`; stdout = devnull, stderr = devnull); wait = true)
+                            if compile.exitcode != 0
+                                @test_skip "cc could not build the tight forker"
+                            else
+                                before_tf = _descendant_set_136(Int32(getpid()))
+                                proc = run(pipeline(`$bin`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                                local forker = Int32(getpid(proc))
+                                stopped = Cint[]
+                                try
+                                    # One 64-byte read. A full-file slurp holds the forker in its
+                                    # loop for the whole read, and under load that set no longer
+                                    # fits the freeze deadline. The asserts below are unchanged.
+                                    saw_child = false
+                                    for _ in 1:200
+                                        if _children_nonempty(forker)
+                                            saw_child = true
+                                            break
+                                        end
+                                        ccall(:usleep, Cint, (UInt32,), UInt32(1_000))
+                                    end
+                                    @test saw_child
+                                    ok = Strata._platform_freeze_descendants!(Cint(forker), Cint(getpid()), _wait_deadline(), stopped)
+                                    @test ok == true
+                                    @test _stopped_now(forker)
+                                    listed = _read_all_children(forker)
+                                    for tok in split(listed)
+                                        cp = tryparse(Int32, tok)
+                                        cp === nothing && continue
+                                        in_set = Cint(cp) in stopped
+                                        @test in_set
+                                        # A child in the stopped set is already T, t, Z, X,
+                                        # or gone. One sample. A poll would hide a wait
+                                        # that returned before the kernel showed it.
+                                        in_set && @test _stopped_now(cp)
+                                    end
+                                    _sigkill_stopped!(stopped)
+                                    @test _budget_wait_pid_dead(forker)
+                                    for p in stopped
+                                        @test _budget_wait_pid_dead(Int32(p))
+                                        @test _proc_state(Int32(p)) != UInt8('T')
+                                    end
+                                    leftover = _read_all_children(forker)
+                                    @test isempty(strip(leftover))
+                                finally
+                                    _kill_live_children!(forker)
+                                    _sigkill_stopped!(stopped)
+                                    _kill_live_children!(forker)
+                                    forker > Int32(1) && ccall(:kill, Cint, (Cint, Cint), Cint(forker), Cint(9))
+                                    _reap_owned_136(before_tf, Int32[forker])
+                                    _cleanup_budget_tree(proc, forker)
+                                    _reset_kill_hooks!()
+                                end
+                            end
+                        end
+                    end
+
+                    # A root already in the stopped set is not pushed again.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        local stopped = Cint[]
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            push!(stopped, Cint(sh))
+                            ok = Strata._platform_freeze_descendants!(Cint(sh), Cint(getpid()), _wait_deadline(), stopped)
+                            @test ok == true
+                            @test count(==(Cint(sh)), stopped) == 1
+                            @test Cint(sl) in stopped && _stopped_now(sl)
+                        finally
+                            _sigkill_stopped!(stopped)
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # pid 0/1 is not a child list. A missing children path is an empty success.
+                    path = Vector{UInt8}(undef, 96)
+                    buf = Vector{UInt8}(undef, 32)
+                    kids = Cint[]
+                    @test Strata._platform_read_child_pids!(path, buf, kids, Cint(0)) == false
+                    @test Strata._platform_read_child_pids!(path, buf, kids, Cint(1)) == false
+                    # A throw from the fd < 0 path must be a failed assertion. `@test`
+                    # on a throwing call is recorded as an Error, which is not a kill.
+                    missing = Vector{UInt8}("/no/such/strata-children\0")
+                    open_threw = false
+                    open_clean = false
+                    try
+                        open_clean = Strata._platform_read_one_children_file!(missing, buf, kids)
+                    catch
+                        open_threw = true
+                    end
+                    @test open_threw == false
+                    @test open_clean == true
+                    @test isempty(kids)
+
+                    # Pass 1 sets killed_child and the scan returns that. A completed
+                    # walk that reports false skipped the assignment.
+                    mktempdir() do td
+                        pf = joinpath(td, "s.pid")
+                        script = "echo \$\$ > \"$pf\"; exec sleep 30"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local pid = Int32(0)
+                        try
+                            for _ in 1:500
+                                if isfile(pf)
+                                    got = tryparse(Int32, strip(read(pf, String)))
+                                    if got !== nothing && got > Int32(1) && _proc_state(got) == UInt8('S')
+                                        pid = got
+                                        break
+                                    end
+                                end
+                                ccall(:usleep, Cint, (UInt32,), UInt32(2_000))
+                            end
+                            @test pid > Int32(1)
+                            _reset_kill_hooks!()
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136b\0")
+                            scanned = Strata._platform_kill_tree_linux_scan!(Cint(pid), tag_buf, UInt64(2_000_000_000))
+                            @test scanned == true
+                            # Once before the walk, once in `finally`. Dropping
+                            # the pre-scan call leaves this at 1.
+                            @test Strata._platform_test_sigkill_n[] == 2
+                            seen_start = Strata._platform_test_seen_scan_start[]
+                            seen_freeze = Strata._platform_test_seen_freeze_deadline[]
+                            budget = UInt64(2_000_000_000)
+                            scan_deadline = budget >= (typemax(UInt64) - seen_start) ?
+                                            typemax(UInt64) : seen_start + budget
+                            # The callee stored the deadline it received. Passing the
+                            # scan deadline as that argument fails this equality.
+                            @test seen_start > UInt64(0)
+                            @test seen_freeze == Strata._platform_freeze_limit(scan_deadline, budget)
+                            @test seen_freeze < scan_deadline
+                            @test _budget_wait_pid_dead(pid)
+                        finally
+                            _cleanup_budget_tree(proc, pid)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Not a process-group leader. The clock is already past the
+                    # freeze deadline, so the freeze does not SIGSTOP this pid.
+                    # The expire hook zeros the scan deadline, and pass 1 still
+                    # enters. Skipping that pass leaves scan_entered false.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            ok_pg, sl_pg, _ = _budget_read_pgrp_sid(sl)
+                            @test ok_pg && sl_pg != sl
+                            Strata._platform_test_clock_script[] = UInt64[typemax(UInt64)]
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._PLATFORM_TEST_EXPIRE_AFTER_FREEZE[] = true
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136b\0")
+                            scanned = Strata._platform_kill_tree_linux_scan!(Cint(sl), tag_buf, UInt64(20_000_000))
+                            @test scanned == false
+                            @test Strata._platform_test_scan_entered[] == true
+                            @test _budget_wait_pid_dead(sl)
+                            @test _proc_state(sl) != UInt8('T')
+                        finally
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Throw before pass 1. killed_child stays false, so the
+                    # finally SIGKILLs this non-leader. Starting killed_child
+                    # at true, or flipping the finally !=, leaves the sleep
+                    # alive. Clearing the entered flag to true leaves it set.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            ok_pg, sl_pg, _ = _budget_read_pgrp_sid(sl)
+                            @test ok_pg && sl_pg != sl
+                            Strata._platform_test_clock_script[] = UInt64[typemax(UInt64)]
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._PLATFORM_TEST_THROW_AFTER_FREEZE[] = true
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136b\0")
+                            threw = false
+                            try
+                                Strata._platform_kill_tree_linux_scan!(Cint(sl), tag_buf, UInt64(20_000_000))
+                            catch err
+                                threw = err isa ErrorException && err.msg == "platform-scan-throw"
+                            end
+                            @test threw
+                            @test Strata._platform_test_scan_entered[] == false
+                            @test _budget_wait_pid_dead(sl)
+                            @test _proc_state(sl) != UInt8('T')
+                        finally
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # setsid sleep is not in the shell's group. Freeze stops it,
+                    # then the scan throws before pass 1. Only the finally
+                    # SIGKILL of the stopped set reaps that session.
+                    mktempdir() do td
+                        sh_pf = joinpath(td, "sh.pid")
+                        sl_pf = joinpath(td, "sl.pid")
+                        script = "echo \$\$ > \"$sh_pf\"; setsid sleep 30 & echo \$! > \"$sl_pf\"; wait"
+                        proc = run(pipeline(`$setsid_bin /bin/sh -c $script`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                        local sh = Int32(0)
+                        local sl = Int32(0)
+                        try
+                            sh, sl = _wait_shell_sleep(sh_pf, sl_pf)
+                            @test sh > Int32(1) && sl > Int32(1)
+                            ok_sh, _, sh_sid = _budget_read_pgrp_sid(sh)
+                            ok_sl, sl_pg, sl_sid = _budget_read_pgrp_sid(sl)
+                            @test ok_sh && ok_sl && sl_sid != sh_sid && sl_pg == sl
+                            Dset = UInt64(5_000_000_000)
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_clock_script[] = _step_clock_before(Dset, UInt64(1_000), 256)
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._PLATFORM_TEST_THROW_AFTER_FREEZE[] = true
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136tail\0")
+                            threw = false
+                            try
+                                Strata._platform_kill_tree_linux_scan!(Cint(sh), tag_buf, UInt64(2_000_000_000))
+                            catch err
+                                threw = err isa ErrorException && err.msg == "platform-scan-throw"
+                            end
+                            @test threw
+                            @test _budget_wait_pid_dead(sl)
+                            @test _proc_state(sl) != UInt8('T')
+                        finally
+                            _cleanup_budget_tree(proc, sh, sl)
+                            _reset_kill_hooks!()
+                        end
+                    end
+
+                    # Pass 1 does not SIGKILL. freeze_ok is true and killed_child
+                    # stays false, so the scan returns false. The deadline is
+                    # already expired, so the /proc walk does not mark anyone.
+                    let
+                        # Above pid_max, so the pid is not a process. A table sized by
+                        # this value is still a few megabytes, not the address space.
+                        fake = Cint(4_194_304)
+                        _reset_kill_hooks!()
+                        try
+                            Strata._platform_test_force_state[] = UInt8('T')
+                            Strata._platform_test_clock_script[] = UInt64[UInt64(1)]
+                            Strata._platform_test_clock_i[] = 1
+                            Strata._PLATFORM_TEST_SKIP_PASS1_KILL[] = true
+                            Strata._PLATFORM_TEST_EXPIRE_AFTER_FREEZE[] = true
+                            tag_buf = Vector{UInt8}("_STRATA_PROBE_TAG=issue136ret\0")
+                            scanned = Strata._platform_kill_tree_linux_scan!(fake, tag_buf, UInt64(2_000_000_000))
+                            @test scanned == false
+                            @test Strata._platform_last_freeze_ok[] == true
+                        finally
+                            _reset_kill_hooks!()
+                        end
+                    end
+                end
             end
+        else
+            @test_skip "requires 64-bit Linux"
         end
     end
 
@@ -1481,6 +3437,8 @@ using Strata
                 ccall(:kill, Cint, (Cint, Cint), pid1, Strata._PLATFORM_SIGSTOP)
                 if Sys.islinux()
                     @test _wait_proc_state_54(pid1, UInt8('T'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
 
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
@@ -1502,6 +3460,7 @@ using Strata
                 if Sys.islinux()
                     @test _wait_proc_state_54(pid1, UInt8('Z'))
                 else
+                    @test_skip "requires Linux (/proc)"
                     ccall(:usleep, Cint, (UInt32,), UInt32(50_000))
                 end
 
@@ -1527,6 +3486,8 @@ using Strata
                 wfd_wm = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(pid_wm, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 wm_destroy!(wm2)
@@ -1546,6 +3507,8 @@ using Strata
                 wfd_app = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(pid_app, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 m_app = AppMetrics()
@@ -1579,6 +3542,8 @@ using Strata
                 wfd_pop = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(pid_pop, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 out_pop = Strata._platform_popen_read_timeout("printf ok", 200)
@@ -1607,6 +3572,8 @@ using Strata
                 if Sys.islinux()
                     @test _wait_proc_state_54(owned_pid, UInt8('Z'))
                     @test _wait_proc_state_54(unowned_pid, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 @test Strata._platform_reap_pending!() == Int32(1)
                 @test ccall(:waitpid, Cint, (Cint, Ptr{Cint}, Cint), owned_pid, C_NULL, Strata._PLATFORM_WNOHANG) == Cint(-1)
@@ -1649,6 +3616,8 @@ using Strata
                 ccall(:close, Cint, (Cint,), w_b); w_b = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(p_b, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 @test Strata._platform_reap_pending!(reg_c) == Int32(1)
                 @test (@atomic reg_c.count) == Int32(2)
@@ -1683,6 +3652,8 @@ using Strata
                 ccall(:close, Cint, (Cint,), w1); w1 = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(p1, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 @test Strata._platform_pending_reap_push!(p3, reg_f)
                 @test (@atomic reg_f.reaped_total) == UInt64(1)
@@ -1705,6 +3676,8 @@ using Strata
                 ccall(:close, Cint, (Cint,), w2); w2 = Cint(-1)
                 if Sys.islinux()
                     @test _wait_proc_state_54(p2, UInt8('Z'))
+                else
+                    @test_skip "requires Linux (/proc)"
                 end
                 reg_s = Strata._PlatformPendingReap(2)
                 @test Strata._platform_reap_or_record!(p2, typemax(UInt64), reg_s)
