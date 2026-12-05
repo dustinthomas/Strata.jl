@@ -152,8 +152,18 @@ end
         @test cfg_default.log_dir == ""
         @test cfg_default.jobs == 2
         @test cfg_default.show_help == false
-        @test M.parse_mutate_args(["--help"]).show_help == true
-        @test M.parse_mutate_args(["-h"]).show_help == true
+        cfg_help = try
+            M.parse_mutate_args(["--help"])
+        catch
+            nothing
+        end
+        @test cfg_help !== nothing && cfg_help.show_help == true
+        cfg_h = try
+            M.parse_mutate_args(["-h"])
+        catch
+            nothing
+        end
+        @test cfg_h !== nothing && cfg_h.show_help == true
 
         cfg_custom = M.parse_mutate_args([
             "src/shm_bridge.jl",
@@ -257,7 +267,7 @@ end
                 "--list",
             ])
             @test rc_list == 0
-            @test isempty(strip(err_list)) || rc_list == 0
+            @test isempty(strip(err_list))
             @test occursin("=== Strata Scoped Mutator ===", out_list)
             @test occursin("test   : " * joinpath("test", "test_shm_example_unit.jl"), out_list)
             @test isdir(fresh_log_dir)

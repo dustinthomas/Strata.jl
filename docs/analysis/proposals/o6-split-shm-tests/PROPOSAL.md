@@ -27,7 +27,7 @@ and `wb_reported_sim`) appeared after the solver and supervision testsets:
    - `test/test_shm_example_supervision.jl` — 2 parent-pid supervision testsets (30 asserts).
    - `test/test_shm_example.jl` — umbrella that bootstraps the worker/workbench sources once and includes `unit`, `solvers`, and `supervision` in order (zero method-overwrite warnings; `test/runtests.jl` still includes `test_shm_example.jl` once).
 2. **`test/test_m12_dnd_window.jl` kept intact:**
-   - Inspection showed the entire 3,810-line file sits inside a single outer `@testset "M12-S2: ..."`, interleaves fast ELF/pipe/predicate checks inside the Linux `mktempdir() do td` dark-mode block (sharing `td`, `stub`, `_wait_pid_dead`), and mutates 15+ shared `Strata._platform_test_*` module-level `Ref` globals, and keeping the existing test layout avoids unnecessary churn. Splitting it would risk semantic and line-number drift for minimal gain, so it is intentionally left unchanged.
+   - Inspection showed the entire 3,810-line file sits inside a single outer `@testset "M12-S2: ..."`, interleaves fast ELF/pipe/predicate checks inside the Linux `mktempdir() do td` dark-mode block (sharing `td`, `stub`, and `_wait_pid_dead`), and mutates 15+ shared `Strata._platform_test_*` module-level `Ref` globals. Splitting it would risk semantic drift and unnecessary churn for minimal gain, so it is intentionally left unchanged.
 3. **`tools/mutate/mutate.jl` enhancements:**
    - Added `--test=<file>` (defaulting to `test/runtests.jl` so existing calls stay unchanged) and optional `--log-dir=<dir>`.
    - Captured subprocess stdout/stderr instead of discarding to `devnull`.
@@ -35,7 +35,7 @@ and `wb_reported_sim`) appeared after the solver and supervision testsets:
    - Fixed `compute_mutation_score` so **only** `:KILLED` counts toward the score (never `:ERROR` or `:TIMEOUT`).
 4. **Killer unit tests (`test/test_mutate_and_shm_shards.jl`):**
    - Verifies the umbrella includes each of the 3 shards exactly once, each shard contains its expected `@testset` count (`13 + 2 + 2 = 17`), and `test/runtests.jl` includes only the umbrella once.
-   - Unit-tests `classify_mutant_output` (including `rc == 0` error classification and embedded ANSI escapes), `compute_mutation_score`, `parse_mutate_args` (including `--help`), `resolve_test_relpath` (including real outside-root path rejection), `create_isolated_workspace`, CLI script-mode `--test`/`--log-dir` plumbing, and live subprocess classification (including signal termination and log retention) in `run_unit_suite_in`.
+   - Unit-tests `classify_mutant_output` (including `rc == 0` error classification and embedded ANSI escapes), `compute_mutation_score`, `parse_mutate_args` (including `--help`), `resolve_test_relpath` (including real outside-root path rejection), `create_isolated_workspace`, CLI script-mode `--test`/`--log-dir` plumbing, and live subprocess classification (including signal termination — `SIGKILL` on Unix, taking the `exit(137)` path on Windows — and log retention) in `run_unit_suite_in`.
 
 ## Measured Results (Linux, Julia 1.12.7, Warm `Strata`, N = 3 Locked Runs)
 
