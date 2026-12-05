@@ -165,6 +165,26 @@ end
         end
     end
 
+
+    @testset "precompile JULIA_LOAD_PATH includes @stdlib" begin
+        lp_fn = getfield(runner, :_load_path_with_stdlib)
+        sep = Sys.iswindows() ? ";" : ":"
+
+        # Unset: leave unset (default load path already has @stdlib)
+        @test Base.invokelatest(lp_fn, Dict{String, String}()) === nothing
+        # Empty value / empty entries already mean the default path
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "")) == ""
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => sep)) == sep
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "@" * sep)) == "@" * sep
+        # Already present: do not duplicate
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => "@stdlib")) == "@stdlib"
+        already = "@" * sep * "@stdlib"
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => already)) == already
+        # Pkg.test-shaped path without Pkg: append @stdlib, keep inherited entries
+        no_pkg = "@" * sep * "/tmp/env-without-pkg"
+        @test Base.invokelatest(lp_fn, Dict("JULIA_LOAD_PATH" => no_pkg)) == no_pkg * sep * "@stdlib"
+    end
+
     @testset "runtests.jl worker-mode gating & include guard" begin
         load_meta = getfield(runner, :_load_runtests_shard_meta)
         meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
@@ -468,6 +488,30 @@ end
                     @test r2["DIR_EXISTS_" * k] == "1"
                 end
             end
+
+
+            # Pkg.test-shaped load path without Pkg: precompile child must still
+            # exit 0 (kills reverting the @stdlib append).
+            no_pkg_env = joinpath(td, "env_without_pkg")
+            mkpath(no_pkg_env)
+            write(joinpath(no_pkg_env, "Project.toml"), "[deps]\n")
+            log_dir_stdlib = joinpath(td, "env_logs_stdlib")
+            mkpath(log_dir_stdlib)
+            sep = Sys.iswindows() ? ";" : ":"
+            rc_stdlib = withenv(
+                "O9_ENV_LOG_DIR" => log_dir_stdlib,
+                "JULIA_LOAD_PATH" => "@" * sep * no_pkg_env,
+            ) do
+                Base.invokelatest(
+                    run_jobs_fn;
+                    root = fake_proj,
+                    n_jobs = 2,
+                    files_override = String["f1.jl", "f2.jl"],
+                    fixture_mode = false,
+                    quiet = true,
+                )
+            end
+            @test rc_stdlib == 0
 
             # Precompile failure must surface output to stderr rather than swallowing to devnull
             write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nfunction broken(\nend\n")

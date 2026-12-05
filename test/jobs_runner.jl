@@ -150,6 +150,23 @@ function _build_fixture_worker_cmd(
     return `$julia_exe --startup-file=no --project=$proj_dir -e $code`
 end
 
+
+# Ensure a precompile child can `using Pkg` under Pkg.test, where
+# JULIA_LOAD_PATH is `@:<sandbox>` with no `@stdlib`. An unset value is
+# left unset (Julia's default load path already includes `@stdlib`). An
+# empty value or an empty entry (a leading, trailing, or doubled
+# separator) also means the default load path, so it is left unchanged.
+function _load_path_with_stdlib(env = ENV)
+    sep = Sys.iswindows() ? ";" : ":"
+    haskey(env, "JULIA_LOAD_PATH") || return nothing
+    lp = String(env["JULIA_LOAD_PATH"])
+    entries = split(lp, sep; keepempty = true)
+    if any(isempty, entries) || any(isequal("@stdlib"), entries)
+        return lp
+    end
+    return lp * sep * "@stdlib"
+end
+
 function run_test_jobs(;
     root::AbstractString = normpath(joinpath(@__DIR__, "..")),
     n_jobs::Int = _parse_test_jobs(get(ENV, "STRATA_TEST_JOBS", "1")),
@@ -189,6 +206,10 @@ function run_test_jobs(;
     if !fixture_mode
         # Precompile Strata once before spawning parallel workers so workers hit warm caches.
         pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
+        pre_lp = _load_path_with_stdlib()
+        if pre_lp !== nothing
+            pre_cmd = addenv(pre_cmd, "JULIA_LOAD_PATH" => pre_lp)
+        end
         pre_buf = IOBuffer()
         pre_proc = run(pipeline(ignorestatus(pre_cmd); stdout = pre_buf, stderr = pre_buf); wait = false)
         wait(pre_proc)
