@@ -10,7 +10,7 @@
  )
  
  $ErrorActionPreference = "Stop"
-@@ -121,9 +122,51 @@
+@@ -123,9 +124,52 @@
      $env:STRATA_TRIM_CARRYOVER = "1"
  }
  try {
@@ -55,7 +55,8 @@
 +            } finally {
 +                foreach ($item in $batch) {
 +                    if ($null -ne $item.Proc -and -not $item.Proc.HasExited) {
-+                        try { $item.Proc.Kill(); $item.Proc.WaitForExit() } catch {}
++                        try { $item.Proc.Kill() } catch {}
++                        try { $item.Proc.WaitForExit() } catch {}
 +                    }
 +                    if (Test-Path $item.Out) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Out }
 +                    if (Test-Path $item.Err) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Err }

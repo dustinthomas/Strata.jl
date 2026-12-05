@@ -109,7 +109,9 @@ try {
     }
 } finally {
     if ($null -ne $docsProc -and -not $docsProc.HasExited) {
-        try { $docsProc.Kill(); $docsProc.WaitForExit() } catch {}
+        # Kill() throws for a process that is already exiting, so wait separately.
+        try { $docsProc.Kill() } catch {}
+        try { $docsProc.WaitForExit() } catch {}
     }
     if ($null -ne $docsOut -and (Test-Path $docsOut)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsOut }
     if ($null -ne $docsErr -and (Test-Path $docsErr)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsErr }
