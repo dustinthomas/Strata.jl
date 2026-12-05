@@ -44,7 +44,7 @@ Code reading **confirms** the hazard:
    - **Failure Case B (Host calls `shm_acquire!` -> `W = 1, M = 2 (clean), R = 0`, then Worker 1 dies):** Worker 2 attaches with `W = 0 == R` and immediately overwrites the host's live read slot while the UI renders it!
    - Additionally, `prod_seq` resets to `0`, causing sequence numbers to jump backwards.
 3. Note that `shm_attach` (`:507`) and `shm_check_and_restart!` (`:1653`) already call `_shm_heal_rpc_resp_seq!`, confirming worker restart on an existing region is an intended workflow that simply omitted triple-buffer slot recovery.
-4. Open PR `#26` touches only `shm_spawn_worker` (`:1103-1148`) to append `--parent-pid=<pid>`, which is disjoint from `shm_protocol.jl` and the attach/publish/acquire paths.
+4. Merged PR `#26` (`a07e975`, on `master`) touches only `shm_spawn_worker` (`:1103-1148`) to append `--parent-pid=<pid>`, which is disjoint from `shm_protocol.jl` and the attach/publish/acquire paths.
 
 ---
 

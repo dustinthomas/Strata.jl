@@ -166,7 +166,7 @@ Borrowing Mirage.jl's live-loop resilience idea (without copying any Mirage code
 
 ## 4. Test Plan & Mutant Killers (No-Cheating-Tests Discipline)
 
-Create standalone **`test/test_frame_pacing.jl`** (included in `test/runtests.jl` and registered in O7's shard list if PR `#32` has landed). Keeping it separate from `test/test_app_shell.jl` avoids merge conflicts with PR `#30`.
+Create standalone **`test/test_frame_pacing.jl`** (included in `test/runtests.jl` and registered in O7's shard list from landed PR `#32`, `cc357e8`). Keeping it separate from `test/test_app_shell.jl` avoids merge conflicts with PR `#30`.
 
 - **Zero wall-clock timing asserts:** All tests drive pure `_frame_wait_ms`, synthetic 56-byte SDL2 event buffers, and `UIContext` with synthetic `elapsed_ms`.
 - **Steady-state allocation & static dispatch proofs:**

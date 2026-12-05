@@ -1,6 +1,6 @@
 # Hostile Self-Review & Pass 3 Revisions (`99-critique.md`)
 
-> This document records the Pass 3 hostile critique of the Pass 1 designs and Pass 2 PR split, the concrete conflicts found against open PRs (`#24`, `#26`, `#29`, `#30`, `#31`, `#32`) and `O1–O10`, and every revision made to the final Foundation plan (including the Linux + Windows-only scope update).
+> This document records the Pass 3 hostile critique of the Pass 1 designs and Pass 2 PR split, the concrete conflicts found against merged PRs (`#26`, `#31`, `#32`, `#33` at `origin/master` `377b162`), open PRs (`#24`, `#29`, `#30`, `#34`, `#35`, `#37`), and `O1–O10`, and every revision made to the final Foundation plan (including the Linux + Windows-only scope update).
 
 ---
 
@@ -20,17 +20,21 @@
 
 ---
 
-## 2. Conflict Matrix: Foundation PRs vs Open PRs (`#24`, `#26`, `#29`, `#30`, `#31`, `#32`) and `O1–O10`
+## 2. Conflict Matrix: Foundation PRs vs Merged (`#26`, `#31`, `#32`, `#33`) & Open PRs (`#24`, `#29`, `#30`, `#34`, `#35`, `#37`) and `O1–O10`
 
-| Open PR / Optimization | Overlapping Files | Affected Foundation PRs | Exact Conflict & Mitigation |
+| PR / Optimization | Overlapping Files | Affected Foundation PRs | Exact Conflict & Mitigation |
 |---|---|---|---|
-| **PR `#24`** (`feat/live-edit-139`) | `src/app_shell.jl`, `docs/src/api/app_shell_io_and_settings.md`, `test/runtests.jl` | **F1, F1b** | **F1** edits `_run_app_interactive_wm!` (`app_shell.jl:538-587`); `#24` appends `run_live!` after line `618` (disjoint lines, clean rebase). **F1b** directly extends `#24`'s `_live_one_frame!` / `_live_task!` -> **must land after `#24`**. |
-| **PR `#26`** (`feat/shm-workbench-sims`) | `src/shm_bridge.jl`, `test/test_shm_bridge.jl`, `run.sh`, `run.ps1`, `test/runtests.jl` | **F2, F4a, F3b** | `#26` edits `shm_spawn_worker` (`src/shm_bridge.jl:1103-1148`) and adds `shm-lab-trim` flags; **F4a** edits `_shm_build_bridge`, `_shm_init_header!`, `shm_acquire!`, `shm_attach` (`:168, 178, 506, 633`) — disjoint lines, easy rebase. **F2** updates `run.ps1` (`Resolve-JuliaCmd`) — trivial rebase if `#26` lands first. |
-| **PR `#29`** (`perf/o8-dev-loop`) | `run.sh`, `scripts/prepush_check.jl` | **F3b** | `run.sh` case statement (`prepush` vs `update-golden-widgets`) — trivial 2-line rebase. |
-| **PR `#30`** (`test/crap-quick-wins`) | `test/test_app_shell.jl` (`+125`), `test/test_m12_shm_v2.jl` (`+13`) | **F1, F4a** | **F1** avoided `test/test_app_shell.jl` completely by using `test/test_frame_pacing.jl`. **F4a** appends restart tests to `test/test_shm_bridge.jl` / `test/test_m12_shm_v2.jl` (disjoint). |
-| **PR `#31`** (`perf/o5-dedupe-full-suite`) | `.github/workflows/ci.yml`, `.github/workflows/cross-platform.yml` | **F2, F3b** | **F2** rewrites `.github/workflows/cross-platform.yml` -> **must land after `#31` and `#32`** so `cross-platform.yml` builds on the deduped/sharded CI structure. |
-| **PR `#32`** (`perf/o7-shard-ci`) | `.github/workflows/ci.yml`, `test/runtests.jl`, `test/test_ci_sharding.jl` | **F1, F2, F3a, F4b** | **Critical O7 shard-completeness trap:** `#32` adds `test/test_ci_sharding.jl` asserting that the union of `STRATA_TEST_SHARD` shards equals all files `include`d in `test/runtests.jl`. Any Foundation PR adding a new `test_*.jl` (`F1`, `F3a`, `F4b`) after `#32` merges **must** add its file to a shard in `test/runtests.jl`. |
-| **`O1–O10`** (testing pipeline) | `run.sh`, `run.ps1`, `scripts/windows_gauntlet.ps1`, `scripts/crap_score.jl` | **F2, F3b** | `O4` recommends caching `build\win-deps` & warm Julia depots (`F2` adopts this via `actions/cache`). `O9` skips CRAP on non-Core PRs (`F2, F3a, F3b, F4b, F4c` all touch zero `CORE_FILES`!). `O10` parallelizes `windows_gauntlet.ps1` (`F2`'s `Resolve-JuliaCmd` stays compatible). |
+| **PR `#24`** (`feat/live-edit-139`, open) | `src/app_shell.jl`, `docs/src/api/app_shell_io_and_settings.md`, `test/runtests.jl` | **F1, F1b** | **F1** edits `_run_app_interactive_wm!` (`app_shell.jl:538-587`); `#24` appends `run_live!` after line `618` (disjoint lines, clean rebase). **F1b** directly extends `#24`'s `_live_one_frame!` / `_live_task!` -> **must land after `#24`**. |
+| **PR `#26`** (`feat/shm-workbench-sims`, **landed** `a07e975`) | `src/shm_bridge.jl`, `test/test_shm_bridge.jl`, `run.sh`, `run.ps1`, `test/runtests.jl` | **F2, F4a, F3b** | Already on `master`. `#26` edited `shm_spawn_worker` (`src/shm_bridge.jl:1103-1148`) and added `shm-lab-trim` flags; **F4a** edits `_shm_build_bridge`, `_shm_init_header!`, `shm_acquire!`, `shm_attach` (`:168, 178, 506, 633`) — disjoint lines. **F2** updates `run.ps1` (`Resolve-JuliaCmd`) cleanly on top of `#26`. |
+| **PR `#29`** (`perf/o8-dev-loop`, open) | `run.sh`, `scripts/prepush_check.jl` | **F3b** | `run.sh` case statement (`prepush` vs `update-golden-widgets`) — trivial 2-line rebase. |
+| **PR `#30`** (`test/crap-quick-wins`, open) | `test/test_app_shell.jl` (`+125`), `test/test_m12_shm_v2.jl` (`+13`) | **F1, F4a** | **F1** avoided `test/test_app_shell.jl` completely by using `test/test_frame_pacing.jl`. **F4a** appends restart tests to `test/test_shm_bridge.jl` / `test/test_m12_shm_v2.jl` (disjoint). |
+| **PR `#31`** (`perf/o5-dedupe-full-suite`, **landed** `ae640d7`) | `.github/workflows/ci.yml`, `.github/workflows/cross-platform.yml` | **F2, F3b** | Already on `master`. **F2** rewrites `.github/workflows/cross-platform.yml` directly on top of the deduped CI structure. |
+| **PR `#32`** (`perf/o7-shard-ci`, **landed** `cc357e8`) | `.github/workflows/ci.yml`, `test/runtests.jl`, `test/test_ci_sharding.jl` | **F1, F2, F3a, F4b** | Already on `master`. **Critical O7 shard-completeness rule (active now):** `test/test_ci_sharding.jl` asserts that the union of `STRATA_TEST_SHARD` shards equals all files `include`d in `test/runtests.jl`. Any Foundation PR adding a new `test_*.jl` (`F1`, `F3a`, `F4b`) **must** add its file to a shard in `test/runtests.jl`. |
+| **PR `#33`** (O6, **landed** `377b162`, current `origin/master`) | `test/test_shm_example.jl`, `test/test_shm_example_{unit,supervision,solvers}.jl`, `test/test_mutate_and_shm_shards.jl`, `tools/mutate/mutate.jl` | **F4a** | Already on `master`. Split `test_shm_example.jl` into shards and hardened `tools/mutate/mutate.jl`; disjoint from `F4a`. |
+| **PR `#34`** (O9, open) | `test/runtests.jl`, `run.sh`, `run.ps1` | **F1, F2, F3a, F4b** | Opt-in `STRATA_TEST_JOBS` local multi-worker test runner (stacked on `#32`); trivial rebase for new `test_*.jl` shard entries. |
+| **PR `#35`** (O4, open) | `scripts/setup_windows_deps.ps1`, `run.ps1`, `scripts/windows_gauntlet.ps1` | **F2** | Caches Windows deps and worker sysimage; **F2**'s `-WithMesa` and `Resolve-JuliaCmd` must reconcile with `#35`'s caching layout. |
+| **PR `#37`** (O10, open) | `scripts/windows_gauntlet.ps1`, `run.ps1` | **F2** | Parallel Windows gauntlet jobs with gauntlet checks ported to Julia; **F2**'s `Resolve-JuliaCmd` and `cross-platform.yml` `app-and-trim` job must align with `#37`. |
+| **`O1–O10`** (testing pipeline) | `run.sh`, `run.ps1`, `scripts/windows_gauntlet.ps1`, `scripts/crap_score.jl` | **F2, F3b** | `O4` (`#35`) caches Windows deps & worker sysimage (`F2` aligns via `actions/cache`). `O6` (`#33`, landed `377b162`) sharded `test_shm_example.jl`. `O9` (`#34`) adds the `STRATA_TEST_JOBS` local multi-worker test runner. `O10` (`#37`) parallelizes Windows gauntlet jobs and ports gauntlet checks to Julia. |
 
 ---
 
