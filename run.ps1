@@ -306,6 +306,10 @@ switch ($Subcommand) {
         if ($rxm.Count -eq 0 -or [int]$rxm[$rxm.Count - 1].Groups[1].Value -lt 2) {
             throw "ERROR: trimmed shm-lab 2-process failed worker IPC gate"
         }
+        # UI only: the dropdown is selected, no stock-Julia worker is spawned.
+        Check-ZeroAllocHeadless "trimmed shm-lab sim=lorenz" @((Join-Path $Root "build\strata_shm_workbench.exe"), "--headless", "--backend=cpu", "--frames=20", "--sim=lorenz")
+        Check-ZeroAllocHeadless "trimmed shm-lab sim=gray-scott" @((Join-Path $Root "build\strata_shm_workbench.exe"), "--headless", "--backend=cpu", "--frames=20", "--sim=gray-scott")
+        Check-ZeroAllocHeadless "trimmed shm-lab sim=spectrum" @((Join-Path $Root "build\strata_shm_workbench.exe"), "--headless", "--backend=cpu", "--frames=20", "--sim=spectrum")
     }
     "demo" {
         $bin = Join-Path $Root "build\strata_demo.exe"
