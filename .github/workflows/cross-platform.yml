@@ -1,9 +1,8 @@
 name: Cross-Platform Matrix
 
+# Currently runs only ubuntu-latest (exact duplicate of ci.yml Pkg.test/trim/gallery-trim).
+# Keep manual-only until windows-latest / macos-latest runners are enabled.
 on:
-  push:
-    branches: [master, main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
