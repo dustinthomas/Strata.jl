@@ -647,6 +647,115 @@ function _o10_ps51_problems(src::AbstractString)::Vector{String}
     return probs
 end
 
+# --- Process-cleanup structure check (kills mutant R2F) ---------------------------------------
+# After a gate fails, the gauntlet kills a still-running background process and then must wait
+# for it. Kill() throws for a process that is already exiting, so a WaitForExit() inside the same
+# try as Kill() is skipped exactly when it matters, and PowerShell keeps the redirected log open
+# (Remove-Item then silently leaves it behind). That race cannot be driven reliably, so this
+# parses the try/if blocks of the comment- and string-stripped script. CRLF, indentation and
+# line breaks do not matter. Each Kill() must sit in its own try, inside an
+# `if (... .HasExited)` block, and the very next statement after that block must be a try that
+# holds nothing but WaitForExit() on the same process object.
+
+# Text that introduces the `{` at index `o`: `try`, `finally`, `if(<condition>)`, ...
+function _o10_ps_header(cs::Vector{Char}, o::Int)::String
+    j = o - 1
+    while j >= 1 && isspace(cs[j])
+        j -= 1
+    end
+    j < 1 && return ""
+    cond = ""
+    if cs[j] == ')'
+        depth = 0
+        k = j
+        while k >= 1
+            cs[k] == ')' && (depth += 1)
+            if cs[k] == '('
+                depth -= 1
+                depth == 0 && break
+            end
+            k -= 1
+        end
+        k < 1 && return ""
+        cond = String(cs[k + 1:j - 1])
+        j = k - 1
+        while j >= 1 && isspace(cs[j])
+            j -= 1
+        end
+    end
+    s = j
+    while s >= 1 && (isletter(cs[s]) || cs[s] == '_')
+        s -= 1
+    end
+    word = lowercase(String(cs[s + 1:j]))
+    return isempty(cond) ? word : word * "(" * cond * ")"
+end
+
+# Problems with the Kill()/WaitForExit() structure of `src`; `kills` is how many Kill() calls
+# it must contain (so that the check cannot pass by finding nothing).
+function _o10_ps_cleanup_problems(src::AbstractString; kills::Int)::Vector{String}
+    stripped, probs = _o10_ps_strip(src)
+    probs = copy(probs)
+    cs = [isascii(c) ? c : '?' for c in stripped]
+    text = String(cs)
+    # (open, close, header) for every {...} block, innermost last-opened first by `open`.
+    blocks = NamedTuple{(:open, :close, :header), Tuple{Int, Int, String}}[]
+    stack = Int[]
+    for (i, ch) in enumerate(cs)
+        if ch == '{'
+            push!(stack, i)
+        elseif ch == '}' && !isempty(stack)
+            o = pop!(stack)
+            push!(blocks, (open = o, close = i, header = _o10_ps_header(cs, o)))
+        end
+    end
+    body(b) = String(cs[b.open + 1:b.close - 1])
+    enclosing(pos) = sort(filter(b -> b.open < pos < b.close, blocks); by = b -> b.open, rev = true)
+    kill_ms = collect(eachmatch(r"([\w$.]+?)\s*\.\s*Kill\s*\(", text))
+    length(kill_ms) == kills || push!(probs, "expected $(kills) Kill() call(s), found $(length(kill_ms))")
+    for m in kill_ms
+        recv = replace(m.captures[1], r"\s+" => "")
+        pos = m.offset
+        encl = enclosing(pos)
+        tries = filter(b -> b.header == "try", encl)
+        if isempty(tries)
+            push!(probs, "$(recv).Kill() is not inside a try block")
+        elseif occursin(r"\.\s*WaitForExit\s*\(", body(first(tries)))
+            push!(probs, "$(recv).WaitForExit() is in the same try block as $(recv).Kill()")
+        end
+        hxs = filter(b -> occursin(r"^if\(.*\.\s*HasExited\b", b.header), encl)
+        if isempty(hxs)
+            push!(probs, "$(recv).Kill() is not inside an `if (... .HasExited)` block")
+            continue
+        end
+        hx = first(hxs)
+        parents = filter(b -> b.open < hx.open && hx.close < b.close, blocks)
+        parent = isempty(parents) ? nothing : first(sort(parents; by = b -> b.open, rev = true))
+        limit = parent === nothing ? length(cs) + 1 : parent.close
+        # Blocks that start after the HasExited block, directly inside the same parent.
+        later = sort(filter(b -> hx.close < b.open < limit && (
+                    let e = enclosing(b.open)
+                        (parent === nothing ? isempty(e) : (!isempty(e) && first(e) == parent))
+                    end), blocks); by = b -> b.open)
+        nxt = findfirst(b -> b.header == "try", later)
+        if nxt === nothing
+            push!(probs, "no try block with $(recv).WaitForExit() follows the HasExited block of $(recv).Kill()")
+            continue
+        end
+        t = later[nxt]
+        # Nothing but whitespace/`;`/`catch {...}` may sit between the HasExited block and that try.
+        gap = String(cs[hx.close + 1:t.open - 1])
+        occursin(r"^\s*try\s*$", gap) || push!(probs, "statement(s) between the HasExited block and the WaitForExit try block: $(strip(gap))")
+        wm = match(r"^\s*([\w$.]+?)\s*\.\s*WaitForExit\s*\(\s*\)\s*;?\s*$", body(t))
+        if wm === nothing
+            push!(probs, "the try block after the HasExited block does not contain just $(recv).WaitForExit()")
+        elseif replace(wm.captures[1], r"\s+" => "") != recv
+            push!(probs, "the WaitForExit() try block waits on $(wm.captures[1]), not $(recv)")
+        end
+    end
+    return probs
+end
+
 # Applies the proposal patch to an LF copy of windows_gauntlet.ps1 in `td` with `git apply`
 # (or `patch -p1`). Returns the patched text, or `nothing` when neither tool exists.
 function _o10_apply_patch(td::AbstractString)
@@ -1223,6 +1332,46 @@ end
         @test isempty(_o10_ps51_problems(src * "\n# a && b ?? c in a comment\n\$s = 'a || b'\n"))
     end
 
+    @testset "windows_gauntlet.ps1 waits for a killed docs build in its own try block" begin
+        src = read(_O10_GAUNTLET, String)
+        @test _o10_ps_cleanup_problems(src; kills = 1) == String[]
+        @test _o10_ps_cleanup_problems(replace(src, "\r\n" => "\n", "\n" => "\r\n"); kills = 1) == String[]
+        kill_try = "try { \$docsProc.Kill() } catch {}"
+        wait_try = "try { \$docsProc.WaitForExit() } catch {}"
+        @test occursin(kill_try, src) && occursin(wait_try, src)
+        # Reformatting (CRLF, indentation, line breaks) does not change the verdict.
+        spread = replace(src,
+            kill_try => "try\n{\n   \$docsProc . Kill ( )\n}\ncatch {}",
+            wait_try => "try   {\r\n\t\$docsProc.WaitForExit( )  ;\r\n}   catch {}")
+        @test spread != src
+        @test _o10_ps_cleanup_problems(replace(spread, "\n" => "\r\n"); kills = 1) == String[]
+        # Mutants: each must be reported.
+        same_try = "try { \$docsProc.Kill(); \$docsProc.WaitForExit() } catch {}"
+        mutants = [
+            "R2F: Kill and WaitForExit in one try, separate wait removed" =>
+                replace(src, kill_try => same_try, wait_try => ""),
+            "Kill and WaitForExit in one try, separate wait kept" =>
+                replace(src, kill_try => same_try),
+            "Kill and WaitForExit in one multi-line try" =>
+                replace(src, kill_try => "try {\r\n\$docsProc.Kill()\r\n\$docsProc.WaitForExit()\r\n} catch {}", wait_try => ""),
+            "separate wait removed" => replace(src, wait_try => ""),
+            "separate wait only in a comment" => replace(src, wait_try => "# \$docsProc.WaitForExit()"),
+            "separate wait only in a string" => replace(src, wait_try => "Write-Host '\$docsProc.WaitForExit()'"),
+            "separate wait moved inside the HasExited block" =>
+                replace(src, kill_try => kill_try * "; " * wait_try, wait_try => ""),
+            "wait without a try block" => replace(src, wait_try => "\$docsProc.WaitForExit()"),
+            "wait on another object" => replace(src, wait_try => "try { \$docsOut.WaitForExit() } catch {}"),
+            "extra statement before the wait" => replace(src, wait_try => "Start-Sleep 1; " * wait_try),
+            "kill outside the HasExited block" =>
+                replace(src, r"if \(-not \$docsProc\.HasExited\) \{\s*(?:#[^\n]*\n\s*)?try \{ \$docsProc\.Kill\(\) \} catch \{\}\s*\}" => kill_try),
+        ]
+        for (label, m) in mutants
+            @test m != src
+            @test !isempty(_o10_ps_cleanup_problems(m; kills = 1))
+            @test !isempty(_o10_ps_cleanup_problems(replace(m, "\n" => "\r\n"); kills = 1))
+        end
+    end
+
     @testset "proposal patch applies cleanly and validates" begin
         @test isfile(joinpath(_O10_PROPOSAL_DIR, "PROPOSAL.md"))
         @test isfile(_O10_PATCH)
@@ -1233,6 +1382,17 @@ end
             else
                 @test _o10_ps51_problems(patched) == String[]
                 @test occursin(r"\[int\]\$TrimJobs\s*=\s*1\b", patched)
+                # The docs build's cleanup (script) and each batch item's cleanup (patch) both wait
+                # in their own try block after the HasExited block, never in Kill()'s try.
+                @test _o10_ps_cleanup_problems(patched; kills = 2) == String[]
+                @test _o10_ps_cleanup_problems(replace(patched, "\n" => "\r\n"); kills = 2) == String[]
+                p_kill = "try { \$item.Proc.Kill() } catch {}"
+                p_wait = "try { \$item.Proc.WaitForExit() } catch {}"
+                @test occursin(p_kill, patched) && occursin(p_wait, patched)
+                @test !isempty(_o10_ps_cleanup_problems(
+                    replace(patched, p_kill => "try { \$item.Proc.Kill(); \$item.Proc.WaitForExit() } catch {}", p_wait => ""); kills = 2))
+                @test !isempty(_o10_ps_cleanup_problems(
+                    replace(patched, p_kill => "try { \$item.Proc.Kill(); \$item.Proc.WaitForExit() } catch {}"); kills = 2))
                 patched_ref[] = patched
             end
         end
