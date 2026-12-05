@@ -1,6 +1,6 @@
-# O10 Proposal: Parallel `juliac --trim=safe` Worker Pool (`-TrimJobs`) on Windows Laptop
+# O10 Proposal: Parallel `juliac --trim=safe` Worker Pool (`-TrimJobs`) on Windows
 
-> **Status:** Proposal + patch for the Windows laptop agent (not merged directly into `scripts/windows_gauntlet.ps1` because `pwsh`/Windows is unavailable on this Linux host for live execution).
+> **Status:** Proposal + patch to validate on Windows (not merged directly into `scripts/windows_gauntlet.ps1` because it could not be executed under Windows PowerShell when it was written).
 
 ## 1. What Is Already Implemented on `perf/o10-windows-gauntlet-parallel`
 1. **Verified byte-identical trimmed binary carry-over (`scripts/trim_build_helper.jl`):**
@@ -15,14 +15,14 @@
 ## 2. What Is Deferred to This Proposal Patch (`patches/windows_gauntlet_parallel_trim.ps1.patch`)
 - **2-worker parallel `trim` pool (`-TrimJobs 2`):** Runs pairs of `run.ps1 <trimCmd>` processes concurrently via `Start-Process` with per-target stdout/stderr temp logs and strict exit-code propagation.
   - Safe by design because each target outputs a distinct `.exe` in `build/` and `scripts/trim_build_helper.jl` isolates `TEMP`/`TMP` per process via `run_in_clean_tmpdir`.
-  - Deferred to a proposal patch so the Windows laptop agent can validate `-TrimJobs 2` under real Windows PowerShell 5.1 / 7 without risking silent CI/Windows breakage from an unexecuted Linux edit.
+  - Deferred to a proposal patch so `-TrimJobs 2` can be validated under real Windows PowerShell 5.1 / 7 without risking silent CI/Windows breakage from an unexecuted edit.
 
-## 3. How to Apply & Verify on the Windows Laptop
+## 3. How to Apply & Verify on Windows
 ```powershell
 git apply docs/analysis/proposals/o10-windows-gauntlet-parallel/patches/windows_gauntlet_parallel_trim.ps1.patch
 .\scripts\windows_gauntlet.ps1 -ParallelDocs -TrimCarryOver -TrimJobs 2
 ```
 
-## 4. Estimated Savings (from `windows-pr26-gate-excerpt.txt`)
+## 4. Estimated Savings (from measured Windows gate logs)
 - **Test-only re-gates with `-TrimCarryOver`:** Skips rebuilding unchanged `trim` (`62.8 s`), `shm-lab-trim` (`43.1 s`), and the other 7 `*-trim` apps (saving **`~4–7 min`** across all 9 binaries while keeping every smoke/zero-alloc/IPC gate).
 - **Full runs with `-ParallelDocs -TrimJobs 2`:** Overlaps `docs` (`88.4 s`) behind `app`+`visual-check`+`e2e-ui` and halves 9-target `trim` wall time (**`~3–5 min`** saved).
