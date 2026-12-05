@@ -1,0 +1,71 @@
+--- a/scripts/windows_gauntlet.ps1
++++ b/scripts/windows_gauntlet.ps1
+@@ -1,7 +1,8 @@
+ param(
+     [switch]$CpuOnly,
+     [switch]$TrimCarryOver,
+-    [switch]$ParallelDocs
++    [switch]$ParallelDocs,
++    [int]$TrimJobs = 1
+ )
+ 
+ $ErrorActionPreference = "Stop"
+@@ -127,9 +128,55 @@
+     $env:STRATA_TRIM_CARRYOVER = "1"
+ }
+ try {
+-    foreach ($trimCmd in @("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")) {
+-        Write-Host "`n--- run.ps1 $trimCmd ---"
+-        Invoke-RunPs1 @($trimCmd)
++    $trimTargets = @("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")
++    if ($TrimJobs -le 1) {
++        foreach ($trimCmd in $trimTargets) {
++            Write-Host "`n--- run.ps1 $trimCmd ---"
++            Invoke-RunPs1 @($trimCmd)
++        }
++    } else {
++        for ($i = 0; $i -lt $trimTargets.Count; $i += $TrimJobs) {
++            $batchEnd = [Math]::Min($i + $TrimJobs - 1, $trimTargets.Count - 1)
++            $batch = @()
++            try {
++                for ($j = $i; $j -le $batchEnd; $j++) {
++                    $t = $trimTargets[$j]
++                    $outLog = [System.IO.Path]::GetTempFileName()
++                    $errLog = [System.IO.Path]::GetTempFileName()
++                    Write-Host "`n--- run.ps1 $t (parallel worker) ---"
++                    $proc = Start-Process -FilePath "powershell" `
++                        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, $t) `
++                        -WorkingDirectory $Root -NoNewWindow -PassThru `
++                        -RedirectStandardOutput $outLog -RedirectStandardError $errLog
++                    $null = $proc.Handle  # lets Windows PowerShell 5.1 report ExitCode
++                    $batch += [pscustomobject]@{ Target = $t; Proc = $proc; Out = $outLog; Err = $errLog }
++                }
++                foreach ($item in $batch) {
++                    $item.Proc.WaitForExit()
++                    $rc = $item.Proc.ExitCode
++                    Write-Host "`n--- output: run.ps1 $($item.Target) (exit=$rc) ---"
++                    if (Test-Path $item.Out) { Get-Content $item.Out | Write-Host }
++                    if (Test-Path $item.Err) {
++                        $et = Get-Content $item.Err -Raw
++                        if ($et) { Write-Host $et }
++                    }
++                    if ($null -eq $rc) { Write-Host "ERROR: could not read the exit code of run.ps1 $($item.Target)"; exit 1 }
++                    if ($rc -ne 0) { exit $rc }
++                }
++            } finally {
++                foreach ($item in $batch) {
++                    if ($null -ne $item.Proc) {
++                        if (-not $item.Proc.HasExited) {
++                            try { $item.Proc.Kill() } catch {}
++                        }
++                        # Wait even when it has exited, or PowerShell can still hold its stdout log.
++                        try { $item.Proc.WaitForExit() } catch {}
++                    }
++                    if (Test-Path $item.Out) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Out }
++                    if (Test-Path $item.Err) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Err }
++                }
++            }
++        }
+     }
+ } finally {
+     if ($null -eq $prevTrimCarry) {
