@@ -1026,6 +1026,12 @@ end
         # The download URLs default to the upstream releases for the pinned versions.
         @test occursin("\$Sdl2ZipUrl = \"https://github.com/libsdl-org/SDL/releases/download/release-\$sdlVer/SDL2-\$sdlVer-win32-x64.zip\"", ps1)
         @test occursin("\$FreetypeZipUrl = \"https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v\$ftVer.zip\"", ps1)
+        # N11e: git-tree-sha1 must be anchored at both start and end to 40 hex chars so
+        # path-escaping prefixes or suffixes cannot escape artifacts/ (Q3 runtime baits
+        # in _o4_ps1_behaviour are skipped on Linux when pwsh is unavailable).
+        @testset "Find-ArtifactFreetype git-tree-sha1 anchor" begin
+            @test occursin(r"""\$b\["git-tree-sha1"\]\s+-c?match\s+'\^\[0-9a-f\]\{40\}\$'""", ps1)
+        end
     end
 
     @testset "setup_windows_deps.ps1 cache behaviour" begin
