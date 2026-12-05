@@ -32,6 +32,16 @@ function Get-Sha256 {
     return -join ($bytes | ForEach-Object { $_.ToString("x2") })
 }
 
+# System.IO.Compression rather than Expand-Archive, for the same module-path reason.
+function Expand-ZipFile {
+    param([string]$ZipPath, [string]$DestinationPath)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $DestinationPath) {
+        Remove-Item -LiteralPath $DestinationPath -Recurse -Force
+    }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestinationPath)
+}
+
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
 $DestDir = (Resolve-Path -LiteralPath $DestDir).Path
 
@@ -119,7 +129,7 @@ if ($Force -or (-not (Test-Path -LiteralPath $sdlDll) -and -not (Restore-CachedD
             throw "SDL2 archive SHA-256 mismatch: expected $Sdl2ZipSha256, got $zipHash."
         }
     }
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+    Expand-ZipFile -ZipPath $zipPath -DestinationPath $extractDir
     $found = Get-ChildItem -LiteralPath $extractDir -Filter "SDL2.dll" -Recurse | Select-Object -First 1
     if (-not $found) {
         throw "SDL2.dll not found in downloaded archive."
@@ -165,7 +175,7 @@ if ($Force -or (-not $ftPresent -and -not $ftRestored)) {
         $ftExtract = Join-Path $env:TEMP "strata_ft_$ftVer"
         Write-Host "Downloading FreeType Windows x64 binary..."
         Invoke-WebRequest -Uri $ftUrl -OutFile $ftZip -UseBasicParsing
-        Expand-Archive -LiteralPath $ftZip -DestinationPath $ftExtract -Force
+        Expand-ZipFile -ZipPath $ftZip -DestinationPath $ftExtract
         $foundFt = Get-ChildItem -LiteralPath $ftExtract -Filter "freetype.dll" -Recurse | Where-Object { $_.FullName -match 'x64|win64' } | Select-Object -First 1
         if (-not $foundFt) {
             throw "freetype.dll (x64) not found in downloaded archive."
