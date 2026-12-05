@@ -536,8 +536,8 @@ end
             @test get(da_rep, ln_b, -1) == 3
 
         res = Base.invokelatest(collect_fn, String["src/types.jl", "src/snapshot.jl"], merged)
-            r_types_list = filter(r -> r.file == "src/types.jl" && r.line == m_types.line, res)
-            r_snap_list = filter(r -> r.file == "src/snapshot.jl" && r.line == m_snap.line, res)
+            r_types_list = filter(r -> replace(r.file, '\\' => '/') == "src/types.jl" && r.line == m_types.line, res)
+            r_snap_list = filter(r -> replace(r.file, '\\' => '/') == "src/snapshot.jl" && r.line == m_snap.line, res)
             @test length(r_types_list) == 1
             @test length(r_snap_list) == 1
             if length(r_types_list) == 1
