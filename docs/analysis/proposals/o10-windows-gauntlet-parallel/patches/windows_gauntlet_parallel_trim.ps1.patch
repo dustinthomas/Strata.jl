@@ -1,5 +1,5 @@
---- a/scripts/windows_gauntlet.ps1	2026-12-04 06:39:26.833678305 -0700
-+++ b/scripts/windows_gauntlet.ps1	2026-12-04 06:39:26.833709545 -0700
+--- a/scripts/windows_gauntlet.ps1
++++ b/scripts/windows_gauntlet.ps1
 @@ -1,7 +1,8 @@
  param(
      [switch]$CpuOnly,
@@ -10,7 +10,7 @@
  )
  
  $ErrorActionPreference = "Stop"
-@@ -116,9 +117,48 @@
+@@ -121,9 +122,51 @@
      $env:STRATA_TRIM_CARRYOVER = "1"
  }
  try {
@@ -37,22 +37,25 @@
 +                        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, $t) `
 +                        -WorkingDirectory $Root -NoNewWindow -PassThru `
 +                        -RedirectStandardOutput $outLog -RedirectStandardError $errLog
++                    $null = $proc.Handle  # lets Windows PowerShell 5.1 report ExitCode
 +                    $batch += [pscustomobject]@{ Target = $t; Proc = $proc; Out = $outLog; Err = $errLog }
 +                }
 +                foreach ($item in $batch) {
 +                    $item.Proc.WaitForExit()
-+                    Write-Host "`n--- output: run.ps1 $($item.Target) (exit=$($item.Proc.ExitCode)) ---"
++                    $rc = $item.Proc.ExitCode
++                    Write-Host "`n--- output: run.ps1 $($item.Target) (exit=$rc) ---"
 +                    if (Test-Path $item.Out) { Get-Content $item.Out | Write-Host }
 +                    if (Test-Path $item.Err) {
 +                        $et = Get-Content $item.Err -Raw
 +                        if ($et) { Write-Host $et }
 +                    }
-+                    if ($item.Proc.ExitCode -ne 0) { exit $item.Proc.ExitCode }
++                    if ($null -eq $rc) { Write-Host "ERROR: could not read the exit code of run.ps1 $($item.Target)"; exit 1 }
++                    if ($rc -ne 0) { exit $rc }
 +                }
 +            } finally {
 +                foreach ($item in $batch) {
 +                    if ($null -ne $item.Proc -and -not $item.Proc.HasExited) {
-+                        try { $item.Proc.Kill() } catch {}
++                        try { $item.Proc.Kill(); $item.Proc.WaitForExit() } catch {}
 +                    }
 +                    if (Test-Path $item.Out) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Out }
 +                    if (Test-Path $item.Err) { Remove-Item -Force -ErrorAction SilentlyContinue $item.Err }

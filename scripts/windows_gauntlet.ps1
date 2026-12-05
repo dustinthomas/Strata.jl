@@ -73,6 +73,9 @@ try {
             -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, "docs") `
             -WorkingDirectory $Root -NoNewWindow -PassThru `
             -RedirectStandardOutput $docsOut -RedirectStandardError $docsErr
+        # Windows PowerShell 5.1 only reports ExitCode for a Start-Process -PassThru
+        # process whose handle was opened before it exited.
+        $null = $docsProc.Handle
     }
 
     Write-Host "`n=== [5/9] Golden Visual Regression & Headless Zero-Alloc Gate ==="
@@ -99,12 +102,14 @@ try {
             $errText = Get-Content $docsErr -Raw
             if ($errText) { Write-Host $errText }
         }
-        if ($docsProc.ExitCode -ne 0) { exit $docsProc.ExitCode }
+        $docsRc = $docsProc.ExitCode
+        if ($null -eq $docsRc) { Write-Host "ERROR: could not read the docs exit code"; exit 1 }
+        if ($docsRc -ne 0) { exit $docsRc }
         $gatesPassed++
     }
 } finally {
     if ($null -ne $docsProc -and -not $docsProc.HasExited) {
-        try { $docsProc.Kill() } catch {}
+        try { $docsProc.Kill(); $docsProc.WaitForExit() } catch {}
     }
     if ($null -ne $docsOut -and (Test-Path $docsOut)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsOut }
     if ($null -ne $docsErr -and (Test-Path $docsErr)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsErr }
