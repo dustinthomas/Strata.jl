@@ -202,7 +202,7 @@ end
 
         meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
         all_files = meta.all_files
-        @test length(all_files) == 54
+        @test length(all_files) == 56
 
         # N=1 preserves exact sequential list
         lanes1 = Base.invokelatest(partition_fn, all_files, 1; weights = meta.weights)
