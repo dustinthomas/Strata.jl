@@ -101,6 +101,89 @@ function _o9_eval_runtests_gating(rt_path::String, env_map::Dict{String, String}
     )
 end
 
+# Same mapping as the runner's worker rc: a signal-terminated process reports exitcode 0,
+# so fold termsignal into a shell-style 128 + signal code.
+_o9_exit_code(proc) = proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 0)
+
+# True while `pid` is a live (non-zombie) process; used to prove a group kill reached a grandchild.
+function _o9_pid_alive(pid::Integer)
+    ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || return false
+    stat_path = "/proc/$(pid)/stat"
+    if isfile(stat_path)
+        m = match(r"^\d+ \(.*\) (\w)", read(stat_path, String))
+        m !== nothing && m.captures[1] == "Z" && return false
+    end
+    return true
+end
+
+# Run `cmd` with output sent to a file, wait at most `timeout_s`, then kill it (and its process
+# group when `group_kill`) and wait at most `reap_s` for it to exit. Never blocks past those bounds.
+function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
+    mktempdir() do td
+        out_path = joinpath(td, "out.txt")
+        proc = run(pipeline(ignorestatus(cmd); stdout = out_path, stderr = out_path); wait = false)
+        pgid = (group_kill && Sys.isunix()) ? (try Int(getpid(proc)) catch; 0 end) : 0
+        timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
+        if timed_out
+            if Sys.isunix() && pgid > 1
+                try
+                    ccall(:kill, Cint, (Cint, Cint), -pgid, 9)
+                catch
+                end
+            end
+            try
+                kill(proc, Base.SIGKILL)
+            catch
+            end
+        end
+        exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
+        txt = isfile(out_path) ? read(out_path, String) : ""
+        return (
+            proc = proc,
+            pgid = pgid,
+            timed_out = timed_out,
+            exited = exited,
+            rc = exited ? _o9_exit_code(proc) : -1,
+            out = txt,
+        )
+    end
+end
+
+# The checks for the "worker mode with no files exits non-zero" real-subprocess test.
+function _o9_check_empty_worker(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
+    r = _o9_run_bounded(cmd, timeout_s; group_kill = group_kill, reap_s = reap_s)
+    @test !r.timed_out
+    @test r.exited
+    @test r.rc != 0
+    @test occursin("Runtime worker include count guard", r.out)
+    @test occursin("files=0", r.out)
+    return r
+end
+
+# Run `f` in a scratch testset (output silenced) and return its raw pass/fail/error counts.
+function _o9_scratch_counts(f)
+    ts = Test.DefaultTestSet("o9 scratch")
+    local result
+    Test.push_testset(ts)
+    try
+        redirect_stdout(devnull) do
+            redirect_stderr(devnull) do
+                result = f()
+            end
+        end
+    finally
+        Test.pop_testset()
+    end
+    tc = Test.get_test_counts(ts)
+    return (
+        result = result,
+        passes = tc.passes + tc.cumulative_passes,
+        fails = tc.fails + tc.cumulative_fails,
+        errors = tc.errors + tc.cumulative_errors,
+    )
+end
+
+
 @testset "O9 Local Multi-Worker Runner" begin
     runner = _o9_load_module(_O9_RUNNER_JL, :_O9RunnerMod)
 
@@ -262,37 +345,92 @@ end
         # recursive descendants too; nested children stay in that same group (detach = false).
         is_nested_child = get(ENV, "_O9_WORKER_SUBPROC_DETACHED", "") == "1"
         empty_env["_O9_WORKER_SUBPROC_DETACHED"] = "1"
-        out_empty = IOBuffer()
-        proc_empty = run(
-            pipeline(
-                ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT $_O9_RUNTESTS_JL`; env = empty_env, dir = _O9_ROOT, detach = !is_nested_child));
-                stdout = out_empty,
-                stderr = out_empty,
-            );
-            wait = false,
-        )
-        child_pgid = (Sys.isunix() && !is_nested_child) ? (try Int(getpid(proc_empty)) catch; 0 end) : 0
+        empty_cmd = Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT $_O9_RUNTESTS_JL`; env = empty_env, dir = _O9_ROOT, detach = !is_nested_child)
         # Normal unmutated child median is ~7.24 s; 120 s (~16.6x) bounds hangs/recursion (e.g. T1b) cleanly.
         worker_subproc_timeout_s = 120.0
-        timed_out = timedwait(() -> !process_running(proc_empty), worker_subproc_timeout_s; pollint = 0.05) === :timed_out
-        if timed_out
-            if Sys.isunix() && child_pgid > 1
+        _o9_check_empty_worker(empty_cmd, worker_subproc_timeout_s; group_kill = Sys.isunix() && !is_nested_child)
+    end
+
+    @testset "bounded subprocess check kills a hung job and reports a nonzero code" begin
+        # Forced-hang fixture: a real julia job that prints the markers the empty-worker check
+        # looks for, then sleeps far past a short timeout. On POSIX it also starts a grandchild
+        # in the same process group, so the group kill is observable.
+        julia_exe = first(Base.julia_cmd().exec)
+        hang_script = """
+        println("Runtime worker include count guard files=0")
+        if !Sys.iswindows()
+            gp = run(pipeline(`sleep 600`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+            println("GRANDCHILD_PID=", getpid(gp))
+        end
+        flush(stdout)
+        sleep(600)
+        """
+        hang_cmd = Cmd(`$julia_exe --startup-file=no -e $hang_script`; detach = true)
+        hang_timeout_s = 8.0
+        grandchild_pid = 0
+        r = nothing
+        try
+            counts = _o9_scratch_counts() do
+                _o9_check_empty_worker(hang_cmd, hang_timeout_s; group_kill = true, reap_s = 15.0)
+            end
+            r = counts.result
+            # Exactly one assertion fails under the hang: `!timed_out`. A mutated `!timed_out`
+            # (always true), a missing kill, or a raw (unmapped) exit code changes these counts.
+            @test counts.errors == 0
+            @test counts.fails == 1
+            @test counts.passes == 4
+            @test r.timed_out
+            @test r.exited
+            if Sys.isunix()
+                @test r.rc == 128 + 9
+                gm = match(r"GRANDCHILD_PID=(\d+)", r.out)
+                @test gm !== nothing
+                if gm !== nothing
+                    grandchild_pid = parse(Int, gm.captures[1])
+                    gone = timedwait(() -> !_o9_pid_alive(grandchild_pid), 10.0; pollint = 0.05) !== :timed_out
+                    @test gone
+                end
+            else
+                @test r.rc != 0
+                @test_skip false # grandchild process-group kill is POSIX-only
+            end
+        finally
+            # Never leave a hung job behind, even if a mutant removed the kill under test.
+            if r !== nothing
                 try
-                    ccall(:kill, Cint, (Cint, Cint), -child_pgid, 9)
+                    process_running(r.proc) && kill(r.proc, Base.SIGKILL)
+                catch
+                end
+                if Sys.isunix() && r.pgid > 1
+                    try
+                        ccall(:kill, Cint, (Cint, Cint), -r.pgid, 9)
+                    catch
+                    end
+                end
+            end
+            if grandchild_pid > 1
+                try
+                    ccall(:kill, Cint, (Cint, Cint), grandchild_pid, 9)
                 catch
                 end
             end
-            try
-                kill(proc_empty, Base.SIGKILL)
-            catch
-            end
         end
-        wait(proc_empty)
-        empty_txt = String(take!(out_empty))
-        @test !timed_out
-        @test proc_empty.exitcode != 0
-        @test occursin("Runtime worker include count guard", empty_txt)
-        @test occursin("files=0", empty_txt)
+    end
+
+    @testset "bounded subprocess check flags a job that exits 0" begin
+        # A job that prints the markers and exits cleanly must fail exactly the `rc != 0` assertion.
+        julia_exe = first(Base.julia_cmd().exec)
+        ok_script = "println(\"Runtime worker include count guard files=0\")"
+        ok_cmd = Cmd(`$julia_exe --startup-file=no -e $ok_script`)
+        counts = _o9_scratch_counts() do
+            _o9_check_empty_worker(ok_cmd, 60.0)
+        end
+        @test counts.errors == 0
+        @test counts.fails == 1
+        @test counts.passes == 4
+        @test !counts.result.timed_out
+        @test counts.result.exited
+        @test counts.result.rc == 0
     end
 
     @testset "Worker exit-code propagation & count aggregation" begin
