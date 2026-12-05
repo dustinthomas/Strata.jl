@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
+
 ## [0.2.0] - 2026-12-02
 
 **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).

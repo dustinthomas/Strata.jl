@@ -618,6 +618,222 @@ function run_app!(state::S, render_fn::F;
     end
 end
 
+# Live REPL loop. `run_app!` does not call these. `invokelatest`, `try`/`catch`,
+# `yield`, and the 0 ms poll exist only here so the default frame stays at 0 B.
+
+"""
+    LiveHandle
+
+Handle returned by [`run_live!`](@ref). The loop runs on `task` (calling thread,
+`@async`, sticky). [`stop_live!`](@ref) stops it. `wait(handle)` blocks until it exits.
+"""
+mutable struct LiveHandle
+    task::Task
+    stop::Base.RefValue{Bool}
+    frame::Base.RefValue{Int}
+    fb::Framebuffer
+    metrics::AppMetrics
+    poll_timeout_ms::Int32
+    observed_poll_ms::Int32
+    cleaned::Base.RefValue{Bool}
+    wm_open::Base.RefValue{Int}
+    seen_err::Set{String}
+    steady_alloc::Base.RefValue{Int}
+    ran_on::Base.RefValue{Int}
+    queue_was_nonempty::Base.RefValue{Bool}
+    last_queue_n::Base.RefValue{Int}
+    revise_calls::Base.RefValue{Int}
+end
+
+function LiveHandle(metrics::AppMetrics)::LiveHandle
+    return LiveHandle(
+        Task(() -> nothing),
+        Ref(false),
+        Ref(0),
+        Framebuffer(1, 1),
+        metrics,
+        Int32(-1),
+        Int32(-1),
+        Ref(false),
+        Ref(-1),
+        Set{String}(),
+        Ref(-1),
+        Ref(0),
+        Ref(false),
+        Ref(0),
+        Ref(0),
+    )
+end
+
+@inline function _live_poll_timeout_ms()::Int32
+    return Int32(0)
+end
+
+@inline function _live_stop_requested(h::LiveHandle, wm::WindowManager, mw::ManagedWindow)::Bool
+    return h.stop[] || wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested
+end
+
+function _live_before_noop!(::LiveHandle)::Nothing
+    return nothing
+end
+
+function _live_report_error!(h::LiveHandle, e)::Nothing
+    msg = sprint(showerror, e)
+    if !(msg in h.seen_err)
+        push!(h.seen_err, msg)
+        showerror(stderr, e)
+        println(stderr)
+        flush(stderr)
+    end
+    return nothing
+end
+
+function _live_release!(wm::WindowManager, h::LiveHandle)::Nothing
+    wm_destroy!(wm)
+    n = wm_open_count(wm)
+    h.wm_open[] = n
+    h.cleaned[] = n == 0
+    return nothing
+end
+
+# Built once per `run_live!`, outside the frame. `invokelatest` on this
+# 0-arg callable enters the latest world, so a Revise edit shows up on the
+# next frame, and the steady frame measures 0 bytes. Calling `step_fn` and
+# `render_fn` directly is also 0 bytes but stays in the old world. Two
+# separate `invokelatest` calls measured 48 + 32 bytes.
+mutable struct _LiveFrameCall{G, F, S}
+    step_fn::G
+    render_fn::F
+    state::S
+    mw::ManagedWindow
+    handle::LiveHandle
+    dt::Float32
+    w::Float32
+    ht::Float32
+end
+
+function (c::_LiveFrameCall)()
+    c.step_fn(c.state, c.mw.input, c.dt, c.w, c.ht)
+    c.render_fn(c.mw.list, c.state, c.mw.ui, c.w, c.ht, c.handle.metrics)
+    return nothing
+end
+
+function _live_one_frame!(h::LiveHandle, wm::WindowManager, pidx::Int32, mw::ManagedWindow,
+                          call::_LiveFrameCall, before_frame!::B,
+                          dt::Float32)::Tuple{Int32, Int} where {B}
+    local b::Int = 0
+    try
+        # Steady bytes are 0 (frame 1 can compile). Keep `invokelatest`
+        # inside `@allocated` so an extra allocation fails the live-path test.
+        b = @allocated begin
+            before_frame!(h)
+            call.dt = dt
+            call.w = Float32(mw.width)
+            call.ht = Float32(mw.height)
+            Base.invokelatest(call)
+            wm_present_window!(wm, pidx, mw.ui.theme.bg)
+        end
+        return (Int32(0), b)
+    catch e
+        if e isa InterruptException
+            rethrow()
+        end
+        _live_report_error!(h, e)
+        return (Int32(1), 0)
+    end
+end
+
+function _live_task!(h::LiveHandle, state, render_fn, step_fn, cfg::AppConfig, before_frame!, metrics::AppMetrics)
+    atlas = _load_app_atlas(cfg)
+    wm = WindowManager(atlas; backend = cfg.backend, vsync = cfg.vsync, headless = cfg.headless)
+    try
+        pidx = wm_open_window!(wm, cfg.title, cfg.width, cfg.height;
+                               tag = widget_id("live_main"), primary = true,
+                               drawlist_cap = cfg.drawlist_cap)
+        mw = wm.windows[pidx]
+        h.fb = mw.fb
+        mw.ui.ui_scale = cfg.ui_scale
+        cfg.ui_scale != 1.0f0 && set_theme!(mw.ui, scale_theme(mw.ui.theme, cfg.ui_scale))
+        h.ran_on[] = Threads.threadid()
+        frame_call = _LiveFrameCall(step_fn, render_fn, state, mw, h, 0.0f0, 0.0f0, 0.0f0)
+        max_frames = cfg.headless ? max(cfg.frames, 1) : typemax(Int)
+        t_prev = time_ns()
+        while h.frame[] < max_frames
+            _live_stop_requested(h, wm, mw) && break
+            h.poll_timeout_ms = _live_poll_timeout_ms()
+            wm_poll_events!(wm; timeout_ms = h.poll_timeout_ms)
+            h.observed_poll_ms = wm.last_poll_timeout_ms
+            _live_stop_requested(h, wm, mw) && break
+            t_now = time_ns()
+            dt = cfg.headless ? 0.016f0 : clamp(Float32((t_now - t_prev) * 1.0e-9), 0.0001f0, 0.1f0)
+            t_prev = t_now
+            kind, b = _live_one_frame!(h, wm, pidx, mw, frame_call, before_frame!, dt)
+            h.frame[] += 1
+            metrics.frame_count += Int64(1)
+            if kind == Int32(0)
+                empty!(h.seen_err)
+                metrics.alloc_bytes = Int32(b > typemax(Int32) ? typemax(Int32) : b)
+                h.frame[] >= 3 && (h.steady_alloc[] = b)
+            end
+            yield()
+        end
+    catch e
+        if !(e isa InterruptException)
+            rethrow()
+        end
+    finally
+        _live_release!(wm, h)
+    end
+    return nothing
+end
+
+function _wait_live_task!(h::LiveHandle)::Nothing
+    istaskdone(h.task) && return nothing
+    # Yields so a sticky live task can finish a sleep in user code.
+    # A finished task returns immediately. 30s bounds a task that never exits.
+    result = timedwait(() -> istaskdone(h.task), 30.0; pollint = 0.001)
+    result == :ok || error("run_live! task did not stop")
+    return nothing
+end
+
+"""
+    stop_live!(handle::LiveHandle) -> LiveHandle
+
+Ask the live loop to exit and wait until its task has finished.
+The window and SDL handles are released. [`run_live!`](@ref) can be called again after this returns.
+"""
+function stop_live!(h::LiveHandle)::LiveHandle
+    h.stop[] = true
+    _wait_live_task!(h)
+    return h
+end
+
+function Base.wait(h::LiveHandle)
+    try
+        istaskdone(h.task) || wait(h.task)
+    catch e
+        if e isa InterruptException
+            h.stop[] = true
+            _wait_live_task!(h)
+        end
+        rethrow()
+    end
+    return h
+end
+
+"""
+Internal entry used by the Revise extension. Not the default `run_app!` path.
+"""
+function _start_live!(state::S, render_fn::F;
+                      config::AppConfig = AppConfig(),
+                      step_fn::G = _default_app_step!,
+                      before_frame!::B = _live_before_noop!,
+                      metrics::AppMetrics = AppMetrics())::LiveHandle where {S, F, G, B}
+    h = LiveHandle(metrics)
+    h.task = @async _live_task!(h, state, render_fn, step_fn, config, before_frame!, metrics)
+    return h
+end
+
 """
     export_plot_csv(path::String, series::Vector{PlotSeriesView}) -> Bool
 
