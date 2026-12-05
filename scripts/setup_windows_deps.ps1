@@ -9,13 +9,19 @@ param(
     [string]$FreetypeSha256 = "48267df7f4619ab4b12a8ee75d513c4c378a30bfec5c48cbabcb678b72f8f697",
     # SHA-256 of SDL2-2.30.11-win32-x64.zip from the libsdl-org/SDL release-2.30.11 assets.
     # A previously downloaded archive in $env:TEMP is reused when it matches.
-    [string]$Sdl2ZipSha256 = "865fbaf672d864b86351715603140a0166fb358c30ccb7f8b0b32a65bf1c8659"
+    [string]$Sdl2ZipSha256 = "865fbaf672d864b86351715603140a0166fb358c30ccb7f8b0b32a65bf1c8659",
+    # Download locations, as http(s) or file:// URLs. Empty means the upstream release
+    # for the versions below. Downloads are checked against the pins either way.
+    [string]$Sdl2ZipUrl = "",
+    [string]$FreetypeZipUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $sdlVer = "2.30.11"
 $ftVer = "2.13.3"
+if (-not $Sdl2ZipUrl) { $Sdl2ZipUrl = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-$sdlVer-win32-x64.zip" }
+if (-not $FreetypeZipUrl) { $FreetypeZipUrl = "https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v$ftVer.zip" }
 
 # .NET directly rather than Get-FileHash: Windows PowerShell started from PowerShell 7
 # can inherit a module path under which Get-FileHash is unavailable.
@@ -40,6 +46,55 @@ function Expand-ZipFile {
         Remove-Item -LiteralPath $DestinationPath -Recurse -Force
     }
     [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestinationPath)
+}
+
+# Fetches $Uri to $OutFile. A file:// URL is copied directly; [System.IO.File]::Copy, like
+# Invoke-WebRequest, fails rather than writing into an existing directory at $OutFile.
+function Save-Download {
+    param([string]$Uri, [string]$OutFile)
+    $parsed = [System.Uri]$Uri
+    if ($parsed.IsFile) {
+        [System.IO.File]::Copy($parsed.LocalPath, $OutFile, $true)
+    } else {
+        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
+    }
+}
+
+# libfreetype-6.dll of the Windows x86_64 artifact of an installed FreeType2_jll whose
+# version is $Version, or $null. Only that artifact is used, never another FreeType build.
+function Find-ArtifactFreetype {
+    param([string]$Version)
+    $julia = Join-Path $env:USERPROFILE ".julia"
+    $jllRoot = Join-Path (Join-Path $julia "packages") "FreeType2_jll"
+    $artifactsDir = Join-Path $julia "artifacts"
+    if (-not (Test-Path -LiteralPath $jllRoot -PathType Container)) { return $null }
+    foreach ($pkg in @(Get-ChildItem -LiteralPath $jllRoot -Directory | Sort-Object Name)) {
+        $proj = Join-Path $pkg.FullName "Project.toml"
+        $arts = Join-Path $pkg.FullName "Artifacts.toml"
+        if (-not ((Test-Path -LiteralPath $proj -PathType Leaf) -and (Test-Path -LiteralPath $arts -PathType Leaf))) { continue }
+        $pkgVer = $null
+        foreach ($line in (Get-Content -LiteralPath $proj)) {
+            if ($line -match '^\s*version\s*=\s*"([0-9.]+)(\+[0-9]+)?"') { $pkgVer = $Matches[1]; break }
+        }
+        if ($pkgVer -ne $Version) { continue }
+        $block = $null
+        $blocks = New-Object System.Collections.ArrayList
+        foreach ($line in (Get-Content -LiteralPath $arts)) {
+            if ($line -match '^\s*\[\[FreeType2\]\]\s*$') {
+                $block = @{}
+                [void]$blocks.Add($block)
+            } elseif (($null -ne $block) -and ($line -match '^\s*([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"')) {
+                if (-not $block.ContainsKey($Matches[1])) { $block[$Matches[1]] = $Matches[2] }
+            }
+        }
+        foreach ($b in $blocks) {
+            if ($b["os"] -eq "windows" -and $b["arch"] -eq "x86_64" -and ($b["git-tree-sha1"] -match '^[0-9a-f]{40}$')) {
+                $dll = Join-Path (Join-Path (Join-Path $artifactsDir $b["git-tree-sha1"]) "bin") "libfreetype-6.dll"
+                if (Test-Path -LiteralPath $dll -PathType Leaf) { return (Get-Item -LiteralPath $dll) }
+            }
+        }
+    }
+    return $null
 }
 
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
@@ -116,14 +171,13 @@ function Save-CachedDll {
 
 $sdlDll = Join-Path $DestDir "SDL2.dll"
 if ($Force -or (-not (Test-Path -LiteralPath $sdlDll) -and -not (Restore-CachedDll -Name "SDL2.dll" -DestPath $sdlDll -ExpectedSha256 $Sdl2Sha256))) {
-    $zipUrl = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-$sdlVer-win32-x64.zip"
     $zipPath = Join-Path $env:TEMP "SDL2-$sdlVer-win32-x64.zip"
     $extractDir = Join-Path $env:TEMP "strata_sdl2_$sdlVer"
     if ((Test-Path -LiteralPath $zipPath -PathType Leaf) -and ((Get-Sha256 $zipPath) -eq $Sdl2ZipSha256.ToLowerInvariant())) {
         Write-Host "Using verified SDL2 archive: $zipPath"
     } else {
         Write-Host "Downloading SDL2 $sdlVer (win32-x64)..."
-        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+        Save-Download -Uri $Sdl2ZipUrl -OutFile $zipPath
         $zipHash = Get-Sha256 $zipPath
         if ($zipHash -ne $Sdl2ZipSha256.ToLowerInvariant()) {
             throw "SDL2 archive SHA-256 mismatch: expected $Sdl2ZipSha256, got $zipHash."
@@ -153,28 +207,29 @@ $ft6Dll = Join-Path $DestDir "libfreetype-6.dll"
 $ftPresent = (Test-Path -LiteralPath $ftDll) -or (Test-Path -LiteralPath $ft6Dll)
 $ftRestored = $false
 if (-not $ftPresent) {
-    $ftRestored = Restore-CachedDll -Name "freetype.dll" -DestPath $ftDll
+    $ftRestored = Restore-CachedDll -Name "freetype.dll" -DestPath $ftDll -ExpectedSha256 $FreetypeSha256
 }
 if ($Force -or (-not $ftPresent -and -not $ftRestored)) {
-    $artifactsDir = Join-Path $env:USERPROFILE ".julia\artifacts"
-    $ftCandidate = $null
-    if (Test-Path -LiteralPath $artifactsDir) {
-        $ftCandidate = Get-ChildItem -LiteralPath $artifactsDir -Filter "libfreetype-6.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    }
+    $ftCandidate = Find-ArtifactFreetype -Version $ftVer
     if ($ftCandidate) {
+        Write-Host "Using FreeType $ftVer from Julia artifact: $($ftCandidate.FullName)"
+        # Cached only when the DLL matches the FreeType pin, like a DLL already in DestDir.
+        $ftPinned = $FreetypeSha256 -and ((Get-Sha256 $ftCandidate.FullName) -eq $FreetypeSha256.ToLowerInvariant())
+        if (-not $ftPinned) {
+            Write-Host "Not caching FreeType artifact DLLs: contents do not match FreeType $ftVer pin."
+        }
         $srcBin = $ftCandidate.Directory.FullName
         Get-ChildItem -LiteralPath $srcBin -Filter "*.dll" | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestDir $_.Name) -Force
-            Add-PendingSave -SrcPath $_.FullName -Name $_.Name
+            if ($ftPinned) { Add-PendingSave -SrcPath $_.FullName -Name $_.Name }
         }
         Copy-Item -LiteralPath $ftCandidate.FullName -Destination $ftDll -Force
-        Add-PendingSave -SrcPath $ftDll -Name "freetype.dll"
+        if ($ftPinned) { Add-PendingSave -SrcPath $ftDll -Name "freetype.dll" }
     } else {
-        $ftUrl = "https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v$ftVer.zip"
         $ftZip = Join-Path $env:TEMP "freetype-windows-binaries-$ftVer.zip"
         $ftExtract = Join-Path $env:TEMP "strata_ft_$ftVer"
         Write-Host "Downloading FreeType Windows x64 binary..."
-        Invoke-WebRequest -Uri $ftUrl -OutFile $ftZip -UseBasicParsing
+        Save-Download -Uri $FreetypeZipUrl -OutFile $ftZip
         Expand-ZipFile -ZipPath $ftZip -DestinationPath $ftExtract
         $foundFt = Get-ChildItem -LiteralPath $ftExtract -Filter "freetype.dll" -Recurse | Where-Object { $_.FullName -match 'x64|win64' } | Select-Object -First 1
         if (-not $foundFt) {
