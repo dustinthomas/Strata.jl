@@ -72,6 +72,8 @@ const _RUNTEST_FILES_PART1 = String[
     "test_docking.jl",
     "test_multi_window.jl",
     "test_shm_bridge.jl",
+    "test_shm_example.jl",
+    "test_mutate_and_shm_shards.jl",
     "test_dev_mode.jl",
     "test_dev_protocol.jl",
     "test_designer.jl",
