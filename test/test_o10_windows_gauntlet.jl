@@ -529,6 +529,29 @@ function _o10_inline_code_tokens(path::AbstractString, banned::Set{String})::Vec
     return found
 end
 
+# Returns any `ignorestatus(pipeline(...))` or `pipeline(...) |> ignorestatus` calls in `src`:
+# Julia defines `ignorestatus(::Cmd)` but not `ignorestatus(::Base.CmdRedirect)`.
+function _o10_bad_ignorestatus_calls(src::AbstractString; filename::AbstractString = "<string>")::Vector{String}
+    found = String[]
+    is_fn(x, sym::Symbol) = x === sym || (x isa Expr && x.head === :. && length(x.args) == 2 && x.args[2] === QuoteNode(sym))
+    is_pipe_call(x) = x isa Expr && x.head === :call && !isempty(x.args) && is_fn(x.args[1], :pipeline)
+    walk(x) = nothing
+    function walk(ex::Expr)
+        if ex.head === :call && length(ex.args) >= 2 && is_fn(ex.args[1], :ignorestatus)
+            for arg in ex.args[2:end]
+                is_pipe_call(arg) && push!(found, sprint(show, ex))
+            end
+        elseif ex.head === :call && length(ex.args) == 3 && ex.args[1] === :|>
+            if is_fn(ex.args[3], :ignorestatus) && is_pipe_call(ex.args[2])
+                push!(found, sprint(show, ex))
+            end
+        end
+        foreach(walk, ex.args)
+    end
+    walk(Meta.parseall(src; filename = filename))
+    return found
+end
+
 # --- fingerprint oracle: the documented layout, rebuilt independently of the helper ---
 
 function _o10_tree_inputs(root::AbstractString, sub::AbstractString)::Vector{Tuple{String, String}}
@@ -788,8 +811,13 @@ function _o10_ps_cleanup_problems(src::AbstractString; kills::Int)::Vector{Strin
             ttries = filter(b -> b.header == "try", enclosing(tpos))
             if isempty(ttries)
                 push!(probs, "taskkill for $(recv) is not inside a try block")
-            elseif occursin(r"\.\s*WaitForExit\s*\(", body(first(ttries)))
-                push!(probs, "$(recv).WaitForExit() is in the same try block as taskkill")
+            else
+                if occursin(r"\.\s*WaitForExit\s*\(", body(first(ttries)))
+                    push!(probs, "$(recv).WaitForExit() is in the same try block as taskkill")
+                end
+                if !isempty(tries) && first(ttries) == first(tries)
+                    push!(probs, "$(recv).Kill() is in the same try block as taskkill")
+                end
             end
             tk_ok = true
         end
@@ -881,11 +909,15 @@ function _o10_wait_exit(pid::Integer)::Bool
     return !_o10_pid_alive(pid)
 end
 
+# Apply ignorestatus to the Cmd before pipeline(...): Base.CmdRedirect has no ignorestatus method.
+_o10_quiet_ignorestatus(cmd::Cmd) = pipeline(ignorestatus(cmd); stdout = devnull, stderr = devnull)
+_o10_win_kill_cmd(pid::Integer) = _o10_quiet_ignorestatus(`taskkill /PID $pid /F`)
+
 # Stops a stray process the test itself started (so a failing assertion cannot leak a sleeper).
 function _o10_kill_pid(pid::Integer)
     pid > 0 || return
     if Sys.iswindows()
-        run(ignorestatus(pipeline(`taskkill /PID $pid /F`; stdout = devnull, stderr = devnull)))
+        run(_o10_win_kill_cmd(pid))
     else
         ccall(:kill, Cint, (Cint, Cint), pid, 9)
     end
@@ -1427,6 +1459,30 @@ end
         @test _o10_inline_code_tokens(@__FILE__, banned) == String[]
     end
 
+    @testset "_o10_kill_pid command wraps Cmd with ignorestatus before pipeline" begin
+        @test _o10_bad_ignorestatus_calls(read(@__FILE__, String); filename = @__FILE__) == String[]
+        @test !isempty(_o10_bad_ignorestatus_calls("run(ignorestatus(pipeline(`taskkill /PID 1 /F`; stdout = devnull, stderr = devnull)))"))
+        @test !isempty(_o10_bad_ignorestatus_calls("run(pipeline(`taskkill /PID 1 /F`; stdout = devnull) |> ignorestatus)"))
+        @test isempty(_o10_bad_ignorestatus_calls("run(pipeline(ignorestatus(`taskkill /PID 1 /F`); stdout = devnull, stderr = devnull))"))
+        win_cmd = try
+            _o10_win_kill_cmd(12345)
+        catch e
+            e
+        end
+        @test win_cmd isa Base.CmdRedirect
+        mktempdir() do td
+            fail_jl = joinpath(td, "exit1.jl")
+            write(fail_jl, "println(\"out\"); println(stderr, \"err\"); exit(1)\n")
+            proc = try
+                run(_o10_quiet_ignorestatus(_o10_julia(fail_jl)))
+            catch e
+                e
+            end
+            @test proc isa Base.Process
+            @test proc isa Base.Process && proc.exitcode == 1
+        end
+    end
+
     @testset "windows_gauntlet.ps1 static PowerShell 5.1 validation" begin
         src = read(_O10_GAUNTLET, String)
         @test _o10_ps51_problems(src) == String[]
@@ -1483,6 +1539,8 @@ end
             "taskkill without a try block" => replace(src, tk_try => "& taskkill /PID \$docsProc.Id /T /F | Out-Null"),
             "taskkill in the same try as WaitForExit" =>
                 replace(src, tk_try => "try { & taskkill /PID \$docsProc.Id /T /F | Out-Null; \$docsProc.WaitForExit() } catch {}"),
+            "taskkill in the same try as Kill()" =>
+                replace(src, tk_try => "try { & taskkill /PID \$docsProc.Id /T /F | Out-Null; \$docsProc.Kill() } catch {}", kill_try => ""),
         ]
         for (label, m) in mutants
             @test m != src
