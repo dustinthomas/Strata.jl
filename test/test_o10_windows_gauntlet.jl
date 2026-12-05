@@ -716,9 +716,13 @@ struct _O10Gauntlet
     docs_pid::Int
 end
 
+# `release = (line, marker)`: once the gauntlet has logged `line`, wait a moment and then write the
+# `marker` file a stub is blocked on. The pause only widens the window in which the gauntlet must
+# itself wait for that stub; no assertion depends on its length.
 function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::AbstractString,
                        ps1_text::AbstractString, args::Vector{String};
-                       env::AbstractDict = Dict{String, Union{Nothing, String}}())::_O10Gauntlet
+                       env::AbstractDict = Dict{String, Union{Nothing, String}}(),
+                       release::Union{Nothing, Tuple{String, String}} = nothing)::_O10Gauntlet
     d = joinpath(base, name)
     root, logd, tmp, stub = joinpath(d, "g"), joinpath(d, "log"), joinpath(d, "tmp"), joinpath(d, "stub")
     foreach(mkpath, (joinpath(root, "scripts"), logd, tmp, stub, joinpath(d, "xdg")))
@@ -743,9 +747,32 @@ function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::Abstra
         "O10_STDERR_FOR" => nothing, "O10_JULIA_FAIL" => nothing,
     )
     merge!(e, env)
+    logf = joinpath(logd, "calls.log")
+    releaser = nothing
+    if release !== nothing
+        releaser = @async begin
+            try
+                for _ in 1:(_O10_BARRIER_S * 5)
+                    # The stubs append under an exclusive lock, so a read can fail; just poll again.
+                    lines = try
+                        isfile(logf) ? readlines(logf) : String[]
+                    catch
+                        String[]
+                    end
+                    if any(l -> rstrip(l, '\r') == release[1], lines)
+                        sleep(1.5)
+                        break
+                    end
+                    sleep(0.2)
+                end
+            finally
+                write(joinpath(logd, release[2]), "released")  # also on timeout, so nothing waits for the bound
+            end
+        end
+    end
     r = _o10_run(`$shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $(joinpath(root, "scripts", "windows_gauntlet.ps1")) $args`;
                  env = e, dir = root)
-    logf = joinpath(logd, "calls.log")
+    releaser === nothing || wait(releaser)
     lines = isfile(logf) ? [String(rstrip(l, '\r')) for l in readlines(logf)] : String[]
     leftover = filter(f -> startswith(f, "tmp") && endswith(lowercase(f), ".tmp"), readdir(tmp))
     pidf = joinpath(logd, "start-docs")
@@ -827,6 +854,22 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
             @test occursin("=== [3/9] Documenter.jl Documentation (started in background) ===", g.out)
             k_result = _o10_index(g.out, "=== [3/9] Documenter.jl Documentation (parallel result) ===")
             @test k_result > _o10_index(g.out, "=== [7/9] E2E UI Replay ===") > 0
+            @test _o10_index(g.out, "STUB-OUT docs") > k_result
+            @test _o10_index(g.out, "STUB-ERR docs") > k_result
+            @test occursin(_O10_ALL_PASSED, g.out)
+            @test g.leftover_tmp == String[]
+        end
+
+        @testset "-ParallelDocs: the result waits for a docs build that is still running" begin
+            # docs stays blocked until the gauntlet has finished [7/9], so it is still running when
+            # the gauntlet collects its result; only waiting for it yields its output and exit code.
+            g = _o10_gauntlet(shell, base, "parallel_slow_docs", ps1, ["-ParallelDocs"];
+                              env = E("O10_WAITS" => "docs=release-docs", "O10_STDERR_FOR" => "docs"),
+                              release = ("END e2e-ui rc=0", "release-docs"))
+            @test g.rc == 0
+            @test filter(_o10_is_docs, g.log) == ["RUN docs carry=<unset>", "END docs rc=0"]
+            k_result = _o10_index(g.out, "=== [3/9] Documenter.jl Documentation (parallel result) ===")
+            @test k_result > 0
             @test _o10_index(g.out, "STUB-OUT docs") > k_result
             @test _o10_index(g.out, "STUB-ERR docs") > k_result
             @test occursin(_O10_ALL_PASSED, g.out)
@@ -934,6 +977,20 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
                 @test sort(runs) == sort(["RUN $(t) carry=<unset>" for t in _O10_TRIM_CMDS[1:6]])
                 @test !any(startswith("RUN crap"), g.log)
                 @test occursin("--- output: run.ps1 vacuum-trim (exit=6) ---", g.out)
+                @test g.leftover_tmp == String[]
+            end
+
+            @testset "patched -TrimJobs 3: a failing target stops its still-running batch-mates" begin
+                # vtools-trim and plife-trim block on a marker that never comes, so they are still
+                # running when vacuum-trim fails; the gauntlet has to stop them and clean up.
+                g = _o10_gauntlet(shell, base, "trimjobs_fail_running", patched, ["-TrimJobs", "3"];
+                                  env = E("O10_TRIM_BATCH" => "3", "O10_STUB_FAIL" => "vacuum-trim:6",
+                                          "O10_WAITS" => "vtools-trim=done-never;plife-trim=done-never"))
+                @test g.rc == 6
+                @test "RUN vtools-trim carry=<unset>" in g.log && "RUN plife-trim carry=<unset>" in g.log
+                @test !any(l -> startswith(l, "END vtools-trim") || startswith(l, "END plife-trim"), g.log)
+                @test !any(startswith("BARRIER_TIMEOUT"), g.log)  # stopped by the gauntlet, not by their own bound
+                @test !any(startswith("RUN crap"), g.log)
                 @test g.leftover_tmp == String[]
             end
 
