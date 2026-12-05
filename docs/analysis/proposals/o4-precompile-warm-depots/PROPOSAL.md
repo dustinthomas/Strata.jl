@@ -1,6 +1,6 @@
 # O4 Proposal: Zero Redundant `Strata` Precompile, Warm Depots, Cached `win-deps`, & Keyed Worker Sysimage
 
-*Prepared 2026-12-04. Repo changes that apply cleanly to `origin/master` are implemented on branch `perf/o4-precompile-warm-depots`; `#26`-only changes and external test-environment helpers are delivered here as verified patches/scripts.*
+*Prepared 2026-12-04. Repo changes that apply cleanly to `origin/master` are implemented on branch `perf/o4-precompile-warm-depots`; `#26`-only changes are delivered here as a verified patch, and external test-environment helpers are kept outside the repo.*
 
 ---
 
@@ -14,10 +14,11 @@
 ### Deferred Because `#26` Is Unmerged
 - `patches/test_shm_example_worker_src.jl.patch`: Updates lines `1138` and `1344` of `#26`'s `test/test_shm_example.jl` to honor `STRATA_SHM_WORKER_SRC` (matching lines `8`, `834`, `919`) so `N*`/`S*`/`Q04` worker-spawn mutants work against the fixed `--project=$R/work/base-run` tree. Cannot land on `master` until `#26` merges.
 
-### External Test-Environment Scripts (Maintained Outside the Repo)
-- `patches/run_mutants_pr26_no_precompile.sh.patch`: Stages one `$R/work/base-run` tree and runs `examples/` mutants via `STRATA_SHM_WORKBENCH_SRC` / `STRATA_SHM_WORKER_SRC` against `--project=$R/work/base-run` (eliminating 121 redundant `Strata` precompiles).
-- `patches/bench_src_pkgimages_no.sh`: 1-minute A/B benchmark for `--pkgimages=no` on a `src/` mutant (`#23`).
-- `patches/windows_warm_depot_env.ps1`: Persistent `JULIA_DEPOT_PATH`, `STRATA_WIN_DEPS_CACHE`, and `STRATA_SYSIMAGE_CACHE` setup for a Windows test machine.
+### External Test-Environment Helpers (Kept Outside the Repo)
+These helpers belong to the external test environment, so they are kept outside the repo and are not part of this branch:
+- A mutation-runner change that stages one `$R/work/base-run` tree and runs `examples/` mutants via `STRATA_SHM_WORKBENCH_SRC` / `STRATA_SHM_WORKER_SRC` against `--project=$R/work/base-run` (eliminating 121 redundant `Strata` precompiles).
+- A 1-minute A/B benchmark for `--pkgimages=no` on a `src/` mutant (`#23`).
+- A persistent `JULIA_DEPOT_PATH`, `STRATA_WIN_DEPS_CACHE`, and `STRATA_SYSIMAGE_CACHE` setup for a Windows test machine.
 
 ---
 
@@ -33,5 +34,5 @@
 
 ## 3. Unmeasured Items & Heavy Slots Needed
 
-- **Unmeasured:** `--pkgimages=no` speedup on `src/` mutants (`bench_src_pkgimages_no.sh` needs 1 idle Linux benchmark slot); exact Windows speedup of the cached worker sysimage (needs 1 Windows run).
+- **Unmeasured:** `--pkgimages=no` speedup on `src/` mutants (the external A/B benchmark needs 1 idle Linux benchmark slot); exact Windows speedup of the cached worker sysimage (needs 1 Windows run).
 - **Quality bar unchanged:** `Strata` source is byte-identical across all `examples/` mutants, and Windows still runs 1x fresh temp-dir `Pkg.instantiate()` + 1x stock-Julia worker smoke check.
