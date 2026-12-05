@@ -322,6 +322,9 @@ exit 0
 #   O10_TRIM_BATCH=N            a trim target waits until every target of its N-sized batch started
 #   O10_STUB_FAIL="cmd:rc"      exit rc for that command
 #   O10_STDERR_FOR="cmd;..."    also write a line to stderr (only for commands run via Start-Process)
+#   O10_DOCS_CHILD=1            `docs` starts a child process (the julia build under the run.ps1
+#                               wrapper) that outlives it unless the whole tree is stopped;
+#                               its PID goes to the child-docs marker
 const _O10_STUB_RUN_PS1 = raw"""
 $cmd = ""
 if ($args.Count -gt 0) { $cmd = [string]$args[0] }
@@ -354,6 +357,13 @@ function Wait-StubMarker([string]$name) {
 }
 Add-StubLog ("RUN " + ($args -join " ") + " carry=" + $carry)
 Set-StubMarker ("start-" + $cmd)
+if ($cmd -eq "docs" -and $env:O10_DOCS_CHILD) {
+    # Inherits this process's redirected stdout, like the julia build under the real wrapper.
+    $kid = Start-Process -FilePath (Get-Process -Id $PID).Path -NoNewWindow -PassThru `
+        -ArgumentList @("-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds $limit")
+    $null = $kid.Handle
+    [System.IO.File]::WriteAllText((Join-Path $dir "child-docs"), [string]$kid.Id)
+}
 if ($env:O10_WAITS) {
     foreach ($pair in ($env:O10_WAITS -split ";")) {
         $kv = $pair -split "=", 2
@@ -386,6 +396,39 @@ if ($env:O10_STUB_FAIL) {
 Add-StubLog ("END " + $cmd + " rc=" + $rc)
 Set-StubMarker ("done-" + $cmd)
 exit $rc
+"""
+
+# Stand-in for taskkill. Logs its arguments to taskkill.log, then behaves like the real one for
+# `/PID <pid> [/T] [/F]`: without /F it fails (a windowless process can only be stopped forcefully),
+# without /T it stops only <pid>, with /T it also stops every descendant. O10_TASKKILL_FAIL makes it
+# fail without stopping anything. On Windows the .cmd twin forwards to the real taskkill.exe.
+const _O10_STUB_TASKKILL_SH = raw"""
+#!/bin/sh
+echo "$*" >> "$O10_STUB_DIR/taskkill.log"
+if [ -n "$O10_TASKKILL_FAIL" ]; then echo "ERROR: stub taskkill failure" >&2; exit 1; fi
+pid=""; tree=0; force=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        /PID|/pid) pid="$2"; shift ;;
+        /T|/t) tree=1 ;;
+        /F|/f) force=1 ;;
+    esac
+    shift
+done
+[ -n "$pid" ] || exit 128
+if [ "$force" != 1 ]; then echo "ERROR: The process with PID $pid could not be terminated." >&2; exit 1; fi
+kids() { for c in $(pgrep -P "$1" 2>/dev/null); do kids "$c"; echo "$c"; done; }
+list="$pid"
+if [ "$tree" = 1 ]; then list="$(kids "$pid") $pid"; fi
+for p in $list; do kill -9 "$p" 2>/dev/null; done
+exit 0
+"""
+const _O10_STUB_TASKKILL_CMD = raw"""
+@echo off
+>>"%O10_STUB_DIR%\taskkill.log" echo %*
+if not "%O10_TASKKILL_FAIL%"=="" exit /b 1
+"%SystemRoot%\System32\taskkill.exe" %*
+exit /b %ERRORLEVEL%
 """
 
 const _O10_STUB_SETUP_PS1 = raw"""
@@ -647,14 +690,16 @@ function _o10_ps51_problems(src::AbstractString)::Vector{String}
     return probs
 end
 
-# --- Process-cleanup structure check (kills mutant R2F) ---------------------------------------
-# After a gate fails, the gauntlet kills a still-running background process and then must wait
+# --- Process-cleanup structure check (kills mutant R2F and the plain-Kill() mutants) ----------
+# After a gate fails, the gauntlet stops a still-running background process and then must wait
 # for it. Kill() throws for a process that is already exiting, so a WaitForExit() inside the same
 # try as Kill() is skipped exactly when it matters, and PowerShell keeps the redirected log open
 # (Remove-Item then silently leaves it behind). That race cannot be driven reliably, so this
 # parses the try/if blocks of the comment- and string-stripped script. CRLF, indentation and
 # line breaks do not matter. Each Kill() must sit in its own try, inside an
-# `if (... .HasExited)` block, and the very next statement after that block must be a try that
+# `if (... .HasExited)` block. That block must first run `taskkill /PID <proc>.Id /T /F` in a
+# try of its own, because Kill() alone stops only the run.ps1 wrapper and not the julia build
+# under it. The very next statement after the block must be a try that
 # holds nothing but WaitForExit() on the same process object.
 
 # Text that introduces the `{` at index `o`: `try`, `finally`, `if(<condition>)`, ...
@@ -729,6 +774,26 @@ function _o10_ps_cleanup_problems(src::AbstractString; kills::Int)::Vector{Strin
             continue
         end
         hx = first(hxs)
+        # The whole tree must go: `taskkill /PID <proc>.Id /T /F`, guarded by its own try (no
+        # WaitForExit() in it) and before Kill(), which stays as the fallback. Kill() alone stops
+        # only the run.ps1 wrapper, not the julia build under it, and that keeps the log open.
+        hxbody = String(cs[hx.open + 1:hx.close - 1])
+        tk_ok = false
+        for tm in eachmatch(r"\btaskkill(?:\.exe)?\b([^\n|;}]*)", hxbody)
+            args = tm.captures[1]
+            tpos = hx.open + tm.offset
+            tpos < pos || continue
+            occursin(Regex("(?i)/PID\\s+\\Q$(recv)\\E\\s*\\.\\s*Id\\b"), args) || continue
+            occursin(r"(?i)(?<![\w/])/T\b", args) && occursin(r"(?i)(?<![\w/])/F\b", args) || continue
+            ttries = filter(b -> b.header == "try", enclosing(tpos))
+            if isempty(ttries)
+                push!(probs, "taskkill for $(recv) is not inside a try block")
+            elseif occursin(r"\.\s*WaitForExit\s*\(", body(first(ttries)))
+                push!(probs, "$(recv).WaitForExit() is in the same try block as taskkill")
+            end
+            tk_ok = true
+        end
+        tk_ok || push!(probs, "no `taskkill /PID $(recv).Id /T /F` before $(recv).Kill() in the HasExited block")
         parents = filter(b -> b.open < hx.open && hx.close < b.close, blocks)
         parent = isempty(parents) ? nothing : first(sort(parents; by = b -> b.open, rev = true))
         limit = parent === nothing ? length(cs) + 1 : parent.close
@@ -816,6 +881,17 @@ function _o10_wait_exit(pid::Integer)::Bool
     return !_o10_pid_alive(pid)
 end
 
+# Stops a stray process the test itself started (so a failing assertion cannot leak a sleeper).
+function _o10_kill_pid(pid::Integer)
+    pid > 0 || return
+    if Sys.iswindows()
+        run(ignorestatus(pipeline(`taskkill /PID $pid /F`; stdout = devnull, stderr = devnull)))
+    else
+        ccall(:kill, Cint, (Cint, Cint), pid, 9)
+    end
+    return
+end
+
 struct _O10Gauntlet
     rc::Int
     out::String
@@ -823,6 +899,8 @@ struct _O10Gauntlet
     log::Vector{String}
     leftover_tmp::Vector{String}
     docs_pid::Int
+    child_pid::Int
+    taskkill::Vector{String}
 end
 
 # `release = (line, marker)`: once the gauntlet has logged `line`, wait a moment and then write the
@@ -840,11 +918,14 @@ function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::Abstra
     write(joinpath(root, "run.ps1"), _O10_STUB_RUN_PS1)
     if Sys.iswindows()
         write(joinpath(stub, "julia.cmd"), replace(_O10_STUB_JULIA_CMD, "\n" => "\r\n"))
+        write(joinpath(stub, "taskkill.cmd"), replace(_O10_STUB_TASKKILL_CMD, "\n" => "\r\n"))
     else
         write(joinpath(stub, "julia"), _O10_STUB_JULIA_SH)
         # windows_gauntlet.ps1 starts its children with `powershell`.
         write(joinpath(stub, "powershell"), "#!/bin/sh\nexec '$(shell)' \"\$@\"\n")
+        write(joinpath(stub, "taskkill"), _O10_STUB_TASKKILL_SH)
         chmod(joinpath(stub, "julia"), 0o755)
+        chmod(joinpath(stub, "taskkill"), 0o755)
         chmod(joinpath(stub, "powershell"), 0o755)
     end
     e = Dict{String, Union{Nothing, String}}(
@@ -854,6 +935,7 @@ function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::Abstra
         "STRATA_TRIM_CARRYOVER" => nothing, "STRATA_LIBFREETYPE" => nothing,
         "O10_WAITS" => nothing, "O10_TRIM_BATCH" => nothing, "O10_STUB_FAIL" => nothing,
         "O10_STDERR_FOR" => nothing, "O10_JULIA_FAIL" => nothing,
+        "O10_DOCS_CHILD" => nothing, "O10_TASKKILL_FAIL" => nothing,
     )
     merge!(e, env)
     logf = joinpath(logd, "calls.log")
@@ -889,7 +971,11 @@ function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::Abstra
     if r.rc == -9 || any(startswith("BARRIER_TIMEOUT"), lines)
         @info "gauntlet run $(name) under $(shell)" r.rc r.out r.err lines
     end
-    return _O10Gauntlet(r.rc, r.out, r.err, lines, leftover, pid)
+    childf = joinpath(logd, "child-docs")
+    child = isfile(childf) ? something(tryparse(Int, strip(read(childf, String))), 0) : 0
+    tkf = joinpath(logd, "taskkill.log")
+    tkl = isfile(tkf) ? [String(strip(l)) for l in readlines(tkf)] : String[]
+    return _O10Gauntlet(r.rc, r.out, r.err, lines, leftover, pid, child, tkl)
 end
 
 # The calls.log a sequential gauntlet run writes. `carry` gives STRATA_TRIM_CARRYOVER before,
@@ -997,17 +1083,39 @@ function _o10_gauntlet_behaviour(shell::AbstractString, patched::Union{Nothing, 
             @test g.leftover_tmp == String[]
         end
 
-        @testset "-ParallelDocs: a failing foreground gate stops the background docs build" begin
+        @testset "-ParallelDocs: a failing foreground gate stops the whole background docs tree" begin
             # app waits until docs has started; docs would wait (bounded) for a marker that never comes.
+            # docs also starts a child that outlives the run.ps1 wrapper, like the julia docs build:
+            # Kill() on the wrapper alone leaves it running with the redirected log open.
             g = _o10_gauntlet(shell, base, "parallel_app_fail", ps1, ["-ParallelDocs"];
-                              env = E("O10_WAITS" => "app=start-docs;docs=done-never", "O10_STUB_FAIL" => "app:5"))
+                              env = E("O10_WAITS" => "app=start-docs;docs=done-never", "O10_STUB_FAIL" => "app:5",
+                                      "O10_DOCS_CHILD" => "1"))
+            try
+                @test g.rc == 5
+                @test g.docs_pid > 0
+                @test g.child_pid > 0
+                @test _o10_wait_exit(g.docs_pid)
+                @test _o10_wait_exit(g.child_pid)  # the child of the wrapper is stopped too
+                @test any(l -> occursin(r"(?i)/PID\s+\d+", l) && occursin(r"(?i)/T\b", l) && occursin(r"(?i)/F\b", l), g.taskkill)
+                @test !any(startswith("RUN visual-check"), g.log)
+                @test "RUN docs carry=<unset>" in g.log
+                @test !any(startswith("END docs"), g.log)
+                @test !("BARRIER_TIMEOUT docs" in g.log)  # stopped by the gauntlet, not by its own bound
+                @test g.leftover_tmp == String[]
+            finally
+                _o10_kill_pid(g.child_pid)
+            end
+        end
+
+        @testset "-ParallelDocs: Kill() still stops the docs wrapper when taskkill fails" begin
+            g = _o10_gauntlet(shell, base, "parallel_app_fail_taskkill_fails", ps1, ["-ParallelDocs"];
+                              env = E("O10_WAITS" => "app=start-docs;docs=done-never", "O10_STUB_FAIL" => "app:5",
+                                      "O10_TASKKILL_FAIL" => "1"))
             @test g.rc == 5
             @test g.docs_pid > 0
+            @test !isempty(g.taskkill)  # taskkill was tried first
             @test _o10_wait_exit(g.docs_pid)
-            @test !any(startswith("RUN visual-check"), g.log)
-            @test "RUN docs carry=<unset>" in g.log
-            @test !any(startswith("END docs"), g.log)
-            @test !("BARRIER_TIMEOUT docs" in g.log)  # stopped by the gauntlet, not by its own bound
+            @test !("BARRIER_TIMEOUT docs" in g.log)
             @test g.leftover_tmp == String[]
         end
 
@@ -1332,13 +1440,14 @@ end
         @test isempty(_o10_ps51_problems(src * "\n# a && b ?? c in a comment\n\$s = 'a || b'\n"))
     end
 
-    @testset "windows_gauntlet.ps1 waits for a killed docs build in its own try block" begin
+    @testset "windows_gauntlet.ps1 kills the docs build tree and waits for it in its own try block" begin
         src = read(_O10_GAUNTLET, String)
         @test _o10_ps_cleanup_problems(src; kills = 1) == String[]
         @test _o10_ps_cleanup_problems(replace(src, "\r\n" => "\n", "\n" => "\r\n"); kills = 1) == String[]
         kill_try = "try { \$docsProc.Kill() } catch {}"
         wait_try = "try { \$docsProc.WaitForExit() } catch {}"
-        @test occursin(kill_try, src) && occursin(wait_try, src)
+        tk_try = "try { & taskkill /PID \$docsProc.Id /T /F | Out-Null } catch {}"
+        @test occursin(kill_try, src) && occursin(wait_try, src) && occursin(tk_try, src)
         # Reformatting (CRLF, indentation, line breaks) does not change the verdict.
         spread = replace(src,
             kill_try => "try\n{\n   \$docsProc . Kill ( )\n}\ncatch {}",
@@ -1363,7 +1472,17 @@ end
             "wait on another object" => replace(src, wait_try => "try { \$docsOut.WaitForExit() } catch {}"),
             "extra statement before the wait" => replace(src, wait_try => "Start-Sleep 1; " * wait_try),
             "kill outside the HasExited block" =>
-                replace(src, r"if \(-not \$docsProc\.HasExited\) \{\s*(?:#[^\n]*\n\s*)?try \{ \$docsProc\.Kill\(\) \} catch \{\}\s*\}" => kill_try),
+                replace(src, "if (-not \$docsProc.HasExited) {" => "if (\$true) {"),
+            "plain Kill(): taskkill removed" => replace(src, tk_try => ""),
+            "taskkill without /T" => replace(src, "taskkill /PID \$docsProc.Id /T /F" => "taskkill /PID \$docsProc.Id /F"),
+            "taskkill without /F" => replace(src, "taskkill /PID \$docsProc.Id /T /F" => "taskkill /PID \$docsProc.Id /T"),
+            "taskkill on another pid" => replace(src, "taskkill /PID \$docsProc.Id /T /F" => "taskkill /PID \$PID /T /F"),
+            "taskkill only in a comment" => replace(src, tk_try => "# & taskkill /PID \$docsProc.Id /T /F"),
+            "taskkill only in a string" => replace(src, tk_try => "Write-Host '& taskkill /PID \$docsProc.Id /T /F'"),
+            "taskkill after Kill()" => replace(src, tk_try => "", kill_try => kill_try * "\n" * tk_try),
+            "taskkill without a try block" => replace(src, tk_try => "& taskkill /PID \$docsProc.Id /T /F | Out-Null"),
+            "taskkill in the same try as WaitForExit" =>
+                replace(src, tk_try => "try { & taskkill /PID \$docsProc.Id /T /F | Out-Null; \$docsProc.WaitForExit() } catch {}"),
         ]
         for (label, m) in mutants
             @test m != src
@@ -1388,7 +1507,18 @@ end
                 @test _o10_ps_cleanup_problems(replace(patched, "\n" => "\r\n"); kills = 2) == String[]
                 p_kill = "try { \$item.Proc.Kill() } catch {}"
                 p_wait = "try { \$item.Proc.WaitForExit() } catch {}"
-                @test occursin(p_kill, patched) && occursin(p_wait, patched)
+                p_tk = "try { & taskkill /PID \$item.Proc.Id /T /F | Out-Null } catch {}"
+                @test occursin(p_kill, patched) && occursin(p_wait, patched) && occursin(p_tk, patched)
+                for (label, m) in [
+                        "patch: plain Kill(), taskkill removed" => replace(patched, p_tk => ""),
+                        "patch: taskkill without /T" => replace(patched, "taskkill /PID \$item.Proc.Id /T /F" => "taskkill /PID \$item.Proc.Id /F"),
+                        "patch: taskkill without /F" => replace(patched, "taskkill /PID \$item.Proc.Id /T /F" => "taskkill /PID \$item.Proc.Id /T"),
+                        "patch: taskkill on the wrong object" => replace(patched, "taskkill /PID \$item.Proc.Id /T /F" => "taskkill /PID \$proc.Id /T /F"),
+                        "patch: taskkill after Kill()" => replace(patched, p_tk => "", p_kill => p_kill * "\n" * p_tk),
+                    ]
+                    @test m != patched
+                    @test !isempty(_o10_ps_cleanup_problems(m; kills = 2))
+                end
                 @test !isempty(_o10_ps_cleanup_problems(
                     replace(patched, p_kill => "try { \$item.Proc.Kill(); \$item.Proc.WaitForExit() } catch {}", p_wait => ""); kills = 2))
                 @test !isempty(_o10_ps_cleanup_problems(

@@ -110,6 +110,9 @@ try {
 } finally {
     if ($null -ne $docsProc) {
         if (-not $docsProc.HasExited) {
+            # taskkill /T also stops the julia docs build under the run.ps1 wrapper; Kill() alone
+            # leaves it running with the redirected log open. Kill() stays as the fallback.
+            try { & taskkill /PID $docsProc.Id /T /F | Out-Null } catch {}
             # Kill() throws for a process that is already exiting, so wait separately.
             try { $docsProc.Kill() } catch {}
         }
