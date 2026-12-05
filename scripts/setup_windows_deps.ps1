@@ -1,106 +1,212 @@
 param(
     [string]$DestDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\win-deps"),
-    [string]$CacheDir = $(if ($env:STRATA_WIN_DEPS_CACHE) { $env:STRATA_WIN_DEPS_CACHE } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "strata\win-deps-cache\sdl2-2.30.11_ft-2.13.3" } else { "" }),
+    [string]$CacheDir = $(if ($env:STRATA_WIN_DEPS_CACHE) { $env:STRATA_WIN_DEPS_CACHE } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "strata\win-deps-cache" } else { "" }),
     [switch]$NoCache,
-    [switch]$Force
+    [switch]$Force,
+    # SHA-256 of the expected DLLs. Only DLLs with these contents are restored from or
+    # saved to the cache under the SDL2/FreeType names; override only for another build.
+    [string]$Sdl2Sha256 = "9f4c17a07638b711f13704adcb0847e2227099f899fa810bfa5b34dd2ad20ec9",
+    [string]$FreetypeSha256 = "48267df7f4619ab4b12a8ee75d513c4c378a30bfec5c48cbabcb678b72f8f697",
+    # SHA-256 of SDL2-2.30.11-win32-x64.zip from the libsdl-org/SDL release-2.30.11 assets.
+    # A previously downloaded archive in $env:TEMP is reused when it matches.
+    [string]$Sdl2ZipSha256 = "865fbaf672d864b86351715603140a0166fb358c30ccb7f8b0b32a65bf1c8659"
 )
 
 $ErrorActionPreference = "Stop"
 
-New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-$DestDir = (Resolve-Path $DestDir).Path
+$sdlVer = "2.30.11"
+$ftVer = "2.13.3"
 
+function Get-Sha256 {
+    param([string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+$DestDir = (Resolve-Path -LiteralPath $DestDir).Path
+
+# Every cache location, including an explicit -CacheDir or STRATA_WIN_DEPS_CACHE, gets a
+# versioned subdirectory; entries inside it are checked against cache-manifest.txt.
 $useCache = (-not $NoCache) -and (-not [string]::IsNullOrWhiteSpace($CacheDir))
 if ($useCache) {
+    $CacheDir = Join-Path $CacheDir "sdl2-$($sdlVer)_ft-$($ftVer)"
     New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
-    $CacheDir = (Resolve-Path $CacheDir).Path
+    $CacheDir = (Resolve-Path -LiteralPath $CacheDir).Path
+}
+$manifestName = "cache-manifest.txt"
+
+function Read-CacheManifest {
+    $entries = @{}
+    if (-not $useCache) { return $entries }
+    $manifest = Join-Path $CacheDir $manifestName
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        foreach ($line in (Get-Content -LiteralPath $manifest)) {
+            if ($line -match '^([0-9a-f]{64})  (.+)$') { $entries[$Matches[2]] = $Matches[1] }
+        }
+    }
+    return $entries
+}
+
+# Returns $true only when the cached copy exists, is non-empty, matches the manifest
+# and, when given, the expected SHA-256.
+function Test-CachedDll {
+    param([string]$Name, [string]$ExpectedSha256 = "")
+    $cached = Join-Path $CacheDir $Name
+    if (-not ((Test-Path -LiteralPath $cached -PathType Leaf) -and ((Get-Item -LiteralPath $cached).Length -gt 0))) { return $false }
+    $recorded = (Read-CacheManifest)[$Name]
+    if (-not $recorded) { return $false }
+    $actual = Get-Sha256 $cached
+    if ($actual -ne $recorded) {
+        Write-Host "Ignoring cached $($Name): contents do not match the cache manifest."
+        return $false
+    }
+    if ($ExpectedSha256 -and ($actual -ne $ExpectedSha256.ToLowerInvariant())) {
+        Write-Host "Ignoring cached $($Name): contents do not match the expected SHA-256."
+        return $false
+    }
+    return $true
 }
 
 function Restore-CachedDll {
-    param([string]$Name, [string]$DestPath)
+    param([string]$Name, [string]$DestPath, [string]$ExpectedSha256 = "")
     if (-not $useCache -or $Force) { return $false }
+    if (-not (Test-CachedDll -Name $Name -ExpectedSha256 $ExpectedSha256)) { return $false }
     $cached = Join-Path $CacheDir $Name
-    if ((Test-Path $cached) -and ((Get-Item $cached).Length -gt 0)) {
-        Copy-Item $cached $DestPath -Force
-        Write-Host "Restored $Name from cache: $cached"
-        return $true
-    }
-    return $false
+    Copy-Item -LiteralPath $cached -Destination $DestPath -Force
+    Write-Host "Restored $Name from cache: $cached"
+    return $true
+}
+
+# Saves are queued and only written after the dlopen verification below succeeds.
+$pendingSaves = New-Object System.Collections.ArrayList
+function Add-PendingSave {
+    param([string]$SrcPath, [string]$Name)
+    if (-not $useCache -or -not (Test-Path -LiteralPath $SrcPath -PathType Leaf)) { return }
+    [void]$pendingSaves.Add(@{ Src = $SrcPath; Name = $Name })
 }
 
 function Save-CachedDll {
     param([string]$SrcPath, [string]$Name)
-    if (-not $useCache -or -not (Test-Path $SrcPath)) { return }
     $cached = Join-Path $CacheDir $Name
     $tmp = "$cached.tmp.$PID"
-    Copy-Item $SrcPath $tmp -Force
-    Move-Item -Path $tmp -Destination $cached -Force
+    Copy-Item -LiteralPath $SrcPath -Destination $tmp -Force
+    Move-Item -LiteralPath $tmp -Destination $cached -Force
+    return (Get-Sha256 $cached)
 }
 
 $sdlDll = Join-Path $DestDir "SDL2.dll"
-if ($Force -or (-not (Test-Path $sdlDll) -and -not (Restore-CachedDll -Name "SDL2.dll" -DestPath $sdlDll))) {
-    $sdlVer = "2.30.11"
+if ($Force -or (-not (Test-Path -LiteralPath $sdlDll) -and -not (Restore-CachedDll -Name "SDL2.dll" -DestPath $sdlDll -ExpectedSha256 $Sdl2Sha256))) {
     $zipUrl = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-$sdlVer-win32-x64.zip"
     $zipPath = Join-Path $env:TEMP "SDL2-$sdlVer-win32-x64.zip"
     $extractDir = Join-Path $env:TEMP "strata_sdl2_$sdlVer"
-    Write-Host "Downloading SDL2 $sdlVer (win32-x64)..."
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
-    Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-    $found = Get-ChildItem -Path $extractDir -Filter "SDL2.dll" -Recurse | Select-Object -First 1
+    if ((Test-Path -LiteralPath $zipPath -PathType Leaf) -and ((Get-Sha256 $zipPath) -eq $Sdl2ZipSha256.ToLowerInvariant())) {
+        Write-Host "Using verified SDL2 archive: $zipPath"
+    } else {
+        Write-Host "Downloading SDL2 $sdlVer (win32-x64)..."
+        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+        $zipHash = Get-Sha256 $zipPath
+        if ($zipHash -ne $Sdl2ZipSha256.ToLowerInvariant()) {
+            throw "SDL2 archive SHA-256 mismatch: expected $Sdl2ZipSha256, got $zipHash."
+        }
+    }
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+    $found = Get-ChildItem -LiteralPath $extractDir -Filter "SDL2.dll" -Recurse | Select-Object -First 1
     if (-not $found) {
         throw "SDL2.dll not found in downloaded archive."
     }
-    Copy-Item $found.FullName $sdlDll -Force
-    Save-CachedDll -SrcPath $sdlDll -Name "SDL2.dll"
-} elseif (Test-Path $sdlDll) {
-    Save-CachedDll -SrcPath $sdlDll -Name "SDL2.dll"
+    $sdlHash = Get-Sha256 $found.FullName
+    if ($Sdl2Sha256 -and ($sdlHash -ne $Sdl2Sha256.ToLowerInvariant())) {
+        throw "SDL2.dll SHA-256 mismatch: expected $Sdl2Sha256, got $sdlHash."
+    }
+    Copy-Item -LiteralPath $found.FullName -Destination $sdlDll -Force
+    Add-PendingSave -SrcPath $sdlDll -Name "SDL2.dll"
+} elseif (Test-Path -LiteralPath $sdlDll) {
+    if ($Sdl2Sha256 -and ((Get-Sha256 $sdlDll) -eq $Sdl2Sha256.ToLowerInvariant())) {
+        Add-PendingSave -SrcPath $sdlDll -Name "SDL2.dll"
+    } else {
+        Write-Host "Not caching $($sdlDll): contents do not match SDL2 $sdlVer."
+    }
 }
 
 $ftDll = Join-Path $DestDir "freetype.dll"
 $ft6Dll = Join-Path $DestDir "libfreetype-6.dll"
-if ($Force -or (-not (Test-Path $ftDll) -and -not (Test-Path $ft6Dll) -and -not (Restore-CachedDll -Name "freetype.dll" -DestPath $ftDll))) {
+$ftPresent = (Test-Path -LiteralPath $ftDll) -or (Test-Path -LiteralPath $ft6Dll)
+$ftRestored = $false
+if (-not $ftPresent) {
+    $ftRestored = Restore-CachedDll -Name "freetype.dll" -DestPath $ftDll
+}
+if ($Force -or (-not $ftPresent -and -not $ftRestored)) {
     $artifactsDir = Join-Path $env:USERPROFILE ".julia\artifacts"
     $ftCandidate = $null
-    if (Test-Path $artifactsDir) {
-        $ftCandidate = Get-ChildItem -Path $artifactsDir -Filter "libfreetype-6.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (Test-Path -LiteralPath $artifactsDir) {
+        $ftCandidate = Get-ChildItem -LiteralPath $artifactsDir -Filter "libfreetype-6.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($ftCandidate) {
         $srcBin = $ftCandidate.Directory.FullName
-        Get-ChildItem -Path $srcBin -Filter "*.dll" | ForEach-Object {
-            Copy-Item $_.FullName (Join-Path $DestDir $_.Name) -Force
-            Save-CachedDll -SrcPath $_.FullName -Name $_.Name
+        Get-ChildItem -LiteralPath $srcBin -Filter "*.dll" | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestDir $_.Name) -Force
+            Add-PendingSave -SrcPath $_.FullName -Name $_.Name
         }
-        Copy-Item $ftCandidate.FullName $ftDll -Force
-        Save-CachedDll -SrcPath $ftDll -Name "freetype.dll"
+        Copy-Item -LiteralPath $ftCandidate.FullName -Destination $ftDll -Force
+        Add-PendingSave -SrcPath $ftDll -Name "freetype.dll"
     } else {
-        $ftUrl = "https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v2.13.3.zip"
-        $ftZip = Join-Path $env:TEMP "freetype-windows-binaries-2.13.3.zip"
-        $ftExtract = Join-Path $env:TEMP "strata_ft_2.13.3"
+        $ftUrl = "https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v$ftVer.zip"
+        $ftZip = Join-Path $env:TEMP "freetype-windows-binaries-$ftVer.zip"
+        $ftExtract = Join-Path $env:TEMP "strata_ft_$ftVer"
         Write-Host "Downloading FreeType Windows x64 binary..."
         Invoke-WebRequest -Uri $ftUrl -OutFile $ftZip -UseBasicParsing
-        Expand-Archive -Path $ftZip -DestinationPath $ftExtract -Force
-        $foundFt = Get-ChildItem -Path $ftExtract -Filter "freetype.dll" -Recurse | Where-Object { $_.FullName -match 'x64|win64' } | Select-Object -First 1
+        Expand-Archive -LiteralPath $ftZip -DestinationPath $ftExtract -Force
+        $foundFt = Get-ChildItem -LiteralPath $ftExtract -Filter "freetype.dll" -Recurse | Where-Object { $_.FullName -match 'x64|win64' } | Select-Object -First 1
         if (-not $foundFt) {
             throw "freetype.dll (x64) not found in downloaded archive."
         }
-        Copy-Item $foundFt.FullName $ftDll -Force
-        Save-CachedDll -SrcPath $ftDll -Name "freetype.dll"
+        # The archive is a generated tag snapshot, so the extracted DLL is what gets pinned.
+        $ftHash = Get-Sha256 $foundFt.FullName
+        if ($FreetypeSha256 -and ($ftHash -ne $FreetypeSha256.ToLowerInvariant())) {
+            throw "freetype.dll SHA-256 mismatch: expected $FreetypeSha256, got $ftHash."
+        }
+        Copy-Item -LiteralPath $foundFt.FullName -Destination $ftDll -Force
+        Add-PendingSave -SrcPath $ftDll -Name "freetype.dll"
     }
 } else {
-    if ($useCache -and (Test-Path $CacheDir)) {
-        Get-ChildItem -Path $CacheDir -Filter "*.dll" | ForEach-Object {
-            if ($_.Name -ne "SDL2.dll") {
-                $dstSide = Join-Path $DestDir $_.Name
-                if (-not (Test-Path $dstSide)) {
-                    Copy-Item $_.FullName $dstSide -Force
+    if ($useCache) {
+        $manifestEntries = Read-CacheManifest
+        foreach ($sideName in @($manifestEntries.Keys | Sort-Object)) {
+            if ($sideName -ne "SDL2.dll" -and $sideName -ne "freetype.dll") {
+                $dstSide = Join-Path $DestDir $sideName
+                if (-not (Test-Path -LiteralPath $dstSide)) {
+                    if (Test-CachedDll -Name $sideName) {
+                        Copy-Item -LiteralPath (Join-Path $CacheDir $sideName) -Destination $dstSide -Force
+                    }
                 }
             }
         }
     }
+    if (-not $ftRestored -and (Test-Path -LiteralPath $ftDll)) {
+        if ($FreetypeSha256 -and ((Get-Sha256 $ftDll) -eq $FreetypeSha256.ToLowerInvariant())) {
+            Add-PendingSave -SrcPath $ftDll -Name "freetype.dll"
+        } else {
+            Write-Host "Not caching $($ftDll): contents do not match FreeType $ftVer."
+        }
+    }
 }
 
-$env:PATH = "$DestDir;$env:PATH"
+$env:PATH = $DestDir + [IO.Path]::PathSeparator + $env:PATH
 & julia +1.12 --startup-file=no -e 'using Libdl; for f in ARGS; dlclose(dlopen(f)); end; println(:Windows_native_deps_OK)' "SDL2.dll" "freetype.dll"
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to verify SDL2.dll / freetype.dll load in Julia."
+}
+
+# Verified: now record the DLLs in the cache.
+if ($useCache -and $pendingSaves.Count -gt 0) {
+    $entries = Read-CacheManifest
+    foreach ($save in $pendingSaves) {
+        $entries[$save.Name] = Save-CachedDll -SrcPath $save.Src -Name $save.Name
+        Write-Host "Cached $($save.Name) -> $(Join-Path $CacheDir $save.Name)"
+    }
+    $manifest = Join-Path $CacheDir $manifestName
+    $manifestTmp = "$manifest.tmp.$PID"
+    $lines = @($entries.Keys | Sort-Object | ForEach-Object { "$($entries[$_])  $_" })
+    Set-Content -LiteralPath $manifestTmp -Value $lines -Encoding Ascii
+    Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force
 }

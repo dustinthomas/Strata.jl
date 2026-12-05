@@ -57,9 +57,53 @@ function _sha256_bytes(data::Vector{UInt8})::String
     return join(string.(h; base = 16, pad = 8))
 end
 
-function compute_worker_sysimage_key(project_dir::AbstractString)::String
+# Inputs that change what the worker sysimage contains. The key covers the Julia
+# build, the CPU target, the PackageCompiler version, the worker project files,
+# every file under the worker project's `src/`, and the build scripts themselves.
+const WORKER_SYSIMAGE_CPU_TARGET = "native"
+const WORKER_SYSIMAGE_SCRIPTS = ("build_shm_worker_sysimage.jl", "sysimage_cache_key.jl", "trim_build_helper.jl")
+
+# Version of the PackageCompiler that `import PackageCompiler` would load from the
+# current LOAD_PATH, read from its Project.toml without loading it; "none" when absent.
+function packagecompiler_version()::String
+    pkgid = Base.identify_package("PackageCompiler")
+    pkgid === nothing && return "none"
+    entry = Base.locate_package(pkgid)
+    entry === nothing && return "none"
+    proj = joinpath(dirname(dirname(entry)), "Project.toml")
+    isfile(proj) || return "unknown"
+    for line in eachline(proj)
+        m = match(r"^\s*version\s*=\s*\"([^\"]*)\"", line)
+        m === nothing || return String(m.captures[1])
+    end
+    return "unknown"
+end
+
+function _append_framed!(buf::Vector{UInt8}, tag::AbstractString, name::AbstractString, raw::Vector{UInt8})
+    append!(buf, codeunits("$(tag):$(name):$(length(raw))\n"))
+    append!(buf, raw)
+    push!(buf, UInt8('\n'))
+    return buf
+end
+
+# Files under `dir`, as '/'-separated paths relative to `dir`, sorted bytewise.
+function _sorted_relative_files(dir::AbstractString)::Vector{String}
+    rels = String[]
+    for (root, _, files) in walkdir(dir)
+        for f in files
+            push!(rels, replace(relpath(joinpath(root, f), dir), '\\' => '/'))
+        end
+    end
+    sort!(rels)
+    return rels
+end
+
+function compute_worker_sysimage_key(project_dir::AbstractString;
+                                     packagecompiler::AbstractString = packagecompiler_version(),
+                                     script_dir::AbstractString = @__DIR__,
+                                     cpu_target::AbstractString = WORKER_SYSIMAGE_CPU_TARGET)::String
     buf = UInt8[]
-    append!(buf, codeunits("julia=$(VERSION)|arch=$(Sys.ARCH)|kernel=$(Sys.KERNEL)\n"))
+    append!(buf, codeunits("julia=$(VERSION)|commit=$(Base.GIT_VERSION_INFO.commit)|arch=$(Sys.ARCH)|kernel=$(Sys.KERNEL)|cpu_target=$(cpu_target)|cpu=$(Sys.CPU_NAME)|packagecompiler=$(packagecompiler)\n"))
     for fname in ("Project.toml", "Manifest.toml")
         fpath = joinpath(project_dir, fname)
         if isfile(fpath)
@@ -69,6 +113,22 @@ function compute_worker_sysimage_key(project_dir::AbstractString)::String
             push!(buf, UInt8('\n'))
         else
             append!(buf, codeunits("MISSING:$(fname)\n"))
+        end
+    end
+    src_dir = joinpath(project_dir, "src")
+    if isdir(src_dir)
+        for rel in _sorted_relative_files(src_dir)
+            _append_framed!(buf, "SRC", rel, read(joinpath(src_dir, rel)))
+        end
+    else
+        append!(buf, codeunits("MISSING:src\n"))
+    end
+    for name in WORKER_SYSIMAGE_SCRIPTS
+        spath = joinpath(script_dir, name)
+        if isfile(spath)
+            _append_framed!(buf, "SCRIPT", name, read(spath))
+        else
+            append!(buf, codeunits("MISSING:SCRIPT:$(name)\n"))
         end
     end
     return _sha256_bytes(buf)
