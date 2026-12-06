@@ -88,6 +88,7 @@ const _RUNTEST_FILES_PART1 = String[
     "test_temp_cleanup.jl",
     "test_run_ps1_julia_bin_path.jl",
     "test_o10_windows_gauntlet.jl",
+    "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
 ]
 
