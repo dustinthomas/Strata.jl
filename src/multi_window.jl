@@ -47,6 +47,7 @@ mutable struct WindowManager
     headless::Bool
     next_synth_id::UInt32
     quit_all::Bool
+    last_poll_timeout_ms::Int32
 end
 
 function WindowManager(atlas::SDFFontAtlas;
@@ -55,7 +56,7 @@ function WindowManager(atlas::SDFFontAtlas;
                        headless::Bool = false)
     return WindowManager(
         backend, atlas, nothing, ManagedWindow[], zeros(UInt8, 64),
-        vsync, headless, UInt32(1), false
+        vsync, headless, UInt32(1), false, Int32(-1)
     )
 end
 
@@ -331,9 +332,14 @@ end
 Poll (or wait up to `timeout_ms` for) SDL2 events and route them to windows in `wm` (`0 B` allocation).
 """
 function wm_poll_events!(wm::WindowManager; timeout_ms::Int32 = Int32(0))::Bool
+    # Record the argument before the headless return. Callers that pass a
+    # literal instead of the live-loop timeout are visible to tests.
+    wm.last_poll_timeout_ms = timeout_ms
     wm_begin_frame_inputs!(wm)
     _platform_reap_pending!()
     wm.headless && return false
+    edge = _sdl_phase_edge!(_SDL_PUMP_MARKED)
+    edge && _sdl_phase!("before_event_pump")
     got = false
     eb = wm.event_buf
     GC.@preserve eb begin
@@ -349,6 +355,7 @@ function wm_poll_events!(wm::WindowManager; timeout_ms::Int32 = Int32(0))::Bool
             got = true
         end
     end
+    edge && _sdl_phase!("after_event_pump")
     return got
 end
 
@@ -374,7 +381,10 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
             end
             ccall((:SDL_RenderCopy, LIBSDL2), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
                   w.sdl_ren, w.sdl_tex, C_NULL, C_NULL)
+            edge = _sdl_phase_edge!(_SDL_PRESENT_MARKED)
+            edge && _sdl_phase!("before_sdl_render_present")
             ccall((:SDL_RenderPresent, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_ren)
+            edge && _sdl_phase!("after_sdl_render_present")
         end
     else
         gl = wm.gl
