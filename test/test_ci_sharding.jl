@@ -84,6 +84,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_png_cache.jl",
     "test_temp_cleanup.jl",
     "test_run_ps1_julia_bin_path.jl",
+    "test_o10_windows_gauntlet.jl",
     "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
     "test_sprites_audio.jl",
@@ -405,6 +406,9 @@ end
         parse_fn = getfield(sb, :_parse_test_shard)
         inline_fn = getfield(sb, :_should_run_inline)
         assign_fn = getfield(sb, :_assign_test_shards)
+        weights = Base.invokelatest(getfield, sb, :_RUNTEST_WEIGHTS)
+        @test get(weights, "test_o10_windows_gauntlet.jl", 0.0) >= 50.0
+        by_weight = sort(all_files; by = f -> (-get(weights, f, 1.0), findfirst(==(f), all_files)))
 
         @test Base.invokelatest(parse_fn, "") == (0, 1)
         @test Base.invokelatest(parse_fn, " 2/3 ") == (2, 3)
@@ -428,7 +432,11 @@ end
             @test Set(combined) == Set(all_files)
             if n >= 2
                 # Weight-balancing check: two heaviest files should not share a bucket
-                @test cmap["test_png_limits.jl"] != cmap["test_temp_cleanup.jl"]
+                @test cmap[by_weight[1]] != cmap[by_weight[2]]
+            end
+            if n >= 3
+                # With 3+ shards, three heaviest files should sit in distinct buckets
+                @test length(unique((cmap[by_weight[1]], cmap[by_weight[2]], cmap[by_weight[3]]))) == 3
             end
         end
 
