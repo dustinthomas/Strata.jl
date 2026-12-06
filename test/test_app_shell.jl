@@ -29,6 +29,46 @@
     @test cfg_dev.dev_enabled && cfg_dev.dev_port == 0 && cfg_dev.dev_token == UInt64(0x1234)
     @test cfg_dev.dev_no_auth && cfg_dev.dev_caps == DEV_CAP_INSPECT
 
+    cfg_full = parse_app_args(base, [
+        "--backend=cpu", "--backend=gl", "--frames=0", "--width=10", "--height=10",
+        "--dev", "--dev-port=9555", "--dev-port=-5", "--font=/f.ttf", "--mono-font=/m.ttf",
+        "--bold-font=/b.ttf", "--ui-scale=0.2", "--ui-scale=4.0", "--ui-scale=1.5", "-h",
+        "--frames=bad", "--width=bad", "--height=bad", "--dev-port=bad", "--dev-token=bad", "--ui-scale=bad", "--unknown"
+    ])
+    @test cfg_full.backend == BACKEND_GL
+    @test cfg_full.frames == 1 && cfg_full.width == 64 && cfg_full.height == 64
+    @test cfg_full.dev_enabled && cfg_full.dev_port == 0
+    @test cfg_full.font_path == "/f.ttf" && cfg_full.mono_font_path == "/m.ttf" && cfg_full.bold_font_path == "/b.ttf"
+    @test cfg_full.ui_scale == 1.5f0 && cfg_full.show_help
+    @test parse_app_args(base, ["--dev"]).dev_port == 9449
+    @test parse_app_args(base, ["--ui-scale=0.2"]).ui_scale == 0.75f0
+    @test parse_app_args(base, ["--ui-scale=4.0"]).ui_scale == 2.0f0
+    # NB-3: --backend=cpu standalone (not masked by --backend=gl), --dev preserves >= 0 port, bad --dev-token ignored
+    cfg_cpu = parse_app_args(AppConfig(; backend = BACKEND_GL), ["--backend=cpu"])
+    @test cfg_cpu.backend == BACKEND_CPU
+    cfg_keep_port = parse_app_args(AppConfig(; dev_port = 8080), ["--dev"])
+    @test cfg_keep_port.dev_enabled && cfg_keep_port.dev_port == 8080
+    cfg_keep_zero_port = parse_app_args(AppConfig(; dev_port = 0), ["--dev"])
+    @test cfg_keep_zero_port.dev_enabled && cfg_keep_zero_port.dev_port == 0
+    @test parse_app_args(base, ["--dev-port=auto", "--dev"]).dev_port == 0
+    cfg_bad_tok = parse_app_args(AppConfig(; dev_token = UInt64(0xbeef)), ["--dev-token=bad"])
+    @test cfg_bad_tok.dev_token == UInt64(0xbeef)
+    cfg_bad_nums = parse_app_args(
+        base,
+        [
+            "--frames=7", "--frames=bad",
+            "--width=777", "--width=bad",
+            "--height=555", "--height=bad",
+            "--dev-port=9123", "--dev-port=bad",
+            "--ui-scale=1.25", "--ui-scale=bad",
+        ]
+    )
+    @test cfg_bad_nums.frames == 7
+    @test cfg_bad_nums.width == 777
+    @test cfg_bad_nums.height == 555
+    @test cfg_bad_nums.dev_port == 9123
+    @test cfg_bad_nums.ui_scale == 1.25f0
+
     # Safe PNG capture & Dev Inspector window rendering at 0 B/frame
     cap_fb = Framebuffer(64, 64)
     clear!(cap_fb, rgba(10, 20, 30))
@@ -134,4 +174,89 @@
         Strata._run_app_headless_gl!,
         (SampleShellState, typeof(sample_shell_render!), typeof(sample_shell_step!), AppConfig, AppMetrics, Bool)
     )
+
+    @testset "Scene 4 tabs (telemetry, vlist, typography, heatmap), modal & theme" begin
+        st = Strata.DemoState(640, 360; scene = 4)
+        atlas_s4 = empty_sdf_atlas()
+        ui_s4 = UIContext(atlas_s4, InputState())
+        list_s4 = DrawList(8192)
+
+        # Tab 2: _render_scene4_telemetry! with check_grid toggled false -> true (reset! before every render)
+        reset!(list_s4)
+        st.active_tab = Int32(2)
+        st.check_grid = false
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        n_no_grid = Int(list_s4.count)
+        cols_no_grid = Set(UInt32[c.color.argb for c in list_s4.commands[1:n_no_grid]])
+        @test !(rgba(56, 189, 248, 190).argb in cols_no_grid)
+        @test isempty([i for i in 1:ui_s4.layout.count if ui_s4.layout.nodes[i].kind == Strata.NODE_RECT && ui_s4.layout.nodes[i].fixed_h == 14.0f0 && ui_s4.layout.nodes[i].radius == 6.0f0])
+
+        reset!(list_s4)
+        st.check_grid = true
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        n_with_grid = Int(list_s4.count)
+        @test n_with_grid > n_no_grid
+        grid_expected = ColorRGBA[
+            rgba(56, 189, 248, 190),
+            rgba(167, 139, 250, 190),
+            rgba(52, 211, 153, 190),
+            rgba(251, 146, 60, 190),
+        ]
+        grid_idxs = [i for i in 1:ui_s4.layout.count if ui_s4.layout.nodes[i].kind == Strata.NODE_RECT && ui_s4.layout.nodes[i].fixed_h == 14.0f0 && ui_s4.layout.nodes[i].radius == 6.0f0]
+        @test length(grid_idxs) == 4
+        @test [ui_s4.layout.nodes[i].color_bg for i in grid_idxs] == grid_expected
+        @test issorted([ui_s4.layout.nodes[i].rect.x for i in grid_idxs]; lt = <)
+        grid_cmds = [c for c in list_s4.commands[1:n_with_grid] if c.kind == Strata.CMD_FILL_ROUNDED_RECT && c.aux == 6.0f0 && abs(c.p3 - 14.0f0) < 0.01f0]
+        @test length(grid_cmds) == 4
+        @test [c.color for c in sort(grid_cmds; by = c -> c.p0)] == grid_expected
+
+        # Tab 3: virtual list
+        reset!(list_s4)
+        st.active_tab = Int32(3)
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test list_s4.count > Int32(0)
+        @test any(ui_s4.layout.nodes[i].id == widget_id("vlist_full") for i in 1:ui_s4.layout.count)
+
+        # Tab 4: _render_scene4_typography! exact 4 swatch colors in positional order
+        reset!(list_s4)
+        st.active_tab = Int32(4)
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        typo_expected = ColorRGBA[
+            rgba(56, 189, 248, 200),
+            rgba(167, 139, 250, 200),
+            rgba(52, 211, 153, 200),
+            rgba(251, 146, 60, 200),
+        ]
+        typo_borders = ColorRGBA[
+            rgba(186, 230, 253, 220),
+            rgba(221, 214, 254, 220),
+            rgba(167, 243, 208, 220),
+            rgba(254, 215, 170, 220),
+        ]
+        typo_idxs = [i for i in 1:ui_s4.layout.count if ui_s4.layout.nodes[i].kind == Strata.NODE_RECT && ui_s4.layout.nodes[i].fixed_h == 42.0f0 && ui_s4.layout.nodes[i].radius == 8.0f0]
+        @test length(typo_idxs) == 4
+        @test [ui_s4.layout.nodes[i].color_bg for i in typo_idxs] == typo_expected
+        @test [ui_s4.layout.nodes[i].color_border for i in typo_idxs] == typo_borders
+        @test issorted([ui_s4.layout.nodes[i].rect.x for i in typo_idxs]; lt = <)
+        @test ui_s4.layout.nodes[typo_idxs[2]].rect.w > ui_s4.layout.nodes[typo_idxs[1]].rect.w
+        typo_cmds = [c for c in list_s4.commands[1:Int(list_s4.count)] if c.kind == Strata.CMD_FILL_ROUNDED_RECT && c.aux == 8.0f0 && abs(c.p3 - 42.0f0) < 0.01f0]
+        @test length(typo_cmds) == 4
+        @test [c.color for c in sort(typo_cmds; by = c -> c.p0)] == typo_expected
+
+        # Tab 5: heatmap + light_mode + show_modal branches
+        reset!(list_s4)
+        st.active_tab = Int32(5)
+        st.light_mode = true
+        st.show_modal = false
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test ui_s4.theme.bg == light_theme().bg
+        @test any(ui_s4.layout.nodes[i].id == widget_id("scene4_hm") for i in 1:ui_s4.layout.count)
+        n_no_modal = Int(list_s4.count)
+
+        reset!(list_s4)
+        st.show_modal = true
+        Strata._render_scene_layout!(list_s4, st, ui_s4, 640.0f0, 360.0f0)
+        @test Int(list_s4.count) > n_no_modal
+        @test any(ui_s4.layout.nodes[i].id == widget_id("btn_modal_close") for i in 1:ui_s4.layout.count)
+    end
 end
