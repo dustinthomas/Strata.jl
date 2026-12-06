@@ -2,7 +2,7 @@ using Test
 
 # Files pinned to serial lane 1 when STRATA_TEST_JOBS >= 2:
 # - process-spawning / setsid / shm / IPC tests: test_m12_dnd_window.jl, test_shm_bridge.jl,
-#   test_m12_shm_v2.jl, test_shm_example.jl
+#   test_m12_shm_v2.jl, test_shm_example.jl, test_live_edit.jl
 # - loopback TCP/UDP / PTY / dev-server tests: test_dev_live_e2e.jl, test_io_poll.jl
 # - SDL / headless GL / audio context tests: test_app_shell.jl, test_sprites_audio.jl
 # - SDF font / PNG disk cache tests touching shared cache dirs: test_png_cache.jl,
@@ -16,6 +16,7 @@ const SERIAL_LANE_FILES = Set{String}([
     "test_io_poll.jl",
     "test_app_shell.jl",
     "test_sprites_audio.jl",
+    "test_live_edit.jl",
     "test_png_cache.jl",
     "test_typography.jl",
     "test_m13_unicode_atlas.jl",
