@@ -225,7 +225,14 @@ EOF
 cmd="${1:-help}"
 case "$cmd" in
     test)
-        julia --startup-file=no --project=. test/runtests.jl
+        if [[ -z "${STRATA_TEST_JOBS:-}" || "${STRATA_TEST_JOBS}" == "1" ]]; then
+            julia --startup-file=no --project=. test/runtests.jl
+        elif [[ "${STRATA_TEST_JOBS}" =~ ^[2-9][0-9]*$ || "${STRATA_TEST_JOBS}" =~ ^1[0-9]+$ ]]; then
+            julia --startup-file=no --project=. test/jobs_runner.jl
+        else
+            echo "ERROR: Invalid STRATA_TEST_JOBS='${STRATA_TEST_JOBS}': expected positive integer >= 1" >&2
+            exit 2
+        fi
         ;;
     test-png-bounds)
         julia --startup-file=no --check-bounds=yes --project=. test/test_png_decode.jl
