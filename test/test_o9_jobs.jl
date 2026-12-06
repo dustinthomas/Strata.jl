@@ -121,7 +121,9 @@ end
 function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
     td = mktempdir()
     out_path = joinpath(td, "out.txt")
-    proc = run(pipeline(ignorestatus(cmd); stdout = out_path, stderr = out_path); wait = false)
+    err_path = joinpath(td, "err.txt")
+    cmd_run = (group_kill && Sys.isunix()) ? Cmd(cmd; detach = true) : cmd
+    proc = run(pipeline(ignorestatus(cmd_run); stdout = out_path, stderr = err_path); wait = false)
     pid = try Int(getpid(proc)) catch; 0 end
     pgid = (group_kill && Sys.isunix()) ? pid : 0
     timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
@@ -145,7 +147,15 @@ function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, re
         end
     end
     exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
-    txt = isfile(out_path) ? read(out_path, String) : ""
+    out_txt = isfile(out_path) ? read(out_path, String) : ""
+    err_txt = isfile(err_path) ? read(err_path, String) : ""
+    txt = if isempty(out_txt)
+        err_txt
+    elseif isempty(err_txt)
+        out_txt
+    else
+        endswith(out_txt, '\n') ? (out_txt * err_txt) : (out_txt * "\n" * err_txt)
+    end
     try
         rm(td; recursive = true, force = true)
     catch
@@ -157,6 +167,8 @@ function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, re
         exited = exited,
         rc = exited ? _o9_exit_code(proc) : -1,
         out = txt,
+        stdout = out_txt,
+        stderr = err_txt,
     )
 end
 
@@ -964,25 +976,196 @@ end
         mktempdir() do td
             proj = joinpath(td, "hang_proj")
             tdir = joinpath(proj, "test")
+            gc_pid_file = joinpath(td, "hang_gc.pid")
             mkpath(tdir)
             write(joinpath(proj, "Project.toml"), "name = \"HangFixture\"\nversion = \"0.1.0\"\n\n[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n")
             write(joinpath(tdir, "ok.jl"), "@test 1 + 1 == 2\n")
-            write(joinpath(tdir, "hang.jl"), "println(\"STRATA_WORKER_SUMMARY pass=1 fail=0 error=0 broken=0 files=1\")\nflush(stdout)\nsleep(600)\n")
+            write(
+                joinpath(tdir, "hang.jl"),
+                """
+                if !Sys.iswindows()
+                    gp = run(pipeline(`sleep 600`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+                    write($(repr(gc_pid_file)), string(getpid(gp)))
+                end
+                println("STRATA_WORKER_SUMMARY pass=1 fail=0 error=0 broken=0 files=1")
+                flush(stdout)
+                sleep(600)
+                """,
+            )
 
-            t0 = time()
-            rc_to = Base.invokelatest(
+            gc_pid = 0
+            try
+                t0 = time()
+                rc_to = Base.invokelatest(
+                    run_jobs_fn;
+                    root = proj,
+                    n_jobs = 2,
+                    files_override = String["ok.jl", "hang.jl"],
+                    test_dir_override = tdir,
+                    fixture_mode = true,
+                    quiet = true,
+                    worker_timeout_s = 3.0,
+                )
+                dt = time() - t0
+                @test rc_to != 0
+                @test dt < 12.0
+                if Sys.isunix()
+                    @test isfile(gc_pid_file)
+                    gc_pid = isfile(gc_pid_file) ? parse(Int, strip(read(gc_pid_file, String))) : 0
+                    @test gc_pid > 1
+                    gone = timedwait(() -> !_o9_pid_alive(gc_pid), 10.0; pollint = 0.05) !== :timed_out
+                    @test gone
+                else
+                    @test_skip false
+                end
+            finally
+                if gc_pid > 1
+                    try
+                        ccall(:kill, Cint, (Cint, Cint), gc_pid, 9)
+                    catch
+                    end
+                end
+            end
+        end
+
+        # Direct _run_proc_bounded timeout check: kills Survivor #3 (rc != 0 on timeout)
+        run_bounded_fn = getfield(runner, :_run_proc_bounded)
+        julia_exe = first(Base.julia_cmd().exec)
+        mktempdir() do td
+            r_to = Base.invokelatest(
+                run_bounded_fn,
+                Cmd(`$julia_exe --startup-file=no -e "sleep(600)"`),
+                joinpath(td, "direct_to.log"),
+                1.5;
+                reap_s = 10.0,
+            )
+            @test r_to.timed_out
+            @test r_to.exited
+            @test r_to.rc != 0
+        end
+    end
+
+    @testset "stdout/stderr preservation & group_kill detach" begin
+        run_jobs_fn = getfield(runner, :run_test_jobs)
+        run_bounded_fn = getfield(runner, :_run_proc_bounded)
+        julia_exe = first(Base.julia_cmd().exec)
+
+        # 1. Passing worker with late stderr after STRATA_WORKER_SUMMARY must succeed (no offset-0 clobber)
+        mktempdir() do td
+            proj = joinpath(td, "pass_err_proj")
+            tdir = joinpath(proj, "test")
+            mkpath(tdir)
+            write(joinpath(proj, "Project.toml"), "name = \"PassErrFixture\"\nversion = \"0.1.0\"\n\n[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n")
+            write(
+                joinpath(tdir, "ok_late_err.jl"),
+                """
+                @test 1 + 1 == 2
+                atexit(() -> (println(stderr, "LATE_STDERR_" * repeat("z", 160)); flush(stderr)))
+                """,
+            )
+            rc_late = Base.invokelatest(
                 run_jobs_fn;
                 root = proj,
                 n_jobs = 2,
-                files_override = String["ok.jl", "hang.jl"],
+                files_override = String["ok_late_err.jl"],
                 test_dir_override = tdir,
                 fixture_mode = true,
                 quiet = true,
-                worker_timeout_s = 3.0,
             )
-            dt = time() - t0
-            @test rc_to != 0
-            @test dt < 30.0
+            @test rc_late == 0
+        end
+
+        # 2. Failing worker writing both stdout (Test Failed + STRATA_WORKER_SUMMARY) and late stderr
+        #    must preserve all three in _run_proc_bounded output
+        mktempdir() do td
+            fail_script = """
+            using Test
+            try
+                @testset "OuterFail" begin
+                    @test false
+                end
+            finally
+                println("STRATA_WORKER_SUMMARY pass=0 fail=1 error=0 broken=0 files=1")
+                flush(stdout)
+                println(stderr, "STDERR_DIAG_" * repeat("e", 160))
+                flush(stderr)
+            end
+            """
+            r_fail = Base.invokelatest(
+                run_bounded_fn,
+                Cmd(`$julia_exe --startup-file=no -e $fail_script`),
+                joinpath(td, "fail_diag.log"),
+                30.0;
+                reap_s = 10.0,
+            )
+            @test r_fail.rc != 0
+            @test occursin("Test Failed", r_fail.stdout)
+            @test occursin("Test Failed", r_fail.out)
+            @test occursin("STRATA_WORKER_SUMMARY", r_fail.stdout)
+            @test occursin("STRATA_WORKER_SUMMARY", r_fail.out)
+            @test occursin("STDERR_DIAG_", r_fail.stderr)
+            @test occursin("STDERR_DIAG_", r_fail.out)
+        end
+
+        # 3. _o9_run_bounded preserves stdout + longer stderr, and group_kill=true detaches even when
+        #    caller Cmd does NOT set detach=true
+        r_both = _o9_run_bounded(
+            Cmd(`$julia_exe --startup-file=no -e "println(\"OUT_MARK\"); flush(stdout); println(stderr, \"ERR_MARK_\" * repeat(\"x\", 160)); flush(stderr)"`),
+            30.0,
+        )
+        @test r_both.rc == 0
+        @test occursin("OUT_MARK", r_both.stdout)
+        @test occursin("OUT_MARK", r_both.out)
+        @test occursin("ERR_MARK_", r_both.stderr)
+        @test occursin("ERR_MARK_", r_both.out)
+
+        non_detach_script = """
+        if !Sys.iswindows()
+            gp = run(pipeline(`sleep 600`; stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+            println("GRANDCHILD_PID=", getpid(gp))
+        end
+        flush(stdout)
+        sleep(600)
+        """
+        # Intentionally NO `detach = true` on this Cmd: _o9_run_bounded(..., group_kill = true) must detach it
+        non_detach_cmd = Cmd(`$julia_exe --startup-file=no -e $non_detach_script`)
+        gc_pid2 = 0
+        r_nd = nothing
+        try
+            r_nd = _o9_run_bounded(non_detach_cmd, 2.0; group_kill = Sys.isunix(), reap_s = 10.0)
+            @test r_nd.timed_out
+            @test r_nd.exited
+            @test r_nd.rc != 0
+            if Sys.isunix()
+                gm2 = match(r"GRANDCHILD_PID=(\d+)", r_nd.out)
+                @test gm2 !== nothing
+                if gm2 !== nothing
+                    gc_pid2 = parse(Int, gm2.captures[1])
+                    gone2 = timedwait(() -> !_o9_pid_alive(gc_pid2), 10.0; pollint = 0.05) !== :timed_out
+                    @test gone2
+                end
+            else
+                @test_skip false
+            end
+        finally
+            if r_nd !== nothing
+                try
+                    process_running(r_nd.proc) && kill(r_nd.proc, Base.SIGKILL)
+                catch
+                end
+                if Sys.isunix() && r_nd.pgid > 1
+                    try
+                        ccall(:kill, Cint, (Cint, Cint), -r_nd.pgid, 9)
+                    catch
+                    end
+                end
+            end
+            if gc_pid2 > 1
+                try
+                    ccall(:kill, Cint, (Cint, Cint), gc_pid2, 9)
+                catch
+                end
+            end
         end
     end
 
@@ -1119,7 +1302,7 @@ end
                     env_d["PATH"] = stub_path
                     env_d["STRATA_TEST_JOBS"] = bad
                     r = _o9_run_bounded(Cmd(`bash $run_sh test`; env = env_d, dir = _O9_ROOT), 15.0)
-                    @test r.rc != 0
+                    @test r.rc == 2
                     @test occursin("Invalid STRATA_TEST_JOBS", r.out)
                     @test !occursin("STUB_JULIA", r.out)
                 end

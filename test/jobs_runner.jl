@@ -225,20 +225,30 @@ end
 
 function _run_proc_bounded(cmd::Cmd, log_path::AbstractString, timeout_s::Real; reap_s::Real = 15.0)
     cmd_run = Sys.isunix() ? Cmd(cmd; detach = true) : cmd
-    proc = run(pipeline(ignorestatus(cmd_run); stdout = log_path, stderr = log_path); wait = false)
+    out_path = string(log_path, ".out")
+    err_path = string(log_path, ".err")
+    proc = run(pipeline(ignorestatus(cmd_run); stdout = out_path, stderr = err_path); wait = false)
     pid = try Int(getpid(proc)) catch; 0 end
     timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
     if timed_out
         _kill_proc_tree(proc, pid)
     end
     exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
-    out = isfile(log_path) ? read(log_path, String) : ""
+    out_str = isfile(out_path) ? read(out_path, String) : ""
+    err_str = isfile(err_path) ? read(err_path, String) : ""
+    combined = if isempty(out_str)
+        err_str
+    elseif isempty(err_str)
+        out_str
+    else
+        endswith(out_str, '\n') ? (out_str * err_str) : (out_str * "\n" * err_str)
+    end
     rc = if timed_out
         exited ? (proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 124)) : 124
     else
         proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 0)
     end
-    return (rc = rc, out = out, timed_out = timed_out, exited = exited)
+    return (rc = rc, out = combined, stdout = out_str, stderr = err_str, timed_out = timed_out, exited = exited)
 end
 
 function run_test_jobs(;
@@ -358,7 +368,7 @@ function run_test_jobs(;
                     lane = lane_idx,
                     rc = res.rc,
                     out = res.out,
-                    summary = _parse_worker_summary(res.out),
+                    summary = _parse_worker_summary(res.stdout),
                     expected_files = length(lane_files),
                     timed_out = res.timed_out,
                 )
