@@ -206,7 +206,7 @@ export Vec2, dot2, len2,
        gl_resize!, gl_finish!, gl_present!,
        gl_poll_events!, gl_destroy!, gl_read_framebuffer!,
        BACKEND_CPU, BACKEND_TILED, BACKEND_GL,
-       AppConfig, AppMetrics, app_sample_rss_mib!, ui_app_metrics!, parse_app_args, run_app!, export_plot_csv
+       AppConfig, AppMetrics, app_sample_rss_mib!, ui_app_metrics!, parse_app_args, run_app!, run_live!, stop_live!, LiveHandle, export_plot_csv
 
 # Core (zero I/O, zero C/FFI, zero Framebuffer)
 include("types.jl")
@@ -237,6 +237,7 @@ include("sgui_format.jl")
 include("sgui_codegen.jl")
 include("dev_protocol.jl")
 include("shm_protocol.jl")
+include("live_edit.jl")
 # Adapters (Font & Rendering Backends)
 include("platform.jl")
 include("ttf_atlas.jl")
@@ -283,6 +284,11 @@ let
     draw!(list, Triangle(Vec2(1.0f0, 1.0f0), Vec2(20.0f0, 2.0f0), Vec2(10.0f0, 20.0f0)), Stroke(rgba(255, 255, 255), 1.5f0))
     execute!(fb, list, atlas)
     tessellate!(mesh, list, atlas, Int32(64), Int32(64))
+end
+
+function __init__()
+    _register_run_live_error_hint!()
+    return nothing
 end
 
 end # module Strata
