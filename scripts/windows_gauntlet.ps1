@@ -1,5 +1,7 @@
 param(
-    [switch]$CpuOnly
+    [switch]$CpuOnly,
+    [switch]$TrimCarryOver,
+    [switch]$ParallelDocs
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,9 +36,13 @@ Write-Host "`n=== [2/9] Pkg.test() ==="
 Invoke-RunPs1 @("pkg-test")
 $gatesPassed++
 
-Write-Host "`n=== [3/9] Documenter.jl Documentation ==="
-Invoke-RunPs1 @("docs")
-$gatesPassed++
+if (-not $ParallelDocs) {
+    Write-Host "`n=== [3/9] Documenter.jl Documentation ==="
+    Invoke-RunPs1 @("docs")
+    $gatesPassed++
+} else {
+    Write-Host "`n=== [3/9] Documenter.jl Documentation (deferred to run in parallel with [5/9]-[7/9]) ==="
+}
 
 Write-Host "`n=== [4/9] Example Suites ==="
 & julia +1.12 --startup-file=no --project=. test/test_rga_example.jl
@@ -55,26 +61,85 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $gatesPassed++
 
-Write-Host "`n=== [5/9] Golden Visual Regression & Headless Zero-Alloc Gate ==="
-Invoke-RunPs1 @("app")
-$gatesPassed++
+$docsProc = $null
+$docsOut = $null
+$docsErr = $null
+try {
+    if ($ParallelDocs) {
+        $docsOut = [System.IO.Path]::GetTempFileName()
+        $docsErr = [System.IO.Path]::GetTempFileName()
+        Write-Host "`n=== [3/9] Documenter.jl Documentation (started in background) ==="
+        $docsProc = Start-Process -FilePath "powershell" `
+            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, "docs") `
+            -WorkingDirectory $Root -NoNewWindow -PassThru `
+            -RedirectStandardOutput $docsOut -RedirectStandardError $docsErr
+        # Windows PowerShell 5.1 only reports ExitCode for a Start-Process -PassThru
+        # process whose handle was opened before it exited.
+        $null = $docsProc.Handle
+    }
 
-Write-Host "`n=== [6/9] Visual Check (--cpu-only) ==="
-Invoke-RunPs1 @("visual-check", "--cpu-only")
-$gatesPassed++
+    Write-Host "`n=== [5/9] Golden Visual Regression & Headless Zero-Alloc Gate ==="
+    Invoke-RunPs1 @("app")
+    $gatesPassed++
 
-Write-Host "`n=== [7/9] E2E UI Replay ==="
-if ($CpuOnly) {
-    Invoke-RunPs1 @("e2e-ui", "--cpu-only")
-} else {
-    Invoke-RunPs1 @("e2e-ui")
+    Write-Host "`n=== [6/9] Visual Check (--cpu-only) ==="
+    Invoke-RunPs1 @("visual-check", "--cpu-only")
+    $gatesPassed++
+
+    Write-Host "`n=== [7/9] E2E UI Replay ==="
+    if ($CpuOnly) {
+        Invoke-RunPs1 @("e2e-ui", "--cpu-only")
+    } else {
+        Invoke-RunPs1 @("e2e-ui")
+    }
+    $gatesPassed++
+
+    if ($ParallelDocs -and $null -ne $docsProc) {
+        $docsProc.WaitForExit()
+        Write-Host "`n=== [3/9] Documenter.jl Documentation (parallel result) ==="
+        if (Test-Path $docsOut) { Get-Content $docsOut | Write-Host }
+        if (Test-Path $docsErr) {
+            $errText = Get-Content $docsErr -Raw
+            if ($errText) { Write-Host $errText }
+        }
+        $docsRc = $docsProc.ExitCode
+        if ($null -eq $docsRc) { Write-Host "ERROR: could not read the docs exit code"; exit 1 }
+        if ($docsRc -ne 0) { exit $docsRc }
+        $gatesPassed++
+    }
+} finally {
+    if ($null -ne $docsProc) {
+        if (-not $docsProc.HasExited) {
+            # taskkill /T also stops the julia docs build under the run.ps1 wrapper; Kill() alone
+            # leaves it running with the redirected log open. Kill() stays as the fallback.
+            try { & taskkill /PID $docsProc.Id /T /F | Out-Null } catch {}
+            # Kill() throws for a process that is already exiting, so wait separately.
+            try { $docsProc.Kill() } catch {}
+        }
+        # Wait even when it has exited: until WaitForExit() returns, PowerShell can still
+        # hold the redirected stdout log open, and Remove-Item would silently leave it.
+        try { $docsProc.WaitForExit() } catch {}
+    }
+    if ($null -ne $docsOut -and (Test-Path $docsOut)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsOut }
+    if ($null -ne $docsErr -and (Test-Path $docsErr)) { Remove-Item -Force -ErrorAction SilentlyContinue $docsErr }
 }
-$gatesPassed++
 
 Write-Host "`n=== [8/9] Full juliac --trim=safe Matrix ==="
-foreach ($trimCmd in @("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")) {
-    Write-Host "`n--- run.ps1 $trimCmd ---"
-    Invoke-RunPs1 @($trimCmd)
+$prevTrimCarry = $env:STRATA_TRIM_CARRYOVER
+if ($TrimCarryOver) {
+    $env:STRATA_TRIM_CARRYOVER = "1"
+}
+try {
+    foreach ($trimCmd in @("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")) {
+        Write-Host "`n--- run.ps1 $trimCmd ---"
+        Invoke-RunPs1 @($trimCmd)
+    }
+} finally {
+    if ($null -eq $prevTrimCarry) {
+        Remove-Item Env:STRATA_TRIM_CARRYOVER -ErrorAction SilentlyContinue
+    } else {
+        $env:STRATA_TRIM_CARRYOVER = $prevTrimCarry
+    }
 }
 $gatesPassed++
 

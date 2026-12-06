@@ -16,7 +16,7 @@
 #   --strict              Exit non-zero if any method exceeds threshold
 #   --strict-core         Exit non-zero if any Core-layer method exceeds threshold
 #   --report-only         Always exit 0 even if threshold is exceeded
-#   --lcov=<path>         Use an existing LCOV tracefile instead of running tests
+#   --lcov=<path>         Use an existing LCOV tracefile instead of running tests (repeatable; hit counts merge additively)
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 include(joinpath(@__DIR__, "trim_build_helper.jl"))
@@ -183,8 +183,8 @@ end
     return Sys.iswindows() ? lowercase(np) : np
 end
 
-function parse_lcov(lcov_path::String)::Dict{String, Dict{Int, Int}}
-    cov = Dict{String, Dict{Int, Int}}()
+function parse_lcov!(cov::Dict{String, Dict{Int, Int}}, lcov_path::AbstractString)::Dict{String, Dict{Int, Int}}
+    isfile(lcov_path) || error("LCOV file not found: $lcov_path")
     cur_file = ""
     for raw_line in eachline(lcov_path)
         line = strip(raw_line)
@@ -209,6 +209,17 @@ function parse_lcov(lcov_path::String)::Dict{String, Dict{Int, Int}}
         elseif line == "end_of_record"
             cur_file = ""
         end
+    end
+    return cov
+end
+
+parse_lcov(lcov_path::AbstractString)::Dict{String, Dict{Int, Int}} =
+    parse_lcov!(Dict{String, Dict{Int, Int}}(), lcov_path)
+
+function parse_lcov(lcov_paths::AbstractVector{<:AbstractString})::Dict{String, Dict{Int, Int}}
+    cov = Dict{String, Dict{Int, Int}}()
+    for p in lcov_paths
+        parse_lcov!(cov, p)
     end
     return cov
 end
@@ -275,7 +286,7 @@ function main()
     strict = false
     strict_core = false
     report_only = false
-    lcov_path = ""
+    lcov_paths = String[]
     targets = String[]
 
     for a in ARGS
@@ -294,9 +305,11 @@ function main()
         elseif a == "--report-only"
             report_only = true
         elseif startswith(a, "--lcov=")
-            lcov_path = String(split(a, '='; limit = 2)[2])
+            p = String(split(a, '='; limit = 2)[2])
+            isempty(p) && error("Empty --lcov= path")
+            push!(lcov_paths, p)
         elseif a == "--help" || a == "-h"
-            println("Usage: julia --startup-file=no --project=. scripts/crap_score.jl [--threshold=30] [--top=20] [--all] [--strict|--strict-core|--report-only] [--lcov=file.info] [src/file.jl ...]")
+            println("Usage: julia --startup-file=no --project=. scripts/crap_score.jl [--threshold=30] [--top=20] [--all] [--strict|--strict-core|--report-only] [--lcov=file.info ...] [src/file.jl ...]")
             return
         elseif !startswith(a, "-")
             push!(targets, a)
@@ -321,7 +334,7 @@ function main()
 
     results = MethodCRAP[]
     cov_rc = 0
-    if isempty(lcov_path)
+    if isempty(lcov_paths)
         cov_rc = with_clean_tempdir(; prefix = "strata_crap_") do tmp_dir
             cov_path = joinpath(tmp_dir, "coverage.lcov.info")
             println("Collecting line coverage (pkgimages=no) via test/runtests.jl + test/visual_regression.jl...")
@@ -333,7 +346,7 @@ function main()
             return rc
         end
     else
-        lcov = parse_lcov(lcov_path)
+        lcov = parse_lcov(lcov_paths)
         append!(results, _collect_crap_results(targets, lcov))
     end
     cov_rc != 0 && exit(cov_rc)
