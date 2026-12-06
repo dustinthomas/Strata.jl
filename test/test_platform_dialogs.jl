@@ -236,4 +236,53 @@ end
     @test startswith(cmd_mac, "osascript")
     cmd_win = platform_build_file_dialog_cmd(:windows, "Pick Folder", "", "", 0x02)
     @test occursin("FolderBrowserDialog", cmd_win)
+
+    @testset "_platform_is_valid_unc_rest exact UNC path validation" begin
+        @test Strata._platform_is_valid_unc_rest("", 1, false) === false
+        @test Strata._platform_is_valid_unc_rest("ab", 3, true) === false
+
+        # !allow_fwd rejects forward slashes anywhere from start_idx
+        @test Strata._platform_is_valid_unc_rest("\\\\?\\UNC\\srv\\sh/sub", 9, false) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\?\\UNC\\srv/sh", 9, false) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\?\\UNC\\srv\\share\\sub", 9, false) === true
+
+        # allow_fwd=true accepts forward and mixed separators
+        @test Strata._platform_is_valid_unc_rest("//srv/share", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv/share/dir", 3, true) === true
+
+        # Empty server or missing share separator
+        @test Strata._platform_is_valid_unc_rest("\\\\\\share", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("///share", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv", 3, true) === false
+
+        # Rejected server names: ".", "?", ".."
+        @test Strata._platform_is_valid_unc_rest("\\\\.\\share", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\?\\share", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\..\\share", 3, true) === false
+
+        # Valid 1- and 2-char server names and 3-char "..x" (not rejected as "..")
+        @test Strata._platform_is_valid_unc_rest("\\\\a\\sh", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\.a\\sh", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\a.\\sh", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\..x\\sh", 3, true) === true
+
+        # Empty share or rejected share names: ".", ".." (including allow_fwd '/' terminator)
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\\\dir", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\.", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\.\\x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\./x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("//srv/./x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\..", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\..\\x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\../x", 3, true) === false
+        @test Strata._platform_is_valid_unc_rest("//srv/../x", 3, true) === false
+
+        # Valid 1-, 2-, and 3-char share names (including "?" and "..x")
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\a", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\.a", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\a.", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\?", 3, true) === true
+        @test Strata._platform_is_valid_unc_rest("\\\\srv\\..x", 3, true) === true
+    end
 end

@@ -256,4 +256,99 @@
 
         audio_shutdown!(eng)
     end
+
+    @testset "parse_wav_pcm16 validation, odd chunks & stereo downmix" begin
+        function _le_u16!(buf::Vector{UInt8}, v::UInt16)
+            push!(buf, UInt8(v & 0xff), UInt8((v >> 8) & 0xff))
+        end
+        function _le_u32!(buf::Vector{UInt8}, v::UInt32)
+            push!(buf, UInt8(v & 0xff), UInt8((v >> 8) & 0xff), UInt8((v >> 16) & 0xff), UInt8((v >> 24) & 0xff))
+        end
+        function _make_wav(chunks::Vector{Tuple{String, Vector{UInt8}}};
+                           riff::String = "RIFF", wave::String = "WAVE")::Vector{UInt8}
+            body = UInt8[]
+            append!(body, codeunits(wave))
+            for (cid, payload) in chunks
+                append!(body, codeunits(cid))
+                _le_u32!(body, UInt32(length(payload)))
+                append!(body, payload)
+                (length(payload) & 1) == 1 && push!(body, 0x00)
+            end
+            out = UInt8[]
+            append!(out, codeunits(riff))
+            _le_u32!(out, UInt32(length(body)))
+            append!(out, body)
+            return out
+        end
+        function _fmt_chunk(fmt_tag::UInt16, ch::UInt16, bps::UInt16)::Vector{UInt8}
+            p = UInt8[]
+            _le_u16!(p, fmt_tag); _le_u16!(p, ch)
+            _le_u32!(p, UInt32(44100)); _le_u32!(p, UInt32(44100 * Int(ch) * (Int(bps) ÷ 8)))
+            _le_u16!(p, UInt16(Int(ch) * (Int(bps) ÷ 8))); _le_u16!(p, bps)
+            return p
+        end
+        function _pcm_bytes(vals::Vector{Int16})::Vector{UInt8}
+            p = UInt8[]
+            for s in vals
+                _le_u16!(p, reinterpret(UInt16, s))
+            end
+            return p
+        end
+
+        @test isempty(parse_wav_pcm16(zeros(UInt8, 43)))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(Int16[1]))]; riff = "NOPE")))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(Int16[1]))]; wave = "NOPE")))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0003, 0x0001, 0x0010)), ("data", _pcm_bytes(Int16[1]))])))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0008)), ("data", zeros(UInt8, 4))])))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0003, 0x0010)), ("data", zeros(UInt8, 12))])))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0000, 0x0010)), ("data", zeros(UInt8, 8))])))
+        @test isempty(parse_wav_pcm16(_make_wav([("data", _pcm_bytes(Int16[1, 2])), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))])))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", UInt8[])])))
+        @test isempty(parse_wav_pcm16(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("JUNK", UInt8[1, 2, 3, 4])])))
+
+        # Single-byte magic corruptions for all 4 headers ("RIFF", "WAVE", "fmt ", "data")
+        wav_base = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(Int16[1000, -2000]))])
+        @test parse_wav_pcm16(wav_base) == Int16[1000, -2000]
+        for idx in (1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 37, 38, 39, 40)
+            bad = copy(wav_base)
+            bad[idx] = bad[idx] ⊻ 0x01
+            @test isempty(parse_wav_pcm16(bad))
+        end
+
+        # Truncated "fmt " at EOF (body + 15 > n) and 7 trailing bytes (pos + 7 > n)
+        wav_trunc_fmt = _make_wav([("JUNK", zeros(UInt8, 20)), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)[1:15])])
+        @test isempty(parse_wav_pcm16(wav_trunc_fmt))
+        wav_trail7 = vcat(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))]), UInt8[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])
+        @test isempty(parse_wav_pcm16(wav_trail7))
+
+        # avail = min(sz, n - body + 1): clamped by remaining bytes when sz > remaining
+        wav_hdr = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))])
+        trunc_data = copy(wav_hdr)
+        append!(trunc_data, codeunits("data"))
+        _le_u32!(trunc_data, UInt32(100))
+        append!(trunc_data, _pcm_bytes(Int16[111, -222]))
+        @test parse_wav_pcm16(trunc_data) == Int16[111, -222]
+
+        # avail = min(sz, n - body + 1): clamped by declared sz when extra trailing bytes follow
+        over_data = copy(wav_hdr)
+        append!(over_data, codeunits("data"))
+        _le_u32!(over_data, UInt32(4))
+        append!(over_data, _pcm_bytes(Int16[111, -222, 333, 444]))
+        @test parse_wav_pcm16(over_data) == Int16[111, -222]
+
+        # Odd-sized unknown chunk + mono decode
+        mono_in = Int16[1000, -2000, 32767]
+        wav_mono = _make_wav([("JUNK", UInt8[0xaa, 0xbb, 0xcc]), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)), ("data", _pcm_bytes(mono_in))])
+        @test parse_wav_pcm16(wav_mono) == mono_in
+
+        # Stereo 16-bit PCM downmix: non-extreme pairs (kills Int16(l+r) by value and ÷ 2 via (-1, 0) => -1)
+        stereo_in = Int16[1000, 3000, -1000, 3000, -1, 0, 1, 0]
+        wav_stereo = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0002, 0x0010)), ("data", _pcm_bytes(stereo_in))])
+        @test parse_wav_pcm16(wav_stereo) == Int16[2000, 1000, -1, 0]
+
+        # Extreme stereo pairs in their own parse call (verifies no Int16 overflow on ±30000)
+        stereo_ext = Int16[-30000, -30000, 30000, 30000]
+        wav_ext = _make_wav([("fmt ", _fmt_chunk(0x0001, 0x0002, 0x0010)), ("data", _pcm_bytes(stereo_ext))])
+        @test parse_wav_pcm16(wav_ext) == Int16[-30000, 30000]
+    end
 end
