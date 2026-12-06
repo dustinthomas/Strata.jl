@@ -31,7 +31,153 @@ function assert_zero_dynamic_dispatch(f, argtypes)
     @test isempty(dynamic_calls)
 end
 
+# --- BEGIN STRATA_TEST_SHARD HELPERS ---
+const _RUNTEST_FILES_PART1 = String[
+    "test_layout_engine.jl",
+    "test_input_focus.jl",
+    "scroll_split_tests.jl",
+    "overlay_widgets_tests.jl",
+    "test_snapshot.jl",
+    "test_plots.jl",
+    "test_plots_v3.jl",
+    "test_modal_textarea.jl",
+    "test_app_shell.jl",
+    "test_themes_mono.jl",
+    "test_typography.jl",
+    "test_canvas.jl",
+    "test_controls.jl",
+    "test_chrome_settings.jl",
+    "test_ui_polish.jl",
+    "test_m11_cursors_disabled.jl",
+    "test_m11_anim_shadow.jl",
+    "test_m11_theme_custom.jl",
+    "test_m11_widgets.jl",
+    "test_m11_plot_v4_knob.jl",
+    "test_m11_ergonomics.jl",
+    "test_m12_text_editing.jl",
+    "test_m12_click_backspace.jl",
+    "test_png_decode.jl",
+    "test_png_limits.jl",
+    "test_png_checksum.jl",
+    "test_m12_assets_markdown.jl",
+    "test_m12_table_v2.jl",
+    "test_m12_shm_v2.jl",
+    "test_m13_unicode_atlas.jl",
+    "test_m13_hidpi.jl",
+    "test_m12_dnd_window.jl",
+    "test_m12_qt_widgets.jl",
+    "test_desktop_ui.jl",
+    "test_code_editor.jl",
+    "test_platform_dialogs.jl",
+    "test_docking.jl",
+    "test_multi_window.jl",
+    "test_shm_bridge.jl",
+    "test_shm_example.jl",
+    "test_mutate_and_shm_shards.jl",
+    "test_dev_mode.jl",
+    "test_dev_protocol.jl",
+    "test_designer.jl",
+    "test_sgui_codegen.jl",
+    "test_dev_live_e2e.jl",
+    "test_io_poll.jl",
+    "test_table.jl",
+    "test_menus_plotv2.jl",
+    "test_textures.jl",
+    "test_heatmap.jl",
+    "test_png_cache.jl",
+    "test_temp_cleanup.jl",
+    "test_run_ps1_julia_bin_path.jl",
+    "test_o10_windows_gauntlet.jl",
+    "test_o4_cache_scripts.jl",
+    "test_showcase_example.jl",
+]
+
+const _RUNTEST_FILES_PART2 = String[
+    "test_sprites_audio.jl",
+]
+
+const _RUNTEST_WEIGHTS = Dict{String, Float64}(
+    "test_png_limits.jl" => 72.9,
+    "test_temp_cleanup.jl" => 36.5,
+    "test_m12_dnd_window.jl" => 14.5,
+    "test_png_decode.jl" => 12.0,
+    "test_sprites_audio.jl" => 9.8,
+    "test_m12_shm_v2.jl" => 9.4,
+    "test_m12_table_v2.jl" => 6.9,
+    "test_typography.jl" => 6.2,
+    "test_dev_live_e2e.jl" => 5.0,
+    "test_m12_qt_widgets.jl" => 5.0,
+    "test_showcase_example.jl" => 5.0,
+    "test_o10_windows_gauntlet.jl" => 70.0,
+)
+
+function _parse_test_shard(spec::AbstractString)::Tuple{Int, Int}
+    s = strip(String(spec))
+    isempty(s) && return (0, 1)
+    m = match(r"^([1-9]\d*)/([1-9]\d*)$", s)
+    m === nothing && error("Invalid STRATA_TEST_SHARD=$(repr(spec)): expected \"k/N\" with 1 <= k <= N")
+    k = parse(Int, m.captures[1])
+    n = parse(Int, m.captures[2])
+    (1 <= k <= n) || error("Invalid STRATA_TEST_SHARD=$(repr(spec)): expected \"k/N\" with 1 <= k <= N")
+    return (k, n)
+end
+
+function _assign_test_shards(
+    files::AbstractVector{<:AbstractString},
+    n_shards::Int;
+    weights::AbstractDict{String, Float64} = _RUNTEST_WEIGHTS,
+    shard1_base_weight::Float64 = 35.0,
+)::Dict{String, Int}
+    n_shards >= 1 || error("n_shards must be >= 1, got $n_shards")
+    order = sort(collect(eachindex(files)); by = i -> (-get(weights, String(files[i]), 1.0), i))
+    loads = fill(0.0, n_shards)
+    loads[1] = shard1_base_weight
+    assignment = Dict{String, Int}()
+    sizehint!(assignment, length(files))
+    for i in order
+        f = String(files[i])
+        s = argmin(loads)
+        assignment[f] = s
+        loads[s] += get(weights, f, 1.0)
+    end
+    return assignment
+end
+
+_should_run_inline(shard_idx::Int)::Bool = (shard_idx == 0 || shard_idx == 1)
+_should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, Int})::Bool =
+    (shard_idx == 0 || shard_map[String(file)] == shard_idx)
+
+function _run_sharded_includes!(
+    include_fn::Function,
+    files::AbstractVector{<:AbstractString},
+    shard_idx::Int,
+    shard_map::Dict{String, Int},
+    included::Vector{String},
+)::Int
+    n = 0
+    for f in files
+        if _should_run_file(f, shard_idx, shard_map)
+            include_fn(f)
+            push!(included, String(f))
+            n += 1
+        end
+    end
+    return n
+end
+# --- END STRATA_TEST_SHARD HELPERS ---
+
 @testset "Strata Core, Layout, SDF Font, Tiled CPU & GPU Tessellation Proofs" begin
+    _worker_mode = get(ENV, "STRATA_TEST_WORKER_MODE", "") == "1"
+    _worker_inline = !_worker_mode || get(ENV, "STRATA_TEST_WORKER_INLINE", "1") == "1"
+    _worker_ci_sharding = !_worker_mode || get(ENV, "STRATA_TEST_WORKER_CI_SHARDING", "1") == "1"
+    _outer_ts = Test.get_testset()
+
+    shard_idx, n_shards = _parse_test_shard(get(ENV, "STRATA_TEST_SHARD", ""))
+    shard_map = shard_idx == 0 ? Dict{String, Int}() : _assign_test_shards(vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2), n_shards)
+    _included_files = String[]
+
+    try
+    if (_worker_mode ? _worker_inline : _should_run_inline(shard_idx))
     @testset "All primitives, metrics, vertices & commands are isbits" begin
         @test isbitstype(Vec2)
         @test isbitstype(ColorRGBA)
@@ -154,61 +300,20 @@ end
         lit = count(p -> (p & 0x00ffffff) != 0x00000000, fb.pixels)
         @test lit > 200
     end
+    end # _should_run_inline(shard_idx)
 
-    include("test_layout_engine.jl")
-    include("test_input_focus.jl")
-    include("scroll_split_tests.jl")
-    include("overlay_widgets_tests.jl")
-    include("test_snapshot.jl")
-include("test_plots.jl")
-include("test_plots_v3.jl")
-include("test_modal_textarea.jl")
-include("test_app_shell.jl")
-include("test_themes_mono.jl")
-include("test_typography.jl")
-include("test_canvas.jl")
-include("test_controls.jl")
-include("test_chrome_settings.jl")
-include("test_ui_polish.jl")
-include("test_m11_cursors_disabled.jl")
-include("test_m11_anim_shadow.jl")
-include("test_m11_theme_custom.jl")
-include("test_m11_widgets.jl")
-include("test_m11_plot_v4_knob.jl")
-include("test_m11_ergonomics.jl")
-include("test_m12_text_editing.jl")
-include("test_m12_click_backspace.jl")
-include("test_png_decode.jl")
-include("test_png_limits.jl")
-include("test_png_checksum.jl")
-include("test_m12_assets_markdown.jl")
-include("test_m12_table_v2.jl")
-include("test_m12_shm_v2.jl")
-include("test_m13_unicode_atlas.jl")
-include("test_m13_hidpi.jl")
-include("test_m12_dnd_window.jl")
-include("test_m12_qt_widgets.jl")
-include("test_desktop_ui.jl")
-include("test_code_editor.jl")
-include("test_platform_dialogs.jl")
-include("test_docking.jl")
-include("test_multi_window.jl")
-include("test_shm_bridge.jl")
-include("test_dev_mode.jl")
-include("test_dev_protocol.jl")
-include("test_designer.jl")
-include("test_sgui_codegen.jl")
-include("test_dev_live_e2e.jl")
-include("test_io_poll.jl")
-include("test_table.jl")
-include("test_menus_plotv2.jl")
-include("test_textures.jl")
-include("test_heatmap.jl")
-include("test_png_cache.jl")
-include("test_temp_cleanup.jl")
-include("test_run_ps1_julia_bin_path.jl")
-include("test_showcase_example.jl")
+    _w_files = String[]
+    if _worker_mode
+        _w_files = String[String(strip(s)) for s in split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ',') if !isempty(strip(s))]
+        for _wf in _w_files
+            include(_wf)
+            push!(_included_files, _wf)
+        end
+    else
+        _run_sharded_includes!(include, _RUNTEST_FILES_PART1, shard_idx, shard_map, _included_files)
+    end
 
+    if (_worker_mode ? _worker_inline : _should_run_inline(shard_idx))
     @testset "Interactive demo helpers stay unexported" begin
         for name in (:DemoState, :init_particles, :step_demo!, :build_demo_list!,
                      :render_demo!, :render_demo_tiled!, :record_frame_time!)
@@ -465,8 +570,40 @@ include("test_showcase_example.jl")
         end
         @test checked >= 5
     end
+    end # _should_run_inline(shard_idx)
 
     # finish() throws on the outer @testset line when anything failed, so an
     # include after `end` never runs. Keep later suites inside the testset.
-    include("test_sprites_audio.jl")
+    if !_worker_mode
+        _run_sharded_includes!(include, _RUNTEST_FILES_PART2, shard_idx, shard_map, _included_files)
+
+        @testset "Runtime shard include count guard" begin
+            _all_sharded = vcat(_RUNTEST_FILES_PART1, _RUNTEST_FILES_PART2)
+            _expected_bucket = shard_idx == 0 ? _all_sharded : String[f for f in _all_sharded if shard_map[f] == shard_idx]
+            @test length(_included_files) >= 1
+            @test length(_included_files) == length(_expected_bucket)
+            @test _included_files == _expected_bucket
+        end
+    else
+        @testset "Runtime worker include count guard" begin
+            @test !isempty(_w_files)
+            @test length(_included_files) >= 1
+            @test length(_included_files) == length(_w_files)
+            @test _included_files == _w_files
+        end
+    end
+
+    # Run CI sharding, LCOV merge, and O9 runner verification unconditionally once
+    # on every shard (kept outside _RUNTEST_FILES_PART1/2 so the include guard is non-circular).
+    if _worker_ci_sharding
+        include("test_ci_sharding.jl")
+        include("test_o9_jobs.jl")
+    end
+    finally
+        if _worker_mode
+            _tc = Test.get_test_counts(_outer_ts)
+            println("STRATA_WORKER_SUMMARY pass=$(_tc.passes + _tc.cumulative_passes) fail=$(_tc.fails + _tc.cumulative_fails) error=$(_tc.errors + _tc.cumulative_errors) broken=$(_tc.broken + _tc.cumulative_broken) files=$(length(_included_files))")
+            flush(stdout)
+        end
+    end
 end

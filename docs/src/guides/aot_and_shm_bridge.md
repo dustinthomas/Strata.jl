@@ -54,3 +54,77 @@ end_dock_space!(ui)
 - Run `./run.sh shm-lab` to launch the interactive dual-process workbench locally.
 - Use `./run.sh shm-sysimage` to build a precompiled Model 2 worker sysimage (`--check-only` to validate without `PackageCompiler`).
 - `ShmBridge v2` adds `shm_publish_table!`/`shm_reader_table_cell`, async RPC (`shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`), and worker crash supervision (`shm_check_and_restart!`).
+
+---
+
+## 3. Switching simulations
+
+The workbench **Simulation** dropdown sends the existing [`SHM_CMD_SET_PARAM`](@ref) command with `param_id = 4`. `arg_f64` is the simulation id. The trimmed host does not load the solver packages. The stock-Julia worker (`examples/shm_worker.jl`) reads that command from the same ring the sliders already use. The wave field stays the default (`0`).
+
+| id | Simulation | Package | Heatmap | Plot |
+| --- | --- | --- | --- | --- |
+| 0 | Two-source wave | none (built in) | Interference field | Cross-section of both sources |
+| 1 | Lorenz attractor | DifferentialEquations.jl | Visit density in the x-z plane | Recent phase curves, x against z and y |
+| 2 | Gray-Scott reaction-diffusion | DifferentialEquations.jl | `v` field | Center-row `u` and `v` |
+| 3 | Live spectrum | FFTW.jl | Scrolling spectrogram | Magnitude (dB) and a decaying peak hold |
+
+FFTW is the third simulation because it is a real numerical library with no ODE solver, and a spectrum is already a heatmap plus a line plot. Agents.jl or Graphs.jl would need an extra mapping onto those two views and a larger dependency tree.
+
+FFTW.jl binds libfftw, which is GPL. Strata is Apache-2.0. libfftw is loaded only from the optional example environment, `examples/shm_worker_env`.
+
+Sliders keep the same three command ids (`1`, `2`, `3`). Their labels and ranges follow the active simulation: frequency / damping / amplitude, then σ / ρ / β, feed / kill / diffusion, and tone / ratio / chirp.
+
+### Run each simulation
+
+Install the worker environment once. It is a separate project. Strata's own `Project.toml` stays empty of dependencies.
+
+```bash
+julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate()'
+./run.sh shm-lab
+```
+
+Pick **Wave**, **Lorenz**, **Gray-Scott**, or **Spectrum** in the dropdown. The first time you pick Lorenz or Gray-Scott, the worker compiles DifferentialEquations. The first time you pick Spectrum, it compiles FFTW. The UI keeps drawing; the worker heartbeat continues during that compile. Later switches reuse the loaded packages. If that environment is not instantiated, or the package fails to load, the worker stays on the wave and the dropdown follows it. The status line then says to instantiate `examples/shm_worker_env`. A step that fails after the package has loaded also returns to the wave, and the status line names that error instead of the instantiate hint. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`. Lorenz then integrates 12 000 RK4 steps, and Gray-Scott 32 000 Euler steps, before the first painted frame, so the heatmap opens on the attractor and the worm field. The spectrum PNG is one full 128-row waterfall.
+
+Headless runs of the trimmed binary can select a simulation without the mouse. Give a heavy simulation a long `--sim-timeout-s` so the first compile can finish, and `--min-steps` so the worker has time to fill the picture before exit. `--dump` must be an absolute path made of letters, digits, `/`, `.`, `_`, and `-`. The worker writes one heatmap PNG.
+
+```bash
+./run.sh shm-lab-trim   # builds build/strata_shm_workbench, checks the wave IPC path, and checks 0 B/frame for each simulation dropdown
+./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=30 --sim=wave
+./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=20 \
+    --sim=lorenz --sim-timeout-s=900 --min-steps=300 --dump=/tmp/shm-lorenz.png
+./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=20 \
+    --sim=gray-scott --sim-timeout-s=900 --min-steps=200 --dump=/tmp/shm-gray-scott.png
+./build/strata_shm_workbench --headless --with-worker --backend=cpu --frames=20 \
+    --sim=spectrum --sim-timeout-s=900 --min-steps=128 --dump=/tmp/shm-spectrum.png
+```
+
+Interactive equivalents are `./run.sh shm-lab --sim=lorenz`, `--sim=gray-scott`, and `--sim=spectrum`. Names `wave`, `lorenz`, `gray-scott`, and `spectrum` match ids `0` through `3`.
+
+### First-run compile time
+
+Measured on an AMD Ryzen 9 5950X, 62 GiB RAM, Linux, Julia 1.12.7, after `Pkg.instantiate()` had already downloaded and precompiled the worker environment. The clock is the first `using` plus one integrator step (Lorenz, RK4) or one planned real FFT, in a fresh process whose project is `examples/shm_worker_env`. A second process is the warm figure.
+
+| Package | Cold | Warm |
+| --- | --- | --- |
+| DifferentialEquations.jl | 10.7 s | 10.1 s |
+| FFTW.jl | 0.23 s | 0.23 s |
+
+The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's empty project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
+
+Those numbers are this machine only. A laptop will take longer. The trimmed UI's frame loop is not part of that compile.
+
+### Sysimage
+
+`./run.sh shm-sysimage` precompiles the Strata wave worker. `--check-only` validates the workload without PackageCompiler. That image does not include DifferentialEquations or FFTW.
+
+To skip the heavy first switch as well, build a sysimage from the worker environment and start the worker under it yourself. Attach the trimmed UI with `--no-spawn`:
+
+```bash
+julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.add("PackageCompiler")'
+julia --project=examples/shm_worker_env -e 'using PackageCompiler; create_sysimage([:Strata, :DifferentialEquations, :OrdinaryDiffEqLowOrderRK, :FFTW]; sysimage_path="build/shm_worker_sims.so", project="examples/shm_worker_env")'
+julia --sysimage=build/shm_worker_sims.so --project=examples/shm_worker_env \
+    examples/shm_worker.jl --shm=/strata_demo
+./run.sh shm-lab --no-spawn --shm=/strata_demo
+```
+
+The host binary stays the `--trim=safe` build. Only the worker process loads the sysimage.
