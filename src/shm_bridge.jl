@@ -1103,6 +1103,7 @@ end
     shm_spawn_worker(script_path::String, shm_name::String; project_dir = ".", julia_exe = "julia", julia_flags = "", extra_args = "", log_path = "", host = nothing) -> Bool
 
 Spawn a detached stock-Julia worker process running `script_path` attached to `shm_name` (`--trim=safe`).
+The command includes `--parent-pid=<host pid>` so the worker can exit when this process is gone.
 """
 function shm_spawn_worker(script_path::String, shm_name::String;
                           project_dir::String = ".",
@@ -1115,11 +1116,13 @@ function shm_spawn_worker(script_path::String, shm_name::String;
     norm = _shm_normalize_name(shm_name)
     flags_part = isempty(julia_flags) ? "" : (" " * julia_flags)
     args_part = isempty(extra_args) ? "" : (" " * extra_args)
+    # A backgrounded worker is reparented to init, so `getppid` is not the host.
+    parent_part = " --parent-pid=" * string(getpid())
     if Sys.iswindows()
         cmd = _shm_win_quote(julia_exe) * flags_part *
               " --startup-file=no --project=" * _shm_win_quote(project_dir) *
               " " * _shm_win_quote(script_path) *
-              " " * _shm_win_quote("--shm=" * norm) * args_part
+              " " * _shm_win_quote("--shm=" * norm) * args_part * parent_part
         target_host = host !== nothing ? host : _shm_find_win_host(norm)
         existing_job = target_host !== nothing ? target_host.win_job_handle : C_NULL
         res = _shm_win_spawn(cmd, log_path; job_handle = existing_job)
@@ -1142,7 +1145,7 @@ function shm_spawn_worker(script_path::String, shm_name::String;
     qscr = _platform_shell_quote(script_path)
     qshm = _platform_shell_quote("--shm=" * norm)
     out_target = isempty(log_path) ? "/dev/null" : _platform_shell_quote(log_path)
-    cmd = qexe * flags_part * " --startup-file=no --project=" * qproj * " " * qscr * " " * qshm * args_part * " >" * out_target * " 2>&1 &"
+    cmd = qexe * flags_part * " --startup-file=no --project=" * qproj * " " * qscr * " " * qshm * args_part * parent_part * " >" * out_target * " 2>&1 &"
     rc = ccall(:system, Cint, (Cstring,), cmd)
     return rc == Cint(0)
 end
