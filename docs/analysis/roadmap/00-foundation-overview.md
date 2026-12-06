@@ -1,6 +1,6 @@
 # Strata Foundation Roadmap Overview (`00-foundation-overview.md`)
 
-> **Base inspected:** Local read-only `master` `04c1306` (`Release 0.2.0 (#25)`), cross-checked against merged PRs `#26` (`a07e975`), `#31` (O5, `ae640d7`), `#32` (O7, `cc357e8`), `#33` (O6, `377b162`), `#37` (O10, `cc25cb8`, current `origin/master`), and open PRs `#24`, `#29`, `#30`, `#34` (O9), `#35` (O4).
+> **Base inspected:** Local read-only `master` `04c1306` (`Release 0.2.0 (#25)`), cross-checked against merged PRs `#26` (`a07e975`), `#31` (O5, `ae640d7`), `#32` (O7, `cc357e8`), `#33` (O6, `377b162`), `#37` (O10, `cc25cb8`), `#34` (O9, `7e34fee`, current `origin/master`), and open PRs `#24`, `#29`, `#30`, `#35` (O4).
 >
 > **Scope (Linux + Windows only; macOS deferred):** Foundation group — `(a)` visibility-aware frame pacing + `ui_request_frame!` / `ui_request_frame_after!(ms)`, `(b)` Linux + Windows CI, `(c)` per-widget golden-image tests with diff images, `(d)` `ShmBridge` wire-format spec + C++/Rust headers, plus the two optional add-ons: live-edit frame-error backoff (`#24`) and worker-restart-at-slot-0 fix.
 >
@@ -14,7 +14,7 @@
 - [20-cross-os-ci.md](20-cross-os-ci.md) — Item `(b)` Linux + Windows CI (**PR F2**)
 - [30-golden-image-tests.md](30-golden-image-tests.md) — Item `(c)` per-widget golden-image tests + diff artifacts (**PR F3a**, **PR F3b**, optional **PR F3c**)
 - [40-shmbridge-wire-spec.md](40-shmbridge-wire-spec.md) — Item `(d)` `ShmBridge` wire spec + C++/Rust headers + worker-restart slot-0 fix (**PR F4a**, **PR F4b**, **PR F4c**)
-- [99-critique.md](99-critique.md) — Hostile self-review, conflict matrix vs merged `#26`/`#31`/`#32`/`#33`/`#37` + open `#24`/`#29`/`#30`/`#34`/`#35` & `O1–O10`, and Pass 3 revisions
+- [99-critique.md](99-critique.md) — Hostile self-review, conflict matrix vs merged `#26`/`#31`/`#32`/`#33`/`#37`/`#34` + open `#24`/`#29`/`#30`/`#35` & `O1–O10`, and Pass 3 revisions
 
 ---
 
@@ -55,6 +55,7 @@ flowchart LR
         PR32["PR #32 (O7 shards, landed cc357e8)"]
         PR33["PR #33 (O6 shm shards, landed 377b162)"]
         PR37["PR #37 (O10 Win gauntlet, landed cc25cb8)"]
+        PR34["PR #34 (O9 test jobs, landed 7e34fee)"]
     end
 
     subgraph Wave1 ["Wave 1 (Start Immediately in Parallel)"]
