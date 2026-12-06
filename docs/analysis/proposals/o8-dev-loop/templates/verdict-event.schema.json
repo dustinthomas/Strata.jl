@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Strata Gate Verdict Event",
+  "description": "Machine-readable verdict payload emitted atomically after a local or platform verification run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "pr",
+    "head_sha",
+    "gate",
+    "verdict",
+    "timestamp_utc",
+    "report_path"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "pr": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "gate": {
+      "type": "string",
+      "enum": ["static-review", "linux-local", "windows-local"]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["PASS", "FAIL", "ERROR", "BLOCKED"]
+    },
+    "failing_mutants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "blocking_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location", "summary"],
+        "properties": {
+          "location": { "type": "string" },
+          "summary": { "type": "string" }
+        }
+      },
+      "default": []
+    },
+    "report_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "duration_sec": {
+      "type": "number",
+      "minimum": 0
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
