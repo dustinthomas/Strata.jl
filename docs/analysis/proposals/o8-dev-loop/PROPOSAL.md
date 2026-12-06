@@ -12,7 +12,7 @@ During normal development, running fast targeted checks per edit and one cheap p
 ```mermaid
 flowchart LR
     EDIT["Edit code and tests"] --> MAP["Run mapped test file"]
-    MAP --> PREP["Run ./run.sh prepush --check-project-author"]
+    MAP --> PREP["Run ./run.sh prepush"]
     PREP -->|Fail| EDIT
     PREP -->|Pass| LOCAL["Run local Linux or Windows gates"]
     LOCAL -->|Fail| EDIT
@@ -26,7 +26,7 @@ flowchart LR
 When multiple review or platform-test findings arrive for the same commit:
 
 1. Collect all blocking review, Linux, and Windows findings into a single checklist ([`templates/round-brief-template.md`](templates/round-brief-template.md)) anchored to one `head_sha`.
-2. Address the full checklist in one commit, run `./run.sh prepush --check-project-author`, run the required local gates once, and push once.
+2. Address the full checklist in one commit, run `./run.sh prepush`, run the required local gates once, and push once.
 3. Optional local/runner verdict summaries can follow [`templates/verdict-event.schema.json`](templates/verdict-event.schema.json) (`PASS`, `FAIL`, `ERROR`, `BLOCKED`).
 
 ---
@@ -45,7 +45,7 @@ When multiple review or platform-test findings arrive for the same commit:
    - Respects `core.autocrlf=true` working-tree normalization on tracked files while still failing CRLF or lone CR in staged/committed blobs, mixed CRLF/LF endings, lone CR, and un-normalized CRLF. Note: an **untracked** CRLF file under `core.autocrlf=true` is flagged until staged (`git add`), after which Git normalizes its index blob to LF and prepush passes (expected for new files on Windows); staged-blob inspection (`git cat-file blob :<path>`) also assumes standard repository paths not starting with `<digit>:` (since Git parses `:1:x.jl` as a stage-1 spec, and `:` is also illegal in filenames on Windows).
 4. **`CHANGELOG.md` format:** Validates Keep-a-Changelog 1.1.0 headings and categories.
 5. **Commit identity (`identity`):** Checks author/committer names, email validity, author == committer email, and optional `--expected-email` / `--check-project-author` match (redacting full email addresses in output).
-6. **Secrets scan:** Scans `TEXT_EXTS` files for high-confidence token/key patterns (with `# prepush:allow-secret` opt-out; automated tests currently cover the GitHub-token pattern and allow-comment).
+6. **Secrets scan:** Scans `TEXT_EXTS` files for high-confidence token/key patterns (with `# prepush:allow-secret` opt-out; automated tests cover all 6 secret patterns and the allow-comment).
 7. **Forbidden scratch artifacts:** Flags `rga_export.csv` anywhere in the repo and tracked/staged `.env`, `*.cov`, `*.lcov`, or `*.ppm` files.
 
 ---
@@ -56,8 +56,9 @@ When multiple review or platform-test findings arrive for the same commit:
 # 1. During iteration: run only the mapped test file from docs/src/dev/invariants_and_testing.md
 julia --startup-file=no --project=. test/test_<mapped>.jl
 
-# 2. Once before push (strictly additive fast sanity check):
-./run.sh prepush --check-project-author
+# 2. Once before push (strictly additive fast sanity check;
+#    optional identity pinning: --expected-email=<email>, STRATA_PREPUSH_EMAIL, or --check-project-author):
+./run.sh prepush
 
 # 3. Run the required local repo gates before pushing:
 ./run.sh test

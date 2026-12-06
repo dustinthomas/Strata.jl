@@ -18,6 +18,6 @@
 
 ## Verification Before Push
 1. Run targeted mapped tests during edits (`docs/src/dev/invariants_and_testing.md`).
-2. Run additive fast sanity check: `./run.sh prepush --check-project-author`
+2. Run additive fast sanity check: `./run.sh prepush` (add `--expected-email=<email>`, `STRATA_PREPUSH_EMAIL`, or `--check-project-author` when pinning a specific author identity)
 3. Run required local gates once after all fixes are complete.
 4. Push once and reply with `head_sha`, exact commands + exit codes, and checklist item mapping.

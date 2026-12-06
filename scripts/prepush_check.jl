@@ -26,6 +26,7 @@ const TEXT_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".md", ".toml", ".py", ".p
 const KEEP_A_CHANGELOG_CATS = Set(["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"])
 const PLACEHOLDER_DOMAINS = Set(["example.com", "example.org", "example.net", "localhost", "invalid"])
 const BUILTIN_ROOTS = Set(["Base", "Core", "Main"])
+const GIT_TIMEOUT_SEC = 30.0
 
 const CONFLICT_MARKER_RE = Regex("^(" * "<"^7 * "(?: |\$)|" * "="^7 * "\$|" * ">"^7 * "(?: |\$))")
 
@@ -43,20 +44,51 @@ struct CheckFailure
     detail::String
 end
 
-function _git_lines(root::String, args::Vector{String})::Tuple{Int, Vector{String}}
-    cmd = Cmd(vcat(["git", "--no-optional-locks", "-C", root], args))
-    out = IOBuffer()
-    err = IOBuffer()
-    proc = run(pipeline(cmd; stdout = out, stderr = err); wait = false)
-    wait(proc)
-    lines = String[String(s) for s in split(String(take!(out)), '\n'; keepempty = false)]
-    return (proc.exitcode, lines)
+function _run_git(root::String, args::Vector{String}; timeout_s::Float64 = GIT_TIMEOUT_SEC)::Tuple{Int, Vector{UInt8}}
+    cmd = Cmd(vcat(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root], args))
+    dir = mktempdir()
+    out_path = joinpath(dir, "stdout")
+    err_path = joinpath(dir, "stderr")
+    try
+        proc = run(pipeline(cmd; stdout = out_path, stderr = err_path); wait = false)
+        status = timedwait(() -> !process_running(proc), timeout_s; pollint = 0.01)
+        if status === :timed_out
+            try
+                kill(proc)
+            catch
+            end
+            timedwait(() -> !process_running(proc), 2.0; pollint = 0.02)
+            return (124, UInt8[])
+        end
+        wait(proc)
+        rc = proc.exitcode != 0 ? Int(proc.exitcode) : (proc.termsignal != 0 ? 128 + Int(proc.termsignal) : 0)
+        bytes = isfile(out_path) ? read(out_path) : UInt8[]
+        return (rc, bytes)
+    finally
+        rm(dir; recursive = true, force = true)
+    end
+end
+
+function _git_lines(root::String, args::Vector{String}; timeout_s::Float64 = GIT_TIMEOUT_SEC)::Tuple{Int, Vector{String}}
+    rc, bytes = _run_git(root, args; timeout_s = timeout_s)
+    lines = String[String(rstrip(s, '\r')) for s in split(String(bytes), '\n'; keepempty = false)]
+    return (rc, lines)
 end
 
 function _detect_base(root::String, explicit_base::String)::String
     isempty(explicit_base) || return explicit_base
-    rc, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "origin/master"])
-    rc == 0 && return "origin/master"
+    rc_om, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "origin/master"])
+    rc_om == 0 && return "origin/master"
+    rc_um, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "upstream/master"])
+    rc_um == 0 && return "upstream/master"
+    rc_sym, sym = _git_lines(root, ["symbolic-ref", "--short", "-q", "HEAD"])
+    head_branch = (rc_sym == 0 && !isempty(sym)) ? sym[1] : ""
+    if head_branch != "master"
+        rc_lm, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "master"])
+        rc_lm == 0 && return "master"
+    end
+    rc_m2, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "HEAD^2"])
+    rc_m2 == 0 && return ""
     rc2, _ = _git_lines(root, ["rev-parse", "--verify", "--quiet", "HEAD~1"])
     rc2 == 0 && return "HEAD~1"
     return ""
@@ -84,14 +116,15 @@ end
 function _collect_target_files(root::String, merge_base::String, check_all::Bool)::Vector{String}
     if check_all
         rc, tracked = _git_lines(root, ["ls-files"])
-        rc == 0 || error("git ls-files failed in $root")
+        rc == 0 || error("git ls-files failed in repository (exit $rc)")
         return sort!(unique(filter(f -> isfile(joinpath(root, f)), tracked)))
     end
 
     files = Set{String}()
     if !isempty(merge_base)
         rc, diff_base = _git_lines(root, ["diff", "--name-only", "--diff-filter=ACMR", merge_base, "HEAD"])
-        rc == 0 && union!(files, diff_base)
+        rc == 0 || error("git diff against merge-base failed in repository (exit $rc)")
+        union!(files, diff_base)
     end
     for extra_args in (
         ["diff", "--name-only", "--diff-filter=ACMR"],
@@ -99,7 +132,8 @@ function _collect_target_files(root::String, merge_base::String, check_all::Bool
         ["ls-files", "--others", "--exclude-standard"],
     )
         rc, out = _git_lines(root, extra_args)
-        rc == 0 && union!(files, out)
+        rc == 0 || error("git $(extra_args[1]) failed in repository (exit $rc)")
+        union!(files, out)
     end
     return sort!(collect(filter(f -> isfile(joinpath(root, f)), files)))
 end
@@ -248,13 +282,8 @@ function _ext(rel::String)::String
     return lowercase(ext)
 end
 
-function _git_bytes(root::String, args::Vector{String})::Tuple{Int, Vector{UInt8}}
-    cmd = Cmd(vcat(["git", "--no-optional-locks", "-C", root], args))
-    out = IOBuffer()
-    err = IOBuffer()
-    proc = run(pipeline(cmd; stdout = out, stderr = err); wait = false)
-    wait(proc)
-    return (proc.exitcode, take!(out))
+function _git_bytes(root::String, args::Vector{String}; timeout_s::Float64 = GIT_TIMEOUT_SEC)::Tuple{Int, Vector{UInt8}}
+    return _run_git(root, args; timeout_s = timeout_s)
 end
 
 function _classify_eol(bytes::Vector{UInt8})::Symbol
@@ -287,7 +316,7 @@ end
 function _git_eol_map(root::String)::Dict{String, Tuple{String, String, String}}
     m = Dict{String, Tuple{String, String, String}}()
     rc, rows = _git_lines(root, ["ls-files", "--eol"])
-    rc == 0 || return m
+    rc == 0 || error("git ls-files --eol failed in repository (exit $rc)")
     for row in rows
         tab = findfirst('\t', row)
         tab === nothing && continue
@@ -347,7 +376,7 @@ function check_whitespace!(failures::Vector{CheckFailure}, root::String, files::
                 elseif ieol == "mixed"
                     push!(failures, CheckFailure("whitespace", "$rel: staged/committed blob contains mixed CRLF/LF line endings"))
                     blob_flagged = true
-                elseif ieol != "lf" || wt_kind !== :lf || check_eof_newline
+                elseif ieol != "lf"
                     rc_b, blob_bytes = _git_bytes(root, ["cat-file", "blob", ":$(rel)"])
                     if rc_b == 0
                         bk = _classify_eol(blob_bytes)
@@ -492,10 +521,11 @@ function check_identity!(
         isempty(strip(cn)) && push!(failures, CheckFailure("identity", "commit $short_sha has empty committer name"))
         _valid_email(ae) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid author email ($(_redact_email(ae)))"))
         _valid_email(ce) || push!(failures, CheckFailure("identity", "commit $short_sha has invalid committer email ($(_redact_email(ce)))"))
-        if !allow_mixed_committer && ae != ce
+        is_github_web = (cn == "GitHub" && ce == "noreply@github.com")
+        if !allow_mixed_committer && ae != ce && !is_github_web
             push!(failures, CheckFailure("identity", "commit $short_sha has author email ($(_redact_email(ae))) != committer email ($(_redact_email(ce)))"))
         end
-        if !isempty(expected_email) && (ae != expected_email || ce != expected_email)
+        if !isempty(expected_email) && (ae != expected_email || (!is_github_web && ce != expected_email))
             push!(failures, CheckFailure("identity", "commit $short_sha email ($(_redact_email(ae)) / $(_redact_email(ce))) != expected $(_redact_email(expected_email))"))
         end
     end
@@ -524,9 +554,11 @@ function check_forbidden_artifacts!(failures::Vector{CheckFailure}, root::String
     tracked_or_staged = Set{String}()
     for args in (["ls-files"], ["diff", "--cached", "--name-only"])
         rc, rows = _git_lines(root, args)
-        rc == 0 && union!(tracked_or_staged, rows)
+        rc == 0 || error("git $(args[1]) failed in repository (exit $rc)")
+        union!(tracked_or_staged, rows)
     end
-    _, untracked = _git_lines(root, ["ls-files", "--others", "--exclude-standard"])
+    rc_u, untracked = _git_lines(root, ["ls-files", "--others", "--exclude-standard"])
+    rc_u == 0 || error("git ls-files --others failed in repository (exit $rc_u)")
     all_present = union(tracked_or_staged, Set(untracked))
 
     for rel in sort!(collect(all_present))
@@ -600,7 +632,7 @@ function main()
         println("=== Strata Additive Pre-Push Check (does NOT replace ./run.sh test or platform gates) ===")
         println("root=$(disp_root)  base=<none>  merge_base=<error>")
         println("[FAIL] 1 issue(s) found:")
-        println("  - [git-base] could not determine base ref (no origin/master or HEAD~1; pass --base=<ref> or --all)")
+        println("  - [git-base] could not determine base ref (no origin/master, upstream/master, or non-merge HEAD~1; pass --base=<ref> or --all)")
         return 1
     end
     if !isempty(base)
@@ -625,7 +657,7 @@ function main()
     n_deps = check_project_deps!(failures, root, files)
     n_ws = check_whitespace!(failures, root, files; check_eof_newline = !check_all)
     cl_ok = check_changelog!(failures, root)
-    n_commits = check_identity!(failures, root, base, expected_email, allow_mixed_committer)
+    n_commits = check_identity!(failures, root, merge_base, expected_email, allow_mixed_committer)
     n_sec = check_secrets!(failures, root, files)
     check_forbidden_artifacts!(failures, root)
 
@@ -642,4 +674,6 @@ function main()
     return 1
 end
 
-exit(main())
+if abspath(PROGRAM_FILE) == @__FILE__
+    exit(main())
+end

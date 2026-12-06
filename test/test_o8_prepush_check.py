@@ -12,7 +12,25 @@ ROOT = Path(__file__).resolve().parent.parent
 PREPUSH_JL = ROOT / "scripts" / "prepush_check.jl"
 RUN_SH = ROOT / "run.sh"
 PROPOSAL_DIR = ROOT / "docs" / "analysis" / "proposals" / "o8-dev-loop"
-BASH_BIN = shutil.which("bash")
+
+
+def _find_bash() -> str | None:
+    if os.name == "nt":
+        git_bin = shutil.which("git")
+        if git_bin:
+            git_dir = Path(git_bin).resolve().parent
+            for rel in ("../bin/bash.exe", "bash.exe", "../usr/bin/bash.exe"):
+                cand = (git_dir / rel).resolve()
+                if cand.is_file():
+                    return str(cand)
+        found = shutil.which("bash")
+        if found and "system32" not in {p.lower() for p in Path(found).resolve().parts}:
+            return found
+        return None
+    return shutil.which("bash")
+
+
+BASH_BIN = _find_bash()
 
 
 def _write_lf(path: Path, text: str) -> None:
@@ -27,6 +45,8 @@ def _git(cwd: Path, *args: str, env=None) -> subprocess.CompletedProcess:
         ["git", "--no-optional-locks", "-C", str(cwd), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=merged_env,
         timeout=30,
     )
@@ -81,6 +101,8 @@ def _run_prepush(repo: Path, *extra_args: str, env=None) -> subprocess.Completed
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=merged_env,
         timeout=30,
     )
@@ -99,12 +121,12 @@ class TestO8PrepushCheck(unittest.TestCase):
     def test_run_sh_syntax_and_prepush_help(self):
         # Pass a POSIX-style path: str(RUN_SH) has backslashes on Windows, which bash treats as escapes.
         run_sh_posix = RUN_SH.as_posix()
-        syntax = subprocess.run([BASH_BIN, "-n", run_sh_posix], capture_output=True, text=True, timeout=10)
+        syntax = subprocess.run([BASH_BIN, "-n", run_sh_posix], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
-        help_res = subprocess.run([BASH_BIN, run_sh_posix, "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        help_res = subprocess.run([BASH_BIN, run_sh_posix, "prepush", "--help"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("Strictly additive pre-push sanity check", help_res.stdout)
-        usage_res = subprocess.run([BASH_BIN, run_sh_posix, "help"], cwd=ROOT, capture_output=True, text=True, timeout=10)
+        usage_res = subprocess.run([BASH_BIN, run_sh_posix, "help"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         self.assertEqual(usage_res.returncode, 0, usage_res.stderr)
         self.assertIn("prepush [args]", usage_res.stdout)
 
@@ -141,6 +163,14 @@ class TestO8PrepushCheck(unittest.TestCase):
             res_src = _run_prepush(repo, "--all")
             self.assertNotEqual(res_src.returncode, 0)
             self.assertIn("Project.toml [deps]", res_src.stdout)
+
+            # Multi-arg comma-separated using (`using Test, Random`) catches undeclared 2nd arg
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\nend\n")
+            _write_lf(repo / "test" / "runtests.jl", "using Test, Random\nusing Mini\n@test true\n")
+            res_multi = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_multi.returncode, 0)
+            self.assertIn("[project-deps]", res_multi.stdout)
+            self.assertIn("Random", res_multi.stdout)
 
     def test_catches_whitespace_crlf_eof_and_conflicts(self):
         with tempfile.TemporaryDirectory() as td:
@@ -282,6 +312,24 @@ class TestO8PrepushCheck(unittest.TestCase):
             res_env = _run_prepush(repo, "--all")
             self.assertNotEqual(res_env.returncode, 0)
             self.assertIn(".env", res_env.stdout)
+            self.assertEqual(_git(repo, "reset", "--", ".env").returncode, 0)
+            (repo / ".env").unlink()
+
+            # Subdirectory forbidden artifacts (kills basename(rel) -> rel mutants)
+            (repo / "sub").mkdir()
+            _write_lf(repo / "sub" / "rga_export.csv", "a,b\n1,2\n")
+            res_sub_rga = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_sub_rga.returncode, 0)
+            self.assertIn("[artifacts]", res_sub_rga.stdout)
+            self.assertIn("sub/rga_export.csv", res_sub_rga.stdout)
+            (repo / "sub" / "rga_export.csv").unlink()
+
+            _write_lf(repo / "sub" / ".env", "SECRET=1\n")
+            self.assertEqual(_git(repo, "add", "-f", "sub/.env").returncode, 0)
+            res_sub_env = _run_prepush(repo, "--all")
+            self.assertNotEqual(res_sub_env.returncode, 0)
+            self.assertIn("[artifacts]", res_sub_env.stdout)
+            self.assertIn("sub/.env", res_sub_env.stdout)
 
     def test_proposal_mermaid_and_json_schema_valid(self):
         proposal = (PROPOSAL_DIR / "PROPOSAL.md").read_text(encoding="utf-8")
@@ -505,7 +553,7 @@ class TestO8PrepushCheck(unittest.TestCase):
             # S-ROOT-1: --root=<cwd> (no trailing slash) prints root=.
             r_dot = subprocess.run(
                 ["julia", "--startup-file=no", f"--project={ROOT}", str(PREPUSH_JL), f"--root={repo}", "--all"],
-                cwd=repo, capture_output=True, text=True, timeout=30,
+                cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             )
             self.assertEqual(r_dot.returncode, 0, r_dot.stdout + r_dot.stderr)
             self.assertIn("root=.", r_dot.stdout)
@@ -549,7 +597,7 @@ class TestO8PrepushCheck(unittest.TestCase):
                 self.assertIn("unresolved git conflict marker", r_m.stdout)
             _write_lf(repo / "src" / "Mini.jl", "module Mini\nend\n")
 
-            # W-CATFILE-COND-EOF: ieol=="lf" blob with lone CR, LF worktree, default mode
+            # W-CATFILE-COND-EOF: ieol=="-text" blob with lone CR, LF worktree, default mode
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\ry = 2\nend\n")
             self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
             self.assertEqual(_git(repo, "commit", "-m", "lf+cr blob", env=id_env).returncode, 0)
@@ -558,7 +606,7 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertNotEqual(r_cf_eof.returncode, 0)
             self.assertIn("staged/committed blob contains lone CR", r_cf_eof.stdout)
 
-            # W-CATFILE-COND-WT: ieol=="lf" blob with lone CR, autocrlf=true + CRLF worktree, --all
+            # W-CATFILE-COND-WT: ieol=="-text" blob with lone CR, autocrlf=true + CRLF worktree, --all
             self.assertEqual(_git(repo, "config", "core.autocrlf", "true").returncode, 0)
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini\r\nx = 1\r\ny = 2\r\nend\r\n")
             r_cf_wt = _run_prepush(repo, "--all")
@@ -630,13 +678,24 @@ class TestO8PrepushCheck(unittest.TestCase):
                 "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
             }
 
-            # A-ENV-INVALID & A-ENV-MISMATCH
+            # A-ENV-INVALID & A-ENV-MISMATCH (author, committer, and STRATA_PREPUSH_EMAIL)
             r_einv = _run_prepush(repo, "--all", env={"GIT_AUTHOR_EMAIL": "bad@example.com"})
             self.assertNotEqual(r_einv.returncode, 0)
             self.assertIn("GIT_AUTHOR_EMAIL", r_einv.stdout)
             r_emis = _run_prepush(repo, "--all", "--check-project-author", env={"GIT_AUTHOR_EMAIL": "other@valid.org"})
             self.assertNotEqual(r_emis.returncode, 0)
             self.assertIn("GIT_AUTHOR_EMAIL", r_emis.stdout)
+
+            r_cinv = _run_prepush(repo, "--all", env={"GIT_COMMITTER_EMAIL": "bad@example.com"})
+            self.assertNotEqual(r_cinv.returncode, 0)
+            self.assertIn("GIT_COMMITTER_EMAIL", r_cinv.stdout)
+            r_cmis = _run_prepush(repo, "--all", "--check-project-author", env={"GIT_COMMITTER_EMAIL": "other@valid.org"})
+            self.assertNotEqual(r_cmis.returncode, 0)
+            self.assertIn("GIT_COMMITTER_EMAIL", r_cmis.stdout)
+
+            r_strata_env = _run_prepush(repo, "--all", env={"STRATA_PREPUSH_EMAIL": "other@valid.org"})
+            self.assertNotEqual(r_strata_env.returncode, 0)
+            self.assertIn("[identity]", r_strata_env.stdout)
 
             # A-PROJ-AUTHOR: --check-project-author catches commit mismatch without --expected-email
             (repo / "src" / "Mini.jl").write_bytes(b"module Mini\nx = 1\nend\n")
@@ -857,6 +916,8 @@ class TestO8PrepushCheck(unittest.TestCase):
                 input=commit_obj,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             self.assertEqual(mk.returncode, 0, mk.stderr)
@@ -866,6 +927,31 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
             self.assertIn("[identity]", res.stdout)
             self.assertIn("empty author name", res.stdout)
+
+            # Empty committer name must also be caught
+            commit_obj_c = (
+                f"tree {tree_sha}\n"
+                f"parent {parent_sha}\n"
+                "author Dustin Hess <strata.jl.dev@gmail.com> 1700000000 +0000\n"
+                "committer  <strata.jl.dev@gmail.com> 1700000000 +0000\n"
+                "\n"
+                "empty committer name\n"
+            )
+            mk_c = subprocess.run(
+                ["git", "--no-optional-locks", "-C", str(repo), "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
+                input=commit_obj_c,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(mk_c.returncode, 0, mk_c.stderr)
+            self.assertEqual(_git(repo, "update-ref", "HEAD", mk_c.stdout.strip()).returncode, 0)
+            res_c = _run_prepush(repo, "--base=HEAD~1")
+            self.assertNotEqual(res_c.returncode, 0, res_c.stdout + "\n" + res_c.stderr)
+            self.assertIn("[identity]", res_c.stdout)
+            self.assertIn("empty committer name", res_c.stdout)
 
     def test_docs_scrubbed_of_private_and_ci_refs(self):
         forbidden_re = re.compile(
@@ -882,6 +968,200 @@ class TestO8PrepushCheck(unittest.TestCase):
             with self.subTest(file=p.name):
                 txt = p.read_text(encoding="utf-8")
                 self.assertIsNone(forbidden_re.search(txt), f"Forbidden reference in {p}")
+
+    def test_orphan_branch_base_fails_with_git_base(self):
+        id_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            orig_branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+            self.assertEqual(_git(repo, "checkout", "--orphan", "orphan_branch").returncode, 0)
+            _write_lf(repo / "src" / "Orphan.jl", "x = 1\n")
+            self.assertEqual(_git(repo, "add", ".").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "orphan init", env=id_env).returncode, 0)
+
+            res = _run_prepush(repo, f"--base={orig_branch}")
+            self.assertNotEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertIn("[git-base]", res.stdout)
+            self.assertIn("no merge-base", res.stdout)
+
+    def test_merge_commit_and_github_web_squash_committer(self):
+        author_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "Dustin Hess",
+            "GIT_COMMITTER_EMAIL": "strata.jl.dev@gmail.com",
+        }
+        gh_squash_env = {
+            "GIT_AUTHOR_NAME": "Dustin Hess",
+            "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+            "GIT_COMMITTER_NAME": "GitHub",
+            "GIT_COMMITTER_EMAIL": "noreply@github.com",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            base_branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+
+            # Feature branch from initial commit
+            self.assertEqual(_git(repo, "checkout", "-b", "feature").returncode, 0)
+            _write_lf(repo / "src" / "Feature.jl", "module Feature\nx = 1\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Feature.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "feat: add Feature.jl", env=author_env).returncode, 0)
+
+            # Advance base branch with a GitHub squash-merged commit (committer = GitHub <noreply@github.com>)
+            self.assertEqual(_git(repo, "checkout", base_branch).returncode, 0)
+            _write_lf(repo / "src" / "Mini.jl", "module Mini\ny = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Mini.jl").returncode, 0)
+            self.assertEqual(_git(repo, "commit", "-m", "upstream squash (#99)", env=gh_squash_env).returncode, 0)
+            base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            # Catch-up merge into feature
+            self.assertEqual(_git(repo, "checkout", "feature").returncode, 0)
+            self.assertEqual(_git(repo, "merge", "--no-ff", base_branch, "-m", "Merge master into feature", env=author_env).returncode, 0)
+
+            # 1. With origin/master pointing to base_sha, prepush passes and checks only Feature.jl
+            self.assertEqual(_git(repo, "update-ref", "refs/remotes/origin/master", base_sha).returncode, 0)
+            res_om = _run_prepush(repo, "--expected-email=strata.jl.dev@gmail.com")
+            self.assertEqual(res_om.returncode, 0, res_om.stdout + "\n" + res_om.stderr)
+            self.assertIn("files=1", res_om.stdout)
+
+            # 2. Even with --base=HEAD~1 (traversing the merged GitHub squash commit), GitHub web committer is allowed
+            res_h1 = _run_prepush(repo, "--base=HEAD~1", "--expected-email=strata.jl.dev@gmail.com")
+            self.assertEqual(res_h1.returncode, 0, res_h1.stdout + "\n" + res_h1.stderr)
+
+            # 3. Without origin/master, upstream/master, or local master, merge-commit HEAD does NOT fall back to HEAD~1
+            self.assertEqual(_git(repo, "update-ref", "-d", "refs/remotes/origin/master").returncode, 0)
+            self.assertEqual(_git(repo, "branch", "-D", base_branch).returncode, 0)
+            res_no_base = _run_prepush(repo)
+            self.assertNotEqual(res_no_base.returncode, 0, res_no_base.stdout + "\n" + res_no_base.stderr)
+            self.assertIn("[git-base]", res_no_base.stdout)
+            self.assertIn("--base=<ref>", res_no_base.stdout)
+
+            # 4. upstream/master fallback resolves cleanly
+            self.assertEqual(_git(repo, "update-ref", "refs/remotes/upstream/master", base_sha).returncode, 0)
+            res_um = _run_prepush(repo)
+            self.assertEqual(res_um.returncode, 0, res_um.stdout + "\n" + res_um.stderr)
+            self.assertIn("base=upstream/master", res_um.stdout)
+            self.assertIn("files=1", res_um.stdout)
+
+            # 5. Non-GitHub mixed committer still fails
+            _write_lf(repo / "src" / "Feature.jl", "module Feature\nx = 2\nend\n")
+            self.assertEqual(_git(repo, "add", "src/Feature.jl").returncode, 0)
+            self.assertEqual(
+                _git(
+                    repo,
+                    "commit",
+                    "-m",
+                    "non-github mixed",
+                    env={
+                        "GIT_AUTHOR_NAME": "Dustin Hess",
+                        "GIT_AUTHOR_EMAIL": "strata.jl.dev@gmail.com",
+                        "GIT_COMMITTER_NAME": "Other",
+                        "GIT_COMMITTER_EMAIL": "other@valid.org",
+                    },
+                ).returncode,
+                0,
+            )
+            res_mixed = _run_prepush(repo)
+            self.assertNotEqual(res_mixed.returncode, 0)
+            self.assertIn("!= committer email", res_mixed.stdout)
+
+    def test_fail_closed_on_git_errors_and_signal_timeout(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            # Corrupt .git/index so git diff / git ls-files fail
+            (repo / ".git" / "index").write_bytes(b"CORRUPT")
+
+            for args in (("--base=HEAD",), ("--all",)):
+                res = _run_prepush(repo, *args)
+                self.assertNotEqual(res.returncode, 0, f"Expected failure on corrupt index for {args}: {res.stdout}")
+                self.assertNotIn("[PASS]", res.stdout)
+
+        # Direct Julia check for _git_eol_map, check_forbidden_artifacts!, and _run_git signal/timeout
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td), autocrlf="false")
+            (repo / ".git" / "index").write_bytes(b"CORRUPT")
+            jl_code = f"""
+            include({json.dumps(str(PREPUSH_JL))})
+            let
+                threw_eol = false
+                try
+                    _git_eol_map({json.dumps(str(repo))})
+                catch
+                    threw_eol = true
+                end
+                @assert threw_eol
+                threw_art = false
+                try
+                    check_forbidden_artifacts!(CheckFailure[], {json.dumps(str(repo))})
+                catch
+                    threw_art = true
+                end
+                @assert threw_art
+                println("FAIL_CLOSED_OK")
+            end
+            """
+            res_jl = subprocess.run(
+                ["julia", "--startup-file=no", f"--project={ROOT}", "-e", jl_code],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(res_jl.returncode, 0, res_jl.stdout + "\n" + res_jl.stderr)
+            self.assertIn("FAIL_CLOSED_OK", res_jl.stdout)
+
+        if os.name != "nt":
+            with tempfile.TemporaryDirectory() as td:
+                repo = _init_mini_repo(Path(td), autocrlf="false")
+                shim_dir = Path(td) / "shim"
+                shim_dir.mkdir()
+                git_shim = shim_dir / "git"
+                git_shim.write_text("#!/bin/sh\nkill -TERM $$\n", encoding="utf-8")
+                git_shim.chmod(0o755)
+                env_shim = os.environ.copy()
+                env_shim["PATH"] = f"{shim_dir}{os.pathsep}{env_shim.get('PATH', '')}"
+                jl_sig = f"""
+                include({json.dumps(str(PREPUSH_JL))})
+                rc, _ = _run_git({json.dumps(str(repo))}, ["status"])
+                @assert rc == 143 "expected 143, got $rc"
+                println("SIGNAL_OK")
+                """
+                res_sig = subprocess.run(
+                    ["julia", "--startup-file=no", f"--project={ROOT}", "-e", jl_sig],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env_shim,
+                    timeout=30,
+                )
+                self.assertEqual(res_sig.returncode, 0, res_sig.stdout + "\n" + res_sig.stderr)
+                self.assertIn("SIGNAL_OK", res_sig.stdout)
+
+                git_shim.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+                jl_to = f"""
+                include({json.dumps(str(PREPUSH_JL))})
+                rc, _ = _run_git({json.dumps(str(repo))}, ["status"]; timeout_s = 0.05)
+                @assert rc == 124 "expected 124, got $rc"
+                println("TIMEOUT_OK")
+                """
+                res_to = subprocess.run(
+                    ["julia", "--startup-file=no", f"--project={ROOT}", "-e", jl_to],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env_shim,
+                    timeout=30,
+                )
+                self.assertEqual(res_to.returncode, 0, res_to.stdout + "\n" + res_to.stderr)
+                self.assertIn("TIMEOUT_OK", res_to.stdout)
 
 
 if __name__ == "__main__":
