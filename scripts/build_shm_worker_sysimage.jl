@@ -14,7 +14,19 @@
 include(joinpath(@__DIR__, "trim_build_helper.jl"))
 include(joinpath(@__DIR__, "sysimage_cache_key.jl"))
 
-function _build_sysimage_inner(project::String, sys_out::String)::Int
+function _inner_project_dir(root::String)::String
+    active = Base.active_project()
+    if active !== nothing && !isempty(active)
+        return dirname(active)
+    end
+    return root
+end
+
+function _build_sysimage_inner(project::String, sys_out::String; expected_pc_version::String = "")::Int
+    actual_pc_ver = packagecompiler_version()
+    if !isempty(expected_pc_version) && actual_pc_ver != expected_pc_version
+        error("PackageCompiler version mismatch: key hashed $(expected_pc_version), inner build sees $(actual_pc_ver)")
+    end
     pkg_mod = try
         @eval import PackageCompiler
         Base.invokelatest(() -> getfield(Main, :PackageCompiler))
@@ -82,11 +94,13 @@ function main(args::Vector{String}; out_dir::Union{Nothing, String} = nothing,
     if build_inner
         sys_target = _parse_flag_value(args, "--sysimage-out=", "")
         isempty(sys_target) && error("--build-inner requires --sysimage-out=PATH")
-        return _build_sysimage_inner(worker_proj, sys_target)
+        expected_pc_ver = _parse_flag_value(args, "--expected-pc-version=", "")
+        return _build_sysimage_inner(worker_proj, sys_target; expected_pc_version = expected_pc_ver)
     end
 
     cache_dir = _parse_flag_value(args, "--cache-dir=", get(ENV, "STRATA_SYSIMAGE_CACHE", ""))
-    key_full = compute_worker_sysimage_key(worker_proj)
+    pc_ver = packagecompiler_version()
+    key_full = compute_worker_sysimage_key(worker_proj; packagecompiler = pc_ver)
     key16 = key_full[1:16]
 
     if print_key
@@ -118,7 +132,8 @@ function main(args::Vector{String}; out_dir::Union{Nothing, String} = nothing,
     fresh_out = joinpath(out_dir, "shm_worker.building.$(getpid())$(ext)")
     rm(fresh_out; force = true)
     try
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root $(@__FILE__) --build-inner --worker-project=$worker_proj --sysimage-out=$fresh_out`
+        inner_proj = _inner_project_dir(root)
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$inner_proj $(@__FILE__) --build-inner --worker-project=$worker_proj --sysimage-out=$fresh_out --expected-pc-version=$pc_ver`
         run_in_clean_tmpdir(cmd; prefix = "strata_sysimg_")
         if !(isfile(fresh_out) && filesize(fresh_out) > 0)
             println("No ShmBridge worker sysimage was built; $sys_out and the cache are unchanged.")

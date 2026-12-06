@@ -98,6 +98,162 @@ function _sorted_relative_files(dir::AbstractString)::Vector{String}
     return rels
 end
 
+function _strip_toml_comment(line::AbstractString)::String
+    in_dq = false
+    in_sq = false
+    esc = false
+    i = firstindex(line)
+    while i <= lastindex(line)
+        c = line[i]
+        if esc
+            esc = false
+        elseif in_dq
+            if c == '\\'
+                esc = true
+            elseif c == '"'
+                in_dq = false
+            end
+        elseif in_sq
+            if c == '\''
+                in_sq = false
+            end
+        else
+            if c == '"'
+                in_dq = true
+            elseif c == '\''
+                in_sq = true
+            elseif c == '#'
+                return String(SubString(line, firstindex(line), prevind(line, i)))
+            end
+        end
+        i = nextind(line, i)
+    end
+    return String(line)
+end
+
+function _parse_project_source_paths(proj_path::AbstractString)::Vector{Pair{String, String}}
+    isfile(proj_path) || return Pair{String, String}[]
+    out = Pair{String, String}[]
+    in_sources = false
+    sub_pkg = ""
+    sub_path = ""
+    sub_subdir = ""
+    flush_sub!() = begin
+        if !isempty(sub_pkg) && !isempty(sub_path)
+            rel = isempty(sub_subdir) ? sub_path : joinpath(sub_path, sub_subdir)
+            push!(out, sub_pkg => rel)
+        end
+        sub_pkg = ""
+        sub_path = ""
+        sub_subdir = ""
+    end
+    for raw_line in eachline(proj_path)
+        line = strip(_strip_toml_comment(raw_line))
+        isempty(line) && continue
+        if startswith(line, '[')
+            flush_sub!()
+            m_sub = match(r"^\[sources\.([A-Za-z0-9_.-]+)\]$", line)
+            if m_sub !== nothing
+                in_sources = false
+                sub_pkg = String(m_sub.captures[1])
+            elseif line == "[sources]"
+                in_sources = true
+            else
+                in_sources = false
+            end
+            continue
+        end
+        if in_sources
+            m_inline = match(r"^([A-Za-z0-9_.-]+)\s*=\s*\{(.*)\}$", line)
+            if m_inline !== nothing
+                pkg = String(m_inline.captures[1])
+                body = m_inline.captures[2]
+                mp = match(r"(?:^|,)\s*path\s*=\s*\"([^\"]+)\"", body)
+                if mp !== nothing
+                    ms = match(r"(?:^|,)\s*subdir\s*=\s*\"([^\"]+)\"", body)
+                    rel = ms === nothing ? String(mp.captures[1]) : joinpath(String(mp.captures[1]), String(ms.captures[1]))
+                    push!(out, pkg => rel)
+                end
+            end
+        elseif !isempty(sub_pkg)
+            mp = match(r"^path\s*=\s*\"([^\"]+)\"$", line)
+            if mp !== nothing
+                sub_path = String(mp.captures[1])
+            end
+            ms = match(r"^subdir\s*=\s*\"([^\"]+)\"$", line)
+            if ms !== nothing
+                sub_subdir = String(ms.captures[1])
+            end
+        end
+    end
+    flush_sub!()
+    return out
+end
+
+function _parse_manifest_paths(manifest_path::AbstractString)::Vector{Pair{String, String}}
+    isfile(manifest_path) || return Pair{String, String}[]
+    out = Pair{String, String}[]
+    cur_pkg = ""
+    cur_path = ""
+    flush_pkg!() = begin
+        if !isempty(cur_pkg) && !isempty(cur_path)
+            push!(out, cur_pkg => cur_path)
+        end
+        cur_pkg = ""
+        cur_path = ""
+    end
+    for raw_line in eachline(manifest_path)
+        line = strip(_strip_toml_comment(raw_line))
+        isempty(line) && continue
+        if startswith(line, '[')
+            flush_pkg!()
+            m_hdr = match(r"^\[\[(?:deps\.)?([A-Za-z0-9_.-]+)\]\]$", line)
+            if m_hdr !== nothing
+                cur_pkg = String(m_hdr.captures[1])
+            end
+            continue
+        end
+        if !isempty(cur_pkg)
+            mp = match(r"^path\s*=\s*\"([^\"]+)\"$", line)
+            if mp !== nothing
+                cur_path = String(mp.captures[1])
+            end
+        end
+    end
+    flush_pkg!()
+    return out
+end
+
+function _collect_local_path_deps(project_dir::AbstractString)::Vector{Pair{String, String}}
+    root_abs = normpath(abspath(project_dir))
+    visited_dirs = Set{String}([root_abs])
+    seen_pairs = Set{Tuple{String, String}}()
+    deps = Pair{String, String}[]
+    queue = String[root_abs]
+    while !isempty(queue)
+        cur_dir = popfirst!(queue)
+        raw_entries = vcat(
+            _parse_project_source_paths(joinpath(cur_dir, "Project.toml")),
+            _parse_manifest_paths(joinpath(cur_dir, "Manifest.toml")),
+        )
+        for (pkg, raw_p) in raw_entries
+            dep_abs = isabspath(raw_p) ? normpath(raw_p) : normpath(abspath(joinpath(cur_dir, raw_p)))
+            dep_abs == root_abs && continue
+            key = (pkg, dep_abs)
+            if !(key in seen_pairs)
+                push!(seen_pairs, key)
+                push!(deps, pkg => dep_abs)
+            end
+            if isdir(dep_abs) && !(dep_abs in visited_dirs)
+                push!(visited_dirs, dep_abs)
+                push!(queue, dep_abs)
+            end
+        end
+    end
+    sort!(deps; by = p -> (p.first, p.second))
+    return deps
+end
+
 function compute_worker_sysimage_key(project_dir::AbstractString;
                                      packagecompiler::AbstractString = packagecompiler_version(),
                                      script_dir::AbstractString = @__DIR__,
@@ -122,6 +278,22 @@ function compute_worker_sysimage_key(project_dir::AbstractString;
         end
     else
         append!(buf, codeunits("MISSING:src\n"))
+    end
+    for (pkg, dep_dir) in _collect_local_path_deps(project_dir)
+        dep_proj = joinpath(dep_dir, "Project.toml")
+        if isfile(dep_proj)
+            _append_framed!(buf, "DEP_FILE", "$(pkg)/Project.toml", read(dep_proj))
+        else
+            append!(buf, codeunits("MISSING:DEP_FILE:$(pkg)/Project.toml\n"))
+        end
+        dep_src = joinpath(dep_dir, "src")
+        if isdir(dep_src)
+            for rel in _sorted_relative_files(dep_src)
+                _append_framed!(buf, "DEP_SRC", "$(pkg)/$(rel)", read(joinpath(dep_src, rel)))
+            end
+        else
+            append!(buf, codeunits("MISSING:DEP_SRC:$(pkg)/src\n"))
+        end
     end
     for name in WORKER_SYSIMAGE_SCRIPTS
         spath = joinpath(script_dir, name)
