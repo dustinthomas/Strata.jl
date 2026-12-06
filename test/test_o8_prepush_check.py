@@ -1102,6 +1102,13 @@ class TestO8PrepushCheck(unittest.TestCase):
                     threw_art = true
                 end
                 @assert threw_art
+                threw_collect = false
+                try
+                    _collect_target_files({json.dumps(str(repo))}, "", false)
+                catch
+                    threw_collect = true
+                end
+                @assert threw_collect
                 println("FAIL_CLOSED_OK")
             end
             """
