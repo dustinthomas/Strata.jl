@@ -439,6 +439,13 @@ case "$cmd" in
             echo "ERROR: trimmed shm-lab 2-process failed worker IPC gate (worker_frames_received='${rx:-none}')" >&2
             exit 1
         fi
+        # UI only: the dropdown is selected, no stock-Julia worker is spawned.
+        check_zero_alloc_headless "trimmed shm-lab sim=lorenz" \
+            ./build/strata_shm_workbench --headless --backend=cpu --frames=20 --sim=lorenz
+        check_zero_alloc_headless "trimmed shm-lab sim=gray-scott" \
+            ./build/strata_shm_workbench --headless --backend=cpu --frames=20 --sim=gray-scott
+        check_zero_alloc_headless "trimmed shm-lab sim=spectrum" \
+            ./build/strata_shm_workbench --headless --backend=cpu --frames=20 --sim=spectrum
         ;;
     shm-lab)
         shift
