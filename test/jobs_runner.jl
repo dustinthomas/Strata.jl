@@ -33,7 +33,19 @@ const _RUNNER_DEFAULT_WEIGHTS = Dict{String, Float64}(
     "test_dev_live_e2e.jl" => 5.0,
     "test_m12_qt_widgets.jl" => 5.0,
     "test_showcase_example.jl" => 5.0,
+    "test_o10_windows_gauntlet.jl" => 70.0,
 )
+
+const _DEFAULT_WORKER_TIMEOUT_S = 600.0
+
+function _parse_worker_timeout_s(spec::AbstractString)::Float64
+    s = strip(String(spec))
+    isempty(s) && return _DEFAULT_WORKER_TIMEOUT_S
+    v = tryparse(Float64, s)
+    (v === nothing || !isfinite(v) || v <= 0.0) &&
+        error("Invalid STRATA_TEST_WORKER_TIMEOUT_S=$(repr(spec)): expected positive number of seconds")
+    return v
+end
 
 function _parse_test_jobs(spec::AbstractString)::Int
     s = strip(String(spec))
@@ -67,11 +79,22 @@ function partition_test_lanes(
     end
 
     sort!(parallel_candidates; by = x -> (-get(weights, x[2], 1.0), x[1]))
-    loads = fill(0.0, n_lanes - 1)
-    for (_, f) in parallel_candidates
-        rel_lane = argmin(loads)
-        push!(lanes[1 + rel_lane], f)
-        loads[rel_lane] += get(weights, f, 1.0)
+    if isempty(lanes[1]) && !isempty(parallel_candidates)
+        # No serial-lane files in this bucket: distribute across all 1..n_lanes so
+        # lane 1 is non-empty and all N workers share the parallel workload.
+        loads = fill(0.0, n_lanes)
+        for (_, f) in parallel_candidates
+            target = argmin(loads)
+            push!(lanes[target], f)
+            loads[target] += get(weights, f, 1.0)
+        end
+    else
+        loads = fill(0.0, n_lanes - 1)
+        for (_, f) in parallel_candidates
+            rel_lane = argmin(loads)
+            push!(lanes[1 + rel_lane], f)
+            loads[rel_lane] += get(weights, f, 1.0)
+        end
     end
     return lanes
 end
@@ -173,6 +196,51 @@ function _load_path_with_stdlib(env = ENV)
     return lp * sep * "@stdlib"
 end
 
+function _kill_proc_tree(proc, pid::Int)
+    if Sys.iswindows()
+        if pid > 0
+            try
+                run(pipeline(ignorestatus(`taskkill /F /T /PID $pid`); stdout = devnull, stderr = devnull); wait = true)
+            catch
+            end
+        end
+        try
+            kill(proc, Base.SIGKILL)
+        catch
+        end
+    else
+        if pid > 1
+            try
+                ccall(:kill, Cint, (Cint, Cint), -pid, 9)
+            catch
+            end
+        end
+        try
+            kill(proc, Base.SIGKILL)
+        catch
+        end
+    end
+    return nothing
+end
+
+function _run_proc_bounded(cmd::Cmd, log_path::AbstractString, timeout_s::Real; reap_s::Real = 15.0)
+    cmd_run = Sys.isunix() ? Cmd(cmd; detach = true) : cmd
+    proc = run(pipeline(ignorestatus(cmd_run); stdout = log_path, stderr = log_path); wait = false)
+    pid = try Int(getpid(proc)) catch; 0 end
+    timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
+    if timed_out
+        _kill_proc_tree(proc, pid)
+    end
+    exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
+    out = isfile(log_path) ? read(log_path, String) : ""
+    rc = if timed_out
+        exited ? (proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 124)) : 124
+    else
+        proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 0)
+    end
+    return (rc = rc, out = out, timed_out = timed_out, exited = exited)
+end
+
 function run_test_jobs(;
     root::AbstractString = normpath(joinpath(@__DIR__, "..")),
     n_jobs::Int = _parse_test_jobs(get(ENV, "STRATA_TEST_JOBS", "1")),
@@ -181,8 +249,11 @@ function run_test_jobs(;
     test_dir_override::Union{Nothing, String} = nothing,
     fixture_mode::Bool = false,
     quiet::Bool = false,
+    worker_timeout_s::Real = _parse_worker_timeout_s(get(ENV, "STRATA_TEST_WORKER_TIMEOUT_S", "")),
 )::Int
     n_jobs >= 1 || error("n_jobs must be >= 1, got $n_jobs")
+    (isfinite(Float64(worker_timeout_s)) && Float64(worker_timeout_s) > 0.0) ||
+        error("worker_timeout_s must be positive and finite, got $worker_timeout_s")
     root_abs = abspath(String(root))
     julia_exe = first(Base.julia_cmd().exec)
 
@@ -209,30 +280,30 @@ function run_test_jobs(;
 
     lanes = partition_test_lanes(target_files, n_jobs; weights = weights)
 
-    if !fixture_mode
-        # Precompile Strata once before spawning parallel workers so workers hit warm caches.
-        pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
-        pre_lp = _load_path_with_stdlib()
-        if pre_lp !== nothing
-            pre_cmd = addenv(pre_cmd, "JULIA_LOAD_PATH" => pre_lp)
-        end
-        pre_buf = IOBuffer()
-        pre_proc = run(pipeline(ignorestatus(pre_cmd); stdout = pre_buf, stderr = pre_buf); wait = false)
-        wait(pre_proc)
-        if !success(pre_proc)
-            pre_out = String(take!(pre_buf))
-            if !isempty(pre_out)
-                print(stderr, pre_out)
-                endswith(pre_out, '\n') || println(stderr)
-            end
-            return 1
-        end
-    end
-
     tmp_root = mktempdir(; prefix = "strata_jobs_")
-    worker_results = Vector{NamedTuple{(:lane, :rc, :out, :summary, :expected_files), Tuple{Int, Int, String, Any, Int}}}(undef, length(lanes))
+    worker_results = Vector{NamedTuple{(:lane, :rc, :out, :summary, :expected_files, :timed_out), Tuple{Int, Int, String, Any, Int, Bool}}}(undef, length(lanes))
 
     try
+        if !fixture_mode
+            # Precompile Strata once before spawning parallel workers so workers hit warm caches.
+            pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
+            pre_lp = _load_path_with_stdlib()
+            if pre_lp !== nothing
+                pre_cmd = addenv(pre_cmd, "JULIA_LOAD_PATH" => pre_lp)
+            end
+            pre_res = _run_proc_bounded(pre_cmd, joinpath(tmp_root, "precompile.log"), worker_timeout_s)
+            if pre_res.timed_out || pre_res.rc != 0
+                if !isempty(pre_res.out)
+                    print(stderr, pre_res.out)
+                    endswith(pre_res.out, '\n') || println(stderr)
+                end
+                if pre_res.timed_out
+                    println(stderr, "ERROR: Strata precompile timed out after $(worker_timeout_s)s")
+                end
+                return 1
+            end
+        end
+
         @sync for lane_idx in 1:length(lanes)
             lane_files = lanes[lane_idx]
             is_lane1 = (lane_idx == 1)
@@ -243,6 +314,7 @@ function run_test_jobs(;
                     out = "",
                     summary = (pass = 0, fail = 0, error = 0, broken = 0, files = 0),
                     expected_files = 0,
+                    timed_out = false,
                 )
                 continue
             end
@@ -260,9 +332,7 @@ function run_test_jobs(;
                 w_env = copy(ENV)
                 # Preserve parent Julia depot before redirecting HOME/USERPROFILE so
                 # workers reuse precompiled packages instead of rebuilding in w_home/.julia.
-                if isempty(strip(get(w_env, "JULIA_DEPOT_PATH", "")))
-                    w_env["JULIA_DEPOT_PATH"] = join(DEPOT_PATH, Sys.iswindows() ? ";" : ":")
-                end
+                w_env["JULIA_DEPOT_PATH"] = join(DEPOT_PATH, Sys.iswindows() ? ";" : ":")
                 w_env["TMPDIR"] = w_tmp
                 w_env["TEMP"] = w_tmp
                 w_env["TMP"] = w_tmp
@@ -283,22 +353,22 @@ function run_test_jobs(;
                 end
 
                 cmd = Cmd(base_cmd; env = w_env, dir = root_abs)
-                out_buf = IOBuffer()
-                proc = run(pipeline(ignorestatus(cmd); stdout = out_buf, stderr = out_buf); wait = false)
-                wait(proc)
-                out_str = String(take!(out_buf))
-                rc = proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 0)
+                res = _run_proc_bounded(cmd, joinpath(w_tmp, "worker.log"), worker_timeout_s)
                 worker_results[lane_idx] = (
                     lane = lane_idx,
-                    rc = rc,
-                    out = out_str,
-                    summary = _parse_worker_summary(out_str),
+                    rc = res.rc,
+                    out = res.out,
+                    summary = _parse_worker_summary(res.out),
                     expected_files = length(lane_files),
+                    timed_out = res.timed_out,
                 )
             end
         end
     finally
-        rm(tmp_root; recursive = true, force = true)
+        try
+            rm(tmp_root; recursive = true, force = true)
+        catch
+        end
     end
     return _aggregate_worker_results(worker_results, target_files, lanes; quiet = quiet).rc
 end
@@ -317,12 +387,16 @@ function _aggregate_worker_results(
     any_failed = false
 
     for r in worker_results
-        if !quiet && !isempty(r.out)
-            println("\n--- Worker Lane $(r.lane) (files=$(r.expected_files), rc=$(r.rc)) ---")
-            print(r.out)
-            endswith(r.out, '\n') || println()
+        r_timed_out = hasproperty(r, :timed_out) && r.timed_out
+        if !quiet && (!isempty(r.out) || r_timed_out)
+            to_tag = r_timed_out ? ", timed_out=true" : ""
+            println("\n--- Worker Lane $(r.lane) (files=$(r.expected_files), rc=$(r.rc)$(to_tag)) ---")
+            if !isempty(r.out)
+                print(r.out)
+                endswith(r.out, '\n') || println()
+            end
         end
-        if r.rc != 0
+        if r.rc != 0 || r_timed_out
             any_failed = true
         end
         if r.summary === nothing

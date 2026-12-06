@@ -119,34 +119,45 @@ end
 # Run `cmd` with output sent to a file, wait at most `timeout_s`, then kill it (and its process
 # group when `group_kill`) and wait at most `reap_s` for it to exit. Never blocks past those bounds.
 function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
-    mktempdir() do td
-        out_path = joinpath(td, "out.txt")
-        proc = run(pipeline(ignorestatus(cmd); stdout = out_path, stderr = out_path); wait = false)
-        pgid = (group_kill && Sys.isunix()) ? (try Int(getpid(proc)) catch; 0 end) : 0
-        timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
-        if timed_out
-            if Sys.isunix() && pgid > 1
+    td = mktempdir()
+    out_path = joinpath(td, "out.txt")
+    proc = run(pipeline(ignorestatus(cmd); stdout = out_path, stderr = out_path); wait = false)
+    pid = try Int(getpid(proc)) catch; 0 end
+    pgid = (group_kill && Sys.isunix()) ? pid : 0
+    timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
+    if timed_out
+        if Sys.iswindows()
+            if pid > 0
                 try
-                    ccall(:kill, Cint, (Cint, Cint), -pgid, 9)
+                    run(pipeline(ignorestatus(`taskkill /F /T /PID $pid`); stdout = devnull, stderr = devnull); wait = true)
                 catch
                 end
             end
+        elseif Sys.isunix() && pgid > 1
             try
-                kill(proc, Base.SIGKILL)
+                ccall(:kill, Cint, (Cint, Cint), -pgid, 9)
             catch
             end
         end
-        exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
-        txt = isfile(out_path) ? read(out_path, String) : ""
-        return (
-            proc = proc,
-            pgid = pgid,
-            timed_out = timed_out,
-            exited = exited,
-            rc = exited ? _o9_exit_code(proc) : -1,
-            out = txt,
-        )
+        try
+            kill(proc, Base.SIGKILL)
+        catch
+        end
     end
+    exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
+    txt = isfile(out_path) ? read(out_path, String) : ""
+    try
+        rm(td; recursive = true, force = true)
+    catch
+    end
+    return (
+        proc = proc,
+        pgid = pgid,
+        timed_out = timed_out,
+        exited = exited,
+        rc = exited ? _o9_exit_code(proc) : -1,
+        out = txt,
+    )
 end
 
 # The checks for the "worker mode with no files exits non-zero" real-subprocess test.
@@ -202,7 +213,25 @@ end
 
         meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
         all_files = meta.all_files
-        @test length(all_files) == 56
+        @test length(all_files) == 57
+
+        # Independent expected serial-lane set (kills SERIAL_LANE_FILES = Set{String}())
+        expected_serial_set = Set{String}([
+            "test_m12_dnd_window.jl",
+            "test_shm_bridge.jl",
+            "test_m12_shm_v2.jl",
+            "test_shm_example.jl",
+            "test_dev_live_e2e.jl",
+            "test_io_poll.jl",
+            "test_app_shell.jl",
+            "test_sprites_audio.jl",
+            "test_png_cache.jl",
+            "test_typography.jl",
+            "test_m13_unicode_atlas.jl",
+        ])
+        @test serial_set == expected_serial_set
+        @test issubset(expected_serial_set, Set(all_files))
+        @test getfield(runner, :_RUNNER_DEFAULT_WEIGHTS) == meta.weights
 
         # N=1 preserves exact sequential list
         lanes1 = Base.invokelatest(partition_fn, all_files, 1; weights = meta.weights)
@@ -226,11 +255,18 @@ end
             if length(lanes) == n
                 for k in 2:n
                     @test !isempty(lanes[k])
-                    @test all(f -> !(f in serial_set), lanes[k])
+                    @test all(f -> !(f in expected_serial_set), lanes[k])
                 end
             end
-            expected_serial = String[f for f in all_files if f in serial_set]
+            expected_serial = String[f for f in all_files if f in expected_serial_set]
             @test lanes[1] == expected_serial
+            if n == 3
+                lane_limits = findfirst(l -> "test_png_limits.jl" in l, lanes)
+                lane_o10 = findfirst(l -> "test_o10_windows_gauntlet.jl" in l, lanes)
+                @test lane_limits in (2, 3)
+                @test lane_o10 in (2, 3)
+                @test lane_limits != lane_o10
+            end
         end
 
         # Composition with STRATA_TEST_SHARD: shard picks bucket, JOBS=2 partitions inside it
@@ -242,10 +278,50 @@ end
             sh_comb = vcat(sh_lanes...)
             @test length(sh_comb) == length(bucket)
             @test Set(sh_comb) == Set(bucket)
-            if length(sh_lanes) == 2
-                @test all(f -> !(f in serial_set), sh_lanes[2])
+            if length(sh_lanes) == 2 && any(f -> f in expected_serial_set, bucket)
+                @test all(f -> !(f in expected_serial_set), sh_lanes[2])
             end
         end
+
+        # Shards with zero SERIAL_LANE_FILES (e.g. from 4/6/12-way sharding) must keep lane 1
+        # non-empty and pass real test/runtests.jl "Runtime worker include count guard" across all lanes.
+        zero_serial_specs = String[]
+        for n_sh in (4, 6, 12)
+            s_map_z = Base.invokelatest(meta.assign_shards, all_files, n_sh)
+            found_k = 0
+            for sh_k in 1:n_sh
+                bucket_z = String[f for f in all_files if s_map_z[f] == sh_k]
+                if !isempty(bucket_z) && !any(f -> f in expected_serial_set, bucket_z)
+                    found_k == 0 && (found_k = sh_k)
+                    push!(zero_serial_specs, "$(sh_k)/$(n_sh)")
+                    z_lanes = Base.invokelatest(partition_fn, bucket_z, 2; weights = meta.weights)
+                    @test !isempty(z_lanes[1])
+                    if length(bucket_z) >= 2
+                        @test !isempty(z_lanes[2])
+                    end
+                    @test Set(vcat(z_lanes...)) == Set(bucket_z)
+                    for (li, lf) in enumerate(z_lanes)
+                        isempty(lf) && continue
+                        res_z = _o9_eval_runtests_gating(
+                            _O9_RUNTESTS_JL,
+                            Dict{String, String}(
+                                "STRATA_TEST_WORKER_MODE" => "1",
+                                "STRATA_TEST_WORKER_FILES" => join(lf, ","),
+                                "STRATA_TEST_WORKER_INLINE" => li == 1 ? "1" : "0",
+                                "STRATA_TEST_WORKER_CI_SHARDING" => li == 1 ? "1" : "0",
+                            ),
+                        )
+                        @test res_z.fails == 0
+                        @test res_z.errors == 0
+                        expected_inc = li == 1 ? vcat(lf, ["test_ci_sharding.jl", "test_o9_jobs.jl"]) : lf
+                        @test res_z.included == expected_inc
+                    end
+                    break
+                end
+            end
+            n_sh == 12 && @test found_k >= 1
+        end
+        @test !isempty(zero_serial_specs)
     end
 
 
@@ -526,13 +602,18 @@ end
             @test rc_empty != 0
         end
 
-        # Non-fixture worker env, empty lane 1 execution (kills R12, R13, R18), per-worker cache/home redirects (item 9)
+        # Non-fixture worker env, zero-serial-file lane distribution (kills R12, R13, R18),
+        # per-worker cache/home redirects (item 9), tmp_root cleanup, and isolated depot.
         mktempdir() do td
             fake_proj = joinpath(td, "fake_proj")
             log_dir = joinpath(td, "env_logs")
+            depot_dir = joinpath(td, "depot")
             mkpath(joinpath(fake_proj, "src"))
             mkpath(joinpath(fake_proj, "test"))
             mkpath(log_dir)
+            mkpath(depot_dir)
+            sep = Sys.iswindows() ? ";" : ":"
+            isolated_depot = depot_dir * sep * join(DEPOT_PATH, sep)
 
             write(
                 joinpath(fake_proj, "Project.toml"),
@@ -575,8 +656,8 @@ end
                 """,
             )
 
-            # Use non-serial files so lanes[1] is empty while lanes[2] holds both files
-            rc_env = withenv("O9_ENV_LOG_DIR" => log_dir) do
+            # Non-serial files distribute across lanes 1 and 2 (f1.jl in lane 1, f2.jl in lane 2)
+            rc_env = withenv("O9_ENV_LOG_DIR" => log_dir, "JULIA_DEPOT_PATH" => isolated_depot) do
                 Base.invokelatest(
                     run_jobs_fn;
                     root = fake_proj,
@@ -601,8 +682,8 @@ end
                 push!(recs, d)
             end
 
-            lane1_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "", recs)
-            lane2_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "f1.jl,f2.jl", recs)
+            lane1_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "f1.jl", recs)
+            lane2_recs = filter(d -> get(d, "STRATA_TEST_WORKER_FILES", "") == "f2.jl", recs)
             @test length(lane1_recs) == 1
             @test length(lane2_recs) == 1
 
@@ -617,6 +698,7 @@ end
                 @test r2["STRATA_TEST_WORKER_CI_SHARDING"] == "0"
                 @test !isempty(r1["JULIA_DEPOT_PATH"])
                 @test !isempty(r2["JULIA_DEPOT_PATH"])
+                @test !isdir(dirname(r1["TMPDIR"]))
 
                 for k in ("TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "LOCALAPPDATA", "HOME", "USERPROFILE")
                     @test !isempty(r1[k])
@@ -637,9 +719,9 @@ end
             write(joinpath(no_pkg_env, "Project.toml"), "[deps]\n")
             log_dir_stdlib = joinpath(td, "env_logs_stdlib")
             mkpath(log_dir_stdlib)
-            sep = Sys.iswindows() ? ";" : ":"
             rc_stdlib = withenv(
                 "O9_ENV_LOG_DIR" => log_dir_stdlib,
+                "JULIA_DEPOT_PATH" => isolated_depot,
                 "JULIA_LOAD_PATH" => "@" * sep * no_pkg_env,
             ) do
                 Base.invokelatest(
@@ -663,33 +745,30 @@ end
             empty_pre = addenv(
                 Cmd(`$julia_exe --startup-file=no --project=$fake_proj -e "using Pkg; Pkg.precompile()"`; dir = fake_proj),
                 "JULIA_LOAD_PATH" => empty_lp,
+                "JULIA_DEPOT_PATH" => isolated_depot,
             )
-            empty_buf = IOBuffer()
-            empty_proc = run(pipeline(ignorestatus(empty_pre); stdout = empty_buf, stderr = empty_buf); wait = false)
-            wait(empty_proc)
-            @test success(empty_proc)
+            r_empty_pre = _o9_run_bounded(empty_pre, 120.0; group_kill = Sys.isunix())
+            @test !r_empty_pre.timed_out
+            @test r_empty_pre.exited
+            @test r_empty_pre.rc == 0
 
             # Precompile failure must surface output to stderr rather than swallowing to devnull
             write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nfunction broken(\nend\n")
             julia_exe = first(Base.julia_cmd().exec)
-            pre_err = IOBuffer()
             pre_script = """
             include($(repr(_O9_RUNNER_JL)))
             rc = run_test_jobs(; root = $(repr(fake_proj)), n_jobs = 2, files_override = String["f1.jl"], fixture_mode = false, quiet = true)
             exit(rc)
             """
-            pre_proc = run(
-                pipeline(
-                    ignorestatus(Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT -e $pre_script`; dir = _O9_ROOT));
-                    stdout = devnull,
-                    stderr = pre_err,
-                );
-                wait = false,
+            pre_cmd = addenv(
+                Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT -e $pre_script`; dir = _O9_ROOT),
+                "JULIA_DEPOT_PATH" => isolated_depot,
             )
-            wait(pre_proc)
-            pre_err_txt = String(take!(pre_err))
-            @test pre_proc.exitcode != 0
-            @test !isempty(strip(pre_err_txt))
+            r_pre_fail = _o9_run_bounded(pre_cmd, 120.0; group_kill = Sys.isunix())
+            @test !r_pre_fail.timed_out
+            @test r_pre_fail.exited
+            @test r_pre_fail.rc != 0
+            @test !isempty(strip(r_pre_fail.out))
         end
 
         # Direct unit killers for _aggregate_worker_results (isolate r.rc != 0 from summary.fail > 0)
@@ -836,5 +915,217 @@ end
         @test agg_empty.fail == 1
         @test agg_empty.error == 0
         @test agg_empty.files == 0
+
+        # Multi-summary _parse_worker_summary takes the last summary line
+        parse_sum_fn = getfield(runner, :_parse_worker_summary)
+        multi_sum = Base.invokelatest(
+            parse_sum_fn,
+            "STRATA_WORKER_SUMMARY pass=1 fail=1 error=0 broken=0 files=1\nSTRATA_WORKER_SUMMARY pass=5 fail=0 error=0 broken=1 files=2\n",
+        )
+        @test multi_sum == (pass = 5, fail = 0, error = 0, broken = 1, files = 2)
+
+        # timed_out=true with rc=0 and clean summary must still fail
+        agg_timed_out = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 1), expected_files = 1, timed_out = true),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2, timed_out = false),
+            ],
+            t_files,
+            t_lanes;
+            quiet = true,
+        )
+        @test agg_timed_out.rc != 0
+
+        # Mismatched lanes vs target_files must fail
+        agg_lane_mismatch = Base.invokelatest(
+            agg_fn,
+            [
+                (lane = 1, rc = 0, out = "", summary = (pass = 2, fail = 0, error = 0, broken = 0, files = 1), expected_files = 1),
+                (lane = 2, rc = 0, out = "", summary = (pass = 4, fail = 0, error = 0, broken = 0, files = 2), expected_files = 2),
+            ],
+            t_files,
+            Vector{String}[String["a.jl"], String["b.jl"]];
+            quiet = true,
+        )
+        @test agg_lane_mismatch.rc != 0
+    end
+
+    @testset "Worker timeout config & forced-hang worker termination" begin
+        parse_to = getfield(runner, :_parse_worker_timeout_s)
+        run_jobs_fn = getfield(runner, :run_test_jobs)
+
+        @test Base.invokelatest(parse_to, "") == 600.0
+        @test Base.invokelatest(parse_to, " 45.5 ") == 45.5
+        for bad in ("0", "-1", "abc", "NaN", "Inf")
+            @test_throws ErrorException Base.invokelatest(parse_to, bad)
+        end
+
+        mktempdir() do td
+            proj = joinpath(td, "hang_proj")
+            tdir = joinpath(proj, "test")
+            mkpath(tdir)
+            write(joinpath(proj, "Project.toml"), "name = \"HangFixture\"\nversion = \"0.1.0\"\n\n[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n")
+            write(joinpath(tdir, "ok.jl"), "@test 1 + 1 == 2\n")
+            write(joinpath(tdir, "hang.jl"), "println(\"STRATA_WORKER_SUMMARY pass=1 fail=0 error=0 broken=0 files=1\")\nflush(stdout)\nsleep(600)\n")
+
+            t0 = time()
+            rc_to = Base.invokelatest(
+                run_jobs_fn;
+                root = proj,
+                n_jobs = 2,
+                files_override = String["ok.jl", "hang.jl"],
+                test_dir_override = tdir,
+                fixture_mode = true,
+                quiet = true,
+                worker_timeout_s = 3.0,
+            )
+            dt = time() - t0
+            @test rc_to != 0
+            @test dt < 30.0
+        end
+    end
+
+    @testset "End-to-end shard composition against real runtests.jl guard" begin
+        run_jobs_fn = getfield(runner, :run_test_jobs)
+        rt_src = read(_O9_RUNTESTS_JL, String)
+        m_help = match(
+            r"(# --- BEGIN STRATA_TEST_SHARD HELPERS ---\r?\n.*?\r?\n# --- END STRATA_TEST_SHARD HELPERS ---)"s,
+            rt_src,
+        )
+        @test m_help !== nothing
+        helpers_block = String(m_help.captures[1])
+        load_meta = getfield(runner, :_load_runtests_shard_meta)
+        meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
+
+        mktempdir() do td
+            sh_proj = joinpath(td, "shard_proj")
+            sh_src = joinpath(sh_proj, "src")
+            sh_test = joinpath(sh_proj, "test")
+            sh_depot = joinpath(td, "depot")
+            mkpath(sh_src)
+            mkpath(sh_test)
+            mkpath(sh_depot)
+
+            write(
+                joinpath(sh_proj, "Project.toml"),
+                "name = \"ShardGuardProj\"\nuuid = \"22222222-3333-4444-5555-666666666666\"\nversion = \"0.1.0\"\n\n[deps]\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n",
+            )
+            write(joinpath(sh_src, "ShardGuardProj.jl"), "module ShardGuardProj\nend\n")
+            for f in meta.all_files
+                write(joinpath(sh_test, f), "@test true\n")
+            end
+            write(
+                joinpath(sh_test, "runtests.jl"),
+                """
+                using Test
+                $helpers_block
+                @testset "ShardGuardOuter" begin
+                    _worker_mode = get(ENV, "STRATA_TEST_WORKER_MODE", "") == "1"
+                    _outer_ts = Test.get_testset()
+                    _included_files = String[]
+                    _w_files = String[]
+                    try
+                        if _worker_mode
+                            _w_files = String[String(strip(s)) for s in split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ',') if !isempty(strip(s))]
+                            for _wf in _w_files
+                                include(_wf)
+                                push!(_included_files, _wf)
+                            end
+                            @testset "Runtime worker include count guard" begin
+                                @test !isempty(_w_files)
+                                @test length(_included_files) >= 1
+                                @test length(_included_files) == length(_w_files)
+                                @test _included_files == _w_files
+                            end
+                        end
+                    finally
+                        if _worker_mode
+                            _tc = Test.get_test_counts(_outer_ts)
+                            println("STRATA_WORKER_SUMMARY pass=\$(_tc.passes + _tc.cumulative_passes) fail=\$(_tc.fails + _tc.cumulative_fails) error=\$(_tc.errors + _tc.cumulative_errors) broken=\$(_tc.broken + _tc.cumulative_broken) files=\$(length(_included_files))")
+                            flush(stdout)
+                        end
+                    end
+                end
+                """,
+            )
+
+            sep = Sys.iswindows() ? ";" : ":"
+            isolated_depot = sh_depot * sep * join(DEPOT_PATH, sep)
+            serial_set = getfield(runner, :SERIAL_LANE_FILES)
+            e2e_specs = String[]
+            for n_sh in (4, 6, 12)
+                s_map_e = Base.invokelatest(meta.assign_shards, meta.all_files, n_sh)
+                for sh_k in 1:n_sh
+                    b = String[f for f in meta.all_files if s_map_e[f] == sh_k]
+                    if !isempty(b) && !any(f -> f in serial_set, b)
+                        push!(e2e_specs, "$(sh_k)/$(n_sh)")
+                        break
+                    end
+                end
+            end
+            @test !isempty(e2e_specs)
+            for sh_spec in e2e_specs[1:min(2, length(e2e_specs))]
+                rc_sh = withenv("JULIA_DEPOT_PATH" => isolated_depot) do
+                    Base.invokelatest(
+                        run_jobs_fn;
+                        root = sh_proj,
+                        n_jobs = 2,
+                        shard_spec = sh_spec,
+                        fixture_mode = false,
+                        quiet = true,
+                    )
+                end
+                @test rc_sh == 0
+            end
+        end
+    end
+
+    @testset "run.sh STRATA_TEST_JOBS dispatch & validation" begin
+        run_sh = joinpath(_O9_ROOT, "run.sh")
+        if Sys.isunix() && Sys.which("bash") !== nothing
+            mktempdir() do td
+                bin_dir = joinpath(td, "bin")
+                mkpath(bin_dir)
+                julia_stub = joinpath(bin_dir, "julia")
+                write(julia_stub, "#!/usr/bin/env bash\necho \"STUB_JULIA:\$*\"\n")
+                chmod(julia_stub, 0o755)
+                stub_path = bin_dir * ":" * get(ENV, "PATH", "")
+
+                for (label, val) in (("unset", nothing), ("empty", ""), ("one", "1"))
+                    env_d = copy(ENV)
+                    env_d["PATH"] = stub_path
+                    if val === nothing
+                        delete!(env_d, "STRATA_TEST_JOBS")
+                    else
+                        env_d["STRATA_TEST_JOBS"] = val
+                    end
+                    r = _o9_run_bounded(Cmd(`bash $run_sh test`; env = env_d, dir = _O9_ROOT), 15.0)
+                    @test r.rc == 0
+                    @test occursin("STUB_JULIA:--startup-file=no --project=. test/runtests.jl", r.out)
+                end
+
+                for val in ("2", "10")
+                    env_d = copy(ENV)
+                    env_d["PATH"] = stub_path
+                    env_d["STRATA_TEST_JOBS"] = val
+                    r = _o9_run_bounded(Cmd(`bash $run_sh test`; env = env_d, dir = _O9_ROOT), 15.0)
+                    @test r.rc == 0
+                    @test occursin("STUB_JULIA:--startup-file=no --project=. test/jobs_runner.jl", r.out)
+                end
+
+                for bad in ("0", "-1", "abc", " 1 ", " 2 ", "   ")
+                    env_d = copy(ENV)
+                    env_d["PATH"] = stub_path
+                    env_d["STRATA_TEST_JOBS"] = bad
+                    r = _o9_run_bounded(Cmd(`bash $run_sh test`; env = env_d, dir = _O9_ROOT), 15.0)
+                    @test r.rc != 0
+                    @test occursin("Invalid STRATA_TEST_JOBS", r.out)
+                    @test !occursin("STUB_JULIA", r.out)
+                end
+            end
+        else
+            @test_skip false
+        end
     end
 end
