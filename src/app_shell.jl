@@ -810,7 +810,7 @@ end
 
 function Base.wait(h::LiveHandle)
     try
-        istaskdone(h.task) || wait(h.task)
+        wait(h.task)
     catch e
         if e isa InterruptException
             h.stop[] = true

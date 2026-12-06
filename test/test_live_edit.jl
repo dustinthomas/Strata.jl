@@ -192,11 +192,11 @@ end
 
 # One launch path for the headless apps and the load-path probe.
 function _live_run_cmd(cmd::Cmd)::Tuple{Base.Process, String}
-    logf, logio = mktemp()
-    close(logio)
-    p = run(pipeline(ignorestatus(_live_app_cmd(cmd)), stdout = logf, stderr = logf))
-    txt = read(logf, String)
-    rm(logf; force = true)
+    p, exited, out_txt, err_txt = _live_run_captured(_live_app_cmd(cmd); timeout_s = 180.0)
+    txt = _live_combine_streams(out_txt, err_txt)
+    if !exited
+        txt = isempty(txt) ? "[live_run_cmd timed out after 180.0s]" : txt * "\n[live_run_cmd timed out after 180.0s]"
+    end
     return (p, txt)
 end
 
@@ -230,12 +230,77 @@ end
 function _live_open_captured(cmd::Cmd, out_path::String, err_path::String)
     out_pipe = Pipe()
     err_pipe = Pipe()
-    p = run(pipeline(ignorestatus(cmd), stdin = devnull, stdout = out_pipe, stderr = err_pipe); wait = false)
+    cmd_run = Sys.isunix() ? Cmd(cmd; detach = true) : cmd
+    p = run(pipeline(ignorestatus(cmd_run), stdin = devnull, stdout = out_pipe, stderr = err_pipe); wait = false)
     close(out_pipe.in)
     close(err_pipe.in)
     out_task = @async _live_copy_pipe!(out_pipe, out_path)
     err_task = @async _live_copy_pipe!(err_pipe, err_path)
     return (p, out_task, err_task)
+end
+
+function _live_combine_streams(out_txt::AbstractString, err_txt::AbstractString)::String
+    if isempty(out_txt)
+        return String(err_txt)
+    elseif isempty(err_txt)
+        return String(out_txt)
+    else
+        return endswith(out_txt, '\n') ? (out_txt * err_txt) : (out_txt * "\n" * err_txt)
+    end
+end
+
+function _live_kill_proc_tree!(p, pid::Int)::Nothing
+    if Sys.iswindows()
+        if pid > 0
+            try
+                run(pipeline(ignorestatus(`taskkill /F /T /PID $pid`); stdin = devnull, stdout = devnull, stderr = devnull); wait = true)
+            catch
+            end
+        end
+        try
+            kill(p, Base.SIGKILL)
+        catch
+        end
+    else
+        if pid > 1
+            try
+                ccall(:kill, Cint, (Cint, Cint), -pid, 9)
+            catch
+            end
+        end
+        try
+            kill(p, Base.SIGKILL)
+        catch
+        end
+    end
+    return nothing
+end
+
+function _live_wait_or_kill!(p, timeout_s::Float64; pollint::Float64 = 0.05, reap_s::Float64 = 15.0)::Bool
+    pid = try
+        Int(getpid(p))
+    catch
+        0
+    end
+    exited = timedwait(() -> !process_running(p), timeout_s; pollint = pollint) === :ok
+    if !exited
+        _live_kill_proc_tree!(p, pid)
+        timedwait(() -> !process_running(p), reap_s; pollint = 0.05)
+    end
+    return exited
+end
+
+function _live_run_captured(cmd::Cmd; timeout_s::Float64 = 180.0, pollint::Float64 = 0.05)
+    mktempdir() do td
+        out_path = joinpath(td, "out.txt")
+        err_path = joinpath(td, "err.txt")
+        p, out_task, err_task = _live_open_captured(cmd, out_path, err_path)
+        exited = _live_wait_or_kill!(p, timeout_s; pollint = pollint)
+        timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 10.0)
+        out_txt = isfile(out_path) ? read(out_path, String) : ""
+        err_txt = isfile(err_path) ? read(err_path, String) : ""
+        return (p, exited, out_txt, err_txt)
+    end
 end
 
 function _live_last_phase(txt::AbstractString)::String
@@ -327,18 +392,18 @@ end
 function _live_capture_failed_process(stderr_text::String)::Tuple{Any,String}
     mktempdir() do td
         script = joinpath(td, "fail.jl")
-        logf = joinpath(td, "stderr.txt")
+        out_path = joinpath(td, "stdout.txt")
+        err_path = joinpath(td, "stderr.txt")
         # The failure text lives in the script, not on the command line, so
         # `showerror` of ProcessFailedException does not contain it.
         write(script, "println(stderr, $(repr(stderr_text)))\nexit(1)\n")
         cmd = `$(Base.julia_cmd()) --startup-file=no $(script)`
-        err = try
-            run(pipeline(cmd, stdout = logf, stderr = logf))
-            nothing
-        catch e
-            e
-        end
-        return (err, read(logf, String))
+        p, out_task, err_task = _live_open_captured(cmd, out_path, err_path)
+        exited = _live_wait_or_kill!(p, 60.0; pollint = 0.05)
+        timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 10.0)
+        err_txt = isfile(err_path) ? read(err_path, String) : ""
+        err = (exited && success(p)) ? nothing : ProcessFailedException(Base.Process[p])
+        return (err, err_txt)
     end
 end
 
@@ -449,6 +514,49 @@ function _live_sdl_hint(name::String)::Tuple{Any,String}
     end
 end
 
+function _live_quiet_window_probe_code()::String
+    return """
+    using Strata
+    function _hint(name::String)
+        GC.@preserve name begin
+            p = ccall((:SDL_GetHint, Strata.LIBSDL2), Ptr{UInt8}, (Cstring,), name)
+            return p == C_NULL ? "" : unsafe_string(p)
+        end
+    end
+    Strata._sdl_arm_quiet_window!()
+    println("env_driver=", get(ENV, "SDL_VIDEODRIVER", ""))
+    name = Strata._sdl_quiet_env()[1]
+    crt_driver = GC.@preserve name begin
+        p = ccall((:getenv, "msvcrt.dll"), Ptr{UInt8}, (Ptr{UInt8},), pointer(name))
+        p == C_NULL ? "" : unsafe_string(p)
+    end
+    println("crt_driver=", crt_driver)
+    println("hint_driver=", _hint("SDL_VIDEODRIVER"))
+    println("hint_render=", _hint("SDL_RENDER_DRIVER"))
+    println("hint_dpi=", _hint("SDL_WINDOWS_DPI_AWARENESS"))
+    rc = ccall((:SDL_Init, Strata.LIBSDL2), Cint, (UInt32,), Strata.SDL_INIT_VIDEO)
+    driver_p = ccall((:SDL_GetCurrentVideoDriver, Strata.LIBSDL2), Ptr{UInt8}, ())
+    driver = driver_p == C_NULL ? "" : unsafe_string(driver_p)
+    ccall((:SDL_Quit, Strata.LIBSDL2), Cvoid, ())
+    println("sdl_init_rc=", rc)
+    println("sdl_driver=", driver)
+    """
+end
+
+function _live_quiet_window_probe_ok(out_txt::AbstractString)::Bool
+    lines = Set(split(out_txt, r"\r?\n"))
+    expected = (
+        "env_driver=dummy",
+        "crt_driver=dummy",
+        "hint_driver=dummy",
+        "hint_render=software",
+        "hint_dpi=unaware",
+        "sdl_init_rc=0",
+        "sdl_driver=dummy",
+    )
+    return all(in(lines), expected)
+end
+
 if !_STRATA_LIVE_INNER
     @testset "a stuck live task fails the await bound" begin
         @test _LIVE_TASK_WAIT_S == 30.0
@@ -490,6 +598,47 @@ if !_STRATA_LIVE_INNER
         @test stopped_by_await
         @test h.cleaned[]
         @test istaskdone(h.task)
+    end
+
+    @testset "Base.wait(h::LiveHandle) propagates failure and handles InterruptException" begin
+        h_ok = LiveHandle(AppMetrics())
+        h_ok.task = @async nothing
+        @test wait(h_ok) === h_ok
+        @test istaskdone(h_ok.task)
+
+        h_fail = LiveHandle(AppMetrics())
+        h_fail.task = @async error("live_wait_boom")
+        fail_done = timedwait(() -> istaskdone(h_fail.task), 5.0; pollint = 0.01) === :ok
+        @test fail_done
+        @test istaskdone(h_fail.task)
+        @test istaskfailed(h_fail.task)
+        @test_throws TaskFailedException wait(h_fail)
+
+        h_int = _live_stuck_handle()
+        entered = Ref(false)
+        wait_err = Ref{Any}(nothing)
+        waiter = @async begin
+            entered[] = true
+            try
+                wait(h_int)
+            catch e
+                wait_err[] = e
+            end
+        end
+        saw_entered = timedwait(() -> entered[], 5.0; pollint = 0.01) === :ok
+        @test saw_entered
+        sleep(0.02)
+        schedule(waiter, InterruptException(); error = true)
+        done = timedwait(() -> istaskdone(waiter), 5.0; pollint = 0.01) === :ok
+        if !done
+            h_int.stop[] = true
+            timedwait(() -> istaskdone(waiter), 2.0; pollint = 0.01)
+        end
+        @test done
+        @test wait_err[] isa InterruptException
+        @test h_int.stop[]
+        @test h_int.cleaned[]
+        @test istaskdone(h_int.task)
     end
 
     @testset "the includet frame cap is 200_000" begin
@@ -636,7 +785,8 @@ if !_STRATA_LIVE_INNER
         @test _live_child_outcome(0, "revise_e2e_ran=1\nlive_path_steady_alloc_bytes=0") === :pass
         @test _live_child_outcome(0, "revise_load_skipped: x\nrevise_e2e_ran=1") === :fail
         child = `$(Base.julia_cmd()) --startup-file=no -e "exit(1)"`
-        p = run(pipeline(ignorestatus(child), stdout = devnull, stderr = devnull))
+        p, exited, _, _ = _live_run_captured(child; timeout_s = 60.0)
+        @test exited
         @test _live_child_outcome(p.exitcode, "revise_load_skipped: forced child failure") === :fail
     end
 
@@ -717,6 +867,7 @@ if !_STRATA_LIVE_INNER
             _live_run_cmd(probe)
         end
         @test p_probe.exitcode == 0
+        @test success(p_probe)
         @test chomp(txt_probe) == _live_load_path()
         src = read(@__FILE__, String)
         @test !occursin("\"@:" * "@stdlib\"", src)
@@ -732,11 +883,7 @@ if !_STRATA_LIVE_INNER
             ex = "write(stdout, \"o\"^100000); println(stdout, \"live_phase 1 stdout_done\"); flush(stdout); write(stderr, \"e\"^100000); println(stderr, \"live_phase 1 stderr_done\"); flush(stderr)"
             cmd = `$(Base.julia_cmd()) --startup-file=no -e $(ex)`
             p, out_task, err_task = _live_open_captured(cmd, out_path, err_path)
-            exited = timedwait(() -> process_exited(p), 30.0; pollint = 0.05) === :ok
-            if !exited
-                kill(p)
-                wait(p)
-            end
+            exited = _live_wait_or_kill!(p, 30.0; pollint = 0.05)
             timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 10.0)
             out_txt = isfile(out_path) ? read(out_path, String) : ""
             err_txt = isfile(err_path) ? read(err_path, String) : ""
@@ -747,6 +894,30 @@ if !_STRATA_LIVE_INNER
             @test length(out_txt) > 100_000
             @test length(err_txt) > 100_000
         end
+    end
+
+    @testset "subprocess helpers use tree kill, bounded waits, and separate streams" begin
+        kill_body = string(code_lowered(_live_kill_proc_tree!, (Any, Int))[1])
+        @test occursin("taskkill", kill_body)
+        @test occursin("/F", kill_body)
+        @test occursin("/T", kill_body)
+        @test occursin("/PID", kill_body)
+        @test occursin(":kill", kill_body)
+
+        sleep_cmd = `$(Base.julia_cmd()) --startup-file=no -e "sleep(60)"`
+        mktempdir() do td
+            out_path = joinpath(td, "sleep.out")
+            err_path = joinpath(td, "sleep.err")
+            p, out_task, err_task = _live_open_captured(sleep_cmd, out_path, err_path)
+            exited = _live_wait_or_kill!(p, 0.2; pollint = 0.02, reap_s = 15.0)
+            timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 5.0)
+            @test !exited
+            @test !process_running(p)
+        end
+
+        src = read(@__FILE__, String)
+        @test !occursin("stdout = logf, " * "stderr = logf", src)
+        @test !occursin("stdout = setup_log, " * "stderr = setup_log", src)
     end
 
     @testset "a background window is quiet only on Windows" begin
@@ -858,45 +1029,39 @@ if !_STRATA_LIVE_INNER
             ["SDL_RENDER_DRIVER", "software"],
             ["SDL_WINDOWS_DPI_AWARENESS", "unaware"],
         ]
+        @test _live_quiet_window_probe_ok("""
+        env_driver=dummy
+        crt_driver=dummy
+        hint_driver=dummy
+        hint_render=software
+        hint_dpi=unaware
+        sdl_init_rc=0
+        sdl_driver=dummy
+        """)
+        @test !_live_quiet_window_probe_ok("env_driver=dummy\ncrt_driver=x\n")
+        @test occursin("Strata." * "_sdl_arm_quiet_window!()", _live_quiet_window_probe_code())
+        src = read(@__FILE__, String)
+        non_comment = join(filter(l -> !startswith(lstrip(l), '#'), split(src, '\n')), '\n')
+        @test _live_nsubs(non_comment, "Strata." * "_sdl_arm_quiet_window!()") <= 1
         if Sys.iswindows()
-            old = get(ENV, "SDL_VIDEODRIVER", nothing)
-            try
-                # A throw is a failed assert. The finally below still restores ENV.
-                arm_err = nothing
-                try
-                    Strata._sdl_arm_quiet_window!()
-                catch err
-                    arm_err = err
-                end
-                @test arm_err === nothing
-                @test get(ENV, "SDL_VIDEODRIVER", "") == "dummy"
-                name = Strata._sdl_quiet_env()[1]
-                got = GC.@preserve name begin
-                    p = ccall((:getenv, "msvcrt.dll"), Ptr{UInt8}, (Ptr{UInt8},), pointer(name))
-                    p == C_NULL ? "" : unsafe_string(p)
-                end
-                @test got == "dummy"
-                hint_err, hint_driver = _live_sdl_hint("SDL_VIDEODRIVER")
-                @test hint_err === nothing
-                @test hint_driver == "dummy"
-                render_err, hint_render = _live_sdl_hint("SDL_RENDER_DRIVER")
-                @test render_err === nothing
-                @test hint_render == "software"
-                dpi_err, hint_dpi = _live_sdl_hint("SDL_WINDOWS_DPI_AWARENESS")
-                @test dpi_err === nothing
-                @test hint_dpi == "unaware"
-                rc = ccall((:SDL_Init, Strata.LIBSDL2), Cint, (UInt32,), Strata.SDL_INIT_VIDEO)
-                @test rc == 0
-                driver_p = ccall((:SDL_GetCurrentVideoDriver, Strata.LIBSDL2), Ptr{UInt8}, ())
-                driver = driver_p == C_NULL ? "" : unsafe_string(driver_p)
-                ccall((:SDL_Quit, Strata.LIBSDL2), Cvoid, ())
-                @test driver == "dummy"
-            finally
-                if old === nothing
-                    delete!(ENV, "SDL_VIDEODRIVER")
-                else
-                    ENV["SDL_VIDEODRIVER"] = old
-                end
+            root = normpath(joinpath(@__DIR__, ".."))
+            before_env = get(ENV, "SDL_VIDEODRIVER", nothing)
+            before_hints = Dict(
+                name => _live_sdl_hint(name)
+                for name in ("SDL_VIDEODRIVER", "SDL_RENDER_DRIVER", "SDL_WINDOWS_DPI_AWARENESS")
+            )
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(root) -e $(_live_quiet_window_probe_code())`
+            p, exited, out_txt, _ = _live_run_captured(cmd; timeout_s = 180.0, pollint = 0.05)
+            @test exited
+            @test success(p)
+            @test _live_quiet_window_probe_ok(out_txt)
+            @test get(ENV, "SDL_VIDEODRIVER", nothing) == before_env
+            for name in ("SDL_VIDEODRIVER", "SDL_RENDER_DRIVER", "SDL_WINDOWS_DPI_AWARENESS")
+                @test _live_sdl_hint(name) == before_hints[name]
+            end
+            if before_env === nothing
+                @test _live_sdl_hint("SDL_VIDEODRIVER")[2] != "dummy"
+                @test _live_sdl_hint("SDL_RENDER_DRIVER")[2] != "software"
             end
         else
             @test_skip "Windows quiet-window env is asserted on Windows; this host compiles that branch out"
@@ -951,8 +1116,7 @@ if !_STRATA_LIVE_INNER
             err_path = joinpath(td, "err.txt")
             p, out_task, err_task = _live_open_captured(cmd, out_path, err_path)
             # Hang bound, not a speed limit. A stuck child fails `@test exited`.
-            exited = timedwait(() -> process_exited(p), 180.0; pollint = 0.05) === :ok
-            exited || (kill(p); wait(p))
+            exited = _live_wait_or_kill!(p, 180.0; pollint = 0.05)
             timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 10.0)
             out_txt = isfile(out_path) ? read(out_path, String) : ""
             err_txt = isfile(err_path) ? read(err_path, String) : ""
@@ -1244,6 +1408,15 @@ if _RUN_LIVE_BODY
             @test h3.frame[] == 2
         end
 
+        @testset "wait(::LiveHandle) returns handle after frame-capped completion" begin
+            h = run_live!(nothing, live_flat_render!; config = _live_cfg(; frames = 4))
+            @test wait(h) === h
+            @test h.frame[] == 4
+            @test istaskdone(h.task)
+            @test !istaskfailed(h.task)
+            @test h.cleaned[]
+        end
+
         @testset "window close ends the interactive loop" begin
             _live_mark!("before_window")
             ENV["SDL_VIDEODRIVER"] = get(ENV, "SDL_VIDEODRIVER", "dummy")
@@ -1357,13 +1530,23 @@ else
             cp(joinpath(@__DIR__, "Project.toml"), joinpath(env, "Project.toml"))
             setup_ex = "using Pkg; Pkg.develop(path=$(repr(root))); Pkg.instantiate()"
             setup = `$(Base.julia_cmd()) --startup-file=no --project=$(env) -e $(setup_ex)`
+            setup_out = joinpath(td, "setup.stdout")
+            setup_err = joinpath(td, "setup.stderr")
             setup_log = joinpath(td, "setup.log")
-            try
-                withenv(_live_child_env(scratch)...) do
-                    run(pipeline(setup, stdout = setup_log, stderr = setup_log))
-                end
-            catch err
-                setup_txt = isfile(setup_log) ? read(setup_log, String) : ""
+            setup_p, setup_out_task, setup_err_task = withenv(_live_child_env(scratch)...) do
+                _live_open_captured(setup, setup_out, setup_err)
+            end
+            setup_exited = _live_wait_or_kill!(setup_p, 300.0; pollint = 0.2)
+            timedwait(() -> istaskdone(setup_out_task) && istaskdone(setup_err_task), 10.0)
+            setup_out_txt = isfile(setup_out) ? read(setup_out, String) : ""
+            setup_err_txt = isfile(setup_err) ? read(setup_err, String) : ""
+            setup_txt = _live_combine_streams(setup_out_txt, setup_err_txt)
+            if !setup_exited
+                setup_txt = isempty(setup_txt) ? "[setup timed out after 300.0s]" : setup_txt * "\n[setup timed out after 300.0s]"
+            end
+            write(setup_log, setup_txt)
+            if !(setup_exited && success(setup_p))
+                err = ProcessFailedException(Base.Process[setup_p])
                 action = _live_child_setup_action_here(err, setup_log)
                 if action === :skip
                     why = Base.JLOptions().trim != 0 ? "trimmed image" : "Windows cannot resolve or load Revise"
@@ -1385,8 +1568,7 @@ else
             end
             # Bounded: a hung child is killed and fails the asserts below.
             # 600s is not raised. The tails and the last flushed phase say where it stopped.
-            exited = timedwait(() -> process_exited(p), 600.0; pollint = 0.5) === :ok
-            exited || (kill(p); wait(p))
+            exited = _live_wait_or_kill!(p, 600.0; pollint = 0.5)
             timedwait(() -> istaskdone(out_task) && istaskdone(err_task), 10.0)
             out_txt = isfile(out_path) ? read(out_path, String) : ""
             err_txt = isfile(err_path) ? read(err_path, String) : ""
@@ -1440,6 +1622,7 @@ if !_STRATA_LIVE_INNER
                 p, txt = _live_run_cmd(cmd)
                 println(rel, " exit=", p.exitcode)
                 @test p.exitcode == 0
+                @test success(p)
                 @test occursin(r"(?m)^max_frame_alloc_bytes=0$", txt)
             end
         end
