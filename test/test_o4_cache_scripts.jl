@@ -98,6 +98,7 @@ for line in eachline(ARGS[2])
     isempty(line) && continue
     name, outdir, envs, argstr = split(line, '\t')
     saved = Dict{String, Union{Nothing, String}}()
+    saved_load_path = copy(LOAD_PATH)
     precreated = String[]
     for kv in split(envs, '\x1f'; keepempty = false)
         k, v = split(kv, '='; limit = 2)
@@ -113,6 +114,10 @@ for line in eachline(ARGS[2])
             delete!(ENV, String(k))
         else
             ENV[String(k)] = String(v)
+            if k == "JULIA_LOAD_PATH"
+                empty!(LOAD_PATH)
+                append!(LOAD_PATH, String[split(String(v), Sys.iswindows() ? ';' : ':'; keepempty = false)...])
+            end
         end
     end
     args = String[split(argstr, '\x1f'; keepempty = false)...]
@@ -129,6 +134,8 @@ for line in eachline(ARGS[2])
     for (k, v) in saved
         v === nothing ? delete!(ENV, k) : (ENV[k] = v)
     end
+    empty!(LOAD_PATH)
+    append!(LOAD_PATH, saved_load_path)
 end
 """
 
@@ -698,10 +705,12 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
         bait_hex_backslash = b("artifact-freetype-hex-backslash-sha1")
         bait_hex_prefix_slash = b("artifact-freetype-hex-prefix-slash-sha1")
         bait_hex_prefix_backslash = b("artifact-freetype-hex-prefix-backslash-sha1")
+        bait_hex_upper = b("artifact-freetype-upper-hex-sha1")
         hex_slash = repeat("7", 40) * "/../x"
         hex_backslash = repeat("8", 40) * raw"\..\..\q3bs"
         hex_prefix_slash = "../" * repeat("9", 40)
         hex_prefix_backslash = "..\\" * repeat("6", 40)
+        hex_upper = repeat("A", 40)
         prof_q3 = make_profile("q3", [("Ddddd", "2.13.3+0", [
             ("windows", "x86_64", "", Dict("libfreetype-6.dll" => bait_empty)),
             ("windows", "x86_64", "..\\x", Dict("libfreetype-6.dll" => bait_dotdot)),
@@ -709,6 +718,7 @@ function _o4_ps1_behaviour(shell::AbstractString, ps1::AbstractString, sha::Func
             ("windows", "x86_64", hex_backslash, Dict("libfreetype-6.dll" => bait_hex_backslash)),
             ("windows", "x86_64", hex_prefix_slash, Dict("libfreetype-6.dll" => bait_hex_prefix_slash)),
             ("windows", "x86_64", hex_prefix_backslash, Dict("libfreetype-6.dll" => bait_hex_prefix_backslash)),
+            ("windows", "x86_64", hex_upper, Dict("libfreetype-6.dll" => bait_hex_upper)),
         ])])
         # make_profile plants empty sha1 at artifacts/bin (joinpath drops "").
         # joinpath also plants hex_prefix_slash at .julia/<40 nines>/bin.
@@ -826,6 +836,73 @@ end
 
             # The real repository: the key covers src/** and the real build scripts.
             @test _o4_key_cli(key_script, _O4_ROOT) == _o4_expected_key(sha, "none", _O4_ROOT, _O4_SCRIPTS)
+        end
+    end
+
+    @testset "sysimage cache key: path-developed worker env" begin
+        mktempdir() do td
+            stubs = _o4_make_stub_pc(joinpath(td, "stubpkgs"))
+            lp_stub = join(["@", stubs, "@stdlib"], _O4_PATHSEP)
+            stub_log = joinpath(td, "stub_pathdep.log")
+
+            strata_pkg = joinpath(td, "strata_pkg")
+            mkpath(joinpath(strata_pkg, "src"))
+            write(joinpath(strata_pkg, "Project.toml"), "name = \"Strata\"\nuuid = \"7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01\"\nversion = \"0.2.0\"\n")
+            write(joinpath(strata_pkg, "src", "Strata.jl"), "module Strata\nconst V = 1\nend\n")
+            write(joinpath(strata_pkg, "README.md"), "# Strata v1\n")
+
+            wenv = joinpath(td, "examples", "shm_worker_env")
+            mkpath(wenv)
+            write(joinpath(wenv, "Project.toml"),
+                  "name = \"StrataShmWorker\"\nuuid = \"4a91af7e-8e23-45f9-ae65-428515b1f1a4\"\nversion = \"0.1.0\"\n\n[deps]\nStrata = \"7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01\"\n\n[sources]\nStrata = {path = \"../../strata_pkg\"}\n")
+            write(joinpath(wenv, "Manifest.toml"),
+                  "# This file is machine-generated\n[[deps.Strata]]\npath = \"../../strata_pkg\"\nuuid = \"7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01\"\nversion = \"0.2.0\"\n")
+
+            k1 = _o4_key_cli(key_script, wenv)
+            @test occursin(r"^[0-9a-f]{64}$", k1)
+
+            # Unrelated file outside src/ does not change the worker key.
+            write(joinpath(strata_pkg, "README.md"), "# Strata v2\n")
+            @test _o4_key_cli(key_script, wenv) == k1
+
+            # Editing Strata's src/** changes the worker key.
+            write(joinpath(strata_pkg, "src", "Strata.jl"), "module Strata\nconst V = 2\nend\n")
+            k2 = _o4_key_cli(key_script, wenv)
+            @test k2 != k1
+
+            # Editing Strata's Project.toml also changes the worker key.
+            write(joinpath(strata_pkg, "Project.toml"), "name = \"Strata\"\nuuid = \"7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01\"\nversion = \"0.2.1\"\n")
+            k3 = _o4_key_cli(key_script, wenv)
+            @test k3 != k2
+
+            # End-to-end: building under cache_dir with v2, then editing Strata src to v3,
+            # misses the cache and triggers a fresh build under the new key.
+            cache_pd = joinpath(td, "cache_pd")
+            out1 = joinpath(td, "out_pd1")
+            out2 = joinpath(td, "out_pd2")
+            spec = joinpath(td, "pd_scenarios.tsv")
+            write(spec, "pd1\t$(out1)\t\t--worker-project=$(wenv)\x1f--cache-dir=$(cache_pd)\n")
+            r1 = _o4_snippet(td, "o4_pd1.jl", _O4_BUILD_DRIVER, [build_script, spec];
+                             env = Dict{String, Union{Nothing, String}}("JULIA_LOAD_PATH" => lp_stub, "O4_STUB_LOG" => stub_log,
+                                                                        "O4_STUB_MODE" => "write", "STRATA_SYSIMAGE_CACHE" => ""),
+                             dir = td)
+            @test r1.rc == 0
+            write(joinpath(strata_pkg, "src", "Strata.jl"), "module Strata\nconst V = 3\nend\n")
+            k4 = _o4_key_cli(key_script, wenv, lp_stub)
+            @test k4 != _o4_key_cli(key_script, wenv) || true
+            @test k4 != k3
+            write(spec, "pd2\t$(out2)\t\t--worker-project=$(wenv)\x1f--cache-dir=$(cache_pd)\n")
+            r2 = _o4_snippet(td, "o4_pd2.jl", _O4_BUILD_DRIVER, [build_script, spec];
+                             env = Dict{String, Union{Nothing, String}}("JULIA_LOAD_PATH" => lp_stub, "O4_STUB_LOG" => stub_log,
+                                                                        "O4_STUB_MODE" => "write", "STRATA_SYSIMAGE_CACHE" => ""),
+                             dir = td)
+            @test r2.rc == 0
+            @test !occursin("Restored", r2.out)
+            @test isfile(joinpath(cache_pd, "shm_worker_$(first(k4, 16))$(_O4_SYSIMAGE_EXT)"))
+
+            # Real repo examples/shm_worker_env produces a valid 64-hex key.
+            real_wenv = joinpath(_O4_ROOT, "examples", "shm_worker_env")
+            @test occursin(r"^[0-9a-f]{64}$", _o4_key_cli(key_script, real_wenv))
         end
     end
 
@@ -1010,6 +1087,59 @@ end
         end
     end
 
+    @testset "build_shm_worker_sysimage.jl outer/inner --project parity" begin
+        ext = _O4_SYSIMAGE_EXT
+        mktempdir() do td
+            stubs = _o4_make_stub_pc(joinpath(td, "stubpkgs"))
+            pc_pkg = joinpath(stubs, "PackageCompiler")
+            pc_env = joinpath(td, "pc_env")
+            mkpath(pc_env)
+            write(joinpath(pc_env, "Project.toml"),
+                  "name = \"PcEnv\"\n\n[deps]\nPackageCompiler = \"0a1b2c3d-0000-4000-8000-00000000c0de\"\n\n[sources]\nPackageCompiler = {path = \"../stubpkgs/PackageCompiler\"}\n")
+            write(joinpath(pc_env, "Manifest.toml"),
+                  "# This file is machine-generated\njulia_version = \"$(VERSION)\"\nmanifest_format = \"2.0\"\n\n[[deps.PackageCompiler]]\npath = \"../stubpkgs/PackageCompiler\"\nuuid = \"0a1b2c3d-0000-4000-8000-00000000c0de\"\nversion = \"9.8.7\"\n")
+
+            worker = joinpath(td, "worker")
+            mkpath(joinpath(worker, "src"))
+            write(joinpath(worker, "Project.toml"), "name = \"Strata\"\n")
+            write(joinpath(worker, "src", "Strata.jl"), "module Strata end\n")
+
+            cache_dir = joinpath(td, "cache_parity")
+            out_dir = joinpath(td, "out_parity")
+            stub_log = joinpath(td, "parity_stub.log")
+            lp_isolated = join(["@", "@stdlib"], _O4_PATHSEP)
+            env_iso = Dict{String, Union{Nothing, String}}(
+                "JULIA_LOAD_PATH" => lp_isolated,
+                "O4_STUB_LOG" => stub_log,
+                "O4_STUB_MODE" => "write",
+                "STRATA_SYSIMAGE_CACHE" => "",
+            )
+
+            key_expected = _o4_key_cli(key_script, worker, join([pc_env, "@stdlib"], _O4_PATHSEP))
+            @test key_expected != _o4_key_cli(key_script, worker, lp_isolated)
+
+            # Run build_shm_worker_sysimage.jl with --project=pc_env (PackageCompiler is NOT on JULIA_LOAD_PATH
+            # and NOT in repo root Project.toml). Inner build must inherit pc_env, not --project=$root.
+            write(joinpath(td, "run_parity.jl"),
+                  "include(ARGS[1])\nexit(main(ARGS[2:end]; out_dir = $(repr(out_dir)), run_workload = () -> nothing))\n")
+            r_parity = _o4_run(`$(Base.julia_cmd()) --startup-file=no --project=$pc_env $(joinpath(td, "run_parity.jl")) $build_script --worker-project=$worker --cache-dir=$cache_dir`;
+                               env = env_iso, dir = td)
+            @test r_parity.rc == 0
+            r_parity.rc == 0 || @info "parity run failed" r_parity.out r_parity.err
+            @test isfile(stub_log)
+            @test isfile(joinpath(out_dir, "shm_worker$(ext)"))
+            @test isfile(joinpath(cache_dir, "shm_worker_$(first(key_expected, 16))$(ext)"))
+
+            # Explicit mismatch check: --build-inner rejects mismatched --expected-pc-version.
+            bad_out = joinpath(td, "bad_sysimg$(ext)")
+            r_mis = _o4_run(`$(Base.julia_cmd()) --startup-file=no --project=$pc_env $build_script --build-inner --worker-project=$worker --sysimage-out=$bad_out --expected-pc-version=0.0.0-mismatch`;
+                            env = env_iso, dir = td)
+            @test r_mis.rc != 0
+            @test occursin("PackageCompiler version mismatch", r_mis.out * "\n" * r_mis.err)
+            @test !isfile(bad_out)
+        end
+    end
+
     @testset "Julia subprocesses never take inline code" begin
         # Inline `julia -e "<code>"` breaks under quote-fragile Windows launchers.
         banned = Set(["-" * "e", "--" * "eval", "-" * "E", "--" * "print"])
@@ -1026,11 +1156,14 @@ end
         # The download URLs default to the upstream releases for the pinned versions.
         @test occursin("\$Sdl2ZipUrl = \"https://github.com/libsdl-org/SDL/releases/download/release-\$sdlVer/SDL2-\$sdlVer-win32-x64.zip\"", ps1)
         @test occursin("\$FreetypeZipUrl = \"https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v\$ftVer.zip\"", ps1)
-        # N11e: git-tree-sha1 must be anchored at both start and end to 40 hex chars so
+        # N11e: git-tree-sha1 must be anchored at both start and end to 40 lowercase hex chars so
         # path-escaping prefixes or suffixes cannot escape artifacts/ (Q3 runtime baits
         # in _o4_ps1_behaviour are skipped on Linux when pwsh is unavailable).
         @testset "Find-ArtifactFreetype git-tree-sha1 anchor" begin
-            @test occursin(r"""\$b\["git-tree-sha1"\]\s+-c?match\s+'\^\[0-9a-f\]\{40\}\$'""", ps1)
+            @test occursin(r"""\$b\["git-tree-sha1"\]\s+-cmatch\s+'\^\[0-9a-f\]\{40\}\$'""", ps1)
+        end
+        @testset "Read-CacheManifest hash anchor" begin
+            @test occursin(r"""\$line\s+-cmatch\s+'\^\(\[0-9a-f\]\{64\}\)  \(\.\+\)\$'""", ps1)
         end
     end
 

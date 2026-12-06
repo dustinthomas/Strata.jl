@@ -88,7 +88,7 @@ function Find-ArtifactFreetype {
             }
         }
         foreach ($b in $blocks) {
-            if ($b["os"] -eq "windows" -and $b["arch"] -eq "x86_64" -and ($b["git-tree-sha1"] -match '^[0-9a-f]{40}$')) {
+            if ($b["os"] -eq "windows" -and $b["arch"] -eq "x86_64" -and ($b["git-tree-sha1"] -cmatch '^[0-9a-f]{40}$')) {
                 $dll = Join-Path (Join-Path (Join-Path $artifactsDir $b["git-tree-sha1"]) "bin") "libfreetype-6.dll"
                 if (Test-Path -LiteralPath $dll -PathType Leaf) { return (Get-Item -LiteralPath $dll) }
             }
@@ -116,7 +116,7 @@ function Read-CacheManifest {
     $manifest = Join-Path $CacheDir $manifestName
     if (Test-Path -LiteralPath $manifest -PathType Leaf) {
         foreach ($line in (Get-Content -LiteralPath $manifest)) {
-            if ($line -match '^([0-9a-f]{64})  (.+)$') { $entries[$Matches[2]] = $Matches[1] }
+            if ($line -cmatch '^([0-9a-f]{64})  (.+)$') { $entries[$Matches[2]] = $Matches[1] }
         }
     }
     return $entries
