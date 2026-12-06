@@ -148,7 +148,7 @@ Borrowing Mirage.jl's live-loop resilience idea (without copying any Mirage code
 - **Two surgical additions in `src/app_shell.jl` + `ext/StrataReviseExt.jl`:**
   1. Pure `_live_error_backoff_ms(consec_errors::Int32)::Int32`: `0 -> 0`, `1 -> 50`, `2 -> 100`, `>= 3 -> 200`.
   2. Cap `seen_err` at `_LIVE_MAX_SEEN_ERR = 64`; when full, emit one `"[run_live!] error log cap reached; suppressing further distinct errors until a frame succeeds"` message and stop inserting until `empty!(h.seen_err)` on a good frame.
-  3. **Scheduler-safe wait:** Because `_live_task!` runs `@async` on thread 1 alongside the REPL (`src/live_edit.jl:287`), it **must not** sleep inside C `SDL_WaitEventTimeout` for backoff. Instead, use `timedwait(() -> h.stop[] || wake_pred(h), backoff_ms / 1000.0; pollint = 0.005)` where `StrataReviseExt` passes `wake_pred = _ -> !isempty(Revise.revision_queue)`, waking immediately on a new Revise edit or `stop_live!`.
+  3. **Scheduler-safe wait:** Because `_live_task!` runs `@async` on thread 1 alongside the REPL (`src/app_shell.jl:746, 833` in PR `#24`), it **must not** sleep inside C `SDL_WaitEventTimeout` for backoff. Instead, use `timedwait(() -> h.stop[] || wake_pred(h), backoff_ms / 1000.0; pollint = 0.005)` where `StrataReviseExt` passes `wake_pred = _ -> !isempty(Revise.revision_queue)`, waking immediately on a new Revise edit or `stop_live!`.
 
 ---
 
@@ -166,7 +166,7 @@ Borrowing Mirage.jl's live-loop resilience idea (without copying any Mirage code
 
 ## 4. Test Plan & Mutant Killers (No-Cheating-Tests Discipline)
 
-Create standalone **`test/test_frame_pacing.jl`** (included in `test/runtests.jl` and registered in O7's shard list from landed PR `#32`, `cc357e8`). Keeping it separate from `test/test_app_shell.jl` avoids merge conflicts with PR `#30`.
+Create standalone **`test/test_frame_pacing.jl`** (added to `_RUNTEST_FILES_PART1`/`_RUNTEST_FILES_PART2` in `test/runtests.jl` and `_O7_EXPECTED_RUNTEST_FILES` in `test/test_ci_sharding.jl` from landed PR `#32`, `cc357e8`). Keeping it separate from `test/test_app_shell.jl` avoids merge conflicts with PR `#30`.
 
 - **Zero wall-clock timing asserts:** All tests drive pure `_frame_wait_ms`, synthetic 56-byte SDL2 event buffers, and `UIContext` with synthetic `elapsed_ms`.
 - **Steady-state allocation & static dispatch proofs:**

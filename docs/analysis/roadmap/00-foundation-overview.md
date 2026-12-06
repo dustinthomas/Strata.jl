@@ -1,6 +1,6 @@
 # Strata Foundation Roadmap Overview (`00-foundation-overview.md`)
 
-> **Base inspected:** Local read-only `master` `04c1306` (`Release 0.2.0 (#25)`), cross-checked against merged PRs `#26` (`a07e975`), `#31` (O5, `ae640d7`), `#32` (O7, `cc357e8`), `#33` (O6, `377b162`, current `origin/master`), and open PRs `#24`, `#29`, `#30`, `#34` (O9), `#35` (O4), `#37` (O10).
+> **Base inspected:** Local read-only `master` `04c1306` (`Release 0.2.0 (#25)`), cross-checked against merged PRs `#26` (`a07e975`), `#31` (O5, `ae640d7`), `#32` (O7, `cc357e8`), `#33` (O6, `377b162`), `#37` (O10, `cc25cb8`, current `origin/master`), and open PRs `#24`, `#29`, `#30`, `#34` (O9), `#35` (O4).
 >
 > **Scope (Linux + Windows only; macOS deferred):** Foundation group — `(a)` visibility-aware frame pacing + `ui_request_frame!` / `ui_request_frame_after!(ms)`, `(b)` Linux + Windows CI, `(c)` per-widget golden-image tests with diff images, `(d)` `ShmBridge` wire-format spec + C++/Rust headers, plus the two optional add-ons: live-edit frame-error backoff (`#24`) and worker-restart-at-slot-0 fix.
 >
@@ -14,7 +14,7 @@
 - [20-cross-os-ci.md](20-cross-os-ci.md) — Item `(b)` Linux + Windows CI (**PR F2**)
 - [30-golden-image-tests.md](30-golden-image-tests.md) — Item `(c)` per-widget golden-image tests + diff artifacts (**PR F3a**, **PR F3b**, optional **PR F3c**)
 - [40-shmbridge-wire-spec.md](40-shmbridge-wire-spec.md) — Item `(d)` `ShmBridge` wire spec + C++/Rust headers + worker-restart slot-0 fix (**PR F4a**, **PR F4b**, **PR F4c**)
-- [99-critique.md](99-critique.md) — Hostile self-review, conflict matrix vs merged `#26`/`#31`/`#32`/`#33` + open `#24`/`#29`/`#30`/`#34`/`#35`/`#37` & `O1–O10`, and Pass 3 revisions
+- [99-critique.md](99-critique.md) — Hostile self-review, conflict matrix vs merged `#26`/`#31`/`#32`/`#33`/`#37` + open `#24`/`#29`/`#30`/`#34`/`#35` & `O1–O10`, and Pass 3 revisions
 
 ---
 
@@ -33,9 +33,9 @@ Each PR is sized so a single coding or review agent fits comfortably within **~4
 | Order | PR ID | Title / Scope | Depends On | Core? (CRAP) | `CHANGELOG.md`? | Static Read+Write (lines / tok) | Est. Context (tok) | Primary Files |
 |---|---|---|---|---|---|---|---|---|
 | 1 | **F4a** | Race-proof worker-restart slot-0 fix (`SHM_OFF_HOST_READ_SLOT = 104`, `_shm_recover_worker_slot`, `shm_attach` recovery) | None (`#26` landed `a07e975`) | Yes (`shm_protocol.jl`) | Yes (`Fixed`) | ~2,600 L / ~31k tok | **~205k** | `src/shm_protocol.jl`, `src/shm_bridge.jl`, `test/test_shm_bridge.jl`, `test/test_m12_shm_v2.jl` |
-| 2 | **F3a** | Golden-image diff engine & compact DEFLATE PNG writer (`test/golden_harness.jl` + mutant tests) | None (register shard in O7 `#32`, landed `cc357e8`) | No | No | ~1,650 L / ~20k tok | **~145k** | `test/golden_harness.jl`, `test/test_golden_harness.jl`, `test/runtests.jl` |
-| 3 | **F1** | Visibility-aware frame pacing + `ui_request_frame!` / `ui_request_frame_after!(ms)` | None (easy rebase with `#24`) | Yes (`types.jl`, `layout_engine.jl`, `ui_containers.jl`, `ui_dev.jl`) | Yes (`Added`/`Fixed`) | ~4,200 L / ~50k tok | **~310k** | `src/types.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_dev.jl`, `src/Strata.jl`, `src/sdl_events.jl`, `src/multi_window.jl`, `src/app_shell.jl`, `examples/studio_inspector.jl`, `test/test_frame_pacing.jl`, `docs/src/api/layout_and_state.md` |
-| 4 | **F4b** | Normative `ShmBridge` v1 wire-format spec (Linux + Windows) + C11/C++17 header + ABI & C++ 2-process conformance | **F4a** | No | Yes (`Added`) | ~4,000 L / ~52k tok | **~320k** | `docs/specs/shm-wire-format-v1.md`, `docs/src/guides/shm_wire_format.md`, `docs/make.jl`, `bindings/c/strata_shm.h`, `test/test_shm_wire_abi.jl` |
+| 2 | **F3a** | Golden-image diff engine & compact DEFLATE PNG writer (`test/golden_harness.jl` + mutant tests) | None (register in `test/runtests.jl` & `_O7_EXPECTED_RUNTEST_FILES` in `test/test_ci_sharding.jl` from O7 `#32`, landed `cc357e8`) | No | No | ~1,650 L / ~20k tok | **~145k** | `test/golden_harness.jl`, `test/test_golden_harness.jl`, `test/runtests.jl`, `test/test_ci_sharding.jl` |
+| 3 | **F1** | Visibility-aware frame pacing + `ui_request_frame!` / `ui_request_frame_after!(ms)` | None (easy rebase with `#24`) | Yes (`types.jl`, `layout_engine.jl`, `ui_containers.jl`, `ui_dev.jl`) | Yes (`Added`/`Fixed`) | ~4,200 L / ~50k tok | **~310k** | `src/types.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_dev.jl`, `src/Strata.jl`, `src/sdl_events.jl`, `src/multi_window.jl`, `src/app_shell.jl`, `examples/studio_inspector.jl`, `test/test_frame_pacing.jl`, `test/runtests.jl`, `test/test_ci_sharding.jl`, `docs/src/api/layout_and_state.md` |
+| 4 | **F4b** | Normative `ShmBridge` v1 wire-format spec (Linux + Windows) + C11/C++17 header + ABI & C++ 2-process conformance | **F4a** | No | Yes (`Added`) | ~4,000 L / ~52k tok | **~320k** | `docs/specs/shm-wire-format-v1.md`, `docs/src/guides/shm_wire_format.md`, `docs/make.jl`, `bindings/c/strata_shm.h`, `test/test_shm_wire_abi.jl`, `test/runtests.jl`, `test/test_ci_sharding.jl` |
 | 5 | **F3b** | 12 Tier-1 bit-exact per-widget golden scenes + PNG baselines + CI diff upload | **F3a** | No | No | ~4,500 L / ~57k tok | **~350k** | `test/widget_golden_regression.jl`, `test/golden/widgets/*.png`, `run.sh`, `run.ps1`, `docs/src/dev/invariants_and_testing.md`, `.github/workflows/ci.yml` |
 | 6 | **F2** | Linux + Windows CI (`windows-latest` in `cross-platform.yml`, `Resolve-JuliaCmd`, `-WithMesa`, sharded `Pkg.test()`, `app`, `e2e-ui`, `*-trim`) | `#31` (`ae640d7`), `#32` (`cc357e8`) — both landed on `master` | No | No | ~2,500 L / ~31k tok | **~205k** | `.github/workflows/cross-platform.yml`, `run.ps1`, `scripts/setup_windows_deps.ps1`, `scripts/windows_gauntlet.ps1`, `test/test_run_ps1_julia_bin_path.jl`, `docs/src/windows_setup.md` |
 | 7 | **F4c** | Zero-dependency Rust wire module (`bindings/rust/strata_shm.rs`) + Rust 2-process conformance | **F4b** (benefits from **F2** for Windows clock check) | No | Yes (`Added`) | ~3,000 L / ~39k tok | **~250k** | `bindings/rust/strata_shm.rs`, `test/test_shm_wire_abi.jl` |
@@ -54,6 +54,7 @@ flowchart LR
         PR31["PR #31 (O5 CI, landed ae640d7)"]
         PR32["PR #32 (O7 shards, landed cc357e8)"]
         PR33["PR #33 (O6 shm shards, landed 377b162)"]
+        PR37["PR #37 (O10 Win gauntlet, landed cc25cb8)"]
     end
 
     subgraph Wave1 ["Wave 1 (Start Immediately in Parallel)"]

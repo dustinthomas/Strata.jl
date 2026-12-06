@@ -83,7 +83,7 @@ Add `./run.sh update-golden-widgets` (and `run.ps1` equivalent) for one-command 
 
 ## 4. Test Plan & Mutant Killers
 
-Create **`test/test_golden_harness.jl`** (included in `test/runtests.jl` and registered in O7's shard list from landed PR `#32`, `cc357e8`):
+Create **`test/test_golden_harness.jl`** (added to `_RUNTEST_FILES_PART1`/`_RUNTEST_FILES_PART2` in `test/runtests.jl` and `_O7_EXPECTED_RUNTEST_FILES` in `test/test_ci_sharding.jl` from landed PR `#32`, `cc357e8`):
 
 | ID | Mutant | Exact Killing Assertion |
 |---|---|---|
