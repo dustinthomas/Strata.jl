@@ -13,7 +13,7 @@
   - `ci.yml:14`, `cross-platform.yml:14`, `release.yml:25`, `docs.yml`, `linux-matrix.yml`, `CompatHelper.yml`, `TagBot.yml`.
 - `cross-platform.yml:13-34` currently duplicates a subset of `ci.yml` (`Pkg.test()`, `./run.sh trim`, `./run.sh gallery-trim`) on `ubuntu-latest`.
 - Merged PR `#31` (`perf/o5-dedupe-full-suite`, `ae640d7`) converted `cross-platform.yml` to `workflow_dispatch`-only until Windows runners are enabled.
-- Merged PR `#32` (`perf/o7-shard-ci`, `cc357e8`) added `STRATA_TEST_SHARD` partitioning in `test/runtests.jl` and `test/test_ci_sharding.jl`, sharding `ci.yml` into `unit-tests` (3 shards), `trim-matrix` (3 shards), `crap`, and `gauntlet` (and merged PR `#33` / O6, `377b162`, split `test_shm_example.jl` into shards; merged PR `#37` / O10, `cc25cb8`, parallelized Windows gauntlet jobs and ported gauntlet checks to Julia; merged PR `#34` / O9, `7e34fee`, current `origin/master`, added the `STRATA_TEST_JOBS` local multi-worker test runner).
+- Merged PR `#32` (`perf/o7-shard-ci`, `cc357e8`) added `STRATA_TEST_SHARD` partitioning in `test/runtests.jl` and `test/test_ci_sharding.jl`, sharding `ci.yml` into `unit-tests` (3 shards), `trim-matrix` (3 shards), `crap`, and `gauntlet` (and merged PR `#33` / O6, `377b162`, split `test_shm_example.jl` into shards; merged PR `#37` / O10, `cc25cb8`, parallelized Windows gauntlet jobs and ported gauntlet checks to Julia; merged PR `#34` / O9, `7e34fee`, added the `STRATA_TEST_JOBS` local multi-worker test runner; merged PR `#35` / O4, `fe5fde7`, current `origin/master`, added Windows deps/worker-sysimage caching).
 - Windows is currently tested only via manual local runs of `scripts/windows_gauntlet.ps1` and `run.ps1`.
 
 ### 1.2 Concrete Windows CI Blockers Found in Source
@@ -41,11 +41,11 @@ Dropping macOS collapses the previous two-PR split into **one clean PR (`F2`, ~2
    - Keep default `setup_windows_deps.ps1` behavior unchanged for local Windows machines with real GPUs.
 
 ### 2.2 Enable `windows-latest` in `.github/workflows/cross-platform.yml`
-Builds on landed PR `#31` (O5, `ae640d7`), PR `#32` (O7, `cc357e8`), PR `#37` (O10, `cc25cb8`), and PR `#34` (O9, `7e34fee`, current `origin/master`):
+Builds on landed PR `#31` (O5, `ae640d7`), PR `#32` (O7, `cc357e8`), PR `#37` (O10, `cc25cb8`), PR `#34` (O9, `7e34fee`), and PR `#35` (O4, `fe5fde7`, current `origin/master`):
 - **Triggers:** `push` (`[master, main]`), `pull_request`, `workflow_dispatch`.
 - **Runner:** `windows-latest` (x64) only — Linux stays in `ci.yml` with zero duplication.
 - **Job 1 — `unit-tests` (`windows-latest` × 3 shards):**
-  - `actions/cache` for `~/.julia` depot and `build\win-deps` (align `scripts/setup_windows_deps.ps1` with open PR `#35` / O4: cache Windows deps and worker sysimage, and coordinate `scripts/windows_gauntlet.ps1` and its `test_o10_windows_gauntlet.jl` patch fixture with landed PR `#37` / O10: parallel Windows gauntlet with gauntlet checks ported to Julia).
+  - `actions/cache` for `~/.julia` depot and `build\win-deps` (align `scripts/setup_windows_deps.ps1` with landed PR `#35` / O4 (`fe5fde7`): cache Windows deps and worker sysimage, and coordinate `scripts/windows_gauntlet.ps1` and its `test_o10_windows_gauntlet.jl` patch fixture with landed PR `#37` / O10: parallel Windows gauntlet with gauntlet checks ported to Julia).
   - Run `scripts/setup_windows_deps.ps1 -WithMesa`, prepend `build\win-deps` to `PATH`, and set `STRATA_LIBFREETYPE`.
   - Execute `STRATA_TEST_SHARD=${{ matrix.shard }}/3` via `Pkg.test()` (target ~10–14 min wall time per shard).
 - **Job 2 — `app-and-trim` (`windows-latest`):**
