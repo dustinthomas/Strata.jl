@@ -7,8 +7,135 @@ const SDL_WINDOWPOS_CENTERED      = Cint(0x2FFF0000)
 const SDL_WINDOW_SHOWN            = UInt32(0x00000004)
 const SDL_WINDOW_RESIZABLE        = UInt32(0x00000020)
 const SDL_WINDOW_ALLOW_HIGHDPI    = UInt32(0x00002000)
+const SDL_RENDERER_SOFTWARE       = UInt32(0x00000001)
 const SDL_RENDERER_ACCELERATED    = UInt32(0x00000002)
 const SDL_RENDERER_PRESENTVSYNC   = UInt32(0x00000004)
+
+# Flushed only while the live-edit child asked for it. A sticky task blocked
+# inside SDL never reaches the caller's timedwait, so the phase has to land
+# before the ccall. Off the steady frame: the refs stay false and the poll
+# loop does not touch ENV.
+const _SDL_PHASE_ON = Ref(false)
+const _SDL_PUMP_MARKED = Ref(false)
+const _SDL_PRESENT_MARKED = Ref(false)
+const _SDL_SWAP_MARKED = Ref(false)
+const _SDL_CURRENT_MARKED = Ref(false)
+
+function _sdl_phase_enable!()::Nothing
+    _SDL_PHASE_ON[] = get(ENV, "STRATA_LIVE_PHASE", "") == "1"
+    return nothing
+end
+
+# Direct write to fds 1 and 2. `println` does not resolve under `--trim=safe`
+# on the demo present path, and a Julia IO buffer would hide the line if the
+# task then blocked inside SDL.
+# Julia 1.12 on Windows links msvcrt (`CRTDLL_BASENAME` in dlload.c, and
+# `-lmsvcrt-os` in linking.jl). POSIX `write` is not in that CRT, so a bare
+# `ccall(:write, ...)` throws "could not load symbol write". `_write` is the
+# msvcrt symbol, and fds 1 and 2 belong to that CRT. ucrtbase keeps a separate
+# fd table, so a write there would miss the pipe the parent is reading.
+function _sdl_write_fd!(fd::Cint, line::String)::Nothing
+    n = sizeof(line)
+    GC.@preserve line begin
+        @static if Sys.iswindows()
+            ccall((:_write, "msvcrt.dll"), Cint, (Cint, Ptr{UInt8}, Cuint),
+                  fd, pointer(line), Cuint(n))
+        else
+            ccall(:write, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                  fd, pointer(line), Csize_t(n))
+        end
+    end
+    return nothing
+end
+
+function _sdl_phase!(step::AbstractString)::Nothing
+    _SDL_PHASE_ON[] || return nothing
+    line = "live_phase " * string(round(time(); digits = 3)) * " " * step * "\n"
+    _sdl_write_fd!(Cint(1), line)
+    _sdl_write_fd!(Cint(2), line)
+    return nothing
+end
+
+# One load of the phase ref when tracing is off. The first true edge prints;
+# later frames only load the flag.
+function _sdl_phase_edge!(flag::Ref{Bool})::Bool
+    _SDL_PHASE_ON[] || return false
+    flag[] && return false
+    flag[] = true
+    return true
+end
+
+# Windows-only. A background child (stdin closed, no one to dismiss a driver
+# dialog) must not create a shown, accelerated window on the sticky live task.
+# That task is the thread that would pump the window, so D3D or DPI setup can
+# block forever and the 30s await never runs.
+function _sdl_quiet_window()::Bool
+    return Sys.iswindows() && (get(ENV, "STRATA_SDL_HIDDEN", "") == "1" ||
+                               get(ENV, "SDL_VIDEODRIVER", "") == "dummy")
+end
+
+# ASCII name and value. Older SDL reads the CRT getenv copy, which Julia's
+# Win32 ENV write does not update. A wide-string ccall argument is not
+# trim-safe (UInt16 conversion plus a colored error printer).
+function _sdl_quiet_env()::Tuple{String,String}
+    return ("SDL_VIDEODRIVER", "dummy")
+end
+
+# SetEnvironmentVariable returns nonzero on success. `_putenv_s` returns 0.
+function _sdl_env_rc_ok(win_ok::Int32, crt_rc::Cint)::Bool
+    return win_ok != Int32(0) && crt_rc == Cint(0)
+end
+
+function _sdl_require_env_rc!(win_ok::Int32, crt_rc::Cint)::Nothing
+    _sdl_env_rc_ok(win_ok, crt_rc) || throw(ErrorException("quiet window env failed"))
+    return nothing
+end
+
+# Windows symbols stay in this function. The caller is `@static`, so Linux
+# trim does not reach them. `_putenv_s` is an msvcrt.dll export.
+function _sdl_win_arm_quiet_window!()::Nothing
+    name, val = _sdl_quiet_env()
+    GC.@preserve name val begin
+        win_ok = ccall((:SetEnvironmentVariableA, "kernel32.dll"), stdcall, Int32,
+                       (Ptr{UInt8}, Ptr{UInt8}), pointer(name), pointer(val))
+        crt_rc = ccall((:_putenv_s, "msvcrt.dll"), Cint,
+                       (Ptr{UInt8}, Ptr{UInt8}), pointer(name), pointer(val))
+        _sdl_require_env_rc!(win_ok, crt_rc)
+    end
+    ccall((:SDL_SetHint, LIBSDL2), Cint, (Cstring, Cstring), name, val)
+    ccall((:SDL_SetHint, LIBSDL2), Cint, (Cstring, Cstring), "SDL_RENDER_DRIVER", "software")
+    ccall((:SDL_SetHint, LIBSDL2), Cint, (Cstring, Cstring), "SDL_WINDOWS_DPI_AWARENESS", "unaware")
+    return nothing
+end
+
+function _sdl_arm_quiet_window!()::Nothing
+    @static if Sys.iswindows()
+        _sdl_win_arm_quiet_window!()
+    end
+    return nothing
+end
+
+# Pure so both branches can be asserted on every OS. Quiet must not
+# become the default for a real Windows `run_live!` user.
+@inline function _sdl_window_flags(quiet::Bool)::UInt32
+    return (quiet ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
+end
+
+@inline function _sdl_renderer_flags(quiet::Bool, vsync::Bool)::UInt32
+    quiet && return SDL_RENDERER_SOFTWARE
+    return vsync ? (SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : SDL_RENDERER_ACCELERATED
+end
+
+# Non-quiet windows still start IME. The test child skips it.
+@inline function _sdl_wants_text_input(quiet::Bool)::Bool
+    return !quiet
+end
+
+# Non-quiet accelerated failure uses flags 0, the historical "SDL picks" request.
+@inline function _sdl_renderer_fallback_flags()::UInt32
+    return UInt32(0)
+end
+
 const SDL_PIXELFORMAT_ARGB8888    = UInt32(0x16362004)
 const SDL_TEXTUREACCESS_STREAMING = Cint(1)
 
@@ -88,31 +215,47 @@ end
     sdl_create_window(title::String, width::Int, height::Int; vsync = true) -> SDLWindow
 
 Create an SDL2 window with a hardware-accelerated 2D renderer and streaming ARGB8888 texture.
+On Windows, `STRATA_SDL_HIDDEN=1` or `SDL_VIDEODRIVER=dummy` selects a hidden software window and skips text input.
 """
 function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool = true)::SDLWindow
+    _sdl_phase_enable!()
+    quiet = _sdl_quiet_window()
+    quiet && _sdl_arm_quiet_window!()
+    _sdl_phase!("before_sdl_init_video")
     rc = ccall((:SDL_Init, LIBSDL2), Cint, (UInt32,), SDL_INIT_VIDEO)
+    _SDL_PHASE_ON[] && _sdl_phase!("after_sdl_init_video rc=" * string(rc))
     rc != 0 && error("SDL_Init failed")
 
+    wflags = _sdl_window_flags(quiet)
+    _sdl_phase!("before_sdl_create_window")
     win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
                 (Cstring, Cint, Cint, Cint, Cint, UInt32),
                 title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                Cint(width), Cint(height),
-                SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI)
+                Cint(width), Cint(height), wflags)
+    _sdl_phase!("after_sdl_create_window")
     win == C_NULL && error("SDL_CreateWindow failed")
 
-    rflags = vsync ? (SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : SDL_RENDERER_ACCELERATED
+    rflags = _sdl_renderer_flags(quiet, vsync)
+    _sdl_phase!("before_sdl_create_renderer")
     ren = ccall((:SDL_CreateRenderer, LIBSDL2), Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), rflags)
-    if ren == C_NULL
-        # Fallback to software SDL renderer if no GPU acceleration
-        ren = ccall((:SDL_CreateRenderer, LIBSDL2), Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), UInt32(0))
+    if ren == C_NULL && !quiet
+        ren = ccall((:SDL_CreateRenderer, LIBSDL2), Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), _sdl_renderer_fallback_flags())
     end
+    _sdl_phase!("after_sdl_create_renderer")
     ren == C_NULL && error("SDL_CreateRenderer failed")
 
     tex = ccall((:SDL_CreateTexture, LIBSDL2), Ptr{Cvoid},
                 (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
                 ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(width), Cint(height))
     tex == C_NULL && error("SDL_CreateTexture failed")
-    sdl_start_text_input!()
+    if _sdl_wants_text_input(quiet)
+        _sdl_phase!("before_text_input")
+        sdl_start_text_input!()
+        _sdl_phase!("after_text_input")
+    else
+        # IME setup wants a foreground window. This child has nothing to click.
+        _sdl_phase!("skip_text_input")
+    end
     dpi = _sdl_query_dpi_scale(ren, Int32(width))
 
     return SDLWindow(win, ren, tex, Int32(width), Int32(height), dpi, zeros(UInt8, 64))
@@ -174,7 +317,10 @@ function sdl_present!(sw::SDLWindow, fb::Framebuffer)::Nothing
     ccall((:SDL_RenderCopy, LIBSDL2), Cint,
           (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
           sw.renderer, sw.texture, C_NULL, C_NULL)
+    edge = _sdl_phase_edge!(_SDL_PRESENT_MARKED)
+    edge && _sdl_phase!("before_sdl_render_present")
     ccall((:SDL_RenderPresent, LIBSDL2), Cvoid, (Ptr{Cvoid},), sw.renderer)
+    edge && _sdl_phase!("after_sdl_render_present")
     return nothing
 end
 
