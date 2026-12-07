@@ -11,6 +11,7 @@ Usage: ./run.sh <subcommand> [args...]
 Subcommands:
   test            Run full unit, invariant, dependency-rule, and dispatch suite
   test-png-bounds Run test/test_png_decode.jl with --check-bounds=yes
+  prepush [args]  Run fast additive pre-push sanity checks (never replaces a gate)
   app             Run golden visual regression + headless CPU zero-alloc checks
   e2e-ui          Run deterministic multi-frame synthetic InputState E2E UI replay (CPU + GL)
   visual-check    Render headless CPU & OpenGL 3.3 Core UI snapshots into build/ui_snapshots/
@@ -236,6 +237,10 @@ case "$cmd" in
         ;;
     test-png-bounds)
         julia --startup-file=no --check-bounds=yes --project=. test/test_png_decode.jl
+        ;;
+    prepush)
+        shift
+        julia --startup-file=no --project=. scripts/prepush_check.jl "$@"
         ;;
     app)
         julia --startup-file=no --project=. test/visual_regression.jl
