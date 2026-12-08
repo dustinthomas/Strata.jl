@@ -5,6 +5,35 @@ if !@isdefined(GoldenDiffStats)
     include("golden_harness.jl")
 end
 
+if !@isdefined(assert_zero_dynamic_dispatch)
+    function _gh_is_builtin_or_intrinsic(callee)
+        callee isa Core.Builtin && return true
+        callee isa Core.IntrinsicFunction && return true
+        if callee isa GlobalRef && isdefined(callee.mod, callee.name)
+            val = getfield(callee.mod, callee.name)
+            return val isa Core.Builtin || val isa Core.IntrinsicFunction
+        end
+        return false
+    end
+
+    function assert_zero_dynamic_dispatch(f, argtypes)
+        cts = code_typed(f, argtypes; optimize = true)
+        @test length(cts) == 1
+        ir, rettype = cts[1]
+        @test isconcretetype(rettype) || rettype === Nothing
+        dynamic_calls = Any[]
+        for stmt in ir.code
+            if stmt isa Expr && stmt.head === :call
+                callee = stmt.args[1]
+                if !_gh_is_builtin_or_intrinsic(callee)
+                    push!(dynamic_calls, stmt)
+                end
+            end
+        end
+        @test isempty(dynamic_calls)
+    end
+end
+
 _px(r, g, b, a = 255) = rgba(r, g, b, a).argb
 
 function _gh_lcg_pixels(n::Int, seed::UInt64 = UInt64(0x9e3779b97f4a7c15))::Vector{UInt32}
@@ -96,6 +125,7 @@ end
         ok, st = compare_pixels(a, b, 3, 2, 2, 3)
         @test !ok
         @test st.size_mismatch
+        @test st.width == 3 && st.height == 2 && st.total_pixels == 6
 
         ok_short, st_short = compare_pixels(UInt32[0xff000000], b, 2, 3, 2, 3)
         @test !ok_short
@@ -113,7 +143,7 @@ end
 
         big_dim = Int64(typemax(Int32)) + 1
         ok_big, st_big = compare_pixels(UInt32[0], UInt32[0], big_dim, 1, 1, 1)
-        @test !ok_big && st_big.size_mismatch && st_big.width == typemax(Int32)
+        @test !ok_big && st_big.size_mismatch && st_big.width == typemax(Int32) && st_big.total_pixels == 0
 
         # 274_177 * 67_280_421_310_721 == 1 (mod 2^64)
         w_wrap = Int64(274_177)
@@ -134,34 +164,35 @@ end
     @testset "compare_pixels zero-alloc & zero-dynamic-dispatch" begin
         a = fill(_px(12, 34, 56, 255), 32 * 32)
         b = copy(a)
+        c = copy(a)
+        c[17] = _px(13, 34, 56, 255)
         compare_pixels(a, b, 32, 32, 32, 32) # warmup
-        allocs = @allocated compare_pixels(a, b, 32, 32, 32, 32)
-        @test allocs == 0
-        if @isdefined(assert_zero_dynamic_dispatch)
-            assert_zero_dynamic_dispatch(
-                compare_pixels,
-                Tuple{Vector{UInt32}, Vector{UInt32}, Int, Int, Int, Int},
-            )
-        end
+        compare_pixels(a, c, 32, 32, 32, 32; channel_tol = 1, max_diff_frac = 0.01) # warmup
+        @test (@allocated compare_pixels(a, b, 32, 32, 32, 32)) == 0
+        @test (@allocated compare_pixels(a, c, 32, 32, 32, 32)) == 0
+        @test (@allocated compare_pixels(a, c, 32, 32, 32, 32; channel_tol = 1, max_diff_frac = 0.01)) == 0
+        assert_zero_dynamic_dispatch(
+            compare_pixels,
+            Tuple{Vector{UInt32}, Vector{UInt32}, Int, Int, Int, Int},
+        )
     end
 
     @testset "GH-M5: build_diff_image dims matches and highlights diffs" begin
         w, h = 4, 2
-        exp_px = fill(_px(200, 200, 200, 255), w * h)
+        exp_px = fill(_px(200, 100, 40, 255), w * h)
         act_px = copy(exp_px)
-        act_px[3] = _px(210, 200, 200, 255) # diff = 10
+        act_px[3] = _px(210, 100, 40, 255) # diff = 10
 
         diff = build_diff_image(act_px, exp_px, w, h)
         @test length(diff) == w * h
 
-        # Matching pixel: dimmed grayscale < 128, alpha 255
+        # Matching pixel: exact 25% BT.601 grayscale ((77*200 + 150*100 + 29*40) >> 8) >> 2 == 30
         m = diff[1]
         mr = Int((m >> 16) & 0xff)
         mg = Int((m >> 8) & 0xff)
         mb = Int(m & 0xff)
         ma = Int((m >> 24) & 0xff)
-        @test mr == mg == mb
-        @test mr < 128
+        @test mr == 30 && mg == 30 && mb == 30
         @test ma == 255
 
         # Differing pixel: bright magenta/red (R=255, G=0, B=clamp(64+4*10, 64, 255)=104, A=255)
@@ -234,6 +265,7 @@ end
     end
 
     @testset "GH-M7: check_golden_png artifacts & --update-golden workflow" begin
+        @test endswith(normpath(default_golden_artifact_dir()), joinpath("build", "golden_diffs"))
         @test !should_update_goldens(; args = String[], env = Dict{String, String}())
         @test should_update_goldens(; args = String["--update-golden"], env = Dict{String, String}())
         @test should_update_goldens(; args = String[], env = Dict("STRATA_UPDATE_GOLDENS" => "1"))
@@ -285,6 +317,41 @@ end
             @test isfile(diff_art)
             @test Strata.load_png(act_art).pixels == actual
             @test Strata.load_png(diff_art).pixels == build_diff_image(actual, expected, w, h)
+
+            # Existing baseline with different dimensions (size_mismatch) cleans stale .diff.png
+            wrong_w, wrong_h = 8, 6
+            wrong_actual = fill(_px(1, 2, 3, 255), wrong_w * wrong_h)
+            ok_sz, st_sz = check_golden_png("widget", wrong_actual, wrong_w, wrong_h, golden_path; artifact_dir = art_dir, update = false)
+            @test !ok_sz
+            @test st_sz.size_mismatch
+            @test st_sz.total_pixels == wrong_w * wrong_h
+            @test isfile(act_art)
+            @test !isfile(diff_art)
+            @test Strata.load_png(act_art).pixels == wrong_actual
+
+            # Passing check cleans stale .actual.png (and .diff.png if present)
+            write(diff_art, UInt8[0x00])
+            ok_clean, _ = check_golden_png("widget", expected, w, h, golden_path; artifact_dir = art_dir, update = false)
+            @test ok_clean
+            @test !isfile(act_art)
+            @test !isfile(diff_art)
+
+            # Successful update also cleans stale artifacts
+            write(act_art, UInt8[0x00])
+            write(diff_art, UInt8[0x00])
+            ok_upd2, _ = check_golden_png("widget", expected, w, h, golden_path; artifact_dir = art_dir, update = true)
+            @test ok_upd2
+            @test !isfile(act_art)
+            @test !isfile(diff_art)
+
+            # Missing baseline cleans any stale .diff.png while writing .actual.png
+            rm(golden_path; force = true)
+            write(diff_art, UInt8[0x00])
+            ok_miss2, st_miss2 = check_golden_png("widget", expected, w, h, golden_path; artifact_dir = art_dir, update = false)
+            @test !ok_miss2
+            @test st_miss2.size_mismatch
+            @test isfile(act_art)
+            @test !isfile(diff_art)
         end
     end
 end

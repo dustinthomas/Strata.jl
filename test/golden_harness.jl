@@ -31,14 +31,6 @@ end
     return UInt8(max(max(da, dr), max(dg, db)))
 end
 
-"""
-    compare_pixels(actual, expected, wa, ha, we, he; channel_tol = 0, max_diff_frac = 0.0) -> Tuple{Bool, GoldenDiffStats}
-
-Compare two ARGB8888 pixel buffers `actual` (`wa × ha`) and `expected` (`we × he`).
-Rejects dimension mismatches immediately with `size_mismatch = true` without indexing out of bounds.
-Checks R, G, B, and A channels independently: a pixel differs iff `max(|ΔR|, |ΔG|, |ΔB|, |ΔA|) > channel_tol`.
-Passes iff `!size_mismatch && (diff_pixels / total_pixels) <= max_diff_frac`.
-"""
 @inline _gh_clamp_i32(x::Integer)::Int32 = Int32(clamp(x, typemin(Int32), typemax(Int32)))
 @inline _gh_valid_i32_dim(x::Integer)::Bool = (1 <= x <= typemax(Int32))
 
@@ -47,6 +39,15 @@ function _gh_safe_total_pixels(w::Integer, h::Integer)::Int64
     return Int64(w) * Int64(h)
 end
 
+"""
+    compare_pixels(actual, expected, wa, ha, we, he; channel_tol = 0, max_diff_frac = 0.0) -> Tuple{Bool, GoldenDiffStats}
+
+Compare two ARGB8888 pixel buffers `actual` (`wa × ha`) and `expected` (`we × he`).
+Rejects dimension mismatches immediately with `size_mismatch = true` without indexing out of bounds;
+on `size_mismatch`, `width`, `height`, and `total_pixels` reflect the actual dimensions (clamped, or `0` if invalid).
+Checks R, G, B, and A channels independently: a pixel differs iff `max(|ΔR|, |ΔG|, |ΔB|, |ΔA|) > channel_tol`.
+Passes iff `!size_mismatch && (diff_pixels / total_pixels) <= max_diff_frac`.
+"""
 function compare_pixels(
     actual::AbstractVector{UInt32},
     expected::AbstractVector{UInt32},
@@ -65,7 +66,7 @@ function compare_pixels(
        Int64(length(expected)) < Int64(we) * Int64(he)
         stats = GoldenDiffStats(
             _gh_clamp_i32(wa), _gh_clamp_i32(ha),
-            _gh_safe_total_pixels(we, he),
+            _gh_safe_total_pixels(wa, ha),
             Int64(0), UInt8(0),
             Int32(0), Int32(0),
             UInt32(0), UInt32(0),
@@ -476,13 +477,23 @@ function should_update_goldens(; args::AbstractVector{<:AbstractString} = ARGS, 
     return ("--update-golden" in args) || (get(env, "STRATA_UPDATE_GOLDENS", "") == "1")
 end
 
+function _gh_cleanup_artifacts(artifact_dir::AbstractString, name::AbstractString; diff_only::Bool = false)::Nothing
+    dir = String(artifact_dir)
+    rm(joinpath(dir, "$(name).diff.png"); force = true)
+    diff_only || rm(joinpath(dir, "$(name).actual.png"); force = true)
+    return nothing
+end
+
 """
     check_golden_png(name, actual_pixels, width, height, golden_path; artifact_dir, channel_tol, max_diff_frac, update) -> Tuple{Bool, GoldenDiffStats}
 
 Compare `actual_pixels` (`width × height`) against the PNG at `golden_path`.
-- When `update == true`, writes the compact PNG to `golden_path` and returns `(true, zero_stats)`.
+- When `update == true`, writes the compact PNG to `golden_path` and returns `(wrote, stats)`
+  (with `size_mismatch = !wrote`); on success, removes any stale `<artifact_dir>/<name>.{actual,diff}.png`.
+- When `update == false` and the comparison passes, removes any stale `<artifact_dir>/<name>.{actual,diff}.png`.
 - When `update == false` and the comparison fails (or `golden_path` is missing), writes
-  `<artifact_dir>/<name>.actual.png` and (unless `size_mismatch` / missing) `<artifact_dir>/<name>.diff.png`.
+  `<artifact_dir>/<name>.actual.png` and either writes `<artifact_dir>/<name>.diff.png` (on pixel mismatch)
+  or removes any stale `<artifact_dir>/<name>.diff.png` (on `size_mismatch` or missing baseline).
   Never modifies `golden_path` during a normal check.
 """
 function check_golden_png(
@@ -502,6 +513,11 @@ function check_golden_png(
 
     if update
         wrote = write_compact_png(golden_path, actual_pixels, width, height)
+        if wrote
+            _gh_cleanup_artifacts(artifact_dir, name)
+        else
+            _gh_cleanup_artifacts(artifact_dir, name; diff_only = true)
+        end
         stats = GoldenDiffStats(
             w32, h32,
             total_safe,
@@ -515,6 +531,7 @@ function check_golden_png(
 
     if !isfile(golden_path)
         mkpath(String(artifact_dir))
+        _gh_cleanup_artifacts(artifact_dir, name; diff_only = true)
         write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, width, height)
         stats = GoldenDiffStats(
             w32, h32,
@@ -534,12 +551,16 @@ function check_golden_png(
         channel_tol = channel_tol,
         max_diff_frac = max_diff_frac,
     )
-    if !ok
+    if ok
+        _gh_cleanup_artifacts(artifact_dir, name)
+    else
         mkpath(String(artifact_dir))
         write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, width, height)
         if !stats.size_mismatch
             diff_img = build_diff_image(actual_pixels, expected_tex.pixels, width, height; channel_tol = channel_tol)
             write_compact_png(joinpath(String(artifact_dir), "$(name).diff.png"), diff_img, width, height)
+        else
+            _gh_cleanup_artifacts(artifact_dir, name; diff_only = true)
         end
     end
     return (ok, stats)
