@@ -447,18 +447,20 @@ function shm_create(name::String, spec::ShmSpec;
     return b
 end
 
-function _shm_recover_attach_slot!(b::ShmBridge)::Nothing
-    for _ in 1:1024
+function _shm_recover_attach_slot!(b::ShmBridge)::Bool
+    for i in 1:1024
         r1 = _shm_atomic_load(b.base_ptr, SHM_OFF_HOST_READ_SLOT)
         ts = _shm_atomic_load(b.base_ptr, SHM_OFF_TRIPLE_STATE)
+        (r1 > UInt64(3) || (ts & UInt64(3)) > UInt64(2)) && return false
         ok, rec_w, rec_seq = _shm_recover_worker_slot(r1, ts)
         if ok
             b.write_idx = rec_w
             b.prod_seq = rec_seq
-            return nothing
+            return true
         end
+        i > 64 && _shm_sleep_us(UInt32(50))
     end
-    return nothing
+    return false
 end
 
 """
@@ -518,7 +520,10 @@ function shm_attach(name::String;
         base = Ptr{UInt8}(p)
     end
     b = _shm_build_bridge(norm, SHM_WORKER, spec, lay, fd, wh, base, UInt8[], false, series_labels, series_colors)
-    _shm_recover_attach_slot!(b)
+    if !_shm_recover_attach_slot!(b)
+        shm_close!(b)
+        error("Failed to recover ShmBridge triple-buffer write slot")
+    end
     _shm_heal_rpc_resp_seq!(b)
     return b
 end
@@ -649,10 +654,20 @@ function shm_acquire!(b::ShmBridge)::Bool
     b.is_open || return false
     cur = _shm_atomic_load(b.base_ptr, SHM_OFF_TRIPLE_STATE)
     (cur & _SHM_DIRTY_BIT) == UInt64(0) && return false
-    new_val = (b.cons_seq << 2) | UInt64(b.read_idx - Int32(1))
+    cur_seq = (cur >> 2) & _SHM_SEQ_MASK
+    new_val = (cur_seq << 2) | UInt64(b.read_idx - Int32(1))
     old_val = _shm_atomic_swap!(b.base_ptr, SHM_OFF_TRIPLE_STATE, new_val)
     b.read_idx = Int32((old_val & _SHM_IDX_MASK) + UInt64(1))
     b.cons_seq = (old_val >> 2) & _SHM_SEQ_MASK
+    if b.cons_seq != cur_seq
+        Core.Intrinsics.atomic_pointerreplace(
+            Ptr{UInt64}(b.base_ptr + SHM_OFF_TRIPLE_STATE),
+            new_val,
+            (b.cons_seq << 2) | (new_val & _SHM_IDX_MASK),
+            :sequentially_consistent,
+            :monotonic,
+        )
+    end
     _shm_atomic_store!(b.base_ptr, SHM_OFF_HOST_READ_SLOT, UInt64(b.read_idx))
     texture_mark_dirty!(@inbounds b.slot_tex[b.read_idx])
     return true
