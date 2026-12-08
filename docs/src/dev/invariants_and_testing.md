@@ -66,17 +66,17 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/font_atlas.jl` | `test/runtests.jl` (`SDFFontAtlas`, `measure_text_width`, `draw_sdf_*!`) |
 | `src/drawlist.jl` | `test/runtests.jl` (clipping, `hit_test`, `code_typed`) |
 | `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
-| `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/runtests.jl` |
+| `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/test_frame_pacing.jl`, `test/runtests.jl` |
 | `src/ui_overlays.jl`, `src/ui_widgets.jl` | `test/test_input_focus.jl`, `test/overlay_widgets_tests.jl`, `test/test_modal_textarea.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_plots.jl` | `test/test_plots.jl`, `test/test_plots_v3.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_chrome.jl`, `src/settings.jl` | `test/test_chrome_settings.jl` |
 | `src/io_poll.jl` | `test/test_io_poll.jl` |
 | `src/ui_desktop.jl`, `src/ui_code_editor.jl` | `test/test_desktop_ui.jl`, `test/test_code_editor.jl` |
-| `src/ui_dock.jl`, `src/ui_file_dialog.jl`, `src/platform.jl`, `src/multi_window.jl` | `test/test_docking.jl`, `test/test_platform_dialogs.jl`, `test/test_multi_window.jl` |
+| `src/ui_dock.jl`, `src/ui_file_dialog.jl`, `src/platform.jl`, `src/multi_window.jl` | `test/test_docking.jl`, `test/test_platform_dialogs.jl`, `test/test_multi_window.jl`, `test/test_frame_pacing.jl` |
 | `src/shm_protocol.jl`, `src/shm_bridge.jl`, `examples/shm_workbench/**`, `examples/shm_worker.jl` | `test/test_shm_bridge.jl`, `test/test_shm_example.jl`, `./run.sh shm-lab-trim` |
 | `src/dev_state.jl`, `src/ui_dev.jl` | `test/test_dev_mode.jl`, `./run.sh visual-check` |
 | `src/ui_designer.jl`, `src/sgui_format.jl`, `src/sgui_codegen.jl` | `test/test_designer.jl`, `test/test_sgui_codegen.jl` |
-| `src/dev_protocol.jl`, `src/dev_bridge.jl` | `test/test_dev_protocol.jl`, `test/test_dev_live_e2e.jl` |
+| `src/dev_protocol.jl`, `src/dev_bridge.jl` | `test/test_dev_protocol.jl`, `test/test_dev_live_e2e.jl`, `test/test_frame_pacing.jl` |
 | `scripts/capture_ui_snapshots.jl` | `./run.sh visual-check` |
 | `scripts/e2e_ui_replay.jl` | `./run.sh e2e-ui` |
 | `src/**` (Milestone 11 desktop polish) | `test/test_m11_cursors_disabled.jl`, `test/test_m11_anim_shadow.jl`, `test/test_m11_theme_custom.jl`, `test/test_m11_widgets.jl`, `test/test_m11_plot_v4_knob.jl`, `test/test_m11_ergonomics.jl` |
@@ -91,7 +91,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `./run.sh app` |
 | `src/tiled_rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
 | `src/gl_backend.jl` | `test/runtests.jl` (tessellation, scissor batches, 0-alloc, `code_typed`) |
-| `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |
+| `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/test_frame_pacing.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |
 | `src/live_edit.jl`, `ext/StrataReviseExt.jl`, `run_live!` | `test/test_live_edit.jl`. Revise is a weakdep of the package and a test dep in `test/Project.toml`. `Pkg.test` and `./run.sh test` run the e2e in an isolated child (`Base.julia_cmd()`); the main test process does not load Revise. Steady `run_live!` frames are 0 bytes. `wm_poll_events!` records the timeout argument before the headless return, and the live call passes `h.poll_timeout_ms`. `run_app!` stays `0 B/frame`; `--trim=safe` must not load Revise. |
 | `examples/rga_viewer.jl`, `examples/rga/**` | `test/test_rga_example.jl`, `./run.sh rga-trim` |
 | `examples/vacuum_monitor.jl`, `examples/vacuum/**` | `julia -t 4 test/test_vacuum_example.jl`, `./run.sh vacuum-trim` |

@@ -566,10 +566,10 @@ function _frame_wait_ms(;
 end
 
 function _app_handle_hidden_capture!(srv::DevServer, wm::WindowManager, pidx::Int32,
-                                     mw::ManagedWindow, has_rendered_frame::Bool)::Bool
-    srv.capture_requested || return has_rendered_frame
+                                     mw::ManagedWindow, has_snapshot::Bool)::Bool
+    srv.capture_requested || return has_snapshot
     if srv.hidden_capture_mode === :last_frame
-        if !has_rendered_frame
+        if !has_snapshot
             srv.capture_requested = false
             dev_put_u16!(srv.tmp_payload, 1, UInt16(503))
             dev_server_post_frame!(srv, DEV_MSG_ERR, srv.capture_req_id, srv.tmp_payload, 2)
@@ -577,10 +577,10 @@ function _app_handle_hidden_capture!(srv::DevServer, wm::WindowManager, pidx::In
         end
     else
         wm_render_offscreen!(wm, pidx, mw.ui.theme.bg)
-        has_rendered_frame = true
+        has_snapshot = true
     end
     _app_handle_capture!(srv, mw.fb)
-    return has_rendered_frame
+    return has_snapshot
 end
 
 mutable struct _AppLoopState
@@ -588,13 +588,14 @@ mutable struct _AppLoopState
     frame_work_ms::Int32
     skipped_frames::Int32
     has_rendered_frame::Bool
+    has_snapshot::Bool
     last_wait_ms::Int32
     step_count::Int64
     render_count::Int64
 end
 
 function _AppLoopState()
-    return _AppLoopState(time_ns(), Int32(0), Int32(0), false, Int32(0), Int64(0), Int64(0))
+    return _AppLoopState(time_ns(), Int32(0), Int32(0), false, false, Int32(0), Int64(0), Int64(0))
 end
 
 function _app_interactive_step!(loop::_AppLoopState, wm::WindowManager, pidx::Int32, mw::ManagedWindow,
@@ -648,9 +649,11 @@ function _app_interactive_step!(loop::_AppLoopState, wm::WindowManager, pidx::In
 
     if mw_hidden
         if use_srv && srv.capture_requested
-            was_rendered = loop.has_rendered_frame
-            loop.has_rendered_frame = _app_handle_hidden_capture!(srv, wm, pidx, mw, was_rendered)
-            srv.hidden_capture_mode === :render && (loop.render_count += Int64(1))
+            loop.has_snapshot = _app_handle_hidden_capture!(srv, wm, pidx, mw, loop.has_snapshot)
+            if srv.hidden_capture_mode === :render
+                loop.has_rendered_frame = true
+                loop.render_count += Int64(1)
+            end
         end
     else
         wm_execute_window!(wm, pidx, mw.ui.theme.bg)
@@ -661,8 +664,10 @@ function _app_interactive_step!(loop::_AppLoopState, wm::WindowManager, pidx::In
                 _app_handle_capture!(srv, mw.fb)
             end
         end
-        if use_srv && cfg.backend == BACKEND_GL && srv.hidden_capture_mode === :last_frame
-            wm_snapshot_gl_to_fb!(wm, pidx, cap_pix)
+        if wm.headless || cfg.backend != BACKEND_GL
+            loop.has_snapshot = true
+        elseif use_srv && srv.hidden_capture_mode === :last_frame
+            loop.has_snapshot = wm_snapshot_gl_to_fb!(wm, pidx, cap_pix)
         end
         wm_swap_window!(wm, pidx)
         loop.has_rendered_frame = true
@@ -740,7 +745,7 @@ function run_app!(state::S, render_fn::F;
                   dev_slot_scene::D = nothing)::Cint where {S, F, G, D}
     cfg = isempty(args) ? config : parse_app_args(config, args)
     if cfg.show_help
-        _app_cputs("Usage: app [--backend=cpu|tiled|gl] [--headless] [--no-vsync] [--idle-wait] [--frames=20] [--width=1280] [--height=800] [--dev] [--dev-port=auto|<N>] [--dev-token=<tok>] [--dev-no-auth] [--dev-read-only]")
+        _app_cputs("Usage: app [--backend=cpu|tiled|gl] [--headless] [--no-vsync] [--idle-wait] [--frames=20] [--width=1280] [--height=800] [--dev] [--dev-port=auto|<N>] [--dev-token=<tok>] [--dev-no-auth] [--dev-read-only] [--dev-hidden-capture=render|last_frame]")
         return Cint(0)
     end
     if cfg.headless

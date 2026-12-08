@@ -364,9 +364,10 @@ function wm_poll_events!(wm::WindowManager; timeout_ms::Int32 = Int32(0))::Bool
 end
 
 """
-    wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)
+    wm_execute_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA) -> Nothing
 
-Render and swap buffers for window slot `idx` in `wm` (`0 B/frame`).
+Execute the `DrawList` for window slot `idx` into its backing framebuffer or GL context
+without swapping/presenting (`0 B/frame`).
 """
 function wm_execute_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
     (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
@@ -411,6 +412,11 @@ function wm_swap_window!(wm::WindowManager, idx::Int32)::Nothing
     return nothing
 end
 
+"""
+    wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)
+
+Render and swap buffers for window slot `idx` in `wm` (`0 B/frame`).
+"""
 function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
     wm_execute_window!(wm, idx, clear_color)
     wm_swap_window!(wm, idx)

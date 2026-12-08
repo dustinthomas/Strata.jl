@@ -60,6 +60,7 @@ ui_plot!(ui, widget_id("gp_strip"), ps, [v1, v2], cfg; weight = 1.0f0)
 
 **Key Takeaways:**
 - [`strip_push!`](@ref) and [`strip_view`](@ref) perform zero heap allocations once the `StripBuffer` is initialized.
+- Under `--idle-wait`, live feeds and simulations should call [`ui_request_frame!`](@ref) (or [`ui_request_frame_after!`](@ref) for fixed-cadence polling) so updates continue rendering at their cadence even when the window is unfocused.
 
 ---
 

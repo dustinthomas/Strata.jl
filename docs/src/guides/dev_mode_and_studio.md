@@ -67,3 +67,4 @@ dev.selected_node = 4
 **Key Takeaways:**
 - Use `Attach` mode in Studio to inspect `juliac --trim=safe` production binaries without recompiling.
 - Targets wired with `run_app!(...; dev_slot_scene = ...)` and [`dev_slot!`](@ref) (like `ProcessHMI`) accept live widget hot-injection directly from Studio via **Push Target** / **Push Design** (and **Clear Target**) at `0 B/frame`.
+- Hidden/minimized `DevServer` PNG capture is configurable via `AppConfig(...; dev_hidden_capture = :render | :last_frame)`, `--dev-hidden-capture=render|last_frame`, or [`dev_server_set_hidden_capture!`](@ref): `:render` (default) renders one fresh frame offscreen, while `:last_frame` stays paused and returns the last rendered frame (`DEV_MSG_ERR` `503` if none exists yet).

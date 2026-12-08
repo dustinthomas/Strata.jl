@@ -2,21 +2,33 @@ using Test
 using Strata
 
 if !@isdefined(assert_zero_dynamic_dispatch)
-    function _fp_has_dynamic_dispatch(f, argtypes)::Bool
-        for (ci, _) in code_typed(f, argtypes)
-            for stmt in ci.code
-                if stmt isa Expr && stmt.head === :call
-                    callee = stmt.args[1]
-                    if callee isa GlobalRef && callee.name === :jl_apply_generic
-                        return true
-                    end
-                end
-            end
+    function _fp_is_builtin_or_intrinsic(callee)
+        callee isa Core.Builtin && return true
+        callee isa Core.IntrinsicFunction && return true
+        if callee isa GlobalRef && isdefined(callee.mod, callee.name)
+            val = getfield(callee.mod, callee.name)
+            return val isa Core.Builtin || val isa Core.IntrinsicFunction
         end
         return false
     end
     function assert_zero_dynamic_dispatch(f, argtypes)
-        @test !_fp_has_dynamic_dispatch(f, argtypes)
+        cts = code_typed(f, argtypes; optimize = true)
+        @test length(cts) == 1
+        ir, rettype = cts[1]
+        @test isconcretetype(rettype) || rettype === Nothing
+        dynamic_calls = Any[]
+        for stmt in ir.code
+            if stmt isa Expr && stmt.head === :call
+                callee = stmt.args[1]
+                if !_fp_is_builtin_or_intrinsic(callee)
+                    push!(dynamic_calls, stmt)
+                end
+            end
+        end
+        if !isempty(dynamic_calls)
+            @warn "Dynamic calls found in $f$argtypes" dynamic_calls
+        end
+        @test isempty(dynamic_calls)
     end
 end
 
@@ -526,6 +538,25 @@ end
                 tex_last = load_png(cli.last_capture_path)
                 @test tex_last !== nothing && tex_last.pixels[16 * 32 + 16] == rgba(0x22, 0x44, 0xEE, 0xFF).argb
 
+                # (4) has_snapshot guard: if :last_frame is switched on at runtime after GL window is already
+                #     hidden/minimized with no snapshot (has_snapshot == false), return DEV_MSG_ERR 503 (not 1x1 placeholder)
+                loop.has_rendered_frame = true
+                loop.has_snapshot = false
+                cli.last_err = UInt16(0)
+                cli.last_capture_path = ""
+                dev_server_set_hidden_capture!(srv, :last_frame)
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    cli.last_err != UInt16(0) && break
+                    sleep(0.005)
+                end
+                @test cli.last_err == UInt16(503)
+                @test isempty(cli.last_capture_path)
+                @test loop.render_count == rc_pre_min
+
                 dev_client_disconnect!(cli)
                 dev_server_stop!(srv)
                 wm_destroy!(wm)
@@ -578,6 +609,9 @@ end
         assert_zero_dynamic_dispatch(decode_sdl_event!, (Vector{UInt8}, InputState))
         assert_zero_dynamic_dispatch(Strata._apply_window_flags!, (InputState, UInt32))
         assert_zero_dynamic_dispatch(Strata._wm_visibility_summary, (WindowManager,))
+        assert_zero_dynamic_dispatch(Strata._dev_server_cap_ms, (DevServer,))
+        assert_zero_dynamic_dispatch(dev_server_hidden_capture, (DevServer,))
+        assert_zero_dynamic_dispatch(Core.kwcall, (NamedTuple{(:idle_wait, :visible, :minimized, :focused, :exposed, :redraw_ms, :elapsed_ms, :dev_cap_ms, :vsync, :idle_throttle), Tuple{Bool, Bool, Bool, Bool, Bool, Int32, Int32, Int32, Bool, Bool}}, typeof(Strata._frame_wait_ms)))
 
         wm_destroy!(wm)
     end
