@@ -26,7 +26,6 @@ const _SHM_PROT_RW  = Cint(3)  # PROT_READ | PROT_WRITE
 const _SHM_MAP_SHARED = Cint(1)
 const _SHM_MAP_FAILED = Ptr{Cvoid}(-1)
 
-const _SHM_SEQ_MASK  = UInt64(0x1fffffffffffffff)
 const _SHM_DIRTY_BIT = UInt64(1) << 63
 const _SHM_IDX_MASK  = UInt64(3)
 
@@ -181,6 +180,7 @@ function _shm_init_header!(base::Ptr{UInt8}, spec::ShmSpec, lay::ShmLayout)::Not
     unsafe_store!(Ptr{UInt64}(base + SHM_OFF_VERSION), UInt64(SHM_VERSION))
     unsafe_store!(Ptr{UInt64}(base + SHM_OFF_TOTAL_BYTES), UInt64(lay.total_bytes))
     _shm_atomic_store!(base, SHM_OFF_TRIPLE_STATE, UInt64(1)) # slot 2 middle, slot 1 write, slot 3 read
+    _shm_atomic_store!(base, SHM_OFF_HOST_READ_SLOT, UInt64(3))
     _shm_atomic_store!(base, SHM_OFF_WORKER_STATUS, UInt64(SHM_STATUS_BOOTING))
     _shm_atomic_store!(base, SHM_OFF_MAGIC, SHM_MAGIC)
     return nothing
@@ -447,6 +447,20 @@ function shm_create(name::String, spec::ShmSpec;
     return b
 end
 
+function _shm_recover_attach_slot!(b::ShmBridge)::Nothing
+    for _ in 1:1024
+        r1 = _shm_atomic_load(b.base_ptr, SHM_OFF_HOST_READ_SLOT)
+        ts = _shm_atomic_load(b.base_ptr, SHM_OFF_TRIPLE_STATE)
+        ok, rec_w, rec_seq = _shm_recover_worker_slot(r1, ts)
+        if ok
+            b.write_idx = rec_w
+            b.prod_seq = rec_seq
+            return nothing
+        end
+    end
+    return nothing
+end
+
 """
     shm_attach(name::String; role = SHM_WORKER, series_colors = ColorRGBA[]) -> ShmBridge
 
@@ -504,6 +518,7 @@ function shm_attach(name::String;
         base = Ptr{UInt8}(p)
     end
     b = _shm_build_bridge(norm, SHM_WORKER, spec, lay, fd, wh, base, UInt8[], false, series_labels, series_colors)
+    _shm_recover_attach_slot!(b)
     _shm_heal_rpc_resp_seq!(b)
     return b
 end
@@ -638,6 +653,7 @@ function shm_acquire!(b::ShmBridge)::Bool
     old_val = _shm_atomic_swap!(b.base_ptr, SHM_OFF_TRIPLE_STATE, new_val)
     b.read_idx = Int32((old_val & _SHM_IDX_MASK) + UInt64(1))
     b.cons_seq = (old_val >> 2) & _SHM_SEQ_MASK
+    _shm_atomic_store!(b.base_ptr, SHM_OFF_HOST_READ_SLOT, UInt64(b.read_idx))
     texture_mark_dirty!(@inbounds b.slot_tex[b.read_idx])
     return true
 end

@@ -533,6 +533,7 @@ end
                 @test !Strata._shm_pid_alive(wp.pid)
 
                 ps1 = Strata._shm_rpc_slot_ptr(phost, 1)
+                @test Strata._shm_atomic_load(phost.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(phost.read_idx)
                 @test Strata._shm_atomic_load32_sc(ps1, Strata.SHM_RPC_OFF_RESP_SEQ) == UInt32(3)
                 @test shm_rpc_progress(phost, 1).status == UInt8(RPC_RUNNING)
 

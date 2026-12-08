@@ -21,8 +21,9 @@ const SHM_OFF_TRIPLE_STATE  = Int64(64)
 const SHM_OFF_HOST_HB_NS    = Int64(72)
 const SHM_OFF_WORKER_HB_NS  = Int64(80)
 const SHM_OFF_WORKER_PID    = Int64(88)
-const SHM_OFF_WORKER_STATUS = Int64(96)
-const SHM_OFF_CMD_HEAD      = Int64(128)
+const SHM_OFF_WORKER_STATUS   = Int64(96)
+const SHM_OFF_HOST_READ_SLOT  = Int64(104)
+const SHM_OFF_CMD_HEAD        = Int64(128)
 const SHM_OFF_CMD_TAIL      = Int64(136)
 const SHM_OFF_LOG_HEAD      = Int64(192)
 const SHM_OFF_LOG_TAIL      = Int64(200)
@@ -395,6 +396,27 @@ function shm_validate_header(magic::UInt64, version::UInt64, total_bytes::UInt64
     ok, need = _shm_checked_total_bytes(spec)
     (ok && need >= SHM_HEADER_BYTES) || return false
     return total_bytes >= UInt64(need)
+end
+
+const _SHM_SEQ_MASK = UInt64(0x1fffffffffffffff)
+
+"""
+    _shm_recover_worker_slot(read_slot_1b::UInt64, triple_state::UInt64) -> Tuple{Bool, Int32, UInt64}
+
+Pure-Core recovery of the worker's 1-based write slot and producer sequence
+from `SHM_OFF_HOST_READ_SLOT` (`0` = legacy host, `1..3` = host read slot) and
+`SHM_OFF_TRIPLE_STATE`. Returns `(false, Int32(0), UInt64(0))` on invalid or
+torn (`r0 == m`) observations so the caller can retry.
+"""
+function _shm_recover_worker_slot(read_slot_1b::UInt64, triple_state::UInt64)::Tuple{Bool, Int32, UInt64}
+    seq = (triple_state >> 2) & _SHM_SEQ_MASK
+    read_slot_1b == UInt64(0) && return (true, Int32(1), seq)
+    m = triple_state & UInt64(3)
+    (read_slot_1b > UInt64(3) || m > UInt64(2)) && return (false, Int32(0), UInt64(0))
+    r0 = read_slot_1b - UInt64(1)
+    r0 == m && return (false, Int32(0), UInt64(0))
+    w0 = UInt64(3) - r0 - m
+    return (true, Int32(w0 + UInt64(1)), seq)
 end
 
 """

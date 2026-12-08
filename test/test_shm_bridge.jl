@@ -1081,10 +1081,169 @@ end
         end
     end
 
+    @testset "F4a: Race-Proof Worker-Restart Slot Recovery" begin
+        @test Strata.SHM_OFF_HOST_READ_SLOT == Int64(104)
+
+        # Pure _shm_recover_worker_slot: all 6 valid (r1, m) permutations
+        @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(1)) == (true, Int32(3), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(2)) == (true, Int32(2), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(0)) == (true, Int32(3), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(2)) == (true, Int32(1), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(3), UInt64(0)) == (true, Int32(2), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(3), UInt64(1)) == (true, Int32(1), UInt64(0))
+
+        # All 3 torn (r0 == m) cases -> (false, 0, 0) (kills SR-M3, SR-M4)
+        @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(0)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(1)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(3), UInt64(2)) == (false, Int32(0), UInt64(0))
+
+        # Out-of-range r1 > 3 or m == 3
+        @test Strata._shm_recover_worker_slot(UInt64(4), UInt64(0)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(99), UInt64(1)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(3)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(3)) == (false, Int32(0), UInt64(0))
+
+        # Legacy r1 == 0 fallback preserves seq and resets write_idx = 1
+        seq_ts = Strata._SHM_DIRTY_BIT | (UInt64(42) << 2) | UInt64(2)
+        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(0)) == (true, Int32(1), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(1)) == (true, Int32(1), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), seq_ts) == (true, Int32(1), UInt64(42))
+
+        # Sequence extraction & _SHM_SEQ_MASK
+        @test Strata._shm_recover_worker_slot(UInt64(2), seq_ts) == (true, Int32(1), UInt64(42))
+        max_seq_ts = (Strata._SHM_SEQ_MASK << 2) | UInt64(2)
+        @test Strata._shm_recover_worker_slot(UInt64(1), max_seq_ts) == (true, Int32(2), Strata._SHM_SEQ_MASK)
+
+        # Zero-allocation recovery helper
+        Strata._shm_recover_worker_slot(UInt64(3), UInt64(1))
+        @test (@allocated Strata._shm_recover_worker_slot(UInt64(3), UInt64(1))) == 0
+
+        # In-process shm_create / shm_attach restart tests across 1, 2, 3, 7 frames (with & without acquire)
+        spec_r = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8, log_cap_bytes = 256, cmd_ring_cap = 8)
+        for do_acq in (false, true), n_pre in (1, 2, 3, 7)
+            rname = "/strata_f4a_restart_$(do_acq)_$(n_pre)_$(getpid())_$(time_ns())"
+            host = shm_create(rname, spec_r)
+            try
+                # SR-M1: _shm_init_header! writes SHM_OFF_HOST_READ_SLOT = 3
+                @test Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(3)
+
+                w1 = shm_attach(rname)
+                try
+                    for k in 1:n_pre
+                        tex1 = shm_writer_texture(w1)
+                        fill!(tex1.pixels, UInt32(0xAA00_0000 + k))
+                        shm_writer_set_meta!(w1, Float64(k), Int64(k), Int32(16), Int32(1))
+                        shm_publish!(w1)
+                        if do_acq && k == 1
+                            @test shm_acquire!(host)
+                            @test Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(host.read_idx)
+                        end
+                    end
+                    if do_acq
+                        shm_acquire!(host)
+                        @test Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(host.read_idx)
+                    end
+                    prev_seq = w1.prod_seq
+                    @test prev_seq == UInt64(n_pre)
+                    expected_rec_seq = (Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_TRIPLE_STATE) >> 2) & Strata._SHM_SEQ_MASK
+                    if !do_acq
+                        @test expected_rec_seq == prev_seq
+                    end
+                    shm_close!(w1)
+
+                    w2 = shm_attach(rname)
+                    try
+                        ts_now = Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_TRIPLE_STATE)
+                        mid_1b = Int32((ts_now & UInt64(3)) + UInt64(1))
+                        @test w2.write_idx != host.read_idx
+                        @test w2.write_idx != mid_1b
+                        @test w2.prod_seq == expected_rec_seq
+                        if !do_acq && n_pre == 1
+                            @test w2.write_idx == Int32(2)
+                        end
+
+                        for step in 1:10
+                            canary = UInt32(0xCA00_0000 + n_pre * 100 + step)
+                            tex2 = shm_writer_texture(w2)
+                            fill!(tex2.pixels, canary)
+                            shm_writer_set_meta!(w2, Float64(n_pre + step), Int64(n_pre + step), Int32(16), Int32(1))
+                            s_out = shm_publish!(w2)
+                            @test s_out == expected_rec_seq + UInt64(step)
+                            @test shm_acquire!(host)
+                            @test Strata._shm_atomic_load(host.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(host.read_idx)
+                            rtex = shm_reader_texture(host)
+                            @test rtex.pixels[1] == canary
+                            @test rtex.pixels[end] == canary
+                            @test shm_reader_meta(host).step_count == Int64(n_pre + step)
+                        end
+
+                        # Steady-state 0 B/frame check on shm_publish! and shm_acquire!
+                        @test (@allocated shm_publish!(w2)) == 0
+                        @test (@allocated shm_acquire!(host)) == 0
+                    finally
+                        shm_close!(w2)
+                    end
+                finally
+                    shm_close!(w1)
+                end
+            finally
+                shm_close!(host)
+            end
+        end
+
+        # 2-process worker restart slot-0 recovery test
+        r2_name = "/strata_f4a_2proc_$(getpid())_$(time_ns())"
+        host2 = shm_create(r2_name, spec_r)
+        try
+            proj_dir = normpath(joinpath(@__DIR__, ".."))
+            jcmd = Base.julia_cmd()
+            w1_script = """
+            using Strata
+            w = shm_attach($(repr(r2_name)))
+            for k in 1:3
+                fill!(shm_writer_texture(w).pixels, UInt32(0x1100_0000 + k))
+                shm_writer_set_meta!(w, Float64(k), Int64(k), Int32(16), Int32(1))
+                shm_publish!(w)
+            end
+            shm_close!(w)
+            """
+            p1 = run(`$(jcmd.exec[1]) --startup-file=no --project=$proj_dir -e $w1_script`)
+            @test success(p1)
+            @test shm_acquire!(host2)
+            @test Strata._shm_atomic_load(host2.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(host2.read_idx)
+            host_read_before = host2.read_idx
+
+            w2_script = """
+            using Strata
+            function _run_w2()
+                w = shm_attach($(repr(r2_name)))
+                ok = (w.write_idx != Int32($host_read_before)) && (w.prod_seq == UInt64(0))
+                for k in 4:8
+                    fill!(shm_writer_texture(w).pixels, UInt32(0x2200_0000 + k))
+                    shm_writer_set_meta!(w, Float64(k), Int64(k), Int32(16), Int32(1))
+                    s = shm_publish!(w)
+                    ok &= (s == UInt64(k - 3))
+                end
+                shm_close!(w)
+                return ok
+            end
+            exit(_run_w2() ? 0 : 1)
+            """
+            p2 = run(`$(jcmd.exec[1]) --startup-file=no --project=$proj_dir -e $w2_script`)
+            @test success(p2)
+            @test shm_acquire!(host2)
+            @test shm_reader_meta(host2).step_count == Int64(8)
+            @test shm_reader_texture(host2).pixels[1] == UInt32(0x2200_0008)
+        finally
+            shm_close!(host2)
+        end
+    end
+
     if @isdefined(assert_zero_dynamic_dispatch)
         assert_zero_dynamic_dispatch(compute_shm_layout, (ShmSpec,))
         assert_zero_dynamic_dispatch(shm_validate_header, (UInt64, UInt64, UInt64, ShmSpec))
         assert_zero_dynamic_dispatch(shm_is_alive, (UInt64, UInt64, UInt64))
+        assert_zero_dynamic_dispatch(Strata._shm_recover_worker_slot, (UInt64, UInt64))
         assert_zero_dynamic_dispatch(shm_acquire!, (ShmBridge,))
         assert_zero_dynamic_dispatch(shm_publish!, (ShmBridge,))
         assert_zero_dynamic_dispatch(shm_send_cmd!, (ShmBridge, ShmCommand))
