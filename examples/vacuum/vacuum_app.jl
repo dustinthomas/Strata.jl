@@ -253,6 +253,7 @@ function build_vacuum_frame!(list::DrawList, app::VacuumAppState, ui::UIContext,
 
     plot_id = widget_id("vac_plot")
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    app.ctrl.running[] && ui_request_frame!(ui)
     begin_vstack!(ui; gap = 10.0f0, padding = Edges(10.0f0), weight = 1.0f0)
 
     # Top Toolbar

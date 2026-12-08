@@ -62,10 +62,11 @@ function run_studio_multiwindow!(app::StudioInspectorAppState, cfg::AppConfig)::
     skipped_frames = Int32(0)
 
     while !wm.quit_all && wm_open_count(wm) > 0
-        any_vis, all_min, any_foc, any_exp, min_rw, any_full = Strata._wm_visibility_summary(wm)
+        any_shown, any_hidden_or_min, any_foc, any_exp, min_rw, any_full = Strata._wm_visibility_summary(wm)
         dev_cap = (app.dev_client.connected || app.dev_client.connecting) ? Int32(16) : Int32(-1)
         wait_ms = Strata._frame_wait_ms(
-            idle_wait = cfg.idle_wait, visible = any_vis, minimized = all_min,
+            idle_wait = cfg.idle_wait, visible = any_shown,
+            minimized = !any_shown && any_hidden_or_min,
             focused = any_foc, exposed = any_exp, redraw_ms = min_rw,
             elapsed_ms = frame_work_ms, dev_cap_ms = dev_cap,
             vsync = cfg.vsync, idle_throttle = !any_full
@@ -77,15 +78,17 @@ function run_studio_multiwindow!(app::StudioInspectorAppState, cfg::AppConfig)::
         t_prev = t_now
         tr0 = time_ns()
         _studio_step_windows!(wm, app, metrics, dt)
-        if !any_vis || all_min
+        if any_hidden_or_min
             skipped_frames += Int32(1)
             skipped_frames % Int32(16) == Int32(0) && Strata.wm_sync_window_flags!(wm)
         else
             skipped_frames = Int32(0)
         end
         frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
-        metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
-        metrics.frame_count += Int64(1)
+        if any_shown
+            metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
+            metrics.frame_count += Int64(1)
+        end
         metrics.rss_acc += dt
         if metrics.rss_acc >= 0.5f0
             metrics.rss_mib = app_sample_rss_mib!(metrics.statm_buf)

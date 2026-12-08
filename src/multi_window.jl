@@ -160,6 +160,7 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
     if !wm.headless && sdl_win != C_NULL
         _sdl_sync_window_flags!(sdl_win, input)
     end
+    input.window_exposed = input.window_visible && !input.window_minimized
 
     mw = ManagedWindow(
         win_id, sdl_win, sdl_ren, sdl_tex, fb,
@@ -367,14 +368,29 @@ end
 
 Render and swap buffers for window slot `idx` in `wm` (`0 B/frame`).
 """
-function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
+function wm_execute_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
     (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     if wm.headless || wm.backend != BACKEND_GL
         clear!(w.fb, clear_color)
         execute!(w.fb, w.list, wm.atlas)
-        if !wm.headless && w.sdl_ren != C_NULL && w.sdl_tex != C_NULL
+    else
+        gl = wm.gl
+        gl === nothing && return nothing
+        gl_make_current!(gl, w.sdl_win, w.width, w.height)
+        execute!(gl, w.list, clear_color)
+    end
+    return nothing
+end
+
+function wm_swap_window!(wm::WindowManager, idx::Int32)::Nothing
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
+    w = @inbounds wm.windows[idx]
+    w.open || return nothing
+    wm.headless && return nothing
+    if wm.backend != BACKEND_GL
+        if w.sdl_ren != C_NULL && w.sdl_tex != C_NULL
             pix = w.fb.pixels
             pitch = Cint(w.fb.width) * Cint(4)
             GC.@preserve pix begin
@@ -390,19 +406,25 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
             edge && _sdl_phase!("after_sdl_render_present")
         end
     else
-        gl = wm.gl
-        gl === nothing && return nothing
-        gl_make_current!(gl, w.sdl_win, w.width, w.height)
-        execute!(gl, w.list, clear_color)
         gl_swap_window!(w.sdl_win)
     end
     return nothing
 end
 
+function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
+    wm_execute_window!(wm, idx, clear_color)
+    wm_swap_window!(wm, idx)
+    return nothing
+end
+
 @inline function _apply_window_flags!(input::InputState, flags::UInt32)::Nothing
+    was_shown = input.window_visible && !input.window_minimized
     input.window_visible = (flags & SDL_WINDOW_HIDDEN) == UInt32(0)
     input.window_minimized = (flags & SDL_WINDOW_MINIMIZED) != UInt32(0)
     input.window_focused = (flags & SDL_WINDOW_INPUT_FOCUS) != UInt32(0)
+    if !was_shown && input.window_visible && !input.window_minimized
+        input.window_exposed = true
+    end
     return nothing
 end
 
@@ -423,9 +445,8 @@ function wm_sync_window_flags!(wm::WindowManager)::Nothing
 end
 
 function _wm_visibility_summary(wm::WindowManager)::Tuple{Bool, Bool, Bool, Bool, Int32, Bool}
-    any_open = false
-    any_visible = false
-    all_minimized = true
+    any_shown = false
+    any_hidden_or_min = false
     any_focused = false
     any_exposed = false
     min_redraw = Int32(-1)
@@ -433,39 +454,58 @@ function _wm_visibility_summary(wm::WindowManager)::Tuple{Bool, Bool, Bool, Bool
     @inbounds for i in 1:length(wm.windows)
         w = wm.windows[i]
         w.open || continue
-        any_open = true
-        vis = w.input.window_visible
-        minz = w.input.window_minimized
-        vis && (any_visible = true)
-        minz || (all_minimized = false)
-        if vis && !minz
+        shown = w.input.window_visible && !w.input.window_minimized
+        if shown
+            any_shown = true
             w.input.window_focused && (any_focused = true)
             w.input.window_exposed && (any_exposed = true)
             w.ui.idle_throttle || (any_full_rate = true)
-            rw = ui_redraw_wait_ms(w.ui)
-            if rw >= Int32(0)
-                min_redraw = min_redraw < Int32(0) ? rw : min(min_redraw, rw)
+            if _input_active(w.input)
+                min_redraw = Int32(0)
+            else
+                rw = ui_redraw_wait_ms(w.ui)
+                if rw >= Int32(0)
+                    min_redraw = min_redraw < Int32(0) ? rw : min(min_redraw, rw)
+                end
             end
+        else
+            any_hidden_or_min = true
         end
     end
-    any_open || (all_minimized = false)
-    return (any_visible, all_minimized, any_focused, any_exposed, min_redraw, any_full_rate)
+    return (any_shown, any_hidden_or_min, any_focused, any_exposed, min_redraw, any_full_rate)
 end
 
 function wm_render_offscreen!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
     (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
-    if wm.headless || wm.backend != BACKEND_GL
-        clear!(w.fb, clear_color)
-        execute!(w.fb, w.list, wm.atlas)
-    else
-        gl = wm.gl
-        gl === nothing && return nothing
-        gl_make_current!(gl, w.sdl_win, w.width, w.height)
-        execute!(gl, w.list, clear_color)
+    rw = Int(max(w.width, Int32(1)))
+    rh = Int(max(w.height, Int32(1)))
+    if w.fb.width != Int32(rw) || w.fb.height != Int32(rh)
+        resize_framebuffer!(w.fb, rw, rh)
     end
+    clear!(w.fb, clear_color)
+    execute!(w.fb, w.list, wm.atlas)
     return nothing
+end
+
+function wm_snapshot_gl_to_fb!(wm::WindowManager, idx::Int32, cap_pix::Vector{UInt32})::Bool
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return false
+    w = @inbounds wm.windows[idx]
+    w.open || return false
+    gl = wm.gl
+    (gl === nothing || wm.headless) && return false
+    dw = Int(gl.drawable_width)
+    dh = Int(gl.drawable_height)
+    need = dw * dh
+    need <= 0 && return false
+    length(cap_pix) < need && resize!(cap_pix, need)
+    gl_read_framebuffer!(gl, cap_pix) || return false
+    if w.fb.width != Int32(dw) || w.fb.height != Int32(dh)
+        resize_framebuffer!(w.fb, dw, dh)
+    end
+    copyto!(w.fb.pixels, 1, cap_pix, 1, need)
+    return true
 end
 
 """

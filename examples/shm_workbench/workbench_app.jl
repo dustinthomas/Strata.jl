@@ -296,6 +296,7 @@ function build_shm_workbench_frame!(list::DrawList, app::ShmWorkbenchAppState, u
     worker_rss = length(sc) >= 7 ? Float32(@inbounds sc[7]) : 0.0f0
 
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    !app.paused && ui_request_frame!(ui)
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
 
     # Menu Bar

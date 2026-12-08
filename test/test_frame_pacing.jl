@@ -114,8 +114,10 @@ end
         decode_sdl_event!(_fp_make_window_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp)
         @test inp.window_minimized == true
 
+        decode_sdl_event!(_fp_make_window_event(UInt32(1), Strata.SDL_WINDOWEVENT_HIDDEN), inp)
+        decode_sdl_event!(_fp_make_window_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp)
         decode_sdl_event!(_fp_make_window_event(UInt32(1), Strata.SDL_WINDOWEVENT_MAXIMIZED), inp)
-        @test inp.window_minimized == false && inp.window_exposed == true
+        @test inp.window_minimized == false && inp.window_visible == true && inp.window_exposed == true
 
         reset_frame_input!(inp)
         decode_sdl_event!(_fp_make_window_event(UInt32(1), Strata.SDL_WINDOWEVENT_HIDDEN), inp)
@@ -150,11 +152,13 @@ end
         @test masked.window_exposed == true
         @test masked.window_focused == false
 
-        # _apply_window_flags! resync
+        # _apply_window_flags! resync & post-resync window_exposed heal
         Strata._apply_window_flags!(inp, Strata.SDL_WINDOW_HIDDEN | Strata.SDL_WINDOW_MINIMIZED)
         @test inp.window_visible == false && inp.window_minimized == true && inp.window_focused == false
+        inp.window_exposed = false
         Strata._apply_window_flags!(inp, Strata.SDL_WINDOW_SHOWN | Strata.SDL_WINDOW_INPUT_FOCUS)
         @test inp.window_visible == true && inp.window_minimized == false && inp.window_focused == true
+        @test inp.window_exposed == true
     end
 
     @testset "_frame_wait_ms policy & owner decisions" begin
@@ -241,22 +245,166 @@ end
         w2.input.window_focused = false
         ui_request_frame!(w2.ui)
 
-        any_vis, all_min, any_foc, any_exp, min_rw, any_full = Strata._wm_visibility_summary(wm)
-        @test any_vis == true
-        @test all_min == false
+        any_shown, any_hid, any_foc, any_exp, min_rw, any_full = Strata._wm_visibility_summary(wm)
+        @test any_shown == true
+        @test any_hid == true
         @test any_foc == false
-        @test any_exp == false
+        @test any_exp == true
         @test min_rw == Int32(0)
         @test any_full == false
         @test Strata._frame_wait_ms(
-            idle_wait = true, visible = any_vis, minimized = all_min,
+            idle_wait = true, visible = any_shown, minimized = !any_shown && any_hid,
             focused = any_foc, exposed = any_exp, redraw_ms = min_rw, idle_throttle = !any_full
         ) == Int32(0)
 
-        # Opt-out on secondary window
+        # De Morgan regression check: W1 hidden (vis=false, minz=false) + W2 minimized (vis=true, minz=true)
+        # Zero windows are shown -> must throttle to 250 ms (no 0 ms busy-spin even with !idle_throttle)
+        w1.input.window_visible = false
+        w1.input.window_minimized = false
+        w2.input.window_visible = true
+        w2.input.window_minimized = true
         ui_set_idle_throttle!(w2.ui, false)
-        _, _, _, _, _, any_full2 = Strata._wm_visibility_summary(wm)
-        @test any_full2 == true
+        any_shown2, any_hid2, _, _, _, any_full2 = Strata._wm_visibility_summary(wm)
+        @test any_shown2 == false
+        @test any_hid2 == true
+        @test any_full2 == false
+        @test Strata._frame_wait_ms(
+            idle_wait = false, visible = any_shown2, minimized = !any_shown2 && any_hid2,
+            focused = false, exposed = false, redraw_ms = Int32(0), idle_throttle = !any_full2
+        ) == Int32(250)
+
+        # Opt-out on visible secondary window
+        w2.input.window_minimized = false
+        ui_set_idle_throttle!(w2.ui, false)
+        _, _, _, _, _, any_full3 = Strata._wm_visibility_summary(wm)
+        @test any_full3 == true
+
+        # Minimized Dev Inspector skips rendering/presentation
+        insp_tag = widget_id("app_dev_insp")
+        i_insp = wm_open_window!(wm, "Dev Inspector", 360, 680; tag = insp_tag, primary = false)
+        iw = wm.windows[i_insp]
+        iw.input.window_minimized = true
+        f_before = iw.ui.frame_index
+        Strata._app_wm_step_inspector!(wm, w1, insp_tag)
+        @test iw.ui.frame_index == f_before
+        wm_destroy!(wm)
+    end
+
+    @testset "Dirty Texture2D & active input settle" begin
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        tex = Texture2D(4, 4)
+
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), 0.016f0)
+        ui_image!(ui, widget_id("img_dirty"), tex; width = 16.0f0, height = 16.0f0)
+        @test ui_needs_redraw(ui) == true
+        end_frame!(ui, DrawList(64))
+
+        # Next frame with unchanged texture settles to idle
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), 0.016f0)
+        ui_image!(ui, widget_id("img_dirty"), tex; width = 16.0f0, height = 16.0f0)
+        @test ui_needs_redraw(ui) == false
+        end_frame!(ui, DrawList(64))
+
+        # Marking texture dirty triggers redraw again
+        texture_mark_dirty!(tex)
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), 0.016f0)
+        ui_image!(ui, widget_id("img_dirty"), tex; width = 16.0f0, height = 16.0f0)
+        @test ui_needs_redraw(ui) == true
+        end_frame!(ui, DrawList(64))
+
+        # Active input triggers 1 settle frame in _wm_visibility_summary
+        wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+        idx = wm_open_window!(wm, "InputSettle", 64, 64; tag = widget_id("iset"), primary = true)
+        mw = wm.windows[idx]
+        wm_begin_frame_inputs!(wm) # clears initial window_exposed
+        mw.input.mouse_clicked = true
+        _, _, _, _, rw_active, _ = Strata._wm_visibility_summary(wm)
+        @test rw_active == Int32(0)
+        wm_begin_frame_inputs!(wm)
+        _, _, _, _, rw_idle, _ = Strata._wm_visibility_summary(wm)
+        @test rw_idle == Int32(-1)
+        wm_destroy!(wm)
+    end
+
+    @testset "Deterministic loop-level tests (_app_interactive_step!)" begin
+        mutable struct _FPLoopState
+            live::Bool
+            opt_out::Bool
+            color::ColorRGBA
+        end
+        function _fp_loop_step!(st::_FPLoopState, inp::InputState, dt::Float32, w::Float32, h::Float32)
+            return nothing
+        end
+        function _fp_loop_render!(list::DrawList, st::_FPLoopState, ui::UIContext, w::Float32, h::Float32, metrics::AppMetrics)
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+            ui_set_idle_throttle!(ui, !st.opt_out)
+            st.live && ui_request_frame!(ui)
+            ui_rect!(ui, st.color; width = w, height = h)
+            end_frame!(ui, list)
+            return nothing
+        end
+
+        # 1. Static UI: Frame 1 waits 0 ms (window_exposed), Frame 2 waits 100 ms focused / 250 ms unfocused
+        wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+        pidx = wm_open_window!(wm, "LoopStatic", 64, 64; tag = widget_id("lstatic"), primary = true)
+        mw = wm.windows[pidx]
+        cfg = AppConfig(; idle_wait = true, headless = true, backend = BACKEND_CPU, width = 64, height = 64)
+        st = _FPLoopState(false, false, rgba(0x10, 0x20, 0x30, 0xFF))
+        metrics = AppMetrics()
+        loop = Strata._AppLoopState()
+        srv = DevServer(; no_auth = true)
+        dev_ui = UIContext(atlas, mw.input)
+        ccache = Strata.SDLCursorCache()
+        itag = widget_id("app_dev_insp")
+
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(0)
+        @test loop.render_count == 1 && metrics.frame_count == 1
+
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(100)
+
+        mw.input.window_focused = false
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(250)
+
+        # 2. Unfocused live feed: NOT throttled to 250 ms
+        st.live = true
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(0)
+
+        # 3. Full-rate opt-out disables idle throttling (unfocused & focused, no-input)
+        st.live = false
+        st.opt_out = true
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(0)
+        mw.input.window_focused = true
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(0)
+
+        # 4. Minimize freezes render_count & metrics.frame_count while advancing step_count & skipped_frames, then RESTORED resumes
+        st.opt_out = false
+        mw.input.window_minimized = true
+        rc_before = loop.render_count
+        fc_before = metrics.frame_count
+        sc_before = loop.step_count
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(250)
+        @test loop.step_count == sc_before + 1
+        @test loop.skipped_frames == Int32(1)
+        @test loop.render_count == rc_before
+        @test metrics.frame_count == fc_before
+
+        decode_sdl_event!(_fp_make_window_event(mw.win_id, Strata.SDL_WINDOWEVENT_RESTORED), mw.input)
+        @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_loop_render!, _fp_loop_step!, cfg, metrics, mw.ui.theme, dev_ui, false, srv, UInt32[], ccache, itag, nothing)
+        @test loop.last_wait_ms == Int32(0)
+        @test loop.render_count == rc_before + 1
+        @test metrics.frame_count == fc_before + 1
+        @test loop.skipped_frames == Int32(0)
         wm_destroy!(wm)
     end
 
@@ -273,91 +421,116 @@ end
         @test dev_server_hidden_capture(srv) === :last_frame
         @test_throws ArgumentError dev_server_set_hidden_capture!(srv, :bogus)
 
-        # Headless e2e check of both modes via _app_handle_hidden_capture!
-        wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
-        pidx = wm_open_window!(wm, "HiddenCap", 64, 64; tag = widget_id("hcap"), primary = true)
-        mw = wm.windows[pidx]
-        cap_pix = UInt32[]
+        mutable struct _FPCapState
+            color::ColorRGBA
+        end
+        _fp_cap_step!(st::_FPCapState, inp::InputState, dt::Float32, w::Float32, h::Float32) = nothing
+        function _fp_cap_render!(list::DrawList, st::_FPCapState, ui::UIContext, w::Float32, h::Float32, metrics::AppMetrics)
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+            ui_rect!(ui, st.color; width = w, height = h)
+            end_frame!(ui, list)
+            return nothing
+        end
 
-        @test dev_server_start!(srv; port = UInt16(0))
-        cli = DevClient()
-        @test dev_client_connect!(cli, "127.0.0.1", srv.port)
-        for _ in 1:20
-            dev_server_poll!(srv, mw.ui)
-            dev_client_poll!(cli)
-            cli.authenticated && break
-            sleep(0.005)
-        end
-        @test cli.authenticated
+        # Full end-to-end loop capture test inside mktempdir with TMPDIR/TEMP/TMP set
+        mktempdir() do td
+            withenv("TMPDIR" => td, "TEMP" => td, "TMP" => td) do
+                wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+                pidx = wm_open_window!(wm, "HiddenCap", 32, 32; tag = widget_id("hcap"), primary = true)
+                mw = wm.windows[pidx]
+                cfg = AppConfig(; idle_wait = true, headless = true, backend = BACKEND_CPU, width = 32, height = 32)
+                st = _FPCapState(rgba(0xAA, 0x22, 0x11, 0xFF))
+                metrics = AppMetrics()
+                loop = Strata._AppLoopState()
+                dev_ui = UIContext(atlas, mw.input)
+                ccache = Strata.SDLCursorCache()
+                itag = widget_id("app_dev_insp")
+                cap_pix = UInt32[]
 
-        # Mode (b) :last_frame with NO last frame yet -> DEV_MSG_ERR 503
-        dev_server_set_hidden_capture!(srv, :last_frame)
-        @test dev_client_req_capture!(cli)
-        for _ in 1:20
-            dev_client_poll!(cli)
-            dev_server_poll!(srv, mw.ui)
-            srv.capture_requested && break
-            sleep(0.005)
-        end
-        @test srv.capture_requested
-        has_frame = Strata._app_handle_hidden_capture!(srv, wm, pidx, mw, BACKEND_CPU, cap_pix, false)
-        @test has_frame == false
-        for _ in 1:20
-            dev_server_poll!(srv, mw.ui)
-            dev_client_poll!(cli)
-            cli.last_err != UInt16(0) && break
-            sleep(0.005)
-        end
-        @test cli.last_err == UInt16(503)
+                @test dev_server_start!(srv; port = UInt16(0))
+                cli = DevClient()
+                @test dev_client_connect!(cli, "127.0.0.1", srv.port)
+                for _ in 1:20
+                    dev_server_poll!(srv, mw.ui)
+                    dev_client_poll!(cli)
+                    cli.authenticated && break
+                    sleep(0.005)
+                end
+                @test cli.authenticated
 
-        # Mode (a) :render (default) -> renders fresh frame offscreen and returns PNG
-        dev_server_set_hidden_capture!(srv, :render)
-        begin_frame!(mw.ui, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), 0.016f0)
-        ui_rect!(mw.ui, rgba(0xFF, 0x00, 0x00, 0xFF); width = 32.0f0, height = 32.0f0)
-        end_frame!(mw.ui, mw.list)
-        @test dev_client_req_capture!(cli)
-        for _ in 1:20
-            dev_client_poll!(cli)
-            dev_server_poll!(srv, mw.ui)
-            srv.capture_requested && break
-            sleep(0.005)
-        end
-        has_frame = Strata._app_handle_hidden_capture!(srv, wm, pidx, mw, BACKEND_CPU, cap_pix, false)
-        @test has_frame == true
-        for _ in 1:20
-            dev_server_poll!(srv, mw.ui)
-            dev_client_poll!(cli)
-            !isempty(cli.last_capture_path) && break
-            sleep(0.005)
-        end
-        @test !isempty(cli.last_capture_path) && isfile(cli.last_capture_path)
+                # (1) Mode :last_frame BEFORE any frame rendered -> DEV_MSG_ERR 503, render_count stays 0
+                mw.input.window_minimized = true
+                dev_server_set_hidden_capture!(srv, :last_frame)
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    cli.last_err != UInt16(0) && break
+                    sleep(0.005)
+                end
+                @test cli.last_err == UInt16(503)
+                @test loop.render_count == 0
 
-        # Mode (b) :last_frame WITH existing frame -> stays paused (does not re-execute mw.list) and returns last frame
-        sentinel = UInt32(0xFF112233)
-        fill!(mw.fb.pixels, sentinel)
-        cli.last_capture_path = ""
-        dev_server_set_hidden_capture!(srv, :last_frame)
-        @test dev_client_req_capture!(cli)
-        for _ in 1:20
-            dev_client_poll!(cli)
-            dev_server_poll!(srv, mw.ui)
-            srv.capture_requested && break
-            sleep(0.005)
-        end
-        has_frame = Strata._app_handle_hidden_capture!(srv, wm, pidx, mw, BACKEND_CPU, cap_pix, true)
-        @test has_frame == true
-        @test mw.fb.pixels[1] == sentinel
-        for _ in 1:20
-            dev_server_poll!(srv, mw.ui)
-            dev_client_poll!(cli)
-            !isempty(cli.last_capture_path) && break
-            sleep(0.005)
-        end
-        @test !isempty(cli.last_capture_path) && isfile(cli.last_capture_path)
+                # (2) Mode :render (default) while hidden/minimized -> runs render_fn and returns fresh PNG pixels
+                dev_server_set_hidden_capture!(srv, :render)
+                st.color = rgba(0x11, 0xCC, 0x33, 0xFF)
+                cli.last_capture_path = ""
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    !isempty(cli.last_capture_path) && break
+                    sleep(0.005)
+                end
+                @test loop.render_count >= 1
+                @test !isempty(cli.last_capture_path) && isfile(cli.last_capture_path)
+                @test startswith(cli.last_capture_path, td)
+                tex_render = load_png(cli.last_capture_path)
+                @test tex_render !== nothing
+                @test tex_render.pixels[16 * 32 + 16] == rgba(0x11, 0xCC, 0x33, 0xFF).argb
 
-        dev_client_disconnect!(cli)
-        dev_server_stop!(srv)
-        wm_destroy!(wm)
+                # (3) Visible capture gets frame k (not k-1), then minimize + change color + :last_frame returns pre-minimize frame
+                mw.input.window_minimized = false
+                mw.input.window_exposed = true
+                st.color = rgba(0x22, 0x44, 0xEE, 0xFF)
+                cli.last_capture_path = ""
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    !isempty(cli.last_capture_path) && break
+                    sleep(0.005)
+                end
+                tex_vis = load_png(cli.last_capture_path)
+                @test tex_vis !== nothing && tex_vis.pixels[16 * 32 + 16] == rgba(0x22, 0x44, 0xEE, 0xFF).argb
+
+                # Now minimize, change state color, switch to :last_frame -> render_count must NOT advance, PNG has pre-minimize color
+                mw.input.window_minimized = true
+                st.color = rgba(0xFF, 0x00, 0xFF, 0xFF)
+                dev_server_set_hidden_capture!(srv, :last_frame)
+                rc_pre_min = loop.render_count
+                cli.last_capture_path = ""
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    !isempty(cli.last_capture_path) && break
+                    sleep(0.005)
+                end
+                @test loop.render_count == rc_pre_min
+                tex_last = load_png(cli.last_capture_path)
+                @test tex_last !== nothing && tex_last.pixels[16 * 32 + 16] == rgba(0x22, 0x44, 0xEE, 0xFF).argb
+
+                dev_client_disconnect!(cli)
+                dev_server_stop!(srv)
+                wm_destroy!(wm)
+            end
+        end
     end
 
     @testset "Zero allocations & zero dynamic dispatch" begin

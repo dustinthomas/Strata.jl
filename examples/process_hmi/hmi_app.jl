@@ -603,6 +603,7 @@ function build_hmi_frame!(list::DrawList, app::ProcessHMIAppState, ui::UIContext
     plot_vac_id = widget_id("hmi_plot_vac")
 
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    !app.ctrl.paused[] && ui_request_frame!(ui)
     app.sim_speed = dev_knob!(ui, "Sim Speed", app.sim_speed; min_v = 0.1f0, max_v = 5.0f0)
     app.heater_gain = dev_knob!(ui, "Heater Gain", app.heater_gain; min_v = 0.2f0, max_v = 3.0f0)
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)

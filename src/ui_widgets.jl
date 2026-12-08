@@ -1135,6 +1135,10 @@ function ui_image!(ui::UIContext, id::WidgetID, tex::Texture2D;
                    width::Float32 = 0.0f0, height::Float32 = 0.0f0, weight::Float32 = 0.0f0,
                    tint::ColorRGBA = rgba(255, 255, 255))::Nothing
     sid = _scoped_id(ui, id)
+    if tex.version != tex.last_seen_ver
+        tex.last_seen_ver = tex.version
+        ui_request_frame!(ui)
+    end
     idx = push_image_tex!(ui.layout, tex)
     push_node!(ui.layout, _make_node(
         NODE_IMAGE; id = sid, min_w = width, min_h = height,
@@ -1171,6 +1175,10 @@ function ui_heatmap!(ui::UIContext, id::WidgetID, hs::HeatmapState, data::Abstra
         end
     end
     idx = push_heatmap_req!(ui.layout, HeatmapRenderReq(hs, title, show_colorbar))
+    if hs.tex.version != hs.tex.last_seen_ver
+        hs.tex.last_seen_ver = hs.tex.version
+        ui_request_frame!(ui)
+    end
     push_node!(ui.layout, _make_node(
         NODE_HEATMAP; id = sid, min_w = width, min_h = height,
         fixed_w = 0.0f0, fixed_h = 0.0f0, weight = weight, tb_idx = idx

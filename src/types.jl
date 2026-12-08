@@ -271,12 +271,16 @@ mutable struct Texture2D
     width::Int32
     height::Int32
     version::UInt64
+    last_seen_ver::UInt64
 end
+
+Texture2D(pixels::Vector{UInt32}, w::Int32, h::Int32, ver::UInt64) =
+    Texture2D(pixels, w, h, ver, UInt64(0))
 
 function Texture2D(w::Int, h::Int)
     iw = max(w, 1)
     ih = max(h, 1)
-    return Texture2D(zeros(UInt32, iw * ih), Int32(iw), Int32(ih), UInt64(1))
+    return Texture2D(zeros(UInt32, iw * ih), Int32(iw), Int32(ih), UInt64(1), UInt64(0))
 end
 
 """
@@ -668,6 +672,14 @@ and dropped path) at the start of a new frame (`0 B` allocation).
     input.text_len = Int32(0)
     input.dropped_len = Int32(0)
     return nothing
+end
+
+@inline function _input_active(input::InputState)::Bool
+    return input.mouse_down || input.mouse_right_down ||
+           input.mouse_clicked || input.mouse_right_clicked ||
+           input.last_key != Int32(0) || input.text_len > Int32(0) ||
+           input.wheel_x != 0.0f0 || input.wheel_y != 0.0f0 ||
+           input.resized || input.dropped_len > Int32(0)
 end
 
 """

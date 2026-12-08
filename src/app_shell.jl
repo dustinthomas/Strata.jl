@@ -522,7 +522,7 @@ function _app_wm_step_inspector!(wm::WindowManager, mw::ManagedWindow, insp_tag:
         if iw.input.close_requested
             wm_close_window!(wm, iidx)
             mw.ui.dev.show_hud = true
-        else
+        elseif iw.input.window_visible && !iw.input.window_minimized
             redock = dev_render_inspector_window!(iw.list, mw.ui, iw.ui, Float32(iw.width), Float32(iw.height))
             wm_present_window!(wm, iidx, iw.ui.theme.bg)
             redock && (wm_close_window!(wm, iidx); mw.ui.dev.show_hud = true)
@@ -566,8 +566,7 @@ function _frame_wait_ms(;
 end
 
 function _app_handle_hidden_capture!(srv::DevServer, wm::WindowManager, pidx::Int32,
-                                     mw::ManagedWindow, backend::Int32,
-                                     cap_pix::Vector{UInt32}, has_rendered_frame::Bool)::Bool
+                                     mw::ManagedWindow, has_rendered_frame::Bool)::Bool
     srv.capture_requested || return has_rendered_frame
     if srv.hidden_capture_mode === :last_frame
         if !has_rendered_frame
@@ -580,12 +579,120 @@ function _app_handle_hidden_capture!(srv::DevServer, wm::WindowManager, pidx::In
         wm_render_offscreen!(wm, pidx, mw.ui.theme.bg)
         has_rendered_frame = true
     end
-    if backend == BACKEND_GL && wm.gl !== nothing
-        _app_handle_capture_gl!(srv, wm.gl, cap_pix)
-    else
-        _app_handle_capture!(srv, mw.fb)
-    end
+    _app_handle_capture!(srv, mw.fb)
     return has_rendered_frame
+end
+
+mutable struct _AppLoopState
+    t_prev::UInt64
+    frame_work_ms::Int32
+    skipped_frames::Int32
+    has_rendered_frame::Bool
+    last_wait_ms::Int32
+    step_count::Int64
+    render_count::Int64
+end
+
+function _AppLoopState()
+    return _AppLoopState(time_ns(), Int32(0), Int32(0), false, Int32(0), Int64(0), Int64(0))
+end
+
+function _app_interactive_step!(loop::_AppLoopState, wm::WindowManager, pidx::Int32, mw::ManagedWindow,
+                                state::S, render_fn::F, step_fn::G, cfg::AppConfig,
+                                metrics::AppMetrics, base_theme::Theme, dev_ui::UIContext,
+                                use_srv::Bool, srv::DevServer, cap_pix::Vector{UInt32},
+                                cursor_cache::SDLCursorCache, insp_tag::WidgetID,
+                                dev_slot_scene::D)::Bool where {S, F, G, D}
+    any_shown, any_hidden_or_min, any_foc, any_exp, min_rw, any_full = _wm_visibility_summary(wm)
+    dev_cap = use_srv ? _dev_server_cap_ms(srv) : Int32(-1)
+    wait_ms = _frame_wait_ms(
+        idle_wait = cfg.idle_wait, visible = any_shown,
+        minimized = !any_shown && any_hidden_or_min,
+        focused = any_foc, exposed = any_exp, redraw_ms = min_rw,
+        elapsed_ms = loop.frame_work_ms, dev_cap_ms = dev_cap,
+        vsync = cfg.vsync, idle_throttle = !any_full
+    )
+    loop.last_wait_ms = wait_ms
+    wm_poll_events!(wm; timeout_ms = wait_ms)
+    (wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested) && return false
+
+    t_now = time_ns()
+    dt = clamp(Float32((t_now - loop.t_prev) * 1e-9), 0.0001f0, 0.1f0)
+    loop.t_prev = t_now
+    metrics.dpi_scale = mw.dpi_scale
+
+    use_srv && dev_server_poll!(srv, mw.ui)
+    use_srv && dev_slot_scene !== nothing && dev_server_consume_scene!(srv, dev_slot_scene)
+    w = Float32(mw.width)
+    h = Float32(mw.height)
+    tr0 = time_ns()
+    mw_hidden = !mw.input.window_visible || mw.input.window_minimized
+    need_render = !mw_hidden || (use_srv && srv.capture_requested && srv.hidden_capture_mode === :render)
+
+    b = @allocated begin
+        app_in = dev_intercept_input!(mw.ui, mw.input)
+        _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
+        mw.ui.input = app_in
+        step_fn(state, app_in, dt, w, h)
+        if need_render
+            render_fn(mw.list, state, mw.ui, w, h, metrics)
+            if mw.ui.dev.enabled
+                emit_dev_overlay!(mw.list, mw.ui)
+                hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
+                dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
+                                        dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
+            end
+        end
+    end
+    loop.step_count += Int64(1)
+
+    if mw_hidden
+        if use_srv && srv.capture_requested
+            was_rendered = loop.has_rendered_frame
+            loop.has_rendered_frame = _app_handle_hidden_capture!(srv, wm, pidx, mw, was_rendered)
+            srv.hidden_capture_mode === :render && (loop.render_count += Int64(1))
+        end
+    else
+        wm_execute_window!(wm, pidx, mw.ui.theme.bg)
+        if use_srv && srv.capture_requested
+            if cfg.backend == BACKEND_GL && wm.gl !== nothing
+                _app_handle_capture_gl!(srv, wm.gl, cap_pix)
+            else
+                _app_handle_capture!(srv, mw.fb)
+            end
+        end
+        if use_srv && cfg.backend == BACKEND_GL && srv.hidden_capture_mode === :last_frame
+            wm_snapshot_gl_to_fb!(wm, pidx, cap_pix)
+        end
+        wm_swap_window!(wm, pidx)
+        loop.has_rendered_frame = true
+        loop.render_count += Int64(1)
+    end
+
+    if any_hidden_or_min
+        loop.skipped_frames += Int32(1)
+        loop.skipped_frames % _WM_FLAG_RESYNC_INTERVAL == Int32(0) && wm_sync_window_flags!(wm)
+    else
+        loop.skipped_frames = Int32(0)
+    end
+
+    wm.headless || sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
+    _app_wm_step_inspector!(wm, mw, insp_tag)
+
+    tr_end = time_ns()
+    if !mw_hidden
+        metrics.render_ms = Float32((tr_end - tr0) * 1e-6)
+        metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
+        metrics.alloc_bytes = Int32(b)
+        metrics.frame_count += Int64(1)
+    end
+    loop.frame_work_ms = Int32(clamp(Int64((tr_end - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
+    metrics.rss_acc += dt
+    if metrics.rss_acc >= 0.5f0
+        metrics.rss_mib = app_sample_rss_mib!(metrics.statm_buf)
+        metrics.rss_acc = 0.0f0
+    end
+    return true
 end
 
 function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppConfig,
@@ -604,88 +711,13 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
     cap_pix = use_srv ? Vector{UInt32}(undef, max(cfg.width * cfg.height, 1)) : UInt32[]
     cursor_cache = SDLCursorCache()
     insp_tag = widget_id("app_dev_insp")
-    t_prev = time_ns()
-    frame_work_ms = Int32(0)
-    skipped_frames = Int32(0)
-    has_rendered_frame = false
+    loop = _AppLoopState()
 
     while !wm.quit_all && mw.open && !mw.input.quit && !mw.input.close_requested
-        any_vis, all_min, any_foc, any_exp, min_rw, any_full = _wm_visibility_summary(wm)
-        dev_cap = use_srv ? _dev_server_cap_ms(srv) : Int32(-1)
-        wait_ms = _frame_wait_ms(
-            idle_wait = cfg.idle_wait, visible = any_vis, minimized = all_min,
-            focused = any_foc, exposed = any_exp, redraw_ms = min_rw,
-            elapsed_ms = frame_work_ms, dev_cap_ms = dev_cap,
-            vsync = cfg.vsync, idle_throttle = !any_full
-        )
-        wm_poll_events!(wm; timeout_ms = wait_ms)
-        (wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested) && break
-
-        t_now = time_ns()
-        dt = clamp(Float32((t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
-        t_prev = t_now
-        metrics.dpi_scale = mw.dpi_scale
-
-        use_srv && dev_server_poll!(srv, mw.ui)
-        use_srv && dev_slot_scene !== nothing && dev_server_consume_scene!(srv, dev_slot_scene)
-        w = Float32(mw.width)
-        h = Float32(mw.height)
-        tr0 = time_ns()
-        mw_hidden = !mw.input.window_visible || mw.input.window_minimized
-        need_render = !mw_hidden || (use_srv && srv.capture_requested && srv.hidden_capture_mode === :render)
-
-        b = @allocated begin
-            app_in = dev_intercept_input!(mw.ui, mw.input)
-            _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
-            mw.ui.input = app_in
-            step_fn(state, app_in, dt, w, h)
-            if need_render
-                render_fn(mw.list, state, mw.ui, w, h, metrics)
-                if mw.ui.dev.enabled
-                    emit_dev_overlay!(mw.list, mw.ui)
-                    hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
-                    dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
-                                            dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
-                end
-            end
-        end
-
-        if mw_hidden
-            skipped_frames += Int32(1)
-            if skipped_frames % _WM_FLAG_RESYNC_INTERVAL == Int32(0)
-                wm_sync_window_flags!(wm)
-            end
-            if use_srv && srv.capture_requested
-                has_rendered_frame = _app_handle_hidden_capture!(
-                    srv, wm, pidx, mw, cfg.backend, cap_pix, has_rendered_frame
-                )
-            end
-        else
-            skipped_frames = Int32(0)
-            if use_srv && srv.capture_requested
-                if cfg.backend == BACKEND_GL && wm.gl !== nothing
-                    _app_handle_capture_gl!(srv, wm.gl, cap_pix)
-                else
-                    _app_handle_capture!(srv, mw.fb)
-                end
-            end
-            wm_present_window!(wm, pidx, mw.ui.theme.bg)
-            has_rendered_frame = true
-        end
-        sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
-        _app_wm_step_inspector!(wm, mw, insp_tag)
-
-        tr_end = time_ns()
-        metrics.render_ms = Float32((tr_end - tr0) * 1e-6)
-        frame_work_ms = Int32(clamp(Int64((tr_end - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
-        metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
-        metrics.alloc_bytes = Int32(b)
-        metrics.frame_count += Int64(1)
-        metrics.rss_acc += dt
-        if metrics.rss_acc >= 0.5f0
-            metrics.rss_mib = app_sample_rss_mib!(metrics.statm_buf)
-            metrics.rss_acc = 0.0f0
-        end
+        _app_interactive_step!(
+            loop, wm, pidx, mw, state, render_fn, step_fn, cfg, metrics,
+            base_theme, dev_ui, use_srv, srv, cap_pix, cursor_cache, insp_tag, dev_slot_scene
+        ) || break
     end
     use_srv && dev_server_stop!(srv)
     sdl_destroy_cursors!(cursor_cache)

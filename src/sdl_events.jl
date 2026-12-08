@@ -136,6 +136,7 @@ function _decode_window_event!(ptr::Ptr{UInt8}, input::InputState)::Nothing
         input.window_minimized = true
     elseif wev == SDL_WINDOWEVENT_MAXIMIZED
         input.window_minimized = false
+        input.window_visible = true
         input.window_exposed = true
     elseif wev == SDL_WINDOWEVENT_RESTORED
         input.window_minimized = false

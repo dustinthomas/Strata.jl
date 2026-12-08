@@ -461,6 +461,7 @@ function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w
     matrix_id = widget_id("pl_rules_mat")
 
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    !app.ctrl.paused[] && ui_request_frame!(ui)
     begin_vstack!(ui; gap = 10.0f0, padding = Edges(10.0f0), weight = 1.0f0)
 
     # Toolbar

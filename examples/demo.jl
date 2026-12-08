@@ -210,6 +210,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
     title = use_tiled ? "Strata — Tiled CPU Rasterizer (Zero-JIT)" : "Strata — CPU Rasterizer (Zero-JIT)"
     sw = sdl_create_window(title, width, height; vsync = vsync)
     Strata._sdl_sync_window_flags!(sw.window, input)
+    input.window_exposed = input.window_visible && !input.window_minimized
 
     if use_tiled
         Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
@@ -221,7 +222,13 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
     skipped_frames = Int32(0)
 
     while !input.quit
-        redraw_ms = st.paused ? ui_redraw_wait_ms(ctx) : Int32(0)
+        redraw_ms = if !st.paused || Strata._input_active(input)
+            Int32(0)
+        elseif st.scene == Int32(4)
+            ui_redraw_wait_ms(ctx)
+        else
+            Int32(-1)
+        end
         wait_ms = Strata._frame_wait_ms(
             idle_wait = idle_wait,
             visible = input.window_visible,
@@ -256,10 +263,10 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
                                 (@allocated Strata.render_demo!(fb, list, st, input, ctx))
             tr1 = time_ns()
             render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-            frame_work_ms = Int32(clamp(Int64((tr1 - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
             Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
 
             sdl_present!(sw, fb)
+            frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
         end
     end
 
@@ -275,6 +282,7 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
     gl = gl_create_backend("Strata — OpenGL 3.3 GPU Backend (Zero-JIT)", width, height, atlas; vsync = vsync)
     Strata._sdl_sync_window_flags!(gl.window, input)
+    input.window_exposed = input.window_visible && !input.window_minimized
 
     # Warmup frame
     Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
@@ -285,7 +293,13 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     skipped_frames = Int32(0)
 
     while !input.quit
-        redraw_ms = st.paused ? ui_redraw_wait_ms(ctx) : Int32(0)
+        redraw_ms = if !st.paused || Strata._input_active(input)
+            Int32(0)
+        elseif st.scene == Int32(4)
+            ui_redraw_wait_ms(ctx)
+        else
+            Int32(-1)
+        end
         wait_ms = Strata._frame_wait_ms(
             idle_wait = idle_wait,
             visible = input.window_visible,
@@ -319,10 +333,10 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
             b2 = @allocated execute!(gl, list)
             tr1 = time_ns()
             render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-            frame_work_ms = Int32(clamp(Int64((tr1 - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
             Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
 
             gl_present!(gl)
+            frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
         end
     end
 
