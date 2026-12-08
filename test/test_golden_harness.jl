@@ -100,6 +100,35 @@ end
         ok_short, st_short = compare_pixels(UInt32[0xff000000], b, 2, 3, 2, 3)
         @test !ok_short
         @test st_short.size_mismatch
+
+        # Zero, negative, Int32-overflow, and Int64-wraparound dimensions
+        ok_zero, st_zero = compare_pixels(UInt32[], UInt32[], 0, 0, 0, 0)
+        @test !ok_zero && st_zero.size_mismatch
+
+        ok_neg1, st_neg1 = compare_pixels(a, b, -1, 4, -1, 4)
+        @test !ok_neg1 && st_neg1.size_mismatch
+
+        ok_neg2, st_neg2 = compare_pixels(a, b, 4, -1, 4, -1)
+        @test !ok_neg2 && st_neg2.size_mismatch
+
+        big_dim = Int64(typemax(Int32)) + 1
+        ok_big, st_big = compare_pixels(UInt32[0], UInt32[0], big_dim, 1, 1, 1)
+        @test !ok_big && st_big.size_mismatch && st_big.width == typemax(Int32)
+
+        # 274_177 * 67_280_421_310_721 == 1 (mod 2^64)
+        w_wrap = Int64(274_177)
+        h_wrap = Int64(67_280_421_310_721)
+        ok_wrap, st_wrap = compare_pixels(UInt32[0], UInt32[0], w_wrap, h_wrap, w_wrap, h_wrap)
+        @test !ok_wrap && st_wrap.size_mismatch
+        @test_throws ErrorException build_diff_image(UInt32[0], UInt32[0], w_wrap, h_wrap)
+        @test_throws ErrorException build_diff_image(UInt32[], UInt32[], 0, 0)
+        @test !write_compact_png(joinpath(tempdir(), "wrap_unused.png"), UInt32[0], w_wrap, h_wrap)
+        @test !write_compact_png(joinpath(tempdir(), "zero_unused.png"), UInt32[], 0, 0)
+        @test !write_compact_png(joinpath(tempdir(), "big_unused.png"), UInt32[0], big_dim, 1)
+
+        # Out-of-range channel_tol must not throw InexactError
+        ok_tol, _ = compare_pixels(a, b, 3, 2, 3, 2; channel_tol = typemax(UInt64))
+        @test ok_tol
     end
 
     @testset "compare_pixels zero-alloc & zero-dynamic-dispatch" begin
@@ -178,13 +207,22 @@ end
             tex_grad = Strata.load_png(grad_path)
             @test tex_grad.pixels == grad
 
-            # 4. Random noise
+            # 4. Random noise (small + 400x240 multi-block > 65535 B stored-block fallback)
             rw, rh = 47, 37
             noise = _gh_lcg_pixels(rw * rh)
             noise_path = joinpath(dir, "noise.png")
             @test write_compact_png(noise_path, noise, rw, rh)
             tex_noise = Strata.load_png(noise_path)
             @test tex_noise.pixels == noise
+
+            nw, nh = 400, 240
+            noise_big = _gh_lcg_pixels(nw * nh)
+            noise_big_path = joinpath(dir, "noise_400x240.png")
+            @test write_compact_png(noise_big_path, noise_big, nw, nh)
+            tex_big = Strata.load_png(noise_big_path)
+            @test tex_big.width == nw
+            @test tex_big.height == nh
+            @test tex_big.pixels == noise_big
 
             # 5. 1x1 edge case
             one = UInt32[_px(123, 45, 67, 89)]
@@ -212,6 +250,13 @@ end
             @test st_miss.size_mismatch
             @test isfile(joinpath(art_dir, "widget.actual.png"))
             @test !isfile(golden_path)
+
+            # Update failure (e.g. empty buffer / invalid dims) must return false and not claim success
+            bad_gp = joinpath(dir, "golden", "bad_update.png")
+            ok_bad_upd, st_bad_upd = check_golden_png("bad", UInt32[], 10, 10, bad_gp; artifact_dir = art_dir, update = true)
+            @test !ok_bad_upd
+            @test st_bad_upd.size_mismatch
+            @test !isfile(bad_gp)
 
             # Update writes baseline
             ok_upd, _ = check_golden_png("widget", expected, w, h, golden_path; artifact_dir = art_dir, update = true)

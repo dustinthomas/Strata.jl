@@ -39,6 +39,14 @@ Rejects dimension mismatches immediately with `size_mismatch = true` without ind
 Checks R, G, B, and A channels independently: a pixel differs iff `max(|ΔR|, |ΔG|, |ΔB|, |ΔA|) > channel_tol`.
 Passes iff `!size_mismatch && (diff_pixels / total_pixels) <= max_diff_frac`.
 """
+@inline _gh_clamp_i32(x::Integer)::Int32 = Int32(clamp(x, typemin(Int32), typemax(Int32)))
+@inline _gh_valid_i32_dim(x::Integer)::Bool = (1 <= x <= typemax(Int32))
+
+function _gh_safe_total_pixels(w::Integer, h::Integer)::Int64
+    (_gh_valid_i32_dim(w) && _gh_valid_i32_dim(h)) || return Int64(0)
+    return Int64(w) * Int64(h)
+end
+
 function compare_pixels(
     actual::AbstractVector{UInt32},
     expected::AbstractVector{UInt32},
@@ -49,15 +57,15 @@ function compare_pixels(
     channel_tol::Integer = 0,
     max_diff_frac::Real = 0.0,
 )::Tuple{Bool, GoldenDiffStats}
-    iwa = Int(wa)
-    iha = Int(ha)
-    iwe = Int(we)
-    ihe = Int(he)
-    if iwa != iwe || iha != ihe || iwa <= 0 || iha <= 0 ||
-       length(actual) < iwa * iha || length(expected) < iwe * ihe
+    dims_ok = _gh_valid_i32_dim(wa) && _gh_valid_i32_dim(ha) &&
+              _gh_valid_i32_dim(we) && _gh_valid_i32_dim(he) &&
+              (wa == we) && (ha == he)
+    if !dims_ok ||
+       Int64(length(actual)) < Int64(wa) * Int64(ha) ||
+       Int64(length(expected)) < Int64(we) * Int64(he)
         stats = GoldenDiffStats(
-            Int32(iwa), Int32(iha),
-            Int64(max(0, iwe)) * Int64(max(0, ihe)),
+            _gh_clamp_i32(wa), _gh_clamp_i32(ha),
+            _gh_safe_total_pixels(we, he),
             Int64(0), UInt8(0),
             Int32(0), Int32(0),
             UInt32(0), UInt32(0),
@@ -66,7 +74,9 @@ function compare_pixels(
         return (false, stats)
     end
 
-    tol = UInt8(clamp(Int(channel_tol), 0, 255))
+    iwa = Int(wa)
+    iha = Int(ha)
+    tol = UInt8(clamp(channel_tol, 0, 255))
     total = Int64(iwa) * Int64(iha)
     diff_count = Int64(0)
     max_diff = UInt8(0)
@@ -122,13 +132,15 @@ function build_diff_image(
     h::Integer;
     channel_tol::Integer = 0,
 )::Vector{UInt32}
+    (_gh_valid_i32_dim(w) && _gh_valid_i32_dim(h)) ||
+        error("Invalid dimensions for build_diff_image ($(w)×$(h))")
     iw = Int(w)
     ih = Int(h)
-    n = iw * ih
-    (iw > 0 && ih > 0 && length(actual) >= n && length(expected) >= n) ||
+    n, ovf = Base.Checked.mul_with_overflow(iw, ih)
+    (!ovf && n > 0 && length(actual) >= n && length(expected) >= n) ||
         error("Invalid dimensions or buffer lengths for build_diff_image ($(iw)×$(ih))")
 
-    tol = UInt8(clamp(Int(channel_tol), 0, 255))
+    tol = UInt8(clamp(channel_tol, 0, 255))
     out = Vector{UInt32}(undef, n)
 
     @inbounds for i in 1:n
@@ -279,6 +291,41 @@ function _lz_find_match(
     return best_len >= 3 ? (best_len, best_dist) : (0, 0)
 end
 
+function _zlib_stored_blocks(raw::Vector{UInt8}, adler::UInt32)::Vector{UInt8}
+    nraw = length(raw)
+    nblocks = max(1, cld(nraw, 65535))
+    out = Vector{UInt8}(undef, 2 + nraw + nblocks * 5 + 4)
+    @inbounds out[1] = 0x78
+    @inbounds out[2] = 0x01
+    pos = 3
+    src = 1
+    while src <= nraw
+        blk = min(65535, nraw - src + 1)
+        last = (src + blk - 1) >= nraw
+        nblk = UInt16(blk) ⊻ 0xffff
+        @inbounds begin
+            out[pos]     = last ? 0x01 : 0x00
+            out[pos + 1] = UInt8(blk & 0xff)
+            out[pos + 2] = UInt8((blk >> 8) & 0xff)
+            out[pos + 3] = UInt8(nblk & 0xff)
+            out[pos + 4] = UInt8((nblk >> 8) & 0xff)
+        end
+        pos += 5
+        @inbounds for k in 0:(blk - 1)
+            out[pos + k] = raw[src + k]
+        end
+        pos += blk
+        src += blk
+    end
+    @inbounds begin
+        out[pos]     = UInt8((adler >> 24) & 0xff)
+        out[pos + 1] = UInt8((adler >> 16) & 0xff)
+        out[pos + 2] = UInt8((adler >> 8) & 0xff)
+        out[pos + 3] = UInt8(adler & 0xff)
+    end
+    return out
+end
+
 function _zlib_deflate_fixed(raw::Vector{UInt8})::Vector{UInt8}
     nraw = length(raw)
     out = UInt8[0x78, 0x9c]
@@ -311,6 +358,11 @@ function _zlib_deflate_fixed(raw::Vector{UInt8})::Vector{UInt8}
 
     adler = _gh_adler32(raw)
     push!(out, UInt8((adler >> 24) & 0xff), UInt8((adler >> 16) & 0xff), UInt8((adler >> 8) & 0xff), UInt8(adler & 0xff))
+
+    stored_len = 2 + nraw + 5 * max(1, cld(nraw, 65535)) + 4
+    if length(out) > stored_len
+        return _zlib_stored_blocks(raw, adler)
+    end
     return out
 end
 
@@ -367,12 +419,21 @@ function write_compact_png(
     width::Integer,
     height::Integer,
 )::Bool
+    isempty(path) && return false
+    (_gh_valid_i32_dim(width) && _gh_valid_i32_dim(height)) || return false
+    (width <= Strata._PNG_MAX_PIXELS && height <= Strata._PNG_MAX_PIXELS) || return false
+
+    npix64 = Int64(width) * Int64(height)
+    (npix64 <= Int64(Strata._PNG_MAX_PIXELS) && Int64(length(pixels)) >= npix64) || return false
+
+    stride64 = Int64(1) + Int64(width) * Int64(4)
+    raw_len64 = Int64(height) * stride64
+    raw_len64 <= Int64(typemax(Int32)) || return false
+
     iw = Int(width)
     ih = Int(height)
-    (isempty(path) || iw <= 0 || ih <= 0 || length(pixels) < iw * ih) && return false
-
-    stride = 1 + iw * 4
-    raw = Vector{UInt8}(undef, ih * stride)
+    stride = Int(stride64)
+    raw = Vector{UInt8}(undef, Int(raw_len64))
     @inbounds for y in 0:(ih - 1)
         row_off = y * stride
         raw[row_off + 1] = 0x00
@@ -394,7 +455,8 @@ function write_compact_png(
     ]
     idat = _zlib_deflate_fixed(raw)
 
-    mkpath(dirname(String(path)))
+    dir = dirname(String(path))
+    isempty(dir) || mkpath(dir)
     open(String(path), "w") do io
         write(io, _GH_PNG_SIG)
         _gh_write_chunk(io, (UInt8('I'), UInt8('H'), UInt8('D'), UInt8('R')), ihdr)
@@ -434,27 +496,29 @@ function check_golden_png(
     max_diff_frac::Real = 0.0,
     update::Bool = should_update_goldens(),
 )::Tuple{Bool, GoldenDiffStats}
-    iw = Int(width)
-    ih = Int(height)
+    w32 = _gh_clamp_i32(width)
+    h32 = _gh_clamp_i32(height)
+    total_safe = _gh_safe_total_pixels(width, height)
+
     if update
-        write_compact_png(golden_path, actual_pixels, iw, ih)
+        wrote = write_compact_png(golden_path, actual_pixels, width, height)
         stats = GoldenDiffStats(
-            Int32(iw), Int32(ih),
-            Int64(max(0, iw)) * Int64(max(0, ih)),
+            w32, h32,
+            total_safe,
             Int64(0), UInt8(0),
             Int32(0), Int32(0),
             UInt32(0), UInt32(0),
-            false,
+            !wrote,
         )
-        return (true, stats)
+        return (wrote, stats)
     end
 
     if !isfile(golden_path)
         mkpath(String(artifact_dir))
-        write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, iw, ih)
+        write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, width, height)
         stats = GoldenDiffStats(
-            Int32(iw), Int32(ih),
-            Int64(max(0, iw)) * Int64(max(0, ih)),
+            w32, h32,
+            total_safe,
             Int64(0), UInt8(0),
             Int32(0), Int32(0),
             UInt32(0), UInt32(0),
@@ -466,16 +530,16 @@ function check_golden_png(
     expected_tex = Strata.load_png(String(golden_path))
     ok, stats = compare_pixels(
         actual_pixels, expected_tex.pixels,
-        iw, ih, expected_tex.width, expected_tex.height;
+        width, height, expected_tex.width, expected_tex.height;
         channel_tol = channel_tol,
         max_diff_frac = max_diff_frac,
     )
     if !ok
         mkpath(String(artifact_dir))
-        write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, iw, ih)
+        write_compact_png(joinpath(String(artifact_dir), "$(name).actual.png"), actual_pixels, width, height)
         if !stats.size_mismatch
-            diff_img = build_diff_image(actual_pixels, expected_tex.pixels, iw, ih; channel_tol = channel_tol)
-            write_compact_png(joinpath(String(artifact_dir), "$(name).diff.png"), diff_img, iw, ih)
+            diff_img = build_diff_image(actual_pixels, expected_tex.pixels, width, height; channel_tol = channel_tol)
+            write_compact_png(joinpath(String(artifact_dir), "$(name).diff.png"), diff_img, width, height)
         end
     end
     return (ok, stats)
