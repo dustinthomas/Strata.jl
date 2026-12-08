@@ -668,6 +668,8 @@ function _app_interactive_step!(loop::_AppLoopState, wm::WindowManager, pidx::In
             loop.has_snapshot = true
         elseif use_srv && srv.hidden_capture_mode === :last_frame
             loop.has_snapshot = wm_snapshot_gl_to_fb!(wm, pidx, cap_pix)
+        else
+            loop.has_snapshot = false
         end
         wm_swap_window!(wm, pidx)
         loop.has_rendered_frame = true

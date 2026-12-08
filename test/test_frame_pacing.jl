@@ -557,6 +557,57 @@ end
                 @test isempty(cli.last_capture_path)
                 @test loop.render_count == rc_pre_min
 
+                # (5) Mixed runtime mode transition: hidden :render (C1) -> show & render newer frame (C2)
+                #     while still :render -> minimize -> switch to :last_frame -> capture must return
+                #     either 503 or C2 (latest), NEVER stale C1.
+                c1 = rgba(0xAA, 0x11, 0x22, 0xFF)
+                c2 = rgba(0x33, 0xDD, 0x55, 0xFF)
+                mw.input.window_minimized = true
+                dev_server_set_hidden_capture!(srv, :render)
+                st.color = c1
+                cli.last_err = UInt16(0)
+                cli.last_capture_path = ""
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    !isempty(cli.last_capture_path) && break
+                    sleep(0.005)
+                end
+                tex_c1 = load_png(cli.last_capture_path)
+                @test tex_c1 !== nothing && tex_c1.pixels[16 * 32 + 16] == c1.argb
+
+                # Show window and render newer frame C2 while still :render
+                mw.input.window_minimized = false
+                mw.input.window_exposed = true
+                st.color = c2
+                @test Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+
+                # Minimize and switch to :last_frame at runtime -> must return C2 (not stale C1)
+                mw.input.window_minimized = true
+                dev_server_set_hidden_capture!(srv, :last_frame)
+                cli.last_err = UInt16(0)
+                cli.last_capture_path = ""
+                rc_mixed = loop.render_count
+                @test dev_client_req_capture!(cli)
+                for _ in 1:20
+                    dev_client_poll!(cli)
+                    Strata._app_interactive_step!(loop, wm, pidx, mw, st, _fp_cap_render!, _fp_cap_step!, cfg, metrics, mw.ui.theme, dev_ui, true, srv, cap_pix, ccache, itag, nothing)
+                    dev_client_poll!(cli)
+                    (!isempty(cli.last_capture_path) || cli.last_err != UInt16(0)) && break
+                    sleep(0.005)
+                end
+                @test loop.render_count == rc_mixed
+                if cli.last_err != UInt16(0)
+                    @test cli.last_err == UInt16(503)
+                else
+                    tex_mixed = load_png(cli.last_capture_path)
+                    @test tex_mixed !== nothing
+                    @test tex_mixed.pixels[16 * 32 + 16] == c2.argb
+                    @test tex_mixed.pixels[16 * 32 + 16] != c1.argb
+                end
+
                 dev_client_disconnect!(cli)
                 dev_server_stop!(srv)
                 wm_destroy!(wm)
