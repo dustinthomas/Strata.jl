@@ -209,6 +209,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
     st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
     title = use_tiled ? "Strata — Tiled CPU Rasterizer (Zero-JIT)" : "Strata — CPU Rasterizer (Zero-JIT)"
     sw = sdl_create_window(title, width, height; vsync = vsync)
+    Strata._sdl_sync_window_flags!(sw.window, input)
 
     if use_tiled
         Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
@@ -216,9 +217,22 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
         Strata.render_demo!(fb, list, st, input, ctx)
     end
     t_prev = time_ns()
+    frame_work_ms = Int32(0)
+    skipped_frames = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        redraw_ms = st.paused ? ui_redraw_wait_ms(ctx) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(
+            idle_wait = idle_wait,
+            visible = input.window_visible,
+            minimized = input.window_minimized,
+            focused = input.window_focused,
+            exposed = input.window_exposed,
+            redraw_ms = redraw_ms,
+            elapsed_ms = frame_work_ms,
+            vsync = vsync,
+            idle_throttle = ctx.idle_throttle,
+        )
         sdl_wait_or_poll_events!(sw, input, wait_ms)
         if input.resized
             resize_framebuffer!(fb, Int(input.new_width), Int(input.new_height))
@@ -229,16 +243,24 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
         frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
         t_prev = t_now
 
+        tr0 = time_ns()
         Strata.step_demo!(st, input, frame_dt, Float32(fb.width), Float32(fb.height))
 
-        tr0 = time_ns()
-        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
-                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
+        if !input.window_visible || input.window_minimized
+            skipped_frames += Int32(1)
+            skipped_frames % Int32(16) == Int32(0) && Strata._sdl_sync_window_flags!(sw.window, input)
+            frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
+        else
+            skipped_frames = Int32(0)
+            bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
+                                (@allocated Strata.render_demo!(fb, list, st, input, ctx))
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            frame_work_ms = Int32(clamp(Int64((tr1 - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
 
-        sdl_present!(sw, fb)
+            sdl_present!(sw, fb)
+        end
     end
 
     sdl_destroy!(sw)
@@ -252,15 +274,29 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     ctx = UIContext(atlas, input)
     st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
     gl = gl_create_backend("Strata — OpenGL 3.3 GPU Backend (Zero-JIT)", width, height, atlas; vsync = vsync)
+    Strata._sdl_sync_window_flags!(gl.window, input)
 
     # Warmup frame
     Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
     execute!(gl, list)
     gl_present!(gl)
     t_prev = time_ns()
+    frame_work_ms = Int32(0)
+    skipped_frames = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        redraw_ms = st.paused ? ui_redraw_wait_ms(ctx) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(
+            idle_wait = idle_wait,
+            visible = input.window_visible,
+            minimized = input.window_minimized,
+            focused = input.window_focused,
+            exposed = input.window_exposed,
+            redraw_ms = redraw_ms,
+            elapsed_ms = frame_work_ms,
+            vsync = vsync,
+            idle_throttle = ctx.idle_throttle,
+        )
         sdl_wait_or_poll_events!(gl, input, wait_ms)
         if input.resized
             gl_resize!(gl, input.new_width, input.new_height)
@@ -270,16 +306,24 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
         frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
         t_prev = t_now
 
+        tr0 = time_ns()
         Strata.step_demo!(st, input, frame_dt, Float32(gl.width), Float32(gl.height))
 
-        tr0 = time_ns()
-        b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
-        b2 = @allocated execute!(gl, list)
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
+        if !input.window_visible || input.window_minimized
+            skipped_frames += Int32(1)
+            skipped_frames % Int32(16) == Int32(0) && Strata._sdl_sync_window_flags!(gl.window, input)
+            frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
+        else
+            skipped_frames = Int32(0)
+            b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+            b2 = @allocated execute!(gl, list)
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            frame_work_ms = Int32(clamp(Int64((tr1 - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
 
-        gl_present!(gl)
+            gl_present!(gl)
+        end
     end
 
     gl_destroy!(gl)

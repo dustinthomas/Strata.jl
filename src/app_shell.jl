@@ -2,9 +2,13 @@
 # Eliminates duplicated SDL2/GL/CPU/headless runner boilerplate across Strata apps.
 
 """
-    AppConfig(; title = "Strata App", width = 1280, height = 800, backend = BACKEND_GL, vsync = true, idle_wait = false, headless = false, frames = 20, drawlist_cap = 16384, show_help = false, dev_enabled = false, dev_port = -1, dev_token = UInt64(0), dev_no_auth = false, dev_caps = DEV_CAP_ALL)
+    AppConfig(; title = "Strata App", width = 1280, height = 800, backend = BACKEND_GL, vsync = true, idle_wait = false, headless = false, frames = 20, drawlist_cap = 16384, show_help = false, dev_enabled = false, dev_port = -1, dev_token = UInt64(0), dev_no_auth = false, dev_caps = DEV_CAP_ALL, dev_hidden_capture = :render, ...)
 
 Typed application configuration passed to [`run_app!`](@ref) and updated from CLI flags via [`parse_app_args`](@ref).
+
+`dev_hidden_capture` controls [`DevServer`](@ref) PNG capture behavior when the window is hidden or minimized:
+- `:render` (default): render one fresh frame offscreen and return it.
+- `:last_frame`: keep rendering paused and return the last rendered frame (or `DEV_MSG_ERR` `503` if no frame has been rendered yet).
 """
 struct AppConfig
     title::String
@@ -26,6 +30,7 @@ struct AppConfig
     mono_font_path::String
     bold_font_path::String
     ui_scale::Float32
+    dev_hidden_capture::Symbol
 end
 
 function AppConfig(; title::String = "Strata App",
@@ -46,12 +51,16 @@ function AppConfig(; title::String = "Strata App",
                    font_path::String = "",
                    mono_font_path::String = "",
                    bold_font_path::String = "",
-                   ui_scale::Float32 = 1.0f0)
+                   ui_scale::Float32 = 1.0f0,
+                   dev_hidden_capture::Symbol = :render)
+    (dev_hidden_capture === :render || dev_hidden_capture === :last_frame) ||
+        throw(ArgumentError("dev_hidden_capture must be :render or :last_frame, got :$dev_hidden_capture"))
     return AppConfig(
         title, width, height, backend, vsync, idle_wait,
         headless, frames, drawlist_cap, show_help,
         dev_enabled, dev_port, dev_token, dev_no_auth, dev_caps,
-        font_path, mono_font_path, bold_font_path, clamp(ui_scale, 0.75f0, 2.0f0)
+        font_path, mono_font_path, bold_font_path, clamp(ui_scale, 0.75f0, 2.0f0),
+        dev_hidden_capture
     )
 end
 
@@ -169,6 +178,7 @@ function parse_app_args(base::AppConfig, args::Vector{String})::AppConfig
     mono_font_path = base.mono_font_path
     bold_font_path = base.bold_font_path
     ui_scale = base.ui_scale
+    dev_hidden_capture = base.dev_hidden_capture
 
     for a in args
         if a == "--headless"
@@ -216,6 +226,10 @@ function parse_app_args(base::AppConfig, args::Vector{String})::AppConfig
         elseif startswith(a, "--ui-scale=")
             v = tryparse(Float32, SubString(a, 12))
             v !== nothing && (ui_scale = clamp(v, 0.75f0, 2.0f0))
+        elseif a == "--dev-hidden-capture=render"
+            dev_hidden_capture = :render
+        elseif a == "--dev-hidden-capture=last_frame" || a == "--dev-hidden-capture=last-frame"
+            dev_hidden_capture = :last_frame
         elseif a == "--help" || a == "-h"
             show_help = true
         end
@@ -225,7 +239,7 @@ function parse_app_args(base::AppConfig, args::Vector{String})::AppConfig
         base.title, width, height, backend, vsync, idle_wait,
         headless, frames, base.drawlist_cap, show_help,
         dev_enabled, dev_port, dev_token, dev_no_auth, dev_caps,
-        font_path, mono_font_path, bold_font_path, ui_scale
+        font_path, mono_font_path, bold_font_path, ui_scale, dev_hidden_capture
     )
 end
 
@@ -316,7 +330,8 @@ end
 
 function _app_start_dev_server(cfg::AppConfig)::Tuple{Bool, DevServer}
     tok = cfg.dev_token != UInt64(0) ? cfg.dev_token : dev_generate_token()
-    srv = DevServer(; token = tok, no_auth = cfg.dev_no_auth, caps = cfg.dev_caps)
+    srv = DevServer(; token = tok, no_auth = cfg.dev_no_auth, caps = cfg.dev_caps,
+                    hidden_capture_mode = cfg.dev_hidden_capture)
     cfg.dev_port < 0 && return (false, srv)
     ok = dev_server_start!(srv; port = UInt16(cfg.dev_port))
     if ok
@@ -516,6 +531,63 @@ function _app_wm_step_inspector!(wm::WindowManager, mw::ManagedWindow, insp_tag:
     return nothing
 end
 
+const _WM_FLAG_RESYNC_INTERVAL = Int32(16)
+
+function _frame_wait_ms(;
+    idle_wait::Bool,
+    visible::Bool,
+    minimized::Bool,
+    focused::Bool,
+    exposed::Bool,
+    redraw_ms::Int32,
+    elapsed_ms::Int32 = Int32(0),
+    dev_cap_ms::Int32 = Int32(-1),
+    vsync::Bool = true,
+    idle_throttle::Bool = true,
+    hidden_wait_ms::Int32 = Int32(250),
+    unfocused_idle_ms::Int32 = Int32(250),
+    focused_idle_ms::Int32 = Int32(100),
+    novsync_pace_ms::Int32 = Int32(16),
+)::Int32
+    el = max(elapsed_ms, Int32(0))
+    idle_cap = focused ? focused_idle_ms : unfocused_idle_ms
+    base = if !visible || minimized
+        hidden_wait_ms
+    elseif exposed || !idle_wait || !idle_throttle
+        Int32(0)
+    elseif redraw_ms == Int32(0)
+        vsync ? Int32(0) : max(novsync_pace_ms - el, Int32(0))
+    elseif redraw_ms > Int32(0)
+        min(max(redraw_ms - el, Int32(0)), idle_cap)
+    else
+        idle_cap
+    end
+    return dev_cap_ms >= Int32(0) ? min(base, dev_cap_ms) : base
+end
+
+function _app_handle_hidden_capture!(srv::DevServer, wm::WindowManager, pidx::Int32,
+                                     mw::ManagedWindow, backend::Int32,
+                                     cap_pix::Vector{UInt32}, has_rendered_frame::Bool)::Bool
+    srv.capture_requested || return has_rendered_frame
+    if srv.hidden_capture_mode === :last_frame
+        if !has_rendered_frame
+            srv.capture_requested = false
+            dev_put_u16!(srv.tmp_payload, 1, UInt16(503))
+            dev_server_post_frame!(srv, DEV_MSG_ERR, srv.capture_req_id, srv.tmp_payload, 2)
+            return false
+        end
+    else
+        wm_render_offscreen!(wm, pidx, mw.ui.theme.bg)
+        has_rendered_frame = true
+    end
+    if backend == BACKEND_GL && wm.gl !== nothing
+        _app_handle_capture_gl!(srv, wm.gl, cap_pix)
+    else
+        _app_handle_capture!(srv, mw.fb)
+    end
+    return has_rendered_frame
+end
+
 function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppConfig,
                                   metrics::AppMetrics, dev_slot_scene::D = nothing)::Cint where {S, F, G, D}
     atlas = _load_app_atlas(cfg)
@@ -533,11 +605,19 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
     cursor_cache = SDLCursorCache()
     insp_tag = widget_id("app_dev_insp")
     t_prev = time_ns()
+    frame_work_ms = Int32(0)
+    skipped_frames = Int32(0)
+    has_rendered_frame = false
 
     while !wm.quit_all && mw.open && !mw.input.quit && !mw.input.close_requested
-        base_wait = cfg.idle_wait ? Int32(100) : Int32(0)
-        ui_needs_redraw(mw.ui) && (base_wait = min(base_wait, Int32(16)))
-        wait_ms = use_srv ? dev_server_wait_cap_ms(srv, base_wait) : base_wait
+        any_vis, all_min, any_foc, any_exp, min_rw, any_full = _wm_visibility_summary(wm)
+        dev_cap = use_srv ? _dev_server_cap_ms(srv) : Int32(-1)
+        wait_ms = _frame_wait_ms(
+            idle_wait = cfg.idle_wait, visible = any_vis, minimized = all_min,
+            focused = any_foc, exposed = any_exp, redraw_ms = min_rw,
+            elapsed_ms = frame_work_ms, dev_cap_ms = dev_cap,
+            vsync = cfg.vsync, idle_throttle = !any_full
+        )
         wm_poll_events!(wm; timeout_ms = wait_ms)
         (wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested) && break
 
@@ -551,31 +631,53 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
         w = Float32(mw.width)
         h = Float32(mw.height)
         tr0 = time_ns()
+        mw_hidden = !mw.input.window_visible || mw.input.window_minimized
+        need_render = !mw_hidden || (use_srv && srv.capture_requested && srv.hidden_capture_mode === :render)
+
         b = @allocated begin
             app_in = dev_intercept_input!(mw.ui, mw.input)
             _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
             mw.ui.input = app_in
             step_fn(state, app_in, dt, w, h)
-            render_fn(mw.list, state, mw.ui, w, h, metrics)
-            if mw.ui.dev.enabled
-                emit_dev_overlay!(mw.list, mw.ui)
-                hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
-                dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
-                                        dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
+            if need_render
+                render_fn(mw.list, state, mw.ui, w, h, metrics)
+                if mw.ui.dev.enabled
+                    emit_dev_overlay!(mw.list, mw.ui)
+                    hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
+                    dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
+                                            dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
+                end
             end
         end
-        if use_srv && srv.capture_requested
-            if cfg.backend == BACKEND_GL && wm.gl !== nothing
-                _app_handle_capture_gl!(srv, wm.gl, cap_pix)
-            else
-                _app_handle_capture!(srv, mw.fb)
+
+        if mw_hidden
+            skipped_frames += Int32(1)
+            if skipped_frames % _WM_FLAG_RESYNC_INTERVAL == Int32(0)
+                wm_sync_window_flags!(wm)
             end
+            if use_srv && srv.capture_requested
+                has_rendered_frame = _app_handle_hidden_capture!(
+                    srv, wm, pidx, mw, cfg.backend, cap_pix, has_rendered_frame
+                )
+            end
+        else
+            skipped_frames = Int32(0)
+            if use_srv && srv.capture_requested
+                if cfg.backend == BACKEND_GL && wm.gl !== nothing
+                    _app_handle_capture_gl!(srv, wm.gl, cap_pix)
+                else
+                    _app_handle_capture!(srv, mw.fb)
+                end
+            end
+            wm_present_window!(wm, pidx, mw.ui.theme.bg)
+            has_rendered_frame = true
         end
-        wm_present_window!(wm, pidx, mw.ui.theme.bg)
         sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
         _app_wm_step_inspector!(wm, mw, insp_tag)
 
-        metrics.render_ms = Float32((time_ns() - tr0) * 1e-6)
+        tr_end = time_ns()
+        metrics.render_ms = Float32((tr_end - tr0) * 1e-6)
+        frame_work_ms = Int32(clamp(Int64((tr_end - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
         metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
         metrics.alloc_bytes = Int32(b)
         metrics.frame_count += Int64(1)

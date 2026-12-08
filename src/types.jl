@@ -629,6 +629,9 @@ mutable struct InputState
     dpi_scale::Float32
     close_requested::Bool
     window_focused::Bool
+    window_visible::Bool
+    window_minimized::Bool
+    window_exposed::Bool
     display_changed::Bool
 end
 
@@ -640,7 +643,7 @@ function InputState()
         zeros(UInt8, 256), Int32(0), false,
         false, false, false, false,
         zeros(UInt8, 512), Int32(0), 1.0f0,
-        false, true, false
+        false, true, true, false, false, false
     )
 end
 
@@ -659,6 +662,7 @@ and dropped path) at the start of a new frame (`0 B` allocation).
     input.resized = false
     input.display_changed = false
     input.close_requested = false
+    input.window_exposed = false
     input.wheel_x = 0.0f0
     input.wheel_y = 0.0f0
     input.text_len = Int32(0)

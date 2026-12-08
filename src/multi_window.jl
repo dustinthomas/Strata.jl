@@ -157,6 +157,9 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
         win_id = ccall((:SDL_GetWindowID, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
     end
     input.dpi_scale = dpi
+    if !wm.headless && sdl_win != C_NULL
+        _sdl_sync_window_flags!(sdl_win, input)
+    end
 
     mw = ManagedWindow(
         win_id, sdl_win, sdl_ren, sdl_tex, fb,
@@ -392,6 +395,75 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
         gl_make_current!(gl, w.sdl_win, w.width, w.height)
         execute!(gl, w.list, clear_color)
         gl_swap_window!(w.sdl_win)
+    end
+    return nothing
+end
+
+@inline function _apply_window_flags!(input::InputState, flags::UInt32)::Nothing
+    input.window_visible = (flags & SDL_WINDOW_HIDDEN) == UInt32(0)
+    input.window_minimized = (flags & SDL_WINDOW_MINIMIZED) != UInt32(0)
+    input.window_focused = (flags & SDL_WINDOW_INPUT_FOCUS) != UInt32(0)
+    return nothing
+end
+
+@inline function _sdl_sync_window_flags!(sdl_win::Ptr{Cvoid}, input::InputState)::Nothing
+    sdl_win == C_NULL && return nothing
+    flags = ccall((:SDL_GetWindowFlags, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
+    _apply_window_flags!(input, flags)
+    return nothing
+end
+
+function wm_sync_window_flags!(wm::WindowManager)::Nothing
+    wm.headless && return nothing
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open && _sdl_sync_window_flags!(w.sdl_win, w.input)
+    end
+    return nothing
+end
+
+function _wm_visibility_summary(wm::WindowManager)::Tuple{Bool, Bool, Bool, Bool, Int32, Bool}
+    any_open = false
+    any_visible = false
+    all_minimized = true
+    any_focused = false
+    any_exposed = false
+    min_redraw = Int32(-1)
+    any_full_rate = false
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open || continue
+        any_open = true
+        vis = w.input.window_visible
+        minz = w.input.window_minimized
+        vis && (any_visible = true)
+        minz || (all_minimized = false)
+        if vis && !minz
+            w.input.window_focused && (any_focused = true)
+            w.input.window_exposed && (any_exposed = true)
+            w.ui.idle_throttle || (any_full_rate = true)
+            rw = ui_redraw_wait_ms(w.ui)
+            if rw >= Int32(0)
+                min_redraw = min_redraw < Int32(0) ? rw : min(min_redraw, rw)
+            end
+        end
+    end
+    any_open || (all_minimized = false)
+    return (any_visible, all_minimized, any_focused, any_exposed, min_redraw, any_full_rate)
+end
+
+function wm_render_offscreen!(wm::WindowManager, idx::Int32, clear_color::ColorRGBA)::Nothing
+    (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
+    w = @inbounds wm.windows[idx]
+    w.open || return nothing
+    if wm.headless || wm.backend != BACKEND_GL
+        clear!(w.fb, clear_color)
+        execute!(w.fb, w.list, wm.atlas)
+    else
+        gl = wm.gl
+        gl === nothing && return nothing
+        gl_make_current!(gl, w.sdl_win, w.width, w.height)
+        execute!(gl, w.list, clear_color)
     end
     return nothing
 end

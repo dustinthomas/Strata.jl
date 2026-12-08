@@ -171,10 +171,99 @@ end
 """
     ui_needs_redraw(ui::UIContext) -> Bool
 
-Return `true` when active hover/press transitions or tooltip dwell timers require another frame
-under `--idle-wait` (`0 B` allocation).
+Return `true` when active hover/press transitions, tooltip dwell timers, or explicit
+frame requests (`ui_request_frame!`, `ui_request_frame_after!(ui, 0)`) require an
+immediate next frame under `--idle-wait` (`0 B` allocation).
 """
-@inline ui_needs_redraw(ui::UIContext)::Bool = ui.animating
+@inline ui_needs_redraw(ui::UIContext)::Bool =
+    ui.animating || ui.redraw_requested || ui.redraw_after_ms == Int32(0)
+
+"""
+    ui_request_frame!(ui::UIContext) -> Nothing
+
+Request an immediate next frame on `ui` (clearing any `--idle-wait` sleep for the next
+iteration, `0 B` allocation). Automatically resets on [`begin_frame!`](@ref).
+
+Use this in live plots, active simulations, or custom `ui_canvas!` animations so the
+window renders at full vsync / refresh cadence even when the window is unfocused or
+the mouse is still.
+"""
+@inline function ui_request_frame!(ui::UIContext)::Nothing
+    ui.redraw_requested = true
+    ui.redraw_after_ms = Int32(0)
+    return nothing
+end
+
+"""
+    ui_request_frame_after!(ui::UIContext, delay_ms::Union{Int32, Int, Float32, Float64}) -> Nothing
+
+Schedule a frame on `ui` at most `delay_ms` milliseconds from now (`0 B` allocation).
+Multiple calls within a frame take the minimum delay. Values `<= 0` request an
+immediate frame (`ui_request_frame!`); `NaN` and `+Inf` are ignored; finite positive
+values clamp to `1..86_400_000` ms. Automatically resets on [`begin_frame!`](@ref).
+"""
+@inline function ui_request_frame_after!(ui::UIContext, delay_ms::Int32)::Nothing
+    delay_ms <= Int32(0) && return ui_request_frame!(ui)
+    ms32 = min(delay_ms, Int32(86_400_000))
+    ui.redraw_after_ms = ui.redraw_after_ms < Int32(0) ? ms32 : min(ui.redraw_after_ms, ms32)
+    return nothing
+end
+
+@inline function ui_request_frame_after!(ui::UIContext, delay_ms::Int)::Nothing
+    delay_ms <= 0 && return ui_request_frame!(ui)
+    ms32 = delay_ms >= 86_400_000 ? Int32(86_400_000) : Int32(delay_ms)
+    ui.redraw_after_ms = ui.redraw_after_ms < Int32(0) ? ms32 : min(ui.redraw_after_ms, ms32)
+    return nothing
+end
+
+@inline function _request_frame_after_float!(ui::UIContext, delay_ms::Float64)::Nothing
+    isnan(delay_ms) && return nothing
+    delay_ms <= 0.0 && return ui_request_frame!(ui)
+    isinf(delay_ms) && return nothing
+    ms32 = delay_ms >= 86_400_000.0 ? Int32(86_400_000) : Int32(ceil(Int64, delay_ms))
+    ui.redraw_after_ms = ui.redraw_after_ms < Int32(0) ? ms32 : min(ui.redraw_after_ms, ms32)
+    return nothing
+end
+
+@inline ui_request_frame_after!(ui::UIContext, delay_ms::Float32)::Nothing =
+    _request_frame_after_float!(ui, Float64(delay_ms))
+
+@inline ui_request_frame_after!(ui::UIContext, delay_ms::Float64)::Nothing =
+    _request_frame_after_float!(ui, delay_ms)
+
+"""
+    ui_redraw_wait_ms(ui::UIContext) -> Int32
+
+Return the pending redraw wait in milliseconds for `ui`: `Int32(0)` if an immediate
+frame is needed (`ui.animating || ui.redraw_requested`), a positive millisecond delay
+from [`ui_request_frame_after!`](@ref), or `Int32(-1)` when idle (`0 B` allocation).
+"""
+@inline function ui_redraw_wait_ms(ui::UIContext)::Int32
+    (ui.animating || ui.redraw_requested) && return Int32(0)
+    return ui.redraw_after_ms
+end
+
+"""
+    ui_idle_throttle(ui::UIContext) -> Bool
+
+Return `true` when per-window idle throttling is enabled for `ui` (default `true`).
+When `false`, a visible, non-minimized window runs at full rate even when focused or
+unfocused with no input or pending redraw (`0 B` allocation).
+"""
+@inline ui_idle_throttle(ui::UIContext)::Bool = ui.idle_throttle
+
+"""
+    ui_set_idle_throttle!(ui::UIContext, enabled::Bool) -> Nothing
+
+Enable (`true`, default) or disable (`false`) idle throttling for `ui`'s window
+(`0 B` allocation). Setting `enabled = false` opts the window out of idle throttling
+so it always runs at full rate while visible and not minimized, regardless of focus
+or input activity. Persists across frames.
+"""
+@inline function ui_set_idle_throttle!(ui::UIContext, enabled::Bool)::Nothing
+    ui.idle_throttle = enabled
+    return nothing
+end
 
 """
     ui_is_disabled(ui::UIContext) -> Bool
@@ -258,6 +347,8 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     ui.disabled_len = Int32(0)
     ui.disabled_depth = Int32(0)
     ui.animating = false
+    ui.redraw_requested = false
+    ui.redraw_after_ms = Int32(-1)
     ui.frame_index += UInt32(1)
     ui.dt = dt
     ui.time_s = _advance_time_s(ui.time_s, dt)

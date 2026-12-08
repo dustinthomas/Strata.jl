@@ -36,16 +36,20 @@ mutable struct DevServer
     scene_sync_buf::Vector{UInt8}
     scene_sync_len::Int32
     scene_sync_dirty::Bool
+    hidden_capture_mode::Symbol
 end
 
-function DevServer(; token::UInt64 = dev_generate_token(), no_auth::Bool = false, caps::UInt16 = DEV_CAP_ALL)
+function DevServer(; token::UInt64 = dev_generate_token(), no_auth::Bool = false,
+                   caps::UInt16 = DEV_CAP_ALL, hidden_capture_mode::Symbol = :render)
+    (hidden_capture_mode === :render || hidden_capture_mode === :last_frame) ||
+        throw(ArgumentError("hidden_capture_mode must be :render or :last_frame, got :$hidden_capture_mode"))
     return DevServer(
         IOPollEndpoint(; rx_capacity = 4096),
         IOPollEndpoint(; rx_capacity = 65536),
         DevCodec(),
         zeros(UInt8, Int(MAX_DEV_FRAME_BYTES)),
         token, no_auth, false, caps, UInt16(0), false, false, UInt16(0),
-        zeros(UInt8, Int(MAX_DEV_FRAME_BYTES)), Int32(0), false
+        zeros(UInt8, Int(MAX_DEV_FRAME_BYTES)), Int32(0), false, hidden_capture_mode
     )
 end
 
@@ -93,6 +97,40 @@ Cap SDL idle-wait timeout to `16 ms` while `srv` is active so remote attach requ
     !srv.active && return base_wait_ms
     io_is_open(srv.client) && return min(base_wait_ms, Int32(8))
     return min(base_wait_ms, Int32(16))
+end
+
+@inline function _dev_server_cap_ms(srv::DevServer)::Int32
+    !srv.active && return Int32(-1)
+    io_is_open(srv.client) && return Int32(8)
+    return Int32(16)
+end
+
+"""
+    dev_server_hidden_capture(srv::DevServer) -> Symbol
+
+Return the capture policy used by `srv` when a PNG capture is requested while the
+target window is hidden or minimized:
+- `:render` (default): render one fresh frame offscreen and return the captured PNG.
+- `:last_frame`: keep rendering paused and return the last rendered frame (or `DEV_MSG_ERR`
+  with code `503` if no frame has been rendered yet).
+"""
+@inline dev_server_hidden_capture(srv::DevServer)::Symbol = srv.hidden_capture_mode
+
+"""
+    dev_server_set_hidden_capture!(srv::DevServer, mode::Symbol) -> Nothing
+
+Configure how `srv` handles PNG capture requests while the target window is hidden
+or minimized. Valid values for `mode`:
+- `:render` (default): render one fresh frame offscreen (without OS window presentation)
+  and return the captured PNG.
+- `:last_frame`: stay paused and return the last rendered frame; if no frame has been
+  rendered yet, reply with `DEV_MSG_ERR` (`503`).
+"""
+function dev_server_set_hidden_capture!(srv::DevServer, mode::Symbol)::Nothing
+    (mode === :render || mode === :last_frame) ||
+        throw(ArgumentError("hidden_capture_mode must be :render or :last_frame, got :$mode"))
+    srv.hidden_capture_mode = mode
+    return nothing
 end
 
 """

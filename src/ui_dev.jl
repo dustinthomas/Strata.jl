@@ -62,6 +62,9 @@ function _dev_sync_masked_input!(m::InputState, real::InputState)::Nothing
     m.dpi_scale = real.dpi_scale
     m.close_requested = real.close_requested
     m.window_focused = real.window_focused
+    m.window_visible = real.window_visible
+    m.window_minimized = real.window_minimized
+    m.window_exposed = real.window_exposed
     return nothing
 end
 

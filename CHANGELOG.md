@@ -10,8 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Visibility-aware frame pacing and explicit redraw API: `ui_request_frame!`, `ui_request_frame_after!`, `ui_redraw_wait_ms`, and per-window idle-throttle opt-out (`ui_idle_throttle`, `ui_set_idle_throttle!`). Hidden and minimized windows throttle to 250 ms and skip rendering/presentation while keeping `step_fn` alive, with periodic `SDL_GetWindowFlags` resync; unfocused idle windows throttle to 250 ms (100 ms focused) while pending redraws/live feeds run unthrottled.
+- `AppConfig(; dev_hidden_capture = :render | :last_frame)` and `dev_server_hidden_capture` / `dev_server_set_hidden_capture!` to choose whether hidden/minimized `DevServer` captures render one fresh frame offscreen (`:render`, default) or return the last rendered frame (`:last_frame`, replying `503` if none exists yet).
 - `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
 - ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
+
+### Fixed
+- `--idle-wait` animation stutter: `ui_needs_redraw` / `ui_request_frame!` now pace at `0 ms` under vsync (instead of `16 ms + render_ms`) and subtract `elapsed_ms` when `!vsync` or using `ui_request_frame_after!`.
 
 ### Changed
 - `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).

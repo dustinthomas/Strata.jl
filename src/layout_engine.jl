@@ -660,6 +660,9 @@ mutable struct UIContext
     disabled_len::Int32
     disabled_depth::Int32
     animating::Bool
+    redraw_requested::Bool
+    redraw_after_ms::Int32
+    idle_throttle::Bool
     tooltip_hover_id::WidgetID
     tooltip_hover_s::Float32
     ui_scale::Float32
@@ -689,7 +692,7 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         DevState(),
         CURSOR_ARROW,
         fill(false, 32), Int32(0), Int32(0),
-        false, WIDGET_ID_NONE, 0.0f0, 1.0f0,
+        false, false, Int32(-1), true, WIDGET_ID_NONE, 0.0f0, 1.0f0,
         _empty_drag_payload(), "",
         0.0, Int32(0), Int32(0), Int32(0)
     )

@@ -11,9 +11,11 @@ function _studio_step_windows!(wm::WindowManager, app::StudioInspectorAppState,
     # Render primary Studio window
     if length(wm.windows) >= 1 && wm.windows[1].open
         w1 = wm.windows[1]
-        w1.ui.dt = dt
-        build_studio_frame!(w1.list, app, w1.ui, Float32(w1.width), Float32(w1.height), metrics)
-        wm_present_window!(wm, Int32(1), w1.ui.theme.bg)
+        if w1.input.window_visible && !w1.input.window_minimized
+            w1.ui.dt = dt
+            build_studio_frame!(w1.list, app, w1.ui, Float32(w1.width), Float32(w1.height), metrics)
+            wm_present_window!(wm, Int32(1), w1.ui.theme.bg)
+        end
         if w1.input.quit || w1.input.close_requested
             wm.quit_all = true
         end
@@ -34,9 +36,11 @@ function _studio_step_windows!(wm::WindowManager, app::StudioInspectorAppState,
     @inbounds for i in 2:length(wm.windows)
         wi = wm.windows[i]
         wi.open || continue
-        wi.ui.dt = dt
-        build_studio_detached_pane_frame!(wi.list, app, wi.tag, wi.ui, Float32(wi.width), Float32(wi.height), metrics)
-        wm_present_window!(wm, Int32(i), wi.ui.theme.bg)
+        if wi.input.window_visible && !wi.input.window_minimized
+            wi.ui.dt = dt
+            build_studio_detached_pane_frame!(wi.list, app, wi.tag, wi.ui, Float32(wi.width), Float32(wi.height), metrics)
+            wm_present_window!(wm, Int32(i), wi.ui.theme.bg)
+        end
         if wi.input.close_requested || app.redock_req_id == wi.tag
             pi = dock_find_pane(app.dock, wi.tag)
             pi > Int32(0) && dock_set_floating!(app.dock, pi, false)
@@ -54,16 +58,32 @@ function run_studio_multiwindow!(app::StudioInspectorAppState, cfg::AppConfig)::
     wm_open_window!(wm, cfg.title, cfg.width, cfg.height; tag = widget_id("studio_main"), primary = true)
     metrics = app.default_metrics
     t_prev = time_ns()
-    timeout_ms = cfg.idle_wait ? Int32(100) : Int32(0)
+    frame_work_ms = Int32(0)
+    skipped_frames = Int32(0)
 
     while !wm.quit_all && wm_open_count(wm) > 0
-        wait_ms = (app.dev_client.connected || app.dev_client.connecting) ? Int32(16) : timeout_ms
+        any_vis, all_min, any_foc, any_exp, min_rw, any_full = Strata._wm_visibility_summary(wm)
+        dev_cap = (app.dev_client.connected || app.dev_client.connecting) ? Int32(16) : Int32(-1)
+        wait_ms = Strata._frame_wait_ms(
+            idle_wait = cfg.idle_wait, visible = any_vis, minimized = all_min,
+            focused = any_foc, exposed = any_exp, redraw_ms = min_rw,
+            elapsed_ms = frame_work_ms, dev_cap_ms = dev_cap,
+            vsync = cfg.vsync, idle_throttle = !any_full
+        )
         wm_poll_events!(wm; timeout_ms = wait_ms)
         (app.dev_client.connected || app.dev_client.connecting) && dev_client_poll!(app.dev_client)
         t_now = time_ns()
         dt = clamp(Float32((t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
         t_prev = t_now
+        tr0 = time_ns()
         _studio_step_windows!(wm, app, metrics, dt)
+        if !any_vis || all_min
+            skipped_frames += Int32(1)
+            skipped_frames % Int32(16) == Int32(0) && Strata.wm_sync_window_flags!(wm)
+        else
+            skipped_frames = Int32(0)
+        end
+        frame_work_ms = Int32(clamp(Int64((time_ns() - tr0) ÷ Int64(1_000_000)), Int64(0), Int64(1000)))
         metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
         metrics.frame_count += Int64(1)
         metrics.rss_acc += dt
