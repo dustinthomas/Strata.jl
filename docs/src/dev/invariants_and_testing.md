@@ -9,7 +9,7 @@ CurrentModule = Strata
 1. **Concrete `isbits` Types:** Coordinates are `Float32`, colors are packed ARGB8888 `UInt32`; primitives, [`GlyphMetric`](@ref), [`Vertex`](@ref), [`BatchCmd`](@ref), [`LayoutNode`](@ref), and 36-byte [`DrawCommand`](@ref) structs remain `isbits`.
 2. **Zero Steady-State Allocations (`@allocated == 0`):** `step_demo!`, `begin_frame!`, `end_frame!`, `tessellate!`, `execute!`, and `render_demo!` allocate `0` bytes per frame.
 3. **Zero Dynamic Dispatch (`code_typed`):** Hot paths are statically dispatched with concrete return types and zero `jl_apply_generic` calls.
-4. **Zero Dependencies & `--trim=safe`:** Root `Project.toml` has no `[deps]`, and all 8 apps compile cleanly with `juliac --experimental --trim=safe`.
+4. **Minimal Dependencies (JLLs Only) & `--trim=safe`:** Root `Project.toml` allows only `SDL2_jll` and `FreeType2_jll` in `[deps]` (no other runtime dependencies), and all 8 apps are targeted for `juliac --experimental --trim=safe`.
 
 ## Verification Gates
 

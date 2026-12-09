@@ -11,7 +11,7 @@
     bpath = default_system_bold_font_path()
 
     @testset "Live FreeType Struct Offset Self-Check" begin
-        pr = Sys.iswindows() ? Strata._ft_load_win_procs() : Strata._FT_NULL_PROCS
+        pr = Strata._FT_USE_WIN_LOADER ? Strata._ft_load_win_procs() : Strata._FT_NULL_PROCS
         try
             lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
             @test Strata._ft_init(pr, lib_ref) == Cint(0)
@@ -271,7 +271,11 @@
                 GC.@preserve w ccall((:GetModuleHandleW, "kernel32.dll"), Ptr{Cvoid}, (Ptr{UInt16},), pointer(w)) != C_NULL
             end
 
-            pr_real = Strata._ft_load_win_procs()
+            _win_ft_seed = isempty(get(ENV, "STRATA_LIBFREETYPE", "")) && !Strata._FT_USE_WIN_LOADER ?
+                Strata.FreeType2_jll.libfreetype : get(ENV, "STRATA_LIBFREETYPE", "")
+            pr_real = withenv("STRATA_LIBFREETYPE" => (isempty(_win_ft_seed) ? nothing : _win_ft_seed)) do
+                Strata._ft_load_win_procs()
+            end
             real_ft_path = try
                 Strata._win_module_path(pr_real.handle)
             finally
@@ -279,15 +283,21 @@
             end
             @test !isempty(real_ft_path) && isfile(real_ft_path)
 
-            pr_decoy = Strata._ft_load_win_procs()
+            pr_decoy = withenv("STRATA_LIBFREETYPE" => real_ft_path) do
+                Strata._ft_load_win_procs()
+            end
             try
                 modp = Strata._win_module_path(pr_decoy.handle)
                 @test !isempty(modp)
                 decoy_env = "C:\\decoy\\not-the-loaded-freetype.dll"
-                withenv("STRATA_LIBFREETYPE" => decoy_env) do
-                    got = Strata._ft_loaded_lib_path(pr_decoy)
-                    @test got == modp
-                    @test got != decoy_env
+                @test Strata._ft_choose_loaded_lib_path(modp, decoy_env, Strata.LIBFREETYPE) == modp
+                @test Strata._ft_choose_loaded_lib_path(modp, decoy_env, Strata.LIBFREETYPE) != decoy_env
+                if Strata._FT_USE_WIN_LOADER
+                    withenv("STRATA_LIBFREETYPE" => decoy_env) do
+                        got = Strata._ft_loaded_lib_path(pr_decoy)
+                        @test got == modp
+                        @test got != decoy_env
+                    end
                 end
             finally
                 Strata._ft_close_win_procs(pr_decoy)
@@ -476,7 +486,7 @@
         @test isbitstype(Strata._FTProcs)
 
         # Live check against the real installed FreeType 2.x
-        pr = Sys.iswindows() ? Strata._ft_load_win_procs() : Strata._FT_NULL_PROCS
+        pr = Strata._FT_USE_WIN_LOADER ? Strata._ft_load_win_procs() : Strata._FT_NULL_PROCS
         try
             lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
             @test Strata._ft_init(pr, lib_ref) == Cint(0)
@@ -511,7 +521,7 @@
             @test occursin(ver, msg)
             @test occursin("/opt/ft/libfreetype.so", msg)
             @test occursin("FreeType 2.x", msg)
-            @test occursin("STRATA_LIBFREETYPE", msg)
+            @test occursin(Strata._LIB_SOURCE == "system" ? "STRATA_LIBFREETYPE" : "libfreetype_path", msg)
         end
 
         # End-to-end load_sdf_font path with an injected version source (no real non-2.x library needed)
@@ -529,7 +539,7 @@
         @test occursin("3.0.0", m3)
         @test occursin("C:\\deps\\freetype3.dll", m3)
         @test occursin("FreeType 2.x", m3)
-        @test occursin("STRATA_LIBFREETYPE", m3)
+        @test occursin(Strata._LIB_SOURCE == "system" ? "STRATA_LIBFREETYPE" : "libfreetype_path", m3)
 
         e1 = try
             _load_with_version((p, l) -> (Cint(1), Cint(4), Cint(2)), "")
@@ -541,8 +551,8 @@
         m1 = e1 isa ErrorException ? e1.msg : ""
         @test occursin("1.4.2", m1)
         @test occursin("FreeType 2.x", m1)
-        @test occursin("STRATA_LIBFREETYPE", m1)
-        Sys.iswindows() || @test occursin(Strata.LIBFREETYPE, m1)
+        @test occursin(Strata._LIB_SOURCE == "system" ? "STRATA_LIBFREETYPE" : "libfreetype_path", m1)
+        Strata._FT_USE_WIN_LOADER || @test occursin(Strata._ft_loaded_lib_path(), m1)
 
         a_ok = _load_with_version((p, l) -> (Cint(2), Cint(13), Cint(3)), "")
         @test a_ok.loaded
@@ -568,7 +578,7 @@
                 @test occursin("3.0.0", m3_cached)
                 @test occursin("C:\\deps\\freetype3_cached.dll", m3_cached)
                 @test occursin("FreeType 2.x", m3_cached)
-                @test occursin("STRATA_LIBFREETYPE", m3_cached)
+                @test occursin(Strata._LIB_SOURCE == "system" ? "STRATA_LIBFREETYPE" : "libfreetype_path", m3_cached)
                 @test !any(endswith(".bin"), (f for (_, _, fs) in walkdir(cache_td) for f in fs))
             end
         end
@@ -578,7 +588,7 @@
             assert_zero_dynamic_dispatch(Strata._ft_validate_version, (Cint, Cint, Cint, String))
             assert_zero_dynamic_dispatch(Strata._ft_loaded_lib_path, (Strata._FTProcs,))
         end
-        if !Sys.iswindows()
+        if !Strata._FT_USE_WIN_LOADER
             cts = code_typed(Strata._ft_library_version, (Strata._FTProcs, Ptr{Cvoid}); optimize = true)
             @test length(cts) == 1
             has_ver_call = any(cts[1][1].code) do stmt
@@ -600,7 +610,7 @@
             cc_bin = something(Sys.which("cc"), Sys.which("gcc"), Sys.which("clang"),
                                Sys.iswindows() ? Sys.which("cl") : nothing, Some(nothing))
             if !(Sys.islinux() || Sys.iswindows())
-                @test_skip "FreeType C shim test skipped: only Linux (LD_LIBRARY_PATH) and Windows (STRATA_LIBFREETYPE) are supported"
+                @test_skip "FreeType C shim test skipped: only Linux and Windows are supported"
             elseif cc_bin === nothing
                 @test_skip "FreeType C shim test skipped: no C compiler (cc/gcc/clang/cl) found on PATH"
             else
@@ -783,7 +793,10 @@
                             ap in entries || push!(entries, ap)
                         end
                         "@stdlib" in entries || push!(entries, "@stdlib")
-                        push!(env, "JULIA_LOAD_PATH=" * join(entries, sep))
+                        extra_keys = Set{String}(first(p) for p in extra)
+                        if !("JULIA_LOAD_PATH" in extra_keys)
+                            push!(env, "JULIA_LOAD_PATH=" * join(entries, sep))
+                        end
                         depots = String[]
                         for p in Base.DEPOT_PATH
                             occursin(sep, p) && continue
@@ -942,7 +955,106 @@
                     @test _shim_same_project(get(hkv, "project", ""), shim_project)
                     @test get(hkv, "depot", "") == join(Base.DEPOT_PATH, '|')
 
-                    if Sys.iswindows()
+                        proj_dir = normpath(joinpath(@__DIR__, ".."))
+                        child_jl = joinpath(shim_td, "run_shim.jl")
+                        res_txt = joinpath(shim_td, "results.txt")
+                        write(child_jl, """
+                        using Strata
+                        function _run_shim(fpath, mpath, bpath, log_path, out_path, pager_log)
+                            function _cnt(p)
+                                isfile(p) || return (0, 0)
+                                ic = 0; dc = 0
+                                for ln in eachline(p)
+                                    s = strip(ln)
+                                    s == "I" && (ic += 1)
+                                    s == "D" && (dc += 1)
+                                end
+                                return (ic, dc)
+                            end
+                            m1 = ""
+                            ok1 = false
+                            try
+                                load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath, bold_path = bpath, use_cache = false)
+                            catch e
+                                ok1 = e isa ErrorException
+                                m1 = ok1 ? e.msg : string(e)
+                            end
+                            i1, d1 = _cnt(log_path)
+
+                            m2 = ""
+                            ok2 = false
+                            try
+                                load_sdf_font(fpath; base_px = 40, atlas_size = 1601, mono_path = mpath, bold_path = bpath, use_cache = true)
+                            catch e
+                                ok2 = e isa ErrorException
+                                m2 = ok2 ? e.msg : string(e)
+                            end
+                            i2, d2 = _cnt(log_path)
+
+                            ENV["STRATA_FT_SHIM_LOG"] = pager_log
+                            base = empty_sdf_atlas()
+                            atlas = SDFFontAtlas(base.pixels, base.width, base.height, base.base_px,
+                                                  base.spread_px, base.ascent, base.line_height,
+                                                  base.metrics, true, false, false)
+                            atlas.cache.face_paths = (fpath, "", "")
+                            slot = UInt8(FONT_REGULAR)
+                            paged = ensure_glyph!(atlas, UInt32(0x00E9), slot)
+                            qmark = glyph_metric(atlas, UInt8('?'), slot)
+                            pi = 0
+                            pd = 0
+                            pn = 0
+                            if isfile(pager_log)
+                                for ln in eachline(pager_log)
+                                    s = strip(ln)
+                                    s == "I" && (pi += 1)
+                                    s == "D" && (pd += 1)
+                                    s == "N" && (pn += 1)
+                                end
+                            end
+
+                            # FreeType 1.9.0 still exports FT_Library_Version. Paging must refuse it
+                            # (kills an inlined `maj >= 3` check, which lets major 1 open a face).
+                            pager190 = pager_log * ".190"
+                            ENV["STRATA_FT_SHIM_LOG"] = pager190
+                            ENV["STRATA_FT_SHIM_MAJOR"] = "1"
+                            ENV["STRATA_FT_SHIM_MINOR"] = "9"
+                            ENV["STRATA_FT_SHIM_PATCH"] = "0"
+                            base190 = empty_sdf_atlas()
+                            atlas190 = SDFFontAtlas(base190.pixels, base190.width, base190.height, base190.base_px,
+                                                     base190.spread_px, base190.ascent, base190.line_height,
+                                                     base190.metrics, true, false, false)
+                            atlas190.cache.face_paths = (fpath, "", "")
+                            ensure_glyph!(atlas190, UInt32(0x00E9), slot)
+                            pd190 = 0
+                            pn190 = 0
+                            if isfile(pager190)
+                                for ln in eachline(pager190)
+                                    s = strip(ln)
+                                    s == "D" && (pd190 += 1)
+                                    s == "N" && (pn190 += 1)
+                                end
+                            end
+
+                            open(out_path, "w") do io
+                                println(io, "ok1=", ok1)
+                                println(io, "i1=", i1)
+                                println(io, "d1=", d1)
+                                println(io, "m1=", replace(m1, '\\n' => ' '))
+                                println(io, "ok2=", ok2)
+                                println(io, "i2=", i2)
+                                println(io, "d2=", d2)
+                                println(io, "m2=", replace(m2, '\\n' => ' '))
+                                println(io, "qmark=", paged == qmark)
+                                println(io, "pi=", pi)
+                                println(io, "pd=", pd)
+                                println(io, "pn=", pn)
+                                println(io, "pd190=", pd190)
+                                println(io, "pn190=", pn190)
+                            end
+                        end
+                        _run_shim(ARGS[1], ARGS[2], ARGS[3], ARGS[4], ARGS[5], ARGS[6])
+                        """)
+                    if Strata._FT_USE_WIN_LOADER
                         _win_shim_loaded(p::String)::Bool = begin
                             w = Strata._win_utf8_to_utf16z(p)
                             GC.@preserve w ccall((:GetModuleHandleW, "kernel32.dll"), Ptr{Cvoid}, (Ptr{UInt16},), pointer(w)) != C_NULL
@@ -1114,150 +1226,159 @@
                         @test pd190 == 1
                         @test pn190 == 0
                     else
-                        proj_dir = normpath(joinpath(@__DIR__, ".."))
-                        child_jl = joinpath(shim_td, "run_shim.jl")
-                        res_txt = joinpath(shim_td, "results.txt")
-                        write(child_jl, """
-                        using Strata
-                        function _run_shim(fpath, mpath, bpath, log_path, out_path, pager_log)
-                            function _cnt(p)
-                                isfile(p) || return (0, 0)
-                                ic = 0; dc = 0
-                                for ln in eachline(p)
-                                    s = strip(ln)
-                                    s == "I" && (ic += 1)
-                                    s == "D" && (dc += 1)
-                                end
-                                return (ic, dc)
-                            end
-                            m1 = ""
-                            ok1 = false
-                            try
-                                load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath, bold_path = bpath, use_cache = false)
-                            catch e
-                                ok1 = e isa ErrorException
-                                m1 = ok1 ? e.msg : string(e)
-                            end
-                            i1, d1 = _cnt(log_path)
-
-                            m2 = ""
-                            ok2 = false
-                            try
-                                load_sdf_font(fpath; base_px = 40, atlas_size = 1601, mono_path = mpath, bold_path = bpath, use_cache = true)
-                            catch e
-                                ok2 = e isa ErrorException
-                                m2 = ok2 ? e.msg : string(e)
-                            end
-                            i2, d2 = _cnt(log_path)
-
-                            ENV["STRATA_FT_SHIM_LOG"] = pager_log
-                            base = empty_sdf_atlas()
-                            atlas = SDFFontAtlas(base.pixels, base.width, base.height, base.base_px,
-                                                  base.spread_px, base.ascent, base.line_height,
-                                                  base.metrics, true, false, false)
-                            atlas.cache.face_paths = (fpath, "", "")
-                            slot = UInt8(FONT_REGULAR)
-                            paged = ensure_glyph!(atlas, UInt32(0x00E9), slot)
-                            qmark = glyph_metric(atlas, UInt8('?'), slot)
-                            pi = 0
-                            pd = 0
-                            pn = 0
-                            if isfile(pager_log)
-                                for ln in eachline(pager_log)
-                                    s = strip(ln)
-                                    s == "I" && (pi += 1)
-                                    s == "D" && (pd += 1)
-                                    s == "N" && (pn += 1)
-                                end
-                            end
-
-                            # FreeType 1.9.0 still exports FT_Library_Version. Paging must refuse it
-                            # (kills an inlined `maj >= 3` check, which lets major 1 open a face).
-                            pager190 = pager_log * ".190"
-                            ENV["STRATA_FT_SHIM_LOG"] = pager190
-                            ENV["STRATA_FT_SHIM_MAJOR"] = "1"
-                            ENV["STRATA_FT_SHIM_MINOR"] = "9"
-                            ENV["STRATA_FT_SHIM_PATCH"] = "0"
-                            base190 = empty_sdf_atlas()
-                            atlas190 = SDFFontAtlas(base190.pixels, base190.width, base190.height, base190.base_px,
-                                                     base190.spread_px, base190.ascent, base190.line_height,
-                                                     base190.metrics, true, false, false)
-                            atlas190.cache.face_paths = (fpath, "", "")
-                            ensure_glyph!(atlas190, UInt32(0x00E9), slot)
-                            pd190 = 0
-                            pn190 = 0
-                            if isfile(pager190)
-                                for ln in eachline(pager190)
-                                    s = strip(ln)
-                                    s == "D" && (pd190 += 1)
-                                    s == "N" && (pn190 += 1)
-                                end
-                            end
-
-                            open(out_path, "w") do io
-                                println(io, "ok1=", ok1)
-                                println(io, "i1=", i1)
-                                println(io, "d1=", d1)
-                                println(io, "m1=", replace(m1, '\\n' => ' '))
-                                println(io, "ok2=", ok2)
-                                println(io, "i2=", i2)
-                                println(io, "d2=", d2)
-                                println(io, "m2=", replace(m2, '\\n' => ' '))
-                                println(io, "qmark=", paged == qmark)
-                                println(io, "pi=", pi)
-                                println(io, "pd=", pd)
-                                println(io, "pn=", pn)
-                                println(io, "pd190=", pd190)
-                                println(io, "pn190=", pn190)
-                            end
-                        end
-                        _run_shim(ARGS[1], ARGS[2], ARGS[3], ARGS[4], ARGS[5], ARGS[6])
-                        """)
-                        pager_log = joinpath(shim_td, "ft_pager.log")
-                        orig_ld = get(ENV, "LD_LIBRARY_PATH", "")
-                        new_ld = isempty(orig_ld) ? shim_td : (shim_td * ":" * orig_ld)
-                        _julia_depot = get(ENV, "JULIA_DEPOT_PATH", joinpath(homedir(), ".julia"))
-                        withenv("LD_LIBRARY_PATH" => new_ld, "STRATA_FT_SHIM_LOG" => shim_log,
+                            pager_log = joinpath(shim_td, "ft_pager.log")
+                            shim_proj = joinpath(shim_td, "shim_proj")
+                            mkpath(shim_proj)
+                            _shim_toml_esc(p::String) = replace(p, "\\" => "\\\\")
+                            write(joinpath(shim_proj, "Project.toml"), """
+                            [deps]
+                            FreeType2_jll = "d7e528f0-a631-5988-bf34-fe36492bcfd7"
+                            Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+                            """)
+                            write(joinpath(shim_proj, "LocalPreferences.toml"), """
+                            [FreeType2_jll]
+                            libfreetype_path = "$(_shim_toml_esc(shim_lib))"
+                            """)
+                            _shim_lp_sep = Sys.iswindows() ? ";" : ":"
+                            shim_env = _shim_clean_env(
+                                "JULIA_LOAD_PATH" => join(["@", "@stdlib"], _shim_lp_sep),
+                                "STRATA_FT_SHIM_LOG" => shim_log,
                                 "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
                                 "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td,
-                                "JULIA_DEPOT_PATH" => _julia_depot) do
-                            run(`$(Base.julia_cmd()) --startup-file=no --project=$proj_dir $child_jl $fpath $mpath $bpath $shim_log $res_txt $pager_log`)
-                        end
-                        @test isfile(res_txt)
-                        kv = Dict{String, String}()
-                        for ln in eachline(res_txt)
-                            idx = findfirst('=', ln)
-                            idx === nothing && continue
-                            kv[ln[1:(idx - 1)]] = ln[(idx + 1):end]
-                        end
-                        @test get(kv, "ok1", "") == "true"
-                        @test get(kv, "i1", "") == "1"
-                        @test get(kv, "d1", "") == "1"
-                        msg1 = get(kv, "m1", "")
-                        @test occursin("3.7.11", msg1)
-                        @test occursin(Strata.LIBFREETYPE, msg1)
-                        @test occursin("FreeType 2.x", msg1)
-                        @test occursin("STRATA_LIBFREETYPE", msg1)
+                            )
+                            _active_manifest = joinpath(dirname(shim_project), "Manifest.toml")
+                            _repo_manifest = joinpath(proj_dir, "Manifest.toml")
+                            _seed_manifest = isfile(_active_manifest) ? _active_manifest : _repo_manifest
+                            isfile(_seed_manifest) && cp(_seed_manifest, joinpath(shim_proj, "Manifest.toml"); force = true)
+                            run(`$(Base.julia_cmd()) --startup-file=no --project=$shim_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $proj_dir`)
+                            run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$shim_proj $child_jl $fpath $mpath $bpath $shim_log $res_txt $pager_log`, shim_env))
+                            @test isfile(res_txt)
+                            kv = Dict{String, String}()
+                            for ln in eachline(res_txt)
+                                idx = findfirst('=', ln)
+                                idx === nothing && continue
+                                kv[ln[1:(idx - 1)]] = ln[(idx + 1):end]
+                            end
+                            @test get(kv, "ok1", "") == "true"
+                            @test get(kv, "i1", "") == "1"
+                            @test get(kv, "d1", "") == "1"
+                            msg1 = get(kv, "m1", "")
+                            @test occursin("3.7.11", msg1)
+                            @test occursin(shim_lib, msg1)
+                            @test occursin("FreeType 2.x", msg1)
+                            @test occursin("libfreetype_path", msg1)
 
-                        @test get(kv, "ok2", "") == "true"
-                        @test get(kv, "i2", "") == "2"
-                        @test get(kv, "d2", "") == "2"
-                        msg2 = get(kv, "m2", "")
-                        @test occursin("3.7.11", msg2)
-                        @test occursin(Strata.LIBFREETYPE, msg2)
-                        @test occursin("FreeType 2.x", msg2)
-                        @test occursin("STRATA_LIBFREETYPE", msg2)
-                        @test !any(endswith(".bin"), (f for (_, _, fs) in walkdir(cache_td) for f in fs))
-                        @test get(kv, "qmark", "") == "true"
-                        @test get(kv, "pi", "") == "1"
-                        @test get(kv, "pd", "") == "1"
-                        @test get(kv, "pn", "") == "0"
-                        # FreeType 1.9.0: paging disabled, face not opened (kills inlined maj >= 3).
-                        @test get(kv, "pd190", "") == "1"
-                        @test get(kv, "pn190", "") == "0"
+                            @test get(kv, "ok2", "") == "true"
+                            @test get(kv, "i2", "") == "2"
+                            @test get(kv, "d2", "") == "2"
+                            msg2 = get(kv, "m2", "")
+                            @test occursin("3.7.11", msg2)
+                            @test occursin(shim_lib, msg2)
+                            @test occursin("FreeType 2.x", msg2)
+                            @test occursin("libfreetype_path", msg2)
+                            @test !any(endswith(".bin"), (f for (_, _, fs) in walkdir(cache_td) for f in fs))
+                            @test get(kv, "qmark", "") == "true"
+                            @test get(kv, "pi", "") == "1"
+                            @test get(kv, "pd", "") == "1"
+                            @test get(kv, "pn", "") == "0"
+                            # FreeType 1.9.0: paging disabled, face not opened (kills inlined maj >= 3).
+                            @test get(kv, "pd190", "") == "1"
+                            @test get(kv, "pn190", "") == "0"
                     end
+
+                    # Verify Module-overload Preferences override from a Strata+Preferences-only project
+                    # (no FreeType2_jll in Project.toml [deps] initially).
+                    pref_proj = joinpath(shim_td, "pref_only_proj")
+                    mkpath(pref_proj)
+                    _pref_manifest = isfile(joinpath(dirname(shim_project), "Manifest.toml")) ?
+                        joinpath(dirname(shim_project), "Manifest.toml") : joinpath(proj_dir, "Manifest.toml")
+                    isfile(_pref_manifest) && cp(_pref_manifest, joinpath(pref_proj, "Manifest.toml"); force = true)
+                    _pref_lp = join(["@", "@stdlib"], Sys.iswindows() ? ';' : ':')
+                    _pref_env = _shim_clean_env(
+                        "JULIA_LOAD_PATH" => _pref_lp,
+                        "STRATA_FT_SHIM_LOG" => shim_log,
+                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
+                        "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td,
+                    )
+                    run(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull); Pkg.add("Preferences"; preserve=Pkg.PRESERVE_ALL, io=devnull)' $proj_dir`)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj -e 'using Preferences, Strata; set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => ARGS[1]; force = true)' $shim_lib`, _pref_env))
+                    @test isfile(joinpath(pref_proj, "LocalPreferences.toml"))
+                    @test occursin("FreeType2_jll", read(joinpath(pref_proj, "Project.toml"), String))
+                    pref_out = joinpath(shim_td, "pref_out.txt")
+                    pref_jl = joinpath(shim_td, "run_pref.jl")
+                    write(pref_jl, """
+                    using Strata
+                    function _run_pref(fpath, mpath, bpath, out_path)
+                        msg = ""
+                        try
+                            load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath, bold_path = bpath, use_cache = false)
+                        catch e
+                            msg = e isa ErrorException ? e.msg : string(e)
+                        end
+                        open(out_path, "w") do io
+                            println(io, Strata.FreeType2_jll.libfreetype)
+                            println(io, replace(msg, '\\n' => ' '))
+                        end
+                    end
+                    _run_pref(ARGS[1], ARGS[2], ARGS[3], ARGS[4])
+                    """)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj $pref_jl $fpath $mpath $bpath $pref_out`, _pref_env))
+                    pref_lines = readlines(pref_out)
+                    @test !isempty(pref_lines) && pref_lines[1] == shim_lib
+                    @test length(pref_lines) >= 2 && occursin("3.7.11", pref_lines[2])
+                    @test occursin(shim_lib, pref_lines[2])
+
+                    # Verify lib_source = "system" direct-load subprocess (zero JLLs loaded)
+                    sys_proj = joinpath(shim_td, "sys_proj")
+                    mkpath(sys_proj)
+                    write(joinpath(sys_proj, "LocalPreferences.toml"), """
+                    [Strata]
+                    lib_source = "system"
+                    """)
+                    isfile(_pref_manifest) && cp(_pref_manifest, joinpath(sys_proj, "Manifest.toml"); force = true)
+                    run(`$(Base.julia_cmd()) --startup-file=no --project=$sys_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $proj_dir`)
+                    sys_out = joinpath(shim_td, "sys_out.txt")
+                    _sys_ft_env = Sys.iswindows() ?
+                        (isempty(get(ENV, "STRATA_LIBFREETYPE", "")) ? Strata.FreeType2_jll.libfreetype : get(ENV, "STRATA_LIBFREETYPE", "")) :
+                        ""
+                    _sys_env = Sys.iswindows() ?
+                        _shim_clean_env("JULIA_LOAD_PATH" => _pref_lp, "STRATA_LIBFREETYPE" => _sys_ft_env,
+                                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td) :
+                        _shim_clean_env("JULIA_LOAD_PATH" => _pref_lp,
+                                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
+                                        "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$sys_proj -e '
+                        using Strata
+                        mods = Set(nameof.(values(Base.loaded_modules)))
+                        a = load_sdf_font(ARGS[1]; base_px = 40, atlas_size = 1536, mono_path = ARGS[2], bold_path = ARGS[3], use_cache = false)
+                        open(ARGS[4], "w") do io
+                            println(io, "lib_source=", Strata._LIB_SOURCE)
+                            println(io, "has_ft_jll=", :FreeType2_jll in mods)
+                            println(io, "has_sdl_jll=", :SDL2_jll in mods)
+                            println(io, "win_loader=", Strata._FT_USE_WIN_LOADER)
+                            println(io, "atlas_loaded=", a.loaded)
+                        end
+                    ' $fpath $mpath $bpath $sys_out`, _sys_env))
+                    sys_kv = _shim_kv(sys_out)
+                    @test get(sys_kv, "lib_source", "") == "system"
+                    @test get(sys_kv, "has_ft_jll", "") == "false"
+                    @test get(sys_kv, "has_sdl_jll", "") == "false"
+                    @test get(sys_kv, "win_loader", "") == string(Sys.iswindows())
+                    @test get(sys_kv, "atlas_loaded", "") == "true"
                 end
             end
         end
+    end
+    @testset "Bundled DejaVu Fallback Fonts" begin
+        reg_b = Strata._bundled_font_path("DejaVuSans.ttf")
+        mono_b = Strata._bundled_font_path("DejaVuSansMono.ttf")
+        @test !isempty(reg_b) && isfile(reg_b)
+        @test !isempty(mono_b) && isfile(mono_b)
+        @test isfile(joinpath(dirname(reg_b), "LICENSE"))
+        b_atlas = load_sdf_font(reg_b; base_px = 40, atlas_size = 1536, mono_path = mono_b, bold_path = reg_b, use_cache = false)
+        @test b_atlas.loaded
+        @test b_atlas.mono_loaded
+        @test glyph_metric(b_atlas, UInt8('A'), UInt8(FONT_REGULAR)).valid
+        @test glyph_metric(b_atlas, UInt8('A'), UInt8(FONT_MONO)).valid
     end
 end

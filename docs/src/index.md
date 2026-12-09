@@ -7,7 +7,7 @@ CurrentModule = Strata
 !!! warning "Pre-release"
     Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
-**Strata** is a zero-dependency Julia `1.12+` GUI & 2D graphics library combining multiple dispatch over `isbits` primitives with **zero steady-state frame allocations (`0 B/frame`)** and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
+**Strata** is a Julia `1.12+` GUI & 2D graphics library (runtime binaries via `SDL2_jll` and `FreeType2_jll`; no other package dependencies) combining multiple dispatch over `isbits` primitives with **zero steady-state frame allocations (`0 B/frame`)** and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
 
@@ -38,7 +38,7 @@ function render_hello!(list::DrawList, st::HelloState, ui::UIContext,
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
     begin_vstack!(ui; gap = 12.0f0, padding = Edges(20.0f0), weight = 1.0f0)
         begin_panel!(ui, "Hello Strata"; weight = 1.0f0)
-            ui_label!(ui, "Zero-dependency Julia GUI with 0 B/frame steady-state rendering.")
+            ui_label!(ui, "Immediate-mode Julia GUI with 0 B/frame steady-state rendering.")
             ui_metric!(ui, "Clicks", Float32(st.clicks); is_int = true)
             ui_progress!(ui, 0.65f0)
             if ui_button!(ui, widget_id("hello_btn"), "Click Me"; min_w = 140.0f0)
@@ -59,8 +59,9 @@ run_app!(HelloState(Int32(3)), render_hello!; config = cfg)
 ## Prerequisites & Installation
 
 - **Julia:** `1.12+` (with `juliac` support for `--trim=safe` AOT binaries).
-- **Linux System Libraries:** `libSDL2-2.0.so.0` (`sdl2` / `sdl2-compat`), `libfreetype.so.6`, OpenGL 3.3 Core (`libGL`), and `gcc` for AOT builds; CPU headless rendering (`Framebuffer` + [`export_png`](@ref)) works without a display server.
-- **Windows:** See [Windows Setup](windows_setup.md) for `freetype.dll` (tested with FreeType `2.13.3` and `2.15.0`) placement and `STRATA_LIBFREETYPE` configuration.
+- **Runtime Libraries (`Pkg.add("Strata")`):** `SDL2_jll` and `FreeType2_jll` are installed automatically by Pkg (overridable via `Preferences.jl`); `DejaVuSans.ttf` and `DejaVuSansMono.ttf` are bundled in `assets/fonts/` as guaranteed fallbacks.
+- **Trim / Direct-Load System Libraries (`lib_source = "system"`):** Standalone `juliac --trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) load system `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 Core (`libGL`), and `gcc` for AOT builds.
+- **Windows:** `Pkg` users load SDL2/FreeType from JLLs; `STRATA_LIBFREETYPE` and `build\win-deps` are **trim-only** (see [Windows Setup](windows_setup.md)).
 
 ```bash
 # Ubuntu / Debian
@@ -82,7 +83,7 @@ sudo zypper install -y SDL2-devel freetype2-devel dejavu-fonts gcc
 
 ```julia
 using Pkg
-Pkg.add(url = "https://github.com/dustinthomas/Strata.jl")
+Pkg.add("Strata")
 # or for local development:
 Pkg.develop(path = "/path/to/Strata.jl")
 ```
@@ -99,7 +100,7 @@ Run the test suite or regenerate every screenshot and video in this manual local
 ## Where to Go Next
 
 - **[Getting Started](getting_started.md):** Build your first interactive app in 3 incremental steps, toggle themes, and verify `0 B/frame` headlessly.
-- **[Windows Setup](windows_setup.md):** Install FreeType (tested with `2.13.3` and `2.15.0`) on Windows, configure `STRATA_LIBFREETYPE`, co-locate dependency DLLs, and troubleshoot load errors.
+- **[Windows Setup](windows_setup.md):** JLL + `Preferences.jl` override for `Pkg` users, plus trim-only `STRATA_LIBFREETYPE` / `build\win-deps` for standalone `juliac --trim=safe` executables.
 - **[Layout & Widgets](guides/layout_and_widgets.md):** Master containers, retained widgets, scoped styling, overlays, and custom 2D canvases.
 - **[Plots, Heatmaps & Data](guides/plots_and_data.md):** Build Dual-Y plots, streaming `StripBuffer` charts, colormapped heatmaps, tables, and editors.
 - **[Docking & Multi-Window](guides/docking_and_multiwindow.md):** Split-tree `DockSpace` layouts, persistence, and `WindowManager`.

@@ -1,5 +1,5 @@
 # Zero-allocation, trim-safe SDL2 push-audio mixer (`SDL_QueueAudio`).
-# Platform Shell layer: uses LIBSDL2 directly with no `@cfunction` callbacks
+# Platform Shell layer: uses SDL2_jll.libsdl2 directly with no `@cfunction` callbacks
 # so `juliac --experimental --trim=safe` compiles cleanly.
 
 const SDL_INIT_AUDIO = UInt32(0x00000010)
@@ -71,18 +71,18 @@ function audio_init!(; sample_rate::Int32 = Int32(44100), headless::Bool = false
     if headless || get(ENV, "SDL_AUDIODRIVER", "") == "dummy" || get(ENV, "SDL_VIDEODRIVER", "") == "dummy"
         return eng
     end
-    rc = ccall((:SDL_InitSubSystem, LIBSDL2), Cint, (UInt32,), SDL_INIT_AUDIO)
+    rc = @_sdl_ccall(:SDL_InitSubSystem, Cint, (UInt32,), SDL_INIT_AUDIO)
     rc < Cint(0) && return eng
     want = Ref(SDLAudioSpec(Cint(sample_rate), AUDIO_S16LSB, UInt8(1), UInt8(0),
                             UInt16(1024), UInt16(0), UInt32(0), C_NULL, C_NULL))
     have = Ref(SDLAudioSpec(Cint(0), UInt16(0), UInt8(0), UInt8(0),
                             UInt16(0), UInt16(0), UInt32(0), C_NULL, C_NULL))
-    dev = ccall((:SDL_OpenAudioDevice, LIBSDL2), UInt32,
+    dev = @_sdl_ccall(:SDL_OpenAudioDevice, UInt32,
                 (Ptr{Cvoid}, Cint, Ref{SDLAudioSpec}, Ref{SDLAudioSpec}, Cint),
                 C_NULL, Cint(0), want, have, Cint(0))
     if dev != UInt32(0)
         eng.dev_id = dev
-        ccall((:SDL_PauseAudioDevice, LIBSDL2), Cvoid, (UInt32, Cint), dev, Cint(0))
+        @_sdl_ccall(:SDL_PauseAudioDevice, Cvoid, (UInt32, Cint), dev, Cint(0))
     end
     return eng
 end
@@ -265,10 +265,10 @@ function audio_update!(eng::AudioEngine, dt::Float32)::Nothing
     end
 
     if eng.dev_id != UInt32(0)
-        queued = ccall((:SDL_GetQueuedAudioSize, LIBSDL2), UInt32, (UInt32,), eng.dev_id)
+        queued = @_sdl_ccall(:SDL_GetQueuedAudioSize, UInt32, (UInt32,), eng.dev_id)
         if queued <= UInt32(16384)
             GC.@preserve buf begin
-                ccall((:SDL_QueueAudio, LIBSDL2), Cint,
+                @_sdl_ccall(:SDL_QueueAudio, Cint,
                       (UInt32, Ptr{Int16}, UInt32),
                       eng.dev_id, pointer(buf), UInt32(nsamp * 2))
             end
@@ -284,8 +284,8 @@ Close the SDL2 audio device if open.
 """
 function audio_shutdown!(eng::AudioEngine)::Nothing
     if eng.dev_id != UInt32(0)
-        if ccall((:SDL_WasInit, LIBSDL2), UInt32, (UInt32,), SDL_INIT_AUDIO) != UInt32(0)
-            ccall((:SDL_CloseAudioDevice, LIBSDL2), Cvoid, (UInt32,), eng.dev_id)
+        if @_sdl_ccall(:SDL_WasInit, UInt32, (UInt32,), SDL_INIT_AUDIO) != UInt32(0)
+            @_sdl_ccall(:SDL_CloseAudioDevice, Cvoid, (UInt32,), eng.dev_id)
         end
         eng.dev_id = UInt32(0)
     end

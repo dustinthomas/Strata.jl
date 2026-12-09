@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
 - ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
+- Bundled fallback TrueType fonts (`DejaVuSans.ttf`, `DejaVuSansMono.ttf`, and `LICENSE` from DejaVu 2.37) in `assets/fonts/` so text renders out of the box after `Pkg.add("Strata")` and in `scripts/package_app.jl` bundles even when system fonts are absent.
 
 ### Changed
+- `SDL2_jll` and `FreeType2_jll` are now declared in `Project.toml` `[deps]` and loaded via `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` by default so `Pkg.add("Strata")` works without system SDL2/FreeType packages; custom builds are configured via `Preferences.jl` (`LocalPreferences.toml` `libsdl2_path` / `libfreetype_path`). Standalone `--trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) use a trim-only `lib_source = "system"` project to load system libraries and `STRATA_LIBFREETYPE` / `build\win-deps` directly without JLLs.
 - `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
 
 ## [0.2.0] - 2026-12-02

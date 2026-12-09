@@ -1,5 +1,6 @@
 # FreeType 2 TrueType Signed-Distance-Field (SDF) Font Atlas.
-# Direct zero-dependency ccall to system LIBFREETYPE (resolved per OS in src/platform.jl).
+# Uses FreeType2_jll.libfreetype by default (Preferences-overridable), or direct
+# system LIBFREETYPE / Win32 LoadLibraryExW when compiled with lib_source = "system".
 # Shared by BOTH the CPU software rasterizer and the OpenGL 3.3 GPU backend.
 
 const FT_LOAD_DEFAULT       = Int32(0)
@@ -22,6 +23,8 @@ const FT_BITMAP_PIXEL_MODE_OFFSET = 26
 const FT_GLYPH_BITMAP_LEFT_OFFSET = _FT_LLP64 ? 144 : 192
 const FT_GLYPH_BITMAP_TOP_OFFSET  = _FT_LLP64 ? 148 : 196
 
+const _FT_USE_WIN_LOADER = (_LIB_SOURCE == "system") && Sys.iswindows()
+
 const _WIN_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = UInt32(0x00000100)
 const _WIN_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS = UInt32(0x00001000)
 const _WIN_FT_LOAD_FLAGS = _WIN_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | _WIN_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
@@ -42,8 +45,10 @@ end
 const _FT_NULL_PROCS = _FTProcs(C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL)
 
 @inline function _ft_close_win_procs(pr::_FTProcs)::Nothing
-    if Sys.iswindows() && pr.handle != C_NULL
-        ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), pr.handle)
+    @static if Sys.iswindows()
+        if pr.handle != C_NULL
+            ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), pr.handle)
+        end
     end
     return nothing
 end
@@ -57,12 +62,10 @@ function _win_is_abs_path(p::String)::Bool
     b1 = codeunit(p, 1)
     b2 = codeunit(p, 2)
     b3 = codeunit(p, 3)
-    # Drive-qualified absolute path: [A-Za-z]:\ or [A-Za-z]:/
     is_alpha = (b1 >= UInt8('A') && b1 <= UInt8('Z')) || (b1 >= UInt8('a') && b1 <= UInt8('z'))
     if is_alpha && b2 == UInt8(':') && (b3 == UInt8('\\') || b3 == UInt8('/'))
         return true
     end
-    # UNC / extended-length path: \\server\... or //server/... or \\?\...
     if (b1 == UInt8('\\') && b2 == UInt8('\\')) || (b1 == UInt8('/') && b2 == UInt8('/'))
         return b3 != UInt8('\\') && b3 != UInt8('/')
     end
@@ -207,23 +210,23 @@ function _ft_load_win_procs()::_FTProcs
 end
 
 @inline function _ft_init(pr::_FTProcs, lib_ref::Ref{Ptr{Cvoid}})::Cint
-    Sys.iswindows() && return ccall(pr.init, Cint, (Ref{Ptr{Cvoid}},), lib_ref)
-    return ccall((:FT_Init_FreeType, LIBFREETYPE), Cint, (Ref{Ptr{Cvoid}},), lib_ref)
+    _FT_USE_WIN_LOADER && return ccall(pr.init, Cint, (Ref{Ptr{Cvoid}},), lib_ref)
+    return @_ft_ccall(:FT_Init_FreeType, Cint, (Ref{Ptr{Cvoid}},), lib_ref)
 end
 
 @inline function _ft_done(pr::_FTProcs, ft_lib::Ptr{Cvoid})::Cint
-    Sys.iswindows() && return ccall(pr.done, Cint, (Ptr{Cvoid},), ft_lib)
-    return ccall((:FT_Done_FreeType, LIBFREETYPE), Cint, (Ptr{Cvoid},), ft_lib)
+    _FT_USE_WIN_LOADER && return ccall(pr.done, Cint, (Ptr{Cvoid},), ft_lib)
+    return @_ft_ccall(:FT_Done_FreeType, Cint, (Ptr{Cvoid},), ft_lib)
 end
 
 @inline function _ft_library_version(pr::_FTProcs, ft_lib::Ptr{Cvoid})::Tuple{Cint, Cint, Cint}
     maj = Ref{Cint}(Cint(0))
     mnr = Ref{Cint}(Cint(0))
     pat = Ref{Cint}(Cint(0))
-    if Sys.iswindows()
+    if _FT_USE_WIN_LOADER
         ccall(pr.library_version, Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
     else
-        ccall((:FT_Library_Version, LIBFREETYPE), Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
+        @_ft_ccall(:FT_Library_Version, Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
     end
     return (maj[], mnr[], pat[])
 end
@@ -234,22 +237,27 @@ end
     return fallback
 end
 
-function _ft_loaded_lib_path(pr::_FTProcs)::String
-    if Sys.iswindows()
+function _ft_loaded_lib_path(pr::_FTProcs = _FT_NULL_PROCS)::String
+    if _FT_USE_WIN_LOADER
         return _ft_choose_loaded_lib_path(
             _win_module_path(pr.handle),
             get(ENV, "STRATA_LIBFREETYPE", ""),
             LIBFREETYPE,
         )
+    elseif _LIB_SOURCE == "system"
+        return LIBFREETYPE
+    else
+        return FreeType2_jll.libfreetype
     end
-    return LIBFREETYPE
 end
 
 function _ft_validate_version(major::Cint, minor::Cint, patch::Cint, lib_path::String)::Nothing
     if major != Cint(2)
+        hint = _LIB_SOURCE == "system" ?
+            "Set STRATA_LIBFREETYPE to the absolute path of a FreeType 2.x library (e.g. freetype.dll / libfreetype-6.dll on Windows)." :
+            "Override FreeType2_jll via Preferences.jl (`using Preferences, Strata; set_preferences!(Strata.FreeType2_jll, \"libfreetype_path\" => \"/path/to/libfreetype\"; force = true)`) to point to a FreeType 2.x library."
         error("Unsupported FreeType version " * string(Int(major)) * "." * string(Int(minor)) * "." * string(Int(patch)) *
-              " (loaded from " * lib_path * "): Strata requires FreeType 2.x. " *
-              "Set STRATA_LIBFREETYPE to the absolute path of a FreeType 2.x library (e.g. freetype.dll / libfreetype-6.dll on Windows).")
+              " (loaded from " * lib_path * "): Strata requires FreeType 2.x. " * hint)
     end
     return nothing
 end
@@ -263,33 +271,33 @@ function _ft_check_library_version(pr::_FTProcs, ft_lib::Ptr{Cvoid},
 end
 
 @inline function _ft_new_face(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, face_ref::Ref{Ptr{Cvoid}})::Cint
-    Sys.iswindows() && return ccall(pr.new_face, Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
-    return ccall((:FT_New_Face, LIBFREETYPE), Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
+    _FT_USE_WIN_LOADER && return ccall(pr.new_face, Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
+    return @_ft_ccall(:FT_New_Face, Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
 end
 
 @inline function _ft_done_face(pr::_FTProcs, face::Ptr{Cvoid})::Cint
-    Sys.iswindows() && return ccall(pr.done_face, Cint, (Ptr{Cvoid},), face)
-    return ccall((:FT_Done_Face, LIBFREETYPE), Cint, (Ptr{Cvoid},), face)
+    _FT_USE_WIN_LOADER && return ccall(pr.done_face, Cint, (Ptr{Cvoid},), face)
+    return @_ft_ccall(:FT_Done_Face, Cint, (Ptr{Cvoid},), face)
 end
 
 @inline function _ft_set_pixel_sizes(pr::_FTProcs, face::Ptr{Cvoid}, px::Int)::Cint
-    Sys.iswindows() && return ccall(pr.set_pixel_sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
-    return ccall((:FT_Set_Pixel_Sizes, LIBFREETYPE), Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
+    _FT_USE_WIN_LOADER && return ccall(pr.set_pixel_sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
+    return @_ft_ccall(:FT_Set_Pixel_Sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
 end
 
 @inline function _ft_load_char(pr::_FTProcs, face::Ptr{Cvoid}, ch::UInt32, flags::Int32 = FT_LOAD_DEFAULT)::Cint
-    Sys.iswindows() && return ccall(pr.load_char, Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
-    return ccall((:FT_Load_Char, LIBFREETYPE), Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
+    _FT_USE_WIN_LOADER && return ccall(pr.load_char, Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
+    return @_ft_ccall(:FT_Load_Char, Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
 end
 
 @inline function _ft_get_char_index(pr::_FTProcs, face::Ptr{Cvoid}, ch::UInt32)::Cuint
-    Sys.iswindows() && return ccall(pr.get_char_index, Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
-    return ccall((:FT_Get_Char_Index, LIBFREETYPE), Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
+    _FT_USE_WIN_LOADER && return ccall(pr.get_char_index, Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
+    return @_ft_ccall(:FT_Get_Char_Index, Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
 end
 
 @inline function _ft_render_glyph(pr::_FTProcs, slot::Ptr{Cvoid}, mode::UInt32)::Cint
-    Sys.iswindows() && return ccall(pr.render_glyph, Cint, (Ptr{Cvoid}, UInt32), slot, mode)
-    return ccall((:FT_Render_Glyph, LIBFREETYPE), Cint, (Ptr{Cvoid}, UInt32), slot, mode)
+    _FT_USE_WIN_LOADER && return ccall(pr.render_glyph, Cint, (Ptr{Cvoid}, UInt32), slot, mode)
+    return @_ft_ccall(:FT_Render_Glyph, Cint, (Ptr{Cvoid}, UInt32), slot, mode)
 end
 
 @inline function _ft_bitmap_copy_valid(pixel_mode::UInt8, bw::Int32, rows::Int32, pitch::Int32)::Bool
@@ -314,29 +322,78 @@ function _first_existing_font(paths)::String
     return ""
 end
 
+const _PKG_ASSETS_FONTS_DIR = normpath(joinpath(@__DIR__, "..", "assets", "fonts"))
+
+function _posix_exe_dir()::String
+    @static if Sys.islinux()
+        buf = Vector{UInt8}(undef, 4096)
+        n = GC.@preserve buf ccall(:readlink, Cssize_t, (Cstring, Ptr{UInt8}, Csize_t),
+                                  "/proc/self/exe", pointer(buf), Csize_t(length(buf)))
+        if n > Cssize_t(0) && Int(n) < length(buf)
+            return dirname(String(buf[1:Int(n)]))
+        end
+    elseif Sys.isapple()
+        buf = Vector{UInt8}(undef, 4096)
+        sz = Ref{UInt32}(UInt32(length(buf)))
+        rc = GC.@preserve buf sz ccall(:_NSGetExecutablePath, Cint, (Ptr{UInt8}, Ref{UInt32}), pointer(buf), sz)
+        if rc == Cint(0)
+            z = findfirst(==(0x00), buf)
+            len = z === nothing ? length(buf) : (z - 1)
+            len > 0 && return dirname(abspath(String(buf[1:len])))
+        end
+    end
+    return ""
+end
+
+function _bundled_font_path(filename::String)::String
+    if _LIB_SOURCE != "system"
+        p_pkg = joinpath(_PKG_ASSETS_FONTS_DIR, filename)
+        _file_exists(p_pkg) && return p_pkg
+    end
+    exe_dir = Sys.iswindows() ? _win_exe_dir() : _posix_exe_dir()
+    if !isempty(exe_dir)
+        p1 = joinpath(exe_dir, "assets", "fonts", filename)
+        _file_exists(p1) && return p1
+        p2 = joinpath(dirname(exe_dir), "assets", "fonts", filename)
+        _file_exists(p2) && return p2
+    end
+    p3 = joinpath(_PKG_ASSETS_FONTS_DIR, filename)
+    _file_exists(p3) && return p3
+    return ""
+end
+
 """
     default_system_font_path() -> String
 
 Return the first existing system regular TrueType font path from [`platform_regular_font_paths`](@ref),
-or `""` if none is found.
+falling back to the bundled `DejaVuSans.ttf` if none is found.
 """
-default_system_font_path()::String = _first_existing_font(platform_regular_font_paths())
+function default_system_font_path()::String
+    p = _first_existing_font(platform_regular_font_paths())
+    return isempty(p) ? _bundled_font_path("DejaVuSans.ttf") : p
+end
 
 """
     default_system_mono_font_path() -> String
 
 Return the first existing system monospace TrueType font path from [`platform_mono_font_paths`](@ref),
-or `""` if none is found.
+falling back to the bundled `DejaVuSansMono.ttf` if none is found.
 """
-default_system_mono_font_path()::String = _first_existing_font(platform_mono_font_paths())
+function default_system_mono_font_path()::String
+    p = _first_existing_font(platform_mono_font_paths())
+    return isempty(p) ? _bundled_font_path("DejaVuSansMono.ttf") : p
+end
 
 """
     default_system_bold_font_path() -> String
 
 Return the first existing system bold TrueType font path from [`platform_bold_font_paths`](@ref),
-or `""` if none is found.
+falling back to [`default_system_font_path`](@ref) if none is found.
 """
-default_system_bold_font_path()::String = _first_existing_font(platform_bold_font_paths())
+function default_system_bold_font_path()::String
+    p = _first_existing_font(platform_bold_font_paths())
+    return isempty(p) ? default_system_font_path() : p
+end
 
 function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px::Int,
                         aw::Int32, ah::Int32, pixels::Vector{UInt8},
@@ -634,7 +691,7 @@ const _FT_PAGER = _FtPagerPool(C_NULL, _FT_NULL_PROCS, ["", "", ""], [C_NULL, C_
 function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
     (slot_idx < 1 || slot_idx > 3 || ncodeunits(path) == 0 || !_file_exists(path)) && return C_NULL
     if _FT_PAGER.ft_lib == C_NULL
-        pr0 = Sys.iswindows() ? _ft_load_win_procs() : _FT_NULL_PROCS
+        pr0 = _FT_USE_WIN_LOADER ? _ft_load_win_procs() : _FT_NULL_PROCS
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
         if _ft_init(pr0, lib_ref) != 0
             _ft_close_win_procs(pr0)
@@ -779,8 +836,8 @@ into an [`SDFFontAtlas`](@ref), and optionally cache the result on disk (`SGF2` 
 Returns [`empty_sdf_atlas`](@ref) if `path` cannot be opened.
 
 Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
-version 2.x (struct offsets are only validated for FreeType 2); set `STRATA_LIBFREETYPE` to the
-absolute path of a FreeType 2.x library to fix it.
+version 2.x (struct offsets are only validated for FreeType 2); override `FreeType2_jll` via
+`Preferences.jl` (`libfreetype_path`) to point to a FreeType 2.x library.
 """
 function load_sdf_font(path::String; base_px::Int = 40, atlas_size::Int = 1536,
                        mono_path::String = default_system_mono_font_path(),
@@ -806,7 +863,7 @@ function _load_sdf_font_impl(path::String, base_px::Int, atlas_size::Int,
         end
     end
 
-    pr = Sys.iswindows() ? _ft_load_win_procs() : _FT_NULL_PROCS
+    pr = _FT_USE_WIN_LOADER ? _ft_load_win_procs() : _FT_NULL_PROCS
     try
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
         err = _ft_init(pr, lib_ref)

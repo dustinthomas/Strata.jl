@@ -18,7 +18,7 @@ const SDL_WINDOWEVENT_CLOSE        = UInt8(14)
 Enable SDL2 UTF-8 text input events (`SDL_StartTextInput`).
 """
 @inline function sdl_start_text_input!()::Nothing
-    ccall((:SDL_StartTextInput, LIBSDL2), Cvoid, ())
+    @_sdl_ccall(:SDL_StartTextInput, Cvoid, ())
     return nothing
 end
 
@@ -159,7 +159,7 @@ function _decode_drop_event!(ptr::Ptr{UInt8}, input::InputState, free_drop::Bool
     end
     input.dropped_len = Int32(n)
     if free_drop
-        ccall((:SDL_free, LIBSDL2), Cvoid, (Ptr{Cvoid},), fpath)
+        @_sdl_ccall(:SDL_free, Cvoid, (Ptr{Cvoid},), fpath)
     end
     return nothing
 end
@@ -201,14 +201,14 @@ function _sdl_push_clipboard!(input::InputState)::Nothing
     end
     @inbounds tmp[need] = UInt8(0)
     GC.@preserve tmp begin
-        ccall((:SDL_SetClipboardText, LIBSDL2), Cint, (Ptr{UInt8},), pointer(tmp))
+        @_sdl_ccall(:SDL_SetClipboardText, Cint, (Ptr{UInt8},), pointer(tmp))
     end
     input.clipboard_dirty = false
     return nothing
 end
 
 function _sdl_pull_clipboard!(input::InputState)::Nothing
-    cptr = ccall((:SDL_GetClipboardText, LIBSDL2), Ptr{UInt8}, ())
+    cptr = @_sdl_ccall(:SDL_GetClipboardText, Ptr{UInt8}, ())
     cptr == C_NULL && return nothing
     n = 0
     while unsafe_load(cptr + n) != UInt8(0)
@@ -221,7 +221,7 @@ function _sdl_pull_clipboard!(input::InputState)::Nothing
         input.clipboard_buf[i] = unsafe_load(cptr + (i - 1))
     end
     input.clipboard_len = Int32(n)
-    ccall((:SDL_free, LIBSDL2), Cvoid, (Ptr{Cvoid},), cptr)
+    @_sdl_ccall(:SDL_free, Cvoid, (Ptr{Cvoid},), cptr)
     return nothing
 end
 
@@ -240,12 +240,12 @@ function sdl_wait_or_poll_events_into!(event_buf::Vector{UInt8}, input::InputSta
     GC.@preserve event_buf begin
         ptr = pointer(event_buf)
         if timeout_ms > Int32(0)
-            if ccall((:SDL_WaitEventTimeout, LIBSDL2), Cint, (Ptr{UInt8}, Cint), ptr, Cint(timeout_ms)) != Cint(0)
+            if @_sdl_ccall(:SDL_WaitEventTimeout, Cint, (Ptr{UInt8}, Cint), ptr, Cint(timeout_ms)) != Cint(0)
                 decode_sdl_event!(event_buf, input; free_drop = true)
                 got_event = true
             end
         end
-        while ccall((:SDL_PollEvent, LIBSDL2), Cint, (Ptr{UInt8},), ptr) != Cint(0)
+        while @_sdl_ccall(:SDL_PollEvent, Cint, (Ptr{UInt8},), ptr) != Cint(0)
             decode_sdl_event!(event_buf, input; free_drop = true)
             got_event = true
         end

@@ -564,7 +564,7 @@ struct GLProcs
 end
 
 function _gl_proc(name::String)::Ptr{Cvoid}
-    p = ccall((:SDL_GL_GetProcAddress, LIBSDL2), Ptr{Cvoid}, (Cstring,), name)
+    p = @_sdl_ccall(:SDL_GL_GetProcAddress, Ptr{Cvoid}, (Cstring,), name)
     p == C_NULL && error("SDL_GL_GetProcAddress failed")
     return p
 end
@@ -702,7 +702,7 @@ const _GL_WINDOW_ALLOW_HIGHDPI = UInt32(0x00002000)
 function _gl_sync_drawable_size!(win::Ptr{Cvoid}, width::Int32, height::Int32)::Tuple{Int32, Int32, Float32}
     dw_ref = Ref{Cint}(0)
     dh_ref = Ref{Cint}(0)
-    ccall((:SDL_GL_GetDrawableSize, LIBSDL2), Cvoid,
+    @_sdl_ccall(:SDL_GL_GetDrawableSize, Cvoid,
           (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), win, dw_ref, dh_ref)
     dw = dw_ref[] > Cint(0) ? Int32(dw_ref[]) : max(width, Int32(1))
     dh = dh_ref[] > Cint(0) ? Int32(dh_ref[]) : max(height, Int32(1))
@@ -733,33 +733,33 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
                            vsync::Bool = true, hidden::Bool = false)::GLBackend
     _sdl_phase_enable!()
     _sdl_phase!("before_sdl_init_video")
-    rc = ccall((:SDL_Init, LIBSDL2), Cint, (UInt32,), SDL_INIT_VIDEO)
+    rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     if rc != 0 && hidden && Sys.islinux()
         ccall(:setenv, Cint, (Cstring, Cstring, Cint), "SDL_VIDEODRIVER", "offscreen", Cint(0))
-        ccall((:SDL_SetHint, LIBSDL2), Cint, (Cstring, Cstring), "SDL_VIDEODRIVER", "offscreen")
-        rc = ccall((:SDL_Init, LIBSDL2), Cint, (UInt32,), SDL_INIT_VIDEO)
+        @_sdl_ccall(:SDL_SetHint, Cint, (Cstring, Cstring), "SDL_VIDEODRIVER", "offscreen")
+        rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     end
     _SDL_PHASE_ON[] && _sdl_phase!("after_sdl_init_video rc=" * string(rc))
     rc != 0 && error("SDL_Init failed")
 
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_MAJOR_VERSION, Cint(3))
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_MINOR_VERSION, Cint(3))
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_DOUBLEBUFFER, Cint(1))
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(1))
-    ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(4))
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_CONTEXT_MAJOR_VERSION, Cint(3))
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_CONTEXT_MINOR_VERSION, Cint(3))
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_DOUBLEBUFFER, Cint(1))
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(1))
+    @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(4))
 
     wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | _GL_WINDOW_ALLOW_HIGHDPI | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
     _sdl_phase!("before_sdl_create_window")
-    win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+    win = @_sdl_ccall(:SDL_CreateWindow, Ptr{Cvoid},
                 (Cstring, Cint, Cint, Cint, Cint, UInt32),
                 title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                 Cint(width), Cint(height), wflags)
     if win == C_NULL
         # Retry without MSAA if driver rejects 4x MSAA
-        ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(0))
-        ccall((:SDL_GL_SetAttribute, LIBSDL2), Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(0))
-        win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+        @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_MULTISAMPLEBUFFERS, Cint(0))
+        @_sdl_ccall(:SDL_GL_SetAttribute, Cint, (Cint, Cint), SDL_GL_MULTISAMPLESAMPLES, Cint(0))
+        win = @_sdl_ccall(:SDL_CreateWindow, Ptr{Cvoid},
                     (Cstring, Cint, Cint, Cint, Cint, UInt32),
                     title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                     Cint(width), Cint(height), wflags)
@@ -768,10 +768,10 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     win == C_NULL && error("SDL_CreateWindow (OpenGL) failed")
 
     _sdl_phase!("before_sdl_gl_create_context")
-    ctx = ccall((:SDL_GL_CreateContext, LIBSDL2), Ptr{Cvoid}, (Ptr{Cvoid},), win)
+    ctx = @_sdl_ccall(:SDL_GL_CreateContext, Ptr{Cvoid}, (Ptr{Cvoid},), win)
     _sdl_phase!("after_sdl_gl_create_context")
     ctx == C_NULL && error("SDL_GL_CreateContext failed")
-    ccall((:SDL_GL_SetSwapInterval, LIBSDL2), Cint, (Cint,), vsync ? Cint(1) : Cint(0))
+    @_sdl_ccall(:SDL_GL_SetSwapInterval, Cint, (Cint,), vsync ? Cint(1) : Cint(0))
 
     procs = load_gl_procs()
 
@@ -1056,7 +1056,7 @@ Swap the front and back buffers of `gl`'s SDL2 OpenGL window (`SDL_GL_SwapWindow
 @inline function gl_present!(gl::GLBackend)::Nothing
     edge = _sdl_phase_edge!(_SDL_SWAP_MARKED)
     edge && _sdl_phase!("before_sdl_gl_swap_window")
-    ccall((:SDL_GL_SwapWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.window)
+    @_sdl_ccall(:SDL_GL_SwapWindow, Cvoid, (Ptr{Cvoid},), gl.window)
     edge && _sdl_phase!("after_sdl_gl_swap_window")
     return nothing
 end
@@ -1068,7 +1068,7 @@ Create a secondary SDL2 OpenGL window sharing the active OpenGL context and SDF 
 """
 function gl_create_secondary_window(title::String, width::Int, height::Int; hidden::Bool = false)::Ptr{Cvoid}
     wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | _GL_WINDOW_ALLOW_HIGHDPI | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
-    win = ccall((:SDL_CreateWindow, LIBSDL2), Ptr{Cvoid},
+    win = @_sdl_ccall(:SDL_CreateWindow, Ptr{Cvoid},
                 (Cstring, Cint, Cint, Cint, Cint, UInt32),
                 title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                 Cint(width), Cint(height), wflags)
@@ -1084,7 +1084,7 @@ Bind `gl`'s OpenGL context to `sdl_win` and update the drawable size to `(width,
 function gl_make_current!(gl::GLBackend, sdl_win::Ptr{Cvoid}, width::Int32, height::Int32)::Nothing
     edge = _sdl_phase_edge!(_SDL_CURRENT_MARKED)
     edge && _sdl_phase!("before_sdl_gl_make_current")
-    ccall((:SDL_GL_MakeCurrent, LIBSDL2), Cint, (Ptr{Cvoid}, Ptr{Cvoid}), sdl_win, gl.context)
+    @_sdl_ccall(:SDL_GL_MakeCurrent, Cint, (Ptr{Cvoid}, Ptr{Cvoid}), sdl_win, gl.context)
     edge && _sdl_phase!("after_sdl_gl_make_current")
     gl.width = max(width, Int32(1))
     gl.height = max(height, Int32(1))
@@ -1104,7 +1104,7 @@ Swap the OpenGL buffers of a specific `sdl_win` handle.
 @inline function gl_swap_window!(sdl_win::Ptr{Cvoid})::Nothing
     edge = _sdl_phase_edge!(_SDL_SWAP_MARKED)
     edge && _sdl_phase!("before_sdl_gl_swap_window")
-    ccall((:SDL_GL_SwapWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), sdl_win)
+    @_sdl_ccall(:SDL_GL_SwapWindow, Cvoid, (Ptr{Cvoid},), sdl_win)
     edge && _sdl_phase!("after_sdl_gl_swap_window")
     return nothing
 end
@@ -1157,14 +1157,14 @@ function gl_destroy!(gl::GLBackend)::Nothing
         gl.program = UInt32(0)
     end
     if gl.context != C_NULL
-        ccall((:SDL_GL_DeleteContext, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.context)
+        @_sdl_ccall(:SDL_GL_DeleteContext, Cvoid, (Ptr{Cvoid},), gl.context)
         gl.context = C_NULL
     end
     if gl.window != C_NULL
-        ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), gl.window)
+        @_sdl_ccall(:SDL_DestroyWindow, Cvoid, (Ptr{Cvoid},), gl.window)
         gl.window = C_NULL
     end
-    ccall((:SDL_Quit, LIBSDL2), Cvoid, ())
+    @_sdl_ccall(:SDL_Quit, Cvoid, ())
     _platform_reap_pending!()
     return nothing
 end

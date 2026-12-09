@@ -5,6 +5,8 @@ using Strata
     @testset "Platform OS abstraction & command builders" begin
         @test !isempty(Strata.LIBSDL2)
         @test !isempty(Strata.LIBFREETYPE)
+        Strata._LIB_SOURCE != "system" && @test !isempty(Strata.SDL2_jll.libsdl2)
+        Strata._LIB_SOURCE != "system" && @test !isempty(Strata.FreeType2_jll.libfreetype)
         @test !isempty(platform_temp_dir())
         @test platform_os_symbol() in (:linux, :macos, :windows)
         @test length(platform_regular_font_paths()) >= 3
@@ -231,9 +233,18 @@ end
     @test !isempty(platform_bold_font_paths())
     @test !isempty(Strata.LIBSDL2)
     @test !isempty(Strata.LIBFREETYPE)
+    Strata._LIB_SOURCE != "system" && @test !isempty(Strata.SDL2_jll.libsdl2)
+    Strata._LIB_SOURCE != "system" && @test !isempty(Strata.FreeType2_jll.libfreetype)
     @test platform_is_dark_mode() isa Bool
     cmd_mac = platform_build_file_dialog_cmd(:macos, "Save File", "", "png", 0x01)
     @test startswith(cmd_mac, "osascript")
     cmd_win = platform_build_file_dialog_cmd(:windows, "Pick Folder", "", "", 0x02)
     @test occursin("FolderBrowserDialog", cmd_win)
+
+    # Macro hygiene: @_sdl_ccall / @_ft_ccall must resolve SDL2_jll/FreeType2_jll/LIBSDL2/LIBFREETYPE
+    # inside Strata even when expanded and evaluated from Main (e.g. test_live_edit.jl on Windows).
+    @test Core.eval(Main, :(Strata.@_sdl_ccall(:SDL_GetHint, Ptr{UInt8}, (Cstring,), "SDL_RENDER_DRIVER"))) isa Ptr{UInt8}
+    ft_ref = Ref{Ptr{Cvoid}}(C_NULL)
+    @test Core.eval(Main, :(Strata.@_ft_ccall(:FT_Init_FreeType, Cint, (Ref{Ptr{Cvoid}},), $ft_ref))) == Cint(0)
+    ft_ref[] != C_NULL && Core.eval(Main, :(Strata.@_ft_ccall(:FT_Done_FreeType, Cint, (Ptr{Cvoid},), $(ft_ref[]))))
 end

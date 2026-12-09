@@ -84,6 +84,13 @@ function main(args::Vector{String})
     cp(bin_path, staged_bin; force = true)
     chmod(staged_bin, 0o755)
 
+    fonts_src = joinpath(ROOT, "assets", "fonts")
+    if isdir(fonts_src)
+        fonts_dst = joinpath(stage_dir, "assets", "fonts")
+        mkpath(dirname(fonts_dst))
+        cp(fonts_src, fonts_dst; force = true)
+    end
+
     deps = _discover_deps(bin_path)
     julia_lib_root = normpath(joinpath(Sys.BINDIR, "..", "lib"))
     for dep in deps

@@ -53,7 +53,7 @@ Execute Milestones 12 and 13 according to this roadmap and
 Do not tag or publish a release to GitHub.
 
 1. Work slice-by-slice in DAG order (`M12-S1` through `M12-S7`, then `M13-S1` through `M13-S4`). Write tests first and run each slice's Verification Oracle before advancing.
-2. Keep every Core method at `CRAP <= 30.0` (`CC <= 12`, `./run.sh crap`), `sizeof(DrawCommand) == 36`, `Project.toml` zero-dependency, the Clean Architecture dependency rule green, `0 B/frame` steady-state allocations (`@allocated == 0`), and `code_typed` zero dynamic dispatch.
+2. Keep every Core method at `CRAP <= 30.0` (`CC <= 12`, `./run.sh crap`), `sizeof(DrawCommand) == 36`, `Project.toml` limited to `SDL2_jll` + `FreeType2_jll` runtime binaries (no other package deps, zero-JLL trimmed binaries), the Clean Architecture dependency rule green, `0 B/frame` steady-state allocations (`@allocated == 0`), and `code_typed` zero dynamic dispatch.
 3. Inspect regenerated PNGs after `M12-S7` and `M13-S4` for crisp rendering and no text overlap or clipping across the gallery and example apps.
 4. Commit per milestone. Do not stage `build/`.
 
