@@ -8,12 +8,15 @@ CurrentModule = Strata
 
 On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging or `STRATA_LIBFREETYPE` environment variable is required.
 
-To use a custom local build of FreeType or SDL2 instead of the JLL artifacts, configure `LocalPreferences.toml` via `Preferences.jl`:
+To use a custom local build of FreeType or SDL2 instead of the JLL artifacts, install `Preferences`, call `set_preferences!` on `FreeType2_jll` / `SDL2_jll`, and **restart Julia** for the compile-time preferences to take effect:
 
 ```julia
+using Pkg
+Pkg.add("Preferences")
 using Preferences, Strata
 set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => raw"C:\deps\freetype-2.13.3\freetype.dll"; force = true)
 set_preferences!(Strata.SDL2_jll, "libsdl2_path" => raw"C:\deps\SDL2\SDL2.dll"; force = true)
+# Restart Julia after setting these preferences.
 ```
 
 ## Standalone `--trim=safe` Executables (`STRATA_LIBFREETYPE` & `build\win-deps`, Trim-Only)

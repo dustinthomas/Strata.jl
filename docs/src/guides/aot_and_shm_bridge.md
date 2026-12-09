@@ -112,7 +112,7 @@ Measured on an AMD Ryzen 9 5950X, 62 GiB RAM, Linux, Julia 1.12.7, after `Pkg.in
 | DifferentialEquations.jl | 10.7 s | 10.1 s |
 | FFTW.jl | 0.23 s | 0.23 s |
 
-The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's empty project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
+The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's root project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
 
 Those numbers are this machine only. A laptop will take longer. The trimmed UI's frame loop is not part of that compile.
 

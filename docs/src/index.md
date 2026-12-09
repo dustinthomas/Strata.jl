@@ -59,11 +59,12 @@ run_app!(HelloState(Int32(3)), render_hello!; config = cfg)
 ## Prerequisites & Installation
 
 - **Julia:** `1.12+` (with `juliac` support for `--trim=safe` AOT binaries).
-- **Runtime Libraries (`Pkg.add("Strata")`):** `SDL2_jll` and `FreeType2_jll` are installed automatically by Pkg (overridable via `Preferences.jl`); `DejaVuSans.ttf` and `DejaVuSansMono.ttf` are bundled in `assets/fonts/` as guaranteed fallbacks.
-- **Trim / Direct-Load System Libraries (`lib_source = "system"`):** Standalone `juliac --trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) load system `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 Core (`libGL`), and `gcc` for AOT builds.
+- **Runtime Libraries (`Pkg.add("Strata")`):** `SDL2_jll` and `FreeType2_jll` are installed automatically by Pkg (overridable via `Preferences.jl`); `DejaVuSans.ttf` and `DejaVuSansMono.ttf` are bundled in `assets/fonts/` (Regular and Mono faces; bold falls back to Regular) as fallbacks for `Pkg` installs, `scripts/package_app.jl` bundles, and in-place `build/` binaries (standalone distributed `--trim=safe` binaries require system fonts or `assets/fonts/` staged beside or one directory above the executable).
+- **OpenGL 3.3 (`BACKEND_GL`):** Windowed OpenGL rendering (the default in `Hello Strata` above) requires OpenGL 3.3 (`libGL` + a GPU or Mesa driver and display server) in both `Pkg` and trimmed runs; `BACKEND_CPU` runs without OpenGL and headlessly (`--headless --backend=cpu`).
+- **Trim / Direct-Load System Libraries (`lib_source = "system"`):** Standalone `juliac --trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) load system `libSDL2-2.0.so.0` and `libfreetype.so.6` at runtime, and require `gcc` plus `-dev`/`-devel` packages at build time.
 - **Windows:** `Pkg` users load SDL2/FreeType from JLLs; `STRATA_LIBFREETYPE` and `build\win-deps` are **trim-only** (see [Windows Setup](windows_setup.md)).
 
-For standalone `--trim=safe` builds (which use `lib_source = "system"` and `gcc`), install the system development packages:
+For standalone `--trim=safe` builds (and contributor test runs), install the system development packages:
 
 ```bash
 # Ubuntu / Debian

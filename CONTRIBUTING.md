@@ -20,12 +20,9 @@ julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 
 That uses the checkout. You do not need `Pkg.add` for local work. The root project `[deps]` contains only `FreeType2_jll` and `SDL2_jll` for runtime binaries (no other package dependencies). Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
 
-Runtime binaries (`FreeType2_jll` and `SDL2_jll`) and fallback TrueType fonts (`assets/fonts/`) are provided automatically for normal Julia runs. System packages are only needed for OpenGL (`libGL`) or standalone `--trim=safe` native builds (`lib_source = "system"`):
+Runtime binaries (`FreeType2_jll` and `SDL2_jll`) and fallback TrueType fonts (`assets/fonts/`) satisfy headless CPU runs and default library/font loading for `Pkg.add("Strata")`. However, contributor test runs (`./run.sh test`, `Pkg.test()`) and standalone `--trim=safe` builds (`lib_source = "system"`) require system FreeType/SDL2 packages and a C compiler (`gcc`), and windowed Linux runs require X11/XWayland (plus OpenGL 3.3 drivers for `BACKEND_GL`, and `zenity`/`kdialog`/`python3-gi` for native file dialogs).
 
-- Standalone `--trim=safe` builds need system FreeType (`libfreetype6-dev`), SDL2 (`libsdl2-dev`), and a C compiler (`gcc`).
-- The OpenGL backend needs OpenGL 3.3.
-
-On Ubuntu or Debian (for `--trim=safe` builds):
+On Ubuntu or Debian:
 
 ```bash
 sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc

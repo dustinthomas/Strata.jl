@@ -1,7 +1,7 @@
 # Strata Qt-Parity & Cross-Platform Roadmap
 
 - **Current Baseline:** `v0.2.0` (`master`, `Core CRAP <= 30.0`, `0 B/frame`, `--trim=safe` standalone apps including `./run.sh gallery`)
-- **Goal:** Bring Strata to **Qt Widgets / Qt Creator-grade** desktop ergonomics, visual asset completeness, `ShmBridge v2` dual-process power, dynamic Unicode text, and cross-platform packaging — while preserving `Project.toml` zero dependencies, `sizeof(DrawCommand) == 36`, `0 B/frame` steady-state allocations, `code_typed` static dispatch, and Clean Architecture boundaries.
+- **Goal:** Bring Strata to **Qt Widgets / Qt Creator-grade** desktop ergonomics, visual asset completeness, `ShmBridge v2` dual-process power, dynamic Unicode text, and cross-platform packaging — while preserving `Project.toml` JLL-only runtime dependencies (`SDL2_jll` and `FreeType2_jll`), `sizeof(DrawCommand) == 36`, `0 B/frame` steady-state allocations, `code_typed` static dispatch, and Clean Architecture boundaries.
 
 ---
 
@@ -37,9 +37,9 @@
 
 ## Locked Architectural Defaults
 
-- **Pure-Julia `load_png`:** Implemented with pure-Julia RFC 1951 inflate + PNG filter reconstruction (zero `libz` FFI, zero `Project.toml` deps, `--trim=safe`).
+- **Pure-Julia `load_png`:** Implemented with pure-Julia RFC 1951 inflate + PNG filter reconstruction (zero `libz` FFI, no extra `Project.toml` deps, `--trim=safe`).
 - **Backward-Compatible `ShmBridge v2`:** Additive SHM protocol slots so all existing Milestone 9 `ShmWorkbench` binaries and tests stay 100% compatible.
-- **Hard Invariants:** Every slice must preserve `Project.toml` zero dependencies, `sizeof(DrawCommand) == 36`, `@allocated == 0` steady-state frame rendering, `code_typed` zero dynamic dispatch, Clean Architecture Dependency Rule, and Core `CRAP <= 30.0`.
+- **Hard Invariants:** Every slice must preserve `Project.toml` JLL-only runtime dependencies (`SDL2_jll` and `FreeType2_jll`), `sizeof(DrawCommand) == 36`, `@allocated == 0` steady-state frame rendering, `code_typed` zero dynamic dispatch, Clean Architecture Dependency Rule, and Core `CRAP <= 30.0`.
 
 ---
 
@@ -65,4 +65,4 @@ The milestone is done when every command below exits 0 and an independent review
 - `./run.sh visual-check`
 - `./run.sh crap` (`Core hotspots(>30.0)=0`)
 - `./run.sh docs-assets && ./run.sh docs`
-- `./run.sh trim && ./run.sh gallery-trim && ./run.sh rga-trim && ./run.sh vacuum-trim && ./run.sh vtools-trim && ./run.sh plife-trim && ./run.sh hmi-trim && ./run.sh studio-trim && ./run.sh shm-lab-trim`
+- `./run.sh trim && ./run.sh gallery-trim && ./run.sh showcase-trim && ./run.sh rga-trim && ./run.sh vacuum-trim && ./run.sh vtools-trim && ./run.sh plife-trim && ./run.sh hmi-trim && ./run.sh studio-trim && ./run.sh shm-lab-trim`
