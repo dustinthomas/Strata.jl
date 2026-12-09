@@ -7,6 +7,16 @@ const LIBSDL2 = Sys.iswindows() ? "SDL2.dll" :
 const LIBFREETYPE = Sys.iswindows() ? "freetype.dll" :
                     (Sys.isapple()   ? "libfreetype.6.dylib" : "libfreetype.so.6")
 
+macro _sdl_ccall(sym, rt, argtypes, args...)
+    lib = _LIB_SOURCE == "system" ? GlobalRef(@__MODULE__, :LIBSDL2) : :(($(@__MODULE__).SDL2_jll).libsdl2)
+    return :(ccall(($(esc(sym)), $lib), $(esc(rt)), $(esc(argtypes)), $(map(esc, args)...)))
+end
+
+macro _ft_ccall(sym, rt, argtypes, args...)
+    lib = _LIB_SOURCE == "system" ? GlobalRef(@__MODULE__, :LIBFREETYPE) : :(($(@__MODULE__).FreeType2_jll).libfreetype)
+    return :(ccall(($(esc(sym)), $lib), $(esc(rt)), $(esc(argtypes)), $(map(esc, args)...)))
+end
+
 const BACKEND_CPU   = Int32(0)
 const BACKEND_TILED = Int32(1)
 const BACKEND_GL    = Int32(2)
