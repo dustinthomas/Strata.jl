@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ### Fixed
 - `shm_attach` now recovers the free triple-buffer write slot and producer sequence from `SHM_OFF_HOST_READ_SLOT` (`104`) and `SHM_OFF_TRIPLE_STATE` instead of resetting `write_idx = 1` (`slot 0`) and `prod_seq = 0`, preventing restarted workers from corrupting live or middle slots.
 
