@@ -505,7 +505,7 @@ end
 function _live_sdl_hint(name::String)::Tuple{Any,String}
     try
         got = GC.@preserve name begin
-            p = ccall((:SDL_GetHint, Strata.SDL2_jll.libsdl2), Ptr{UInt8}, (Cstring,), name)
+            p = Strata.@_sdl_ccall(:SDL_GetHint, Ptr{UInt8}, (Cstring,), name)
             p == C_NULL ? "" : unsafe_string(p)
         end
         return (nothing, got)
@@ -519,7 +519,7 @@ function _live_quiet_window_probe_code()::String
     using Strata
     function _hint(name::String)
         GC.@preserve name begin
-            p = ccall((:SDL_GetHint, Strata.SDL2_jll.libsdl2), Ptr{UInt8}, (Cstring,), name)
+            p = Strata.@_sdl_ccall(:SDL_GetHint, Ptr{UInt8}, (Cstring,), name)
             return p == C_NULL ? "" : unsafe_string(p)
         end
     end
@@ -534,10 +534,10 @@ function _live_quiet_window_probe_code()::String
     println("hint_driver=", _hint("SDL_VIDEODRIVER"))
     println("hint_render=", _hint("SDL_RENDER_DRIVER"))
     println("hint_dpi=", _hint("SDL_WINDOWS_DPI_AWARENESS"))
-    rc = ccall((:SDL_Init, Strata.SDL2_jll.libsdl2), Cint, (UInt32,), Strata.SDL_INIT_VIDEO)
-    driver_p = ccall((:SDL_GetCurrentVideoDriver, Strata.SDL2_jll.libsdl2), Ptr{UInt8}, ())
+    rc = Strata.@_sdl_ccall(:SDL_Init, Cint, (UInt32,), Strata.SDL_INIT_VIDEO)
+    driver_p = Strata.@_sdl_ccall(:SDL_GetCurrentVideoDriver, Ptr{UInt8}, ())
     driver = driver_p == C_NULL ? "" : unsafe_string(driver_p)
-    ccall((:SDL_Quit, Strata.SDL2_jll.libsdl2), Cvoid, ())
+    Strata.@_sdl_ccall(:SDL_Quit, Cvoid, ())
     println("sdl_init_rc=", rc)
     println("sdl_driver=", driver)
     """

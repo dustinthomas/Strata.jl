@@ -18,8 +18,16 @@ The same [`DrawList`](@ref) and [`SDFFontAtlas`](@ref) execute across three back
 """
 module Strata
 
-using FreeType2_jll: FreeType2_jll
-using SDL2_jll: SDL2_jll
+const _STRATA_UUID = Base.UUID("7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01")
+const _LIB_SOURCE = let v = get(Base.get_preferences(_STRATA_UUID), "lib_source", "jll")
+    v == "system" ? "system" : "jll"
+end
+Base.record_compiletime_preference(_STRATA_UUID, "lib_source")
+
+@static if _LIB_SOURCE != "system"
+    using FreeType2_jll: FreeType2_jll
+    using SDL2_jll: SDL2_jll
+end
 
 export Vec2, dot2, len2,
        SnapshotBridge, writer_buffer, reader_buffer, publish!, acquire_latest!, snapshot_seq,

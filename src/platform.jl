@@ -1,6 +1,22 @@
 # Cross-Platform OS Abstraction Layer (Linux / Windows / macOS).
 # Adapter layer: zero Framebuffer references, 100% concrete and --trim=safe.
 
+const LIBSDL2 = Sys.iswindows() ? "SDL2.dll" :
+                (Sys.isapple()   ? "libSDL2-2.0.0.dylib" : "libSDL2-2.0.so.0")
+
+const LIBFREETYPE = Sys.iswindows() ? "freetype.dll" :
+                    (Sys.isapple()   ? "libfreetype.6.dylib" : "libfreetype.so.6")
+
+macro _sdl_ccall(sym, rt, argtypes, args...)
+    lib = _LIB_SOURCE == "system" ? :LIBSDL2 : :(SDL2_jll.libsdl2)
+    return esc(:(ccall(($sym, $lib), $rt, $argtypes, $(args...))))
+end
+
+macro _ft_ccall(sym, rt, argtypes, args...)
+    lib = _LIB_SOURCE == "system" ? :LIBFREETYPE : :(FreeType2_jll.libfreetype)
+    return esc(:(ccall(($sym, $lib), $rt, $argtypes, $(args...))))
+end
+
 const BACKEND_CPU   = Int32(0)
 const BACKEND_TILED = Int32(1)
 const BACKEND_GL    = Int32(2)

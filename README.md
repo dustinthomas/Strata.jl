@@ -32,7 +32,7 @@ set_preferences!("LocalPreferences.toml", "FreeType2_jll", "libfreetype_path" =>
 set_preferences!("LocalPreferences.toml", "SDL2_jll", "libsdl2_path" => "/path/to/libSDL2-2.0.so.0")
 ```
 
-On Linux, a TrueType font such as DejaVu Sans or Noto Sans is used for text when one is installed (`sudo apt-get install -y fonts-dejavu-core` on Ubuntu/Debian). The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
+On Linux, a system TrueType font such as DejaVu Sans or Noto Sans is used for text when installed, falling back to the bundled DejaVu Sans / DejaVu Sans Mono fonts in [`assets/fonts/`](assets/fonts/) (`assets/fonts/LICENSE`). The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
 
 Fedora, Rocky Linux, Arch, and openSUSE package names are in the [reference catalog](docs/src/reference.md). The CPU rasterizer can run with `--headless` and no display. Windows FreeType setup is in [docs/src/windows_setup.md](docs/src/windows_setup.md).
 
@@ -114,18 +114,18 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 
 ## Platforms
 
-**Linux.** Test and docs workflows run on `ubuntu-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/docs.yml`](.github/workflows/docs.yml)). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml): Ubuntu 24.04, Debian 12, Fedora 41, Rocky Linux 9, Arch, and openSUSE Tumbleweed) runs only on `workflow_dispatch` or a `v*` tag push. Day to day, `./run.sh` is the launcher. Libraries load from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (overridable via `Preferences.jl`).
+**Linux.** Test and docs workflows run on `ubuntu-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/docs.yml`](.github/workflows/docs.yml)). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml): Ubuntu 24.04, Debian 12, Fedora 41, Rocky Linux 9, Arch, and openSUSE Tumbleweed) runs only on `workflow_dispatch` or a `v*` tag push. Day to day, `./run.sh` is the launcher. `Pkg` users load libraries from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (overridable via `Preferences.jl`); `--trim=safe` standalone builds (`./run.sh trim`, `scripts/package_app.jl`) compile with `lib_source = "system"` and load system `libSDL2-2.0.so.0` and `libfreetype.so.6` directly.
 
-**Windows.** Use `.\run.ps1` from the clone. `SDL2_jll` and `FreeType2_jll` provide `SDL2.dll` and `freetype.dll` automatically. To point at a custom FreeType or SDL2 DLL, set `libfreetype_path` on `FreeType2_jll` or `libsdl2_path` on `SDL2_jll` in `LocalPreferences.toml` via `Preferences.jl` (see [docs/src/windows_setup.md](docs/src/windows_setup.md)).
+**Windows.** Use `.\run.ps1` from the clone. `Pkg` users load `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` (overridable in `LocalPreferences.toml` via `Preferences.jl`). For standalone `--trim=safe` `.exe` builds (which compile with `lib_source = "system"` and no JLLs), `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` under `build\win-deps` and sets `STRATA_LIBFREETYPE` (or place `freetype.dll` / `libfreetype-6.dll` next to the `.exe`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
 
-A `juliac --trim=safe` executable still needs the Julia 1.12 runtime DLLs. `run.ps1` looks up that Julia's `bin` directory (`Sys.BINDIR`) and puts it first on `PATH` before it starts `build\*.exe`, ahead of any older MinGW directory already on `PATH`. Those DLLs have to be on `PATH` or in the same folder as the executable.
+A `juliac --trim=safe` executable still needs the Julia 1.12 runtime DLLs. `run.ps1` looks up that Julia's `bin` directory (`Sys.BINDIR`) and puts it first on `PATH` before it starts `build\*.exe`, ahead of any older MinGW directory already on `PATH`. Those DLLs have to be on `PATH` or in the same folder as the executable. `STRATA_LIBFREETYPE` is a trim-only FreeType setting; it is not used by `Pkg.add` installs or the Julia runtime.
 
-**macOS.** macOS is untested. The source still has macOS paths: `platform_os_symbol()` returns `:macos` on Apple systems, SDL2 and FreeType load from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype`, and file dialogs are `osascript` commands. Automated workflows run on Linux.
+**macOS.** macOS is untested. The source still has macOS paths: `platform_os_symbol()` returns `:macos` on Apple systems, `Pkg` users load from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (trim builds use `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`), and file dialogs are `osascript` commands. Automated workflows run on Linux.
 
 ## More to read
 
 - [User manual](https://dustinthomas.github.io/Strata.jl/dev/) (build a local copy with `./run.sh docs`)
 - [Getting Started](docs/src/getting_started.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
+- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
 - Internals: [docs/ONTOLOGY.md](docs/ONTOLOGY.md), [docs/adr/](docs/adr/), [docs/specs/](docs/specs/)

@@ -102,9 +102,9 @@ function _sdl_win_arm_quiet_window!()::Nothing
                        (Ptr{UInt8}, Ptr{UInt8}), pointer(name), pointer(val))
         _sdl_require_env_rc!(win_ok, crt_rc)
     end
-    ccall((:SDL_SetHint, SDL2_jll.libsdl2), Cint, (Cstring, Cstring), name, val)
-    ccall((:SDL_SetHint, SDL2_jll.libsdl2), Cint, (Cstring, Cstring), "SDL_RENDER_DRIVER", "software")
-    ccall((:SDL_SetHint, SDL2_jll.libsdl2), Cint, (Cstring, Cstring), "SDL_WINDOWS_DPI_AWARENESS", "unaware")
+    @_sdl_ccall(:SDL_SetHint, Cint, (Cstring, Cstring), name, val)
+    @_sdl_ccall(:SDL_SetHint, Cint, (Cstring, Cstring), "SDL_RENDER_DRIVER", "software")
+    @_sdl_ccall(:SDL_SetHint, Cint, (Cstring, Cstring), "SDL_WINDOWS_DPI_AWARENESS", "unaware")
     return nothing
 end
 
@@ -195,7 +195,7 @@ end
 function _sdl_query_dpi_scale(ren::Ptr{Cvoid}, width::Int32)::Float32
     rw_ref = Ref{Cint}(0)
     rh_ref = Ref{Cint}(0)
-    ccall((:SDL_GetRendererOutputSize, SDL2_jll.libsdl2), Cint,
+    @_sdl_ccall(:SDL_GetRendererOutputSize, Cint,
           (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), ren, rw_ref, rh_ref)
     rw = Int32(rw_ref[])
     return rw > Int32(0) ? max(Float32(rw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
@@ -205,7 +205,7 @@ function _sdl_query_gl_dpi_scale(win::Ptr{Cvoid}, width::Int32)::Float32
     win == C_NULL && return 1.0f0
     dw_ref = Ref{Cint}(0)
     dh_ref = Ref{Cint}(0)
-    ccall((:SDL_GL_GetDrawableSize, SDL2_jll.libsdl2), Cvoid,
+    @_sdl_ccall(:SDL_GL_GetDrawableSize, Cvoid,
           (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), win, dw_ref, dh_ref)
     dw = Int32(dw_ref[])
     return dw > Int32(0) ? max(Float32(dw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
@@ -222,13 +222,13 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
     quiet = _sdl_quiet_window()
     quiet && _sdl_arm_quiet_window!()
     _sdl_phase!("before_sdl_init_video")
-    rc = ccall((:SDL_Init, SDL2_jll.libsdl2), Cint, (UInt32,), SDL_INIT_VIDEO)
+    rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     _SDL_PHASE_ON[] && _sdl_phase!("after_sdl_init_video rc=" * string(rc))
     rc != 0 && error("SDL_Init failed")
 
     wflags = _sdl_window_flags(quiet)
     _sdl_phase!("before_sdl_create_window")
-    win = ccall((:SDL_CreateWindow, SDL2_jll.libsdl2), Ptr{Cvoid},
+    win = @_sdl_ccall(:SDL_CreateWindow, Ptr{Cvoid},
                 (Cstring, Cint, Cint, Cint, Cint, UInt32),
                 title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                 Cint(width), Cint(height), wflags)
@@ -237,14 +237,14 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
 
     rflags = _sdl_renderer_flags(quiet, vsync)
     _sdl_phase!("before_sdl_create_renderer")
-    ren = ccall((:SDL_CreateRenderer, SDL2_jll.libsdl2), Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), rflags)
+    ren = @_sdl_ccall(:SDL_CreateRenderer, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), rflags)
     if ren == C_NULL && !quiet
-        ren = ccall((:SDL_CreateRenderer, SDL2_jll.libsdl2), Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), _sdl_renderer_fallback_flags())
+        ren = @_sdl_ccall(:SDL_CreateRenderer, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, UInt32), win, Cint(-1), _sdl_renderer_fallback_flags())
     end
     _sdl_phase!("after_sdl_create_renderer")
     ren == C_NULL && error("SDL_CreateRenderer failed")
 
-    tex = ccall((:SDL_CreateTexture, SDL2_jll.libsdl2), Ptr{Cvoid},
+    tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                 (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
                 ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(width), Cint(height))
     tex == C_NULL && error("SDL_CreateTexture failed")
@@ -270,9 +270,9 @@ function sdl_resize_texture!(sw::SDLWindow, width::Int32, height::Int32)::Nothin
     w = max(width, Int32(1))
     h = max(height, Int32(1))
     if sw.texture != C_NULL
-        ccall((:SDL_DestroyTexture, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), sw.texture)
+        @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), sw.texture)
     end
-    sw.texture = ccall((:SDL_CreateTexture, SDL2_jll.libsdl2), Ptr{Cvoid},
+    sw.texture = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                        (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
                        sw.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(w), Cint(h))
     sw.width = w
@@ -310,16 +310,16 @@ function sdl_present!(sw::SDLWindow, fb::Framebuffer)::Nothing
     pixels = fb.pixels
     pitch = Cint(fb.width) * Cint(4)
     GC.@preserve pixels begin
-        ccall((:SDL_UpdateTexture, SDL2_jll.libsdl2), Cint,
+        @_sdl_ccall(:SDL_UpdateTexture, Cint,
               (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{UInt32}, Cint),
               sw.texture, C_NULL, pointer(pixels), pitch)
     end
-    ccall((:SDL_RenderCopy, SDL2_jll.libsdl2), Cint,
+    @_sdl_ccall(:SDL_RenderCopy, Cint,
           (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
           sw.renderer, sw.texture, C_NULL, C_NULL)
     edge = _sdl_phase_edge!(_SDL_PRESENT_MARKED)
     edge && _sdl_phase!("before_sdl_render_present")
-    ccall((:SDL_RenderPresent, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), sw.renderer)
+    @_sdl_ccall(:SDL_RenderPresent, Cvoid, (Ptr{Cvoid},), sw.renderer)
     edge && _sdl_phase!("after_sdl_render_present")
     return nothing
 end
@@ -331,18 +331,18 @@ Release the SDL2 texture, renderer, and window owned by `sw`.
 """
 function sdl_destroy!(sw::SDLWindow)::Nothing
     if sw.texture != C_NULL
-        ccall((:SDL_DestroyTexture, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), sw.texture)
+        @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), sw.texture)
         sw.texture = C_NULL
     end
     if sw.renderer != C_NULL
-        ccall((:SDL_DestroyRenderer, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), sw.renderer)
+        @_sdl_ccall(:SDL_DestroyRenderer, Cvoid, (Ptr{Cvoid},), sw.renderer)
         sw.renderer = C_NULL
     end
     if sw.window != C_NULL
-        ccall((:SDL_DestroyWindow, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), sw.window)
+        @_sdl_ccall(:SDL_DestroyWindow, Cvoid, (Ptr{Cvoid},), sw.window)
         sw.window = C_NULL
     end
-    ccall((:SDL_Quit, SDL2_jll.libsdl2), Cvoid, ())
+    @_sdl_ccall(:SDL_Quit, Cvoid, ())
     _platform_reap_pending!()
     return nothing
 end
@@ -371,10 +371,10 @@ function sdl_apply_cursor!(cc::SDLCursorCache, kind::CursorKind)::Nothing
     (idx < 1 || idx > 8) && return nothing
     ptr = @inbounds cc.ptrs[idx]
     if ptr == C_NULL
-        ptr = ccall((:SDL_CreateSystemCursor, SDL2_jll.libsdl2), Ptr{Cvoid}, (Cint,), _sdl_sys_cursor_id(kind))
+        ptr = @_sdl_ccall(:SDL_CreateSystemCursor, Ptr{Cvoid}, (Cint,), _sdl_sys_cursor_id(kind))
         @inbounds cc.ptrs[idx] = ptr
     end
-    ptr != C_NULL && ccall((:SDL_SetCursor, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), ptr)
+    ptr != C_NULL && @_sdl_ccall(:SDL_SetCursor, Cvoid, (Ptr{Cvoid},), ptr)
     cc.current = kind
     return nothing
 end
@@ -382,7 +382,7 @@ end
 function sdl_destroy_cursors!(cc::SDLCursorCache)::Nothing
     @inbounds for i in 1:length(cc.ptrs)
         if cc.ptrs[i] != C_NULL
-            ccall((:SDL_FreeCursor, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), cc.ptrs[i])
+            @_sdl_ccall(:SDL_FreeCursor, Cvoid, (Ptr{Cvoid},), cc.ptrs[i])
             cc.ptrs[i] = C_NULL
         end
     end
@@ -398,15 +398,14 @@ Returns `false` safely if `win == C_NULL` or surface creation fails.
 """
 function sdl_set_window_icon!(win::Ptr{Cvoid}, tex::Texture2D)::Bool
     (win == C_NULL || tex.width <= Int32(0) || tex.height <= Int32(0)) && return false
-    surf = GC.@preserve tex ccall(
-        (:SDL_CreateRGBSurfaceFrom, SDL2_jll.libsdl2), Ptr{Cvoid},
+    surf = GC.@preserve tex @_sdl_ccall(:SDL_CreateRGBSurfaceFrom, Ptr{Cvoid},
         (Ptr{UInt32}, Cint, Cint, Cint, Cint, UInt32, UInt32, UInt32, UInt32),
         pointer(tex.pixels), Cint(tex.width), Cint(tex.height), Cint(32), Cint(tex.width * 4),
         UInt32(0x00ff0000), UInt32(0x0000ff00), UInt32(0x000000ff), UInt32(0xff000000)
     )
     surf == C_NULL && return false
-    ccall((:SDL_SetWindowIcon, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), win, surf)
-    ccall((:SDL_FreeSurface, SDL2_jll.libsdl2), Cvoid, (Ptr{Cvoid},), surf)
+    @_sdl_ccall(:SDL_SetWindowIcon, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), win, surf)
+    @_sdl_ccall(:SDL_FreeSurface, Cvoid, (Ptr{Cvoid},), surf)
     return true
 end
 
@@ -420,7 +419,7 @@ function ui_alert_box(title::String, message::String; kind::Symbol = :info, win:
     get(ENV, "SDL_VIDEODRIVER", "") == "dummy" && return false
     flags = kind === :error ? UInt32(0x00000010) :
             kind === :warning ? UInt32(0x00000020) : UInt32(0x00000040)
-    rc = ccall((:SDL_ShowSimpleMessageBox, SDL2_jll.libsdl2), Cint,
+    rc = @_sdl_ccall(:SDL_ShowSimpleMessageBox, Cint,
                (UInt32, Cstring, Cstring, Ptr{Cvoid}),
                flags, title, message, win)
     return rc == Cint(0)
@@ -450,7 +449,7 @@ Returns `false` safely when `scancode` is out of range or SDL video is uninitial
 function sdl_key_down(scancode::Int32)::Bool
     (scancode < Int32(0) || scancode >= Int32(512)) && return false
     nref = Ref{Cint}(0)
-    ptr = ccall((:SDL_GetKeyboardState, SDL2_jll.libsdl2), Ptr{UInt8}, (Ref{Cint},), nref)
+    ptr = @_sdl_ccall(:SDL_GetKeyboardState, Ptr{UInt8}, (Ref{Cint},), nref)
     (ptr == C_NULL || Int(scancode) >= Int(nref[])) && return false
     return unsafe_load(ptr, Int(scancode) + 1) != UInt8(0)
 end
