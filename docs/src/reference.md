@@ -39,6 +39,8 @@ These milestones are in the tree and listed in [CHANGELOG.md](https://github.com
 
 ## Linux Packages
 
+`Pkg.add("Strata")` installs `SDL2_jll`, `FreeType2_jll`, and bundled fallback DejaVu fonts (`assets/fonts/`) automatically. The distro development packages below are needed for standalone `--trim=safe` builds (`lib_source = "system"`, `gcc`) and contributor/distro test suites (`./run.sh test`, `Pkg.test()`):
+
 ```bash
 # Ubuntu / Debian
 sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc
@@ -59,9 +61,11 @@ sudo zypper install -y SDL2-devel freetype2-devel dejavu-fonts gcc
 
 These are the packages the distro matrix installs before it builds Strata (see [`.github/workflows/linux-matrix.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/linux-matrix.yml)). That workflow runs only on `workflow_dispatch` or a `v*` tag. The matrix image also installs an Xvfb stack for the OpenGL job; the lines above are the compiler, SDL2, FreeType, and font packages.
 
-## Windows FreeType Notes
+## Windows FreeType Notes (Trim-Only Direct Load)
 
-On Windows x64, text rendering loads FreeType dynamically (`load_sdf_font`).
+`Pkg.add("Strata")` users on Windows load FreeType 2 and SDL2 automatically via `FreeType2_jll` and `SDL2_jll` (overridable via `Preferences.jl` — see [Windows Setup](windows_setup.md)).
+
+The `STRATA_LIBFREETYPE` environment variable and `build\win-deps` / executable-directory DLL search apply **only to standalone `juliac --trim=safe` builds** (`lib_source = "system"`), which load FreeType dynamically via Win32 `LoadLibraryExW`:
 
 - **`STRATA_LIBFREETYPE`:** set it to an absolute path. Drive paths (`C:\deps\freetype-2.13.3\freetype.dll`) and UNC or extended paths (`\\server\share\freetype.dll`, `\\?\C:\deps\freetype.dll`) are accepted. Relative paths are rejected. When the variable is set, Strata does not also search the executable directory.
 - **Executable-directory fallback:** when `STRATA_LIBFREETYPE` is unset, Strata looks only next to the running executable, first for `freetype.dll`, then for `libfreetype-6.dll`. The current directory and `PATH` are not searched.
@@ -99,6 +103,7 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | :--- | :--- |
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard `Pkg.test()` suite |
 | `./run.sh test` | Unit, `isbits`, layout, static-dispatch (`code_typed`), and dependency-rule tests |
+| `./run.sh prepush` | Fast additive pre-push sanity checks (`scripts/prepush_check.jl`; never replaces a gate) |
 | `./run.sh test-png-bounds` | `test/test_png_decode.jl` with `--check-bounds=yes` |
 | `./run.sh app` | Golden visual regression plus headless CPU zero-allocation checks |
 | `./run.sh e2e-ui` | Deterministic multi-frame synthetic `InputState` replay (CPU and OpenGL 3.3) |

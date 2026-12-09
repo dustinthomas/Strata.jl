@@ -1,7 +1,8 @@
 """
     Strata
 
-Zero-dependency Julia `1.12+` immediate-mode GUI & 2D graphics library combining
+Julia `1.12+` immediate-mode GUI & 2D graphics library (runtime binaries via `SDL2_jll`
+and `FreeType2_jll`; no other package dependencies, zero-JLL trimmed binaries) combining
 multiple dispatch over concrete `isbits` primitives, a flat reusable [`DrawList`](@ref),
 a 2-pass layout engine backed by retained [`WidgetID`](@ref) state, and whole-program
 native AOT compilation via `juliac --experimental --trim=safe`.
@@ -17,6 +18,17 @@ The same [`DrawList`](@ref) and [`SDFFontAtlas`](@ref) execute across three back
 - **Platform Shell** (`sdl_events.jl`, `sdl.jl`, `settings.jl`, `io_poll.jl`, `multi_window.jl`, `dev_bridge.jl`, `shm_bridge.jl`, `app_shell.jl`, `demo_scenes.jl`).
 """
 module Strata
+
+const _STRATA_UUID = Base.UUID("7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01")
+const _LIB_SOURCE = let v = get(Base.get_preferences(_STRATA_UUID), "lib_source", "jll")
+    v == "system" ? "system" : "jll"
+end
+Base.record_compiletime_preference(_STRATA_UUID, "lib_source")
+
+@static if _LIB_SOURCE != "system"
+    using FreeType2_jll: FreeType2_jll
+    using SDL2_jll: SDL2_jll
+end
 
 export Vec2, dot2, len2,
        SnapshotBridge, writer_buffer, reader_buffer, publish!, acquire_latest!, snapshot_seq,
