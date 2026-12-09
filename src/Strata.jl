@@ -18,6 +18,9 @@ The same [`DrawList`](@ref) and [`SDFFontAtlas`](@ref) execute across three back
 """
 module Strata
 
+using FreeType2_jll: FreeType2_jll
+using SDL2_jll: SDL2_jll
+
 export Vec2, dot2, len2,
        SnapshotBridge, writer_buffer, reader_buffer, publish!, acquire_latest!, snapshot_seq,
        ColorRGBA, rgba, color_a, color_r, color_g, color_b, with_alpha,

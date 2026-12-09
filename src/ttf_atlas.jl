@@ -1,5 +1,5 @@
 # FreeType 2 TrueType Signed-Distance-Field (SDF) Font Atlas.
-# Direct zero-dependency ccall to system LIBFREETYPE (resolved per OS in src/platform.jl).
+# Direct ccall to FreeType2_jll.libfreetype (overridable via Preferences.jl).
 # Shared by BOTH the CPU software rasterizer and the OpenGL 3.3 GPU backend.
 
 const FT_LOAD_DEFAULT       = Int32(0)
@@ -22,274 +22,65 @@ const FT_BITMAP_PIXEL_MODE_OFFSET = 26
 const FT_GLYPH_BITMAP_LEFT_OFFSET = _FT_LLP64 ? 144 : 192
 const FT_GLYPH_BITMAP_TOP_OFFSET  = _FT_LLP64 ? 148 : 196
 
-const _WIN_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = UInt32(0x00000100)
-const _WIN_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS = UInt32(0x00001000)
-const _WIN_FT_LOAD_FLAGS = _WIN_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | _WIN_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
-
-struct _FTProcs
-    handle::Ptr{Cvoid}
-    init::Ptr{Cvoid}
-    done::Ptr{Cvoid}
-    library_version::Ptr{Cvoid}
-    new_face::Ptr{Cvoid}
-    done_face::Ptr{Cvoid}
-    set_pixel_sizes::Ptr{Cvoid}
-    load_char::Ptr{Cvoid}
-    render_glyph::Ptr{Cvoid}
-    get_char_index::Ptr{Cvoid}
+@inline function _ft_init(lib_ref::Ref{Ptr{Cvoid}})::Cint
+    return ccall((:FT_Init_FreeType, FreeType2_jll.libfreetype), Cint, (Ref{Ptr{Cvoid}},), lib_ref)
 end
 
-const _FT_NULL_PROCS = _FTProcs(C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL)
-
-@inline function _ft_close_win_procs(pr::_FTProcs)::Nothing
-    if Sys.iswindows() && pr.handle != C_NULL
-        ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), pr.handle)
-    end
-    return nothing
+@inline function _ft_done(ft_lib::Ptr{Cvoid})::Cint
+    return ccall((:FT_Done_FreeType, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid},), ft_lib)
 end
 
-function _win_is_abs_path(p::String)::Bool
-    n = ncodeunits(p)
-    n < 3 && return false
-    @inbounds for i in 1:n
-        codeunit(p, i) == 0x00 && return false
-    end
-    b1 = codeunit(p, 1)
-    b2 = codeunit(p, 2)
-    b3 = codeunit(p, 3)
-    # Drive-qualified absolute path: [A-Za-z]:\ or [A-Za-z]:/
-    is_alpha = (b1 >= UInt8('A') && b1 <= UInt8('Z')) || (b1 >= UInt8('a') && b1 <= UInt8('z'))
-    if is_alpha && b2 == UInt8(':') && (b3 == UInt8('\\') || b3 == UInt8('/'))
-        return true
-    end
-    # UNC / extended-length path: \\server\... or //server/... or \\?\...
-    if (b1 == UInt8('\\') && b2 == UInt8('\\')) || (b1 == UInt8('/') && b2 == UInt8('/'))
-        return b3 != UInt8('\\') && b3 != UInt8('/')
-    end
-    return false
-end
-
-function _win_utf8_to_utf16z(s::String)::Vector{UInt16}
-    out = Vector{UInt16}()
-    sizehint!(out, ncodeunits(s) + 1)
-    for ch in s
-        u = UInt32(ch)
-        if u <= UInt32(0xffff)
-            push!(out, UInt16(u))
-        else
-            u2 = u - UInt32(0x10000)
-            push!(out, UInt16(0xd800 + (u2 >> 10)))
-            push!(out, UInt16(0xdc00 + (u2 & UInt32(0x3ff))))
-        end
-    end
-    push!(out, UInt16(0))
-    return out
-end
-
-function _win_utf16_to_utf8(buf::Vector{UInt16}, len::Int)::String
-    len <= 0 && return ""
-    out = Vector{UInt8}()
-    sizehint!(out, len * 2)
-    i = 1
-    while i <= len
-        u = UInt32(@inbounds buf[i])
-        if u >= UInt32(0xd800) && u <= UInt32(0xdbff) && i < len
-            u2 = UInt32(@inbounds buf[i + 1])
-            if u2 >= UInt32(0xdc00) && u2 <= UInt32(0xdfff)
-                cp = UInt32(0x10000) + (((u - UInt32(0xd800)) << 10) | (u2 - UInt32(0xdc00)))
-                push!(out, UInt8(0xf0 | (cp >> 18)))
-                push!(out, UInt8(0x80 | ((cp >> 12) & 0x3f)))
-                push!(out, UInt8(0x80 | ((cp >> 6) & 0x3f)))
-                push!(out, UInt8(0x80 | (cp & 0x3f)))
-                i += 2
-                continue
-            end
-        end
-        if u < UInt32(0x80)
-            push!(out, UInt8(u))
-        elseif u < UInt32(0x800)
-            push!(out, UInt8(0xc0 | (u >> 6)))
-            push!(out, UInt8(0x80 | (u & 0x3f)))
-        else
-            push!(out, UInt8(0xe0 | (u >> 12)))
-            push!(out, UInt8(0x80 | ((u >> 6) & 0x3f)))
-            push!(out, UInt8(0x80 | (u & 0x3f)))
-        end
-        i += 1
-    end
-    return String(out)
-end
-
-function _win_module_path(h::Ptr{Cvoid})::String
-    Sys.iswindows() || return ""
-    buf = Vector{UInt16}(undef, 32768)
-    len = GC.@preserve buf ccall(
-        (:GetModuleFileNameW, "kernel32.dll"), UInt32,
-        (Ptr{Cvoid}, Ptr{UInt16}, UInt32),
-        h, pointer(buf), UInt32(length(buf))
-    )
-    (len == UInt32(0) || Int(len) >= length(buf)) && return ""
-    return _win_utf16_to_utf8(buf, Int(len))
-end
-
-function _win_exe_dir()::String
-    full = _win_module_path(C_NULL)
-    n = ncodeunits(full)
-    n == 0 && return ""
-    last_sep = 0
-    @inbounds for i in n:-1:1
-        b = codeunit(full, i)
-        if b == UInt8('\\') || b == UInt8('/')
-            last_sep = i
-            break
-        end
-    end
-    last_sep <= 1 && return ""
-    return String(codeunits(full)[1:(last_sep - 1)])
-end
-
-@inline function _ft_win_procs_complete(pr::_FTProcs)::Bool
-    pr.handle == C_NULL && return false
-    pr.init == C_NULL && return false
-    pr.done == C_NULL && return false
-    pr.library_version == C_NULL && return false
-    pr.new_face == C_NULL && return false
-    pr.done_face == C_NULL && return false
-    pr.set_pixel_sizes == C_NULL && return false
-    pr.load_char == C_NULL && return false
-    pr.render_glyph == C_NULL && return false
-    pr.get_char_index == C_NULL && return false
-    return true
-end
-
-function _ft_try_win_lib(abs_path::String)::_FTProcs
-    _win_is_abs_path(abs_path) || return _FT_NULL_PROCS
-    wpath = _win_utf8_to_utf16z(abs_path)
-    h = GC.@preserve wpath ccall(
-        (:LoadLibraryExW, "kernel32.dll"), Ptr{Cvoid},
-        (Ptr{UInt16}, Ptr{Cvoid}, UInt32),
-        pointer(wpath), C_NULL, _WIN_FT_LOAD_FLAGS
-    )
-    h == C_NULL && return _FT_NULL_PROCS
-    p_init = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Init_FreeType")
-    p_done = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Done_FreeType")
-    p_ver  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Library_Version")
-    p_new  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_New_Face")
-    p_df   = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Done_Face")
-    p_sz   = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Set_Pixel_Sizes")
-    p_ld   = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Load_Char")
-    p_ren  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Render_Glyph")
-    p_gci  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Get_Char_Index")
-    pr = _FTProcs(h, p_init, p_done, p_ver, p_new, p_df, p_sz, p_ld, p_ren, p_gci)
-    if !_ft_win_procs_complete(pr)
-        ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
-        return _FT_NULL_PROCS
-    end
-    return pr
-end
-
-function _ft_load_win_procs()::_FTProcs
-    env_p = get(ENV, "STRATA_LIBFREETYPE", "")
-    if !isempty(env_p)
-        _win_is_abs_path(env_p) || error("STRATA_LIBFREETYPE must be an absolute path, got: " * env_p)
-        pr = _ft_try_win_lib(env_p)
-        pr.init != C_NULL && return pr
-        error("Could not load FreeType library from STRATA_LIBFREETYPE: " * env_p)
-    end
-    exe_dir = _win_exe_dir()
-    if !isempty(exe_dir) && _win_is_abs_path(exe_dir)
-        for dll in (LIBFREETYPE, "libfreetype-6.dll")
-            pr = _ft_try_win_lib(exe_dir * "\\" * dll)
-            pr.init != C_NULL && return pr
-        end
-    end
-    error("Could not load FreeType library: set STRATA_LIBFREETYPE to an absolute DLL path or place freetype.dll / libfreetype-6.dll next to the executable")
-end
-
-@inline function _ft_init(pr::_FTProcs, lib_ref::Ref{Ptr{Cvoid}})::Cint
-    Sys.iswindows() && return ccall(pr.init, Cint, (Ref{Ptr{Cvoid}},), lib_ref)
-    return ccall((:FT_Init_FreeType, LIBFREETYPE), Cint, (Ref{Ptr{Cvoid}},), lib_ref)
-end
-
-@inline function _ft_done(pr::_FTProcs, ft_lib::Ptr{Cvoid})::Cint
-    Sys.iswindows() && return ccall(pr.done, Cint, (Ptr{Cvoid},), ft_lib)
-    return ccall((:FT_Done_FreeType, LIBFREETYPE), Cint, (Ptr{Cvoid},), ft_lib)
-end
-
-@inline function _ft_library_version(pr::_FTProcs, ft_lib::Ptr{Cvoid})::Tuple{Cint, Cint, Cint}
+@inline function _ft_library_version(ft_lib::Ptr{Cvoid})::Tuple{Cint, Cint, Cint}
     maj = Ref{Cint}(Cint(0))
     mnr = Ref{Cint}(Cint(0))
     pat = Ref{Cint}(Cint(0))
-    if Sys.iswindows()
-        ccall(pr.library_version, Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
-    else
-        ccall((:FT_Library_Version, LIBFREETYPE), Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
-    end
+    ccall((:FT_Library_Version, FreeType2_jll.libfreetype), Cvoid, (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}, Ref{Cint}), ft_lib, maj, mnr, pat)
     return (maj[], mnr[], pat[])
 end
 
-@inline function _ft_choose_loaded_lib_path(module_path::String, env_path::String, fallback::String)::String
-    !isempty(module_path) && return module_path
-    !isempty(env_path) && return env_path
-    return fallback
-end
-
-function _ft_loaded_lib_path(pr::_FTProcs)::String
-    if Sys.iswindows()
-        return _ft_choose_loaded_lib_path(
-            _win_module_path(pr.handle),
-            get(ENV, "STRATA_LIBFREETYPE", ""),
-            LIBFREETYPE,
-        )
-    end
-    return LIBFREETYPE
+function _ft_loaded_lib_path()::String
+    return FreeType2_jll.libfreetype
 end
 
 function _ft_validate_version(major::Cint, minor::Cint, patch::Cint, lib_path::String)::Nothing
     if major != Cint(2)
         error("Unsupported FreeType version " * string(Int(major)) * "." * string(Int(minor)) * "." * string(Int(patch)) *
               " (loaded from " * lib_path * "): Strata requires FreeType 2.x. " *
-              "Set STRATA_LIBFREETYPE to the absolute path of a FreeType 2.x library (e.g. freetype.dll / libfreetype-6.dll on Windows).")
+              "Override FreeType2_jll via Preferences.jl (`set_preferences!(\"LocalPreferences.toml\", \"FreeType2_jll\", \"libfreetype_path\" => \"/path/to/libfreetype\")`) to point to a FreeType 2.x library.")
     end
     return nothing
 end
 
-function _ft_check_library_version(pr::_FTProcs, ft_lib::Ptr{Cvoid},
+function _ft_check_library_version(ft_lib::Ptr{Cvoid},
                                    version_fn::F = _ft_library_version,
-                                   lib_path::String = _ft_loaded_lib_path(pr))::Tuple{Cint, Cint, Cint} where {F}
-    major, minor, patch = version_fn(pr, ft_lib)
+                                   lib_path::String = _ft_loaded_lib_path())::Tuple{Cint, Cint, Cint} where {F}
+    major, minor, patch = version_fn(ft_lib)
     _ft_validate_version(major, minor, patch, lib_path)
     return (major, minor, patch)
 end
 
-@inline function _ft_new_face(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, face_ref::Ref{Ptr{Cvoid}})::Cint
-    Sys.iswindows() && return ccall(pr.new_face, Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
-    return ccall((:FT_New_Face, LIBFREETYPE), Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
+@inline function _ft_new_face(ft_lib::Ptr{Cvoid}, path::String, face_ref::Ref{Ptr{Cvoid}})::Cint
+    return ccall((:FT_New_Face, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid}, Cstring, Clong, Ref{Ptr{Cvoid}}), ft_lib, path, Clong(0), face_ref)
 end
 
-@inline function _ft_done_face(pr::_FTProcs, face::Ptr{Cvoid})::Cint
-    Sys.iswindows() && return ccall(pr.done_face, Cint, (Ptr{Cvoid},), face)
-    return ccall((:FT_Done_Face, LIBFREETYPE), Cint, (Ptr{Cvoid},), face)
+@inline function _ft_done_face(face::Ptr{Cvoid})::Cint
+    return ccall((:FT_Done_Face, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid},), face)
 end
 
-@inline function _ft_set_pixel_sizes(pr::_FTProcs, face::Ptr{Cvoid}, px::Int)::Cint
-    Sys.iswindows() && return ccall(pr.set_pixel_sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
-    return ccall((:FT_Set_Pixel_Sizes, LIBFREETYPE), Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
+@inline function _ft_set_pixel_sizes(face::Ptr{Cvoid}, px::Int)::Cint
+    return ccall((:FT_Set_Pixel_Sizes, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
 end
 
-@inline function _ft_load_char(pr::_FTProcs, face::Ptr{Cvoid}, ch::UInt32, flags::Int32 = FT_LOAD_DEFAULT)::Cint
-    Sys.iswindows() && return ccall(pr.load_char, Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
-    return ccall((:FT_Load_Char, LIBFREETYPE), Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
+@inline function _ft_load_char(face::Ptr{Cvoid}, ch::UInt32, flags::Int32 = FT_LOAD_DEFAULT)::Cint
+    return ccall((:FT_Load_Char, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid}, Culong, Int32), face, Culong(ch), flags)
 end
 
-@inline function _ft_get_char_index(pr::_FTProcs, face::Ptr{Cvoid}, ch::UInt32)::Cuint
-    Sys.iswindows() && return ccall(pr.get_char_index, Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
-    return ccall((:FT_Get_Char_Index, LIBFREETYPE), Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
+@inline function _ft_get_char_index(face::Ptr{Cvoid}, ch::UInt32)::Cuint
+    return ccall((:FT_Get_Char_Index, FreeType2_jll.libfreetype), Cuint, (Ptr{Cvoid}, Culong), face, Culong(ch))
 end
 
-@inline function _ft_render_glyph(pr::_FTProcs, slot::Ptr{Cvoid}, mode::UInt32)::Cint
-    Sys.iswindows() && return ccall(pr.render_glyph, Cint, (Ptr{Cvoid}, UInt32), slot, mode)
-    return ccall((:FT_Render_Glyph, LIBFREETYPE), Cint, (Ptr{Cvoid}, UInt32), slot, mode)
+@inline function _ft_render_glyph(slot::Ptr{Cvoid}, mode::UInt32)::Cint
+    return ccall((:FT_Render_Glyph, FreeType2_jll.libfreetype), Cint, (Ptr{Cvoid}, UInt32), slot, mode)
 end
 
 @inline function _ft_bitmap_copy_valid(pixel_mode::UInt8, bw::Int32, rows::Int32, pitch::Int32)::Bool
@@ -338,18 +129,18 @@ or `""` if none is found.
 """
 default_system_bold_font_path()::String = _first_existing_font(platform_bold_font_paths())
 
-function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px::Int,
+function _pack_ft_face!(ft_lib::Ptr{Cvoid}, path::String, base_px::Int,
                         aw::Int32, ah::Int32, pixels::Vector{UInt8},
                         metrics::Vector{GlyphMetric}, slot_offset::Int,
                         pen_x::Int32, pen_y::Int32, row_h::Int32)::Tuple{Bool, Int32, Int32, Int32, Float32}
     (ncodeunits(path) == 0 || !_file_exists(path)) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
 
     face_ref = Ref{Ptr{Cvoid}}(C_NULL)
-    err = _ft_new_face(pr, ft_lib, path, face_ref)
+    err = _ft_new_face(ft_lib, path, face_ref)
     (err != 0 || face_ref[] == C_NULL) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
     face = face_ref[]
 
-    _ft_set_pixel_sizes(pr, face, base_px)
+    _ft_set_pixel_sizes(face, base_px)
 
     pad = Int32(3)
     inv_w = 1.0f0 / Float32(aw)
@@ -358,7 +149,7 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
 
     for idx in 1:GLYPH_SLOT_STRIDE
         ch = idx <= 96 ? UInt32(idx - 1 + 32) : @inbounds(ENG_UNICODE_CP[idx - 96])
-        e1 = _ft_load_char(pr, face, ch, FT_LOAD_NO_BITMAP)
+        e1 = _ft_load_char(face, ch, FT_LOAD_NO_BITMAP)
         e1 != 0 && continue
 
         slot = unsafe_load(Ptr{Ptr{Cvoid}}(face + FT_FACE_GLYPH_OFFSET))
@@ -368,8 +159,8 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
         # computes the SDF from the resolved non-zero winding bitmap; direct vector
         # `FT_RENDER_MODE_SDF` creates inverted interior holes at overlapping contour
         # junctions in modern variable fonts (e.g. Adwaita Sans `R`, `e`).
-        _ft_render_glyph(pr, slot, FT_RENDER_MODE_NORMAL)
-        e2 = _ft_render_glyph(pr, slot, FT_RENDER_MODE_SDF)
+        _ft_render_glyph(slot, FT_RENDER_MODE_NORMAL)
+        e2 = _ft_render_glyph(slot, FT_RENDER_MODE_SDF)
         e2 != 0 && continue
 
         adv_26_6 = unsafe_load(Ptr{Clong}(slot + FT_GLYPH_ADVANCE_X_OFFSET))
@@ -431,7 +222,7 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
         rows > row_h && (row_h = rows)
     end
 
-    _ft_done_face(pr, face)
+    _ft_done_face(face)
     return (true, pen_x, pen_y, row_h, max_ascent)
 end
 
@@ -623,45 +414,39 @@ end
 
 mutable struct _FtPagerPool
     ft_lib::Ptr{Cvoid}
-    procs::_FTProcs
     paths::Vector{String}
     faces::Vector{Ptr{Cvoid}}
     base_px::Int32
 end
 
-const _FT_PAGER = _FtPagerPool(C_NULL, _FT_NULL_PROCS, ["", "", ""], [C_NULL, C_NULL, C_NULL], Int32(0))
+const _FT_PAGER = _FtPagerPool(C_NULL, ["", "", ""], [C_NULL, C_NULL, C_NULL], Int32(0))
 
 function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
     (slot_idx < 1 || slot_idx > 3 || ncodeunits(path) == 0 || !_file_exists(path)) && return C_NULL
     if _FT_PAGER.ft_lib == C_NULL
-        pr0 = Sys.iswindows() ? _ft_load_win_procs() : _FT_NULL_PROCS
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
-        if _ft_init(pr0, lib_ref) != 0
-            _ft_close_win_procs(pr0)
+        if _ft_init(lib_ref) != 0
             return C_NULL
         end
         ft_lib = lib_ref[]
         try
-            _ft_check_library_version(pr0, ft_lib)
+            _ft_check_library_version(ft_lib)
         catch e
-            _ft_done(pr0, ft_lib)
-            _ft_close_win_procs(pr0)
+            _ft_done(ft_lib)
             e isa ErrorException || rethrow()
             return C_NULL
         end
-        _FT_PAGER.procs = pr0
         _FT_PAGER.ft_lib = ft_lib
     end
-    pr = _FT_PAGER.procs
     if _FT_PAGER.paths[slot_idx] != path || _FT_PAGER.base_px != base_px || _FT_PAGER.faces[slot_idx] == C_NULL
         if _FT_PAGER.faces[slot_idx] != C_NULL
-            _ft_done_face(pr, _FT_PAGER.faces[slot_idx])
+            _ft_done_face(_FT_PAGER.faces[slot_idx])
             _FT_PAGER.faces[slot_idx] = C_NULL
         end
         fref = Ref{Ptr{Cvoid}}(C_NULL)
-        err = _ft_new_face(pr, _FT_PAGER.ft_lib, path, fref)
+        err = _ft_new_face(_FT_PAGER.ft_lib, path, fref)
         (err != 0 || fref[] == C_NULL) && return C_NULL
-        _ft_set_pixel_sizes(pr, fref[], Int(base_px))
+        _ft_set_pixel_sizes(fref[], Int(base_px))
         _FT_PAGER.faces[slot_idx] = fref[]
         _FT_PAGER.paths[slot_idx] = path
         _FT_PAGER.base_px = base_px
@@ -682,20 +467,19 @@ function _page_dynamic_glyph!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::Int
     bpx = unsafe_trunc(Int32, round(atlas.base_px))
     sidx = Int(slot & 0x03) + 1
     face = _ft_pager_face(c.face_paths[sidx], sidx, bpx)
-    pr = _FT_PAGER.procs
-    if face != C_NULL && _ft_get_char_index(pr, face, cp) == Cuint(0)
+    if face != C_NULL && _ft_get_char_index(face, cp) == Cuint(0)
         face = sidx != 1 ? _ft_pager_face(c.face_paths[1], 1, bpx) : C_NULL
-        if face != C_NULL && _ft_get_char_index(pr, face, cp) == Cuint(0)
+        if face != C_NULL && _ft_get_char_index(face, cp) == Cuint(0)
             face = C_NULL
         end
     end
     face == C_NULL && return _page_fallback_qmark!(atlas, cp, slot)
-    _ft_load_char(pr, face, cp, FT_LOAD_NO_BITMAP) != 0 &&
+    _ft_load_char(face, cp, FT_LOAD_NO_BITMAP) != 0 &&
         return _page_fallback_qmark!(atlas, cp, slot)
     gslot = unsafe_load(Ptr{Ptr{Cvoid}}(face + FT_FACE_GLYPH_OFFSET))
     gslot == C_NULL && return _page_fallback_qmark!(atlas, cp, slot)
-    _ft_render_glyph(pr, gslot, FT_RENDER_MODE_NORMAL)
-    _ft_render_glyph(pr, gslot, FT_RENDER_MODE_SDF) != 0 &&
+    _ft_render_glyph(gslot, FT_RENDER_MODE_NORMAL)
+    _ft_render_glyph(gslot, FT_RENDER_MODE_SDF) != 0 &&
         return _page_fallback_qmark!(atlas, cp, slot)
 
     adv_px = Float32(unsafe_load(Ptr{Clong}(gslot + FT_GLYPH_ADVANCE_X_OFFSET))) * (1.0f0 / 64.0f0)
@@ -779,8 +563,9 @@ into an [`SDFFontAtlas`](@ref), and optionally cache the result on disk (`SGF2` 
 Returns [`empty_sdf_atlas`](@ref) if `path` cannot be opened.
 
 Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
-version 2.x (struct offsets are only validated for FreeType 2); set `STRATA_LIBFREETYPE` to the
-absolute path of a FreeType 2.x library to fix it.
+Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
+version 2.x (struct offsets are only validated for FreeType 2); override `FreeType2_jll` via
+`Preferences.jl` (`libfreetype_path`) to point to a FreeType 2.x library.
 """
 function load_sdf_font(path::String; base_px::Int = 40, atlas_size::Int = 1536,
                        mono_path::String = default_system_mono_font_path(),
@@ -806,56 +591,51 @@ function _load_sdf_font_impl(path::String, base_px::Int, atlas_size::Int,
         end
     end
 
-    pr = Sys.iswindows() ? _ft_load_win_procs() : _FT_NULL_PROCS
+    lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
+    err = _ft_init(lib_ref)
+    err != 0 && return empty_sdf_atlas()
+    ft_lib = lib_ref[]
+
     try
-        lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
-        err = _ft_init(pr, lib_ref)
-        err != 0 && return empty_sdf_atlas()
-        ft_lib = lib_ref[]
-
-        try
-            resolved_path = isempty(lib_path_override) ? _ft_loaded_lib_path(pr) : lib_path_override
-            _ft_check_library_version(pr, ft_lib, version_fn, resolved_path)
-        catch
-            _ft_done(pr, ft_lib)
-            rethrow()
-        end
-
-        pixels = zeros(UInt8, Int(aw) * Int(ah))
-        metrics = Vector{GlyphMetric}(undef, GLYPH_TOTAL_METRICS)
-        @inbounds for i in 1:GLYPH_TOTAL_METRICS
-            metrics[i] = _empty_metric()
-        end
-
-        ok_prop, pen_x, pen_y, row_h, max_ascent = _pack_ft_face!(
-            pr, ft_lib, path, base_px, aw, ah, pixels, metrics, 0, Int32(2), Int32(2), Int32(0)
-        )
-        if !ok_prop
-            _ft_done(pr, ft_lib)
-            return empty_sdf_atlas()
-        end
-
-        ok_mono, pen_x, pen_y, row_h, _ = _pack_ft_face!(
-            pr, ft_lib, mono_path, base_px, aw, ah, pixels, metrics, GLYPH_SLOT_STRIDE, pen_x, pen_y, row_h
-        )
-
-        ok_bold, pen_x, pen_y, row_h, _ = _pack_ft_face!(
-            pr, ft_lib, bold_path, base_px, aw, ah, pixels, metrics, 2 * GLYPH_SLOT_STRIDE, pen_x, pen_y, row_h
-        )
-
-        _ft_done(pr, ft_lib)
-
-        atlas = SDFFontAtlas(
-            pixels, aw, ah, Float32(base_px), 8.0f0,
-            max_ascent, Float32(base_px) * 1.25f0, metrics, true, ok_mono, ok_bold
-        )
-        atlas.cache.pen_x = pen_x
-        atlas.cache.pen_y = pen_y
-        atlas.cache.row_h = row_h
-        atlas.cache.face_paths = (path, mono_path, bold_path)
-        use_cache && !isempty(cpath) && _save_sdf_cache(cpath, atlas)
-        return atlas
-    finally
-        _ft_close_win_procs(pr)
+        resolved_path = isempty(lib_path_override) ? _ft_loaded_lib_path() : lib_path_override
+        _ft_check_library_version(ft_lib, version_fn, resolved_path)
+    catch
+        _ft_done(ft_lib)
+        rethrow()
     end
+
+    pixels = zeros(UInt8, Int(aw) * Int(ah))
+    metrics = Vector{GlyphMetric}(undef, GLYPH_TOTAL_METRICS)
+    @inbounds for i in 1:GLYPH_TOTAL_METRICS
+        metrics[i] = _empty_metric()
+    end
+
+    ok_prop, pen_x, pen_y, row_h, max_ascent = _pack_ft_face!(
+        ft_lib, path, base_px, aw, ah, pixels, metrics, 0, Int32(2), Int32(2), Int32(0)
+    )
+    if !ok_prop
+        _ft_done(ft_lib)
+        return empty_sdf_atlas()
+    end
+
+    ok_mono, pen_x, pen_y, row_h, _ = _pack_ft_face!(
+        ft_lib, mono_path, base_px, aw, ah, pixels, metrics, GLYPH_SLOT_STRIDE, pen_x, pen_y, row_h
+    )
+
+    ok_bold, pen_x, pen_y, row_h, _ = _pack_ft_face!(
+        ft_lib, bold_path, base_px, aw, ah, pixels, metrics, 2 * GLYPH_SLOT_STRIDE, pen_x, pen_y, row_h
+    )
+
+    _ft_done(ft_lib)
+
+    atlas = SDFFontAtlas(
+        pixels, aw, ah, Float32(base_px), 8.0f0,
+        max_ascent, Float32(base_px) * 1.25f0, metrics, true, ok_mono, ok_bold
+    )
+    atlas.cache.pen_x = pen_x
+    atlas.cache.pen_y = pen_y
+    atlas.cache.row_h = row_h
+    atlas.cache.face_paths = (path, mono_path, bold_path)
+    use_cache && !isempty(cpath) && _save_sdf_cache(cpath, atlas)
+    return atlas
 end

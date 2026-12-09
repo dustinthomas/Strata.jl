@@ -1,6 +1,6 @@
 # Strata (`Strata.jl`)
 
-Zero-dependency Julia `1.12+` GUI and 2D graphics library. Multiple dispatch over `isbits` primitives, zero steady-state frame allocations, and whole-program static compilation (`juliac --experimental --trim=safe`).
+Julia `1.12+` GUI and 2D graphics library (runtime binaries via `SDL2_jll` and `FreeType2_jll`; no other package dependencies). Multiple dispatch over `isbits` primitives, zero steady-state frame allocations, and whole-program static compilation (`juliac --experimental --trim=safe`).
 
 Human and AI-assisted contributions follow the same rules. Clone the repository and work on a topic branch. There is no required worktree path and no required branch name.
 
@@ -18,7 +18,7 @@ Human and AI-assisted contributions follow the same rules. Clone the repository 
 1. **`isbits` hot paths.** Coordinates are `Float32`. Colors are packed ARGB8888 `UInt32`. Primitives, glyph metrics, vertices, batches, and 36-byte `DrawCommand` structs stay `isbits`.
 2. **`0 B/frame`.** `step_demo!`, `begin_frame!`, `end_frame!`, `tessellate!`, `execute!`, and `render_demo!` allocate `0` bytes per steady-state frame (`@allocated == 0`).
 3. **No dynamic dispatch on hot paths.** The `code_typed` audit in `test/runtests.jl` checks this.
-4. **Trim and dependencies.** `Project.toml` stays zero-dependency. Revise is a weakdep only, loaded via `ext/StrataReviseExt.jl`, never by the core package or the trimmed binary. Changes compile under `juliac --experimental --trim=safe`. No `Threads.@spawn`, `Task`, or `sleep()` in `@main` entrypoints or SDL/OpenGL loops.
+4. **Trim and dependencies.** `Project.toml` allows only JLL binary dependencies (`SDL2_jll` and `FreeType2_jll`) for SDL2/FreeType; no other runtime `[deps]` are permitted. Revise is a weakdep only, loaded via `ext/StrataReviseExt.jl`, never by the core package or the trimmed binary. Changes compile under `juliac --experimental --trim=safe`. No `Threads.@spawn`, `Task`, or `sleep()` in `@main` entrypoints or SDL/OpenGL loops.
 5. **Dependencies point inward only.** The Clean Architecture testset in `test/runtests.jl` enforces the layer map in [docs/src/dev/architecture.md](docs/src/dev/architecture.md).
 
 ## Gates

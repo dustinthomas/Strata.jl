@@ -4,6 +4,10 @@ authors = ["Dustin Hess <strata.jl.dev@gmail.com>"]
 version = "0.2.0"
 license = "Apache-2.0"
 
+[deps]
+FreeType2_jll = "d7e528f0-a631-5988-bf34-fe36492bcfd7"
+SDL2_jll = "ab825dc5-c88e-5901-9575-1e5e20358fcf"
+
 [weakdeps]
 Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
 
@@ -11,5 +15,7 @@ Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
 StrataReviseExt = "Revise"
 
 [compat]
-julia = "1.12"
+FreeType2_jll = "2.11"
 Revise = "3"
+SDL2_jll = "2"
+julia = "1.12"
