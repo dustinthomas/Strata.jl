@@ -58,6 +58,7 @@ jobs:
         shell: pwsh
         run: |
           .\scripts\setup_windows_deps.ps1 -WithMesa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $winDeps = Join-Path $PWD "build\win-deps"
           $winDeps | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $ftDll = Join-Path $winDeps "freetype.dll"
@@ -116,6 +117,7 @@ jobs:
         shell: pwsh
         run: |
           .\scripts\setup_windows_deps.ps1 -WithMesa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $winDeps = Join-Path $PWD "build\win-deps"
           $winDeps | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $ftDll = Join-Path $winDeps "freetype.dll"
@@ -136,8 +138,11 @@ jobs:
         shell: pwsh
         run: |
           .\run.ps1 app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\run.ps1 visual-check --cpu-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\run.ps1 e2e-ui --cpu-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ("${{ github.event_name }}" -eq "pull_request") {
             $trimTargets = @("trim", "gallery-trim", "shm-lab-trim")
           } else {
@@ -145,4 +150,5 @@ jobs:
           }
           foreach ($target in $trimTargets) {
             .\run.ps1 $target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

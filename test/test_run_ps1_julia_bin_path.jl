@@ -449,6 +449,13 @@ const _CROSS_PLATFORM_YML = normpath(joinpath(@__DIR__, "..", ".github", "workfl
     for t in ("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")
         @test occursin("\"$t\"", xp_txt)
     end
+    # Every .\run.ps1 and .\scripts\setup_windows_deps.ps1 invocation must guard $LASTEXITCODE
+    run_calls = length(collect(eachmatch(r"(?m)^\s*\.\\run\.ps1\b", xp_txt)))
+    setup_calls = length(collect(eachmatch(r"(?m)^\s*\.\\scripts\\setup_windows_deps\.ps1\b", xp_txt)))
+    guarded_calls = length(collect(eachmatch(r"(?m)^\s*\.\\(?:run\.ps1|scripts\\setup_windows_deps\.ps1)[^\r\n]*\r?\n\s*if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}", xp_txt)))
+    @test run_calls == 4
+    @test setup_calls == 2
+    @test guarded_calls == run_calls + setup_calls
     for m in eachmatch(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", xp_txt)
         @test occursin(r"^[^@\s]+@[0-9a-f]{40}$", String(m.captures[1]))
     end
