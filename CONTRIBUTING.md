@@ -20,11 +20,7 @@ julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 
 That uses the checkout. You do not need `Pkg.add` for local work. The root project `[deps]` contains only `FreeType2_jll` and `SDL2_jll` for runtime binaries (no other package dependencies). Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
 
-System libraries are the same ones named in the [README](README.md):
-
-- Text needs FreeType on every backend, including headless CPU, plus a TrueType font such as DejaVu Sans or Noto Sans.
-- A window needs SDL2. The OpenGL backend needs OpenGL 3.3.
-- A native executable also needs a C compiler (`gcc`).
+Runtime binaries (`FreeType2_jll` and `SDL2_jll`) and fallback TrueType fonts (`assets/fonts/`) satisfy headless CPU runs and default library/font loading for `Pkg.add("Strata")`. However, contributor test runs (`./run.sh test`, `Pkg.test()`) and standalone `--trim=safe` builds (`lib_source = "system"`) require system FreeType/SDL2 packages and a C compiler (`gcc`), and windowed Linux runs require X11/XWayland (plus OpenGL 3.3 drivers for `BACKEND_GL`, and `zenity`/`kdialog`/`python3-gi` for native file dialogs).
 
 On Ubuntu or Debian:
 

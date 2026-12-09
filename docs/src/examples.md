@@ -84,7 +84,7 @@ All-in-one IDE, visual `.sgui` Designer, HSV Theme Inspector, and Remote Live At
 
 ## 8. SHM Dual-Process Workbench (`./run.sh shm-lab`)
 
-Trimmed Strata frontend paired with a stock-Julia worker over zero-copy POSIX shared memory (`2D PDE` heatmap + `Plot v3` + `LogRing`).
+Trimmed Strata frontend paired with a stock-Julia worker over zero-copy shared memory (POSIX and Windows; 2D heatmap + `Plot v3` + `LogRing`, with a 4-simulation menu: Wave, Lorenz, Gray-Scott, and Spectrum).
 
 ![SHM Dual-Process Workbench](assets/manual/app_shm_lab.png)
 
