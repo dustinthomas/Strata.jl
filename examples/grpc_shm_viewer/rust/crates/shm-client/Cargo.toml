@@ -1,0 +1,17 @@
+[package]
+name = "grpc-shm-client"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "grpc-shm-client"
+path = "src/main.rs"
+
+[dependencies]
+libc = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+
+[build-dependencies]
+tonic-build = { workspace = true }

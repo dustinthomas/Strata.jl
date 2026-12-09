@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package strata.grpcdoc.v1;
+
+service FrameStream {
+  rpc SubscribeFrames(SubscribeRequest) returns (stream FrameChunk);
+}
+
+message SubscribeRequest {
+  uint32 target_fps = 1;
+  uint32 point_count = 2;
+}
+
+message FrameChunk {
+  uint64 frame_seq = 1;
+  double sim_time = 2;
+  repeated double xs = 3;
+  repeated double ys = 4;
+  uint32 tex_w = 5;
+  uint32 tex_h = 6;
+  bytes tex_argb = 7;
+}

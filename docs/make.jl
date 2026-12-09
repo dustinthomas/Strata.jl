@@ -29,6 +29,7 @@ makedocs(
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
+            "gRPC + ShmBridge + Trim" => "guides/grpc_shm_trim.md",
             "Engineer Dev Mode & Studio" => "guides/dev_mode_and_studio.md",
             "Bundled Examples" => "examples.md",
             "Feature Catalog" => "reference.md",

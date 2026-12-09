@@ -101,3 +101,9 @@ Four-tab interactive showcase of all Milestone 11 desktop widgets (`ui_knob!`, `
 ## 10. Complete Platform Showcase (`./run.sh showcase`)
 
 Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots and heatmaps, tables and trees, a canvas with sprites, and the desktop shell. The launcher adds `--backend=gl --idle-wait`. `./run.sh showcase-trim` builds `build/strata_showcase`. `./run.sh package showcase` writes a portable bundle under `build/dist/`.
+
+---
+
+## 11. gRPC + ShmBridge + `juliac --trim=safe` (`examples/grpc_shm_viewer/`)
+
+Streams synthetic waveforms and `128x128` `ARGB8888` frames over gRPC into a `ShmBridge` region read at `0 B/frame` by a `--trim=safe` Strata viewer (with an optional Rust sidecar + client workspace under `examples/grpc_shm_viewer/rust/`). See the [gRPC + ShmBridge + Trim guide](guides/grpc_shm_trim.md).

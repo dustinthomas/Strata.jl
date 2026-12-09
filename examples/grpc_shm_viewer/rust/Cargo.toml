@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sidecar",
+    "crates/shm-client",
+]
+
+[workspace.dependencies]
+libc = "0.2"
+prost = "0.13"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
+tonic = "0.12"
+tonic-build = "0.12"
