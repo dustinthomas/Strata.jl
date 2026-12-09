@@ -4,14 +4,14 @@
 
 [![CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/dustinthomas/Strata.jl/graph/badge.svg)](https://codecov.io/gh/dustinthomas/Strata.jl)
-[![Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://dustinthomas.github.io/Strata.jl/dev/)
+[![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://dustinthomas.github.io/Strata.jl/stable/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Julia 1.12+](https://img.shields.io/badge/Julia-1.12+-9558B2.svg)](https://julialang.org/)
 
 > [!WARNING]
 > **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
-Strata is a Julia 1.12 library for immediate-mode windows and 2D drawing. You describe widgets and shapes each frame; Strata lays them out, keeps widget state, and draws the same command list with a software rasterizer or with OpenGL 3.3. SDL2 and FreeType 2 binaries are provided automatically via `SDL2_jll` and `FreeType2_jll` (with no other package dependencies). A program can also be compiled to a native executable with `juliac --experimental --trim=safe`.
+Strata is a Julia 1.12+ library for immediate-mode windows and 2D drawing. You describe widgets and shapes each frame; Strata lays them out, keeps widget state, and draws the same command list with a software rasterizer or with OpenGL 3.3. SDL2 and FreeType 2 binaries are provided automatically via `SDL2_jll` and `FreeType2_jll` (with no other package dependencies). A program can also be compiled to a native executable with `juliac --experimental --trim=safe`.
 
 <p align="center"><img src="docs/src/assets/manual/app_demo.png" alt="Interactive demo: controls, a live plot, and a layout workspace" width="720"></p>
 
@@ -127,7 +127,7 @@ A `juliac --trim=safe` executable still needs the Julia 1.12 runtime DLLs. `run.
 
 ## More to read
 
-- [User manual](https://dustinthomas.github.io/Strata.jl/dev/) (build a local copy with `./run.sh docs`)
+- [User manual](https://dustinthomas.github.io/Strata.jl/stable/) (build a local copy with `./run.sh docs`)
 - [Getting Started](docs/src/getting_started.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
 - [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.

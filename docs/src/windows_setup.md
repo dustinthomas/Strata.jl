@@ -25,7 +25,8 @@ Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system
 
 1. **`STRATA_LIBFREETYPE` set (non-empty):** must be an absolute path (drive-qualified or UNC); never falls back to the executable directory or searches CWD/`PATH`.
 2. **`STRATA_LIBFREETYPE` unset or empty:** searches only the directory containing the running `.exe` (`GetModuleFileNameW`) for `freetype.dll`, then `libfreetype-6.dll`.
-3. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` for local trimmed `.exe` runs.
+3. **`SDL2.dll` lookup:** standalone trimmed executables load `SDL2.dll` via standard Win32 DLL resolution (place `SDL2.dll` next to the `.exe` or on `PATH`).
+4. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` (with `build\win-deps` on `PATH`) for local trimmed `.exe` runs.
 
 ## Tested FreeType Versions
 

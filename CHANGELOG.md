@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Streaming shared-memory string table channel (`shm_publish_table!`, `shm_reader_table_cell`, `shm_reader_table_cell!`) with 4-byte-aligned cell strides and `0 B/frame` reads.
   - Async RPC slots (`RpcStatus`, `RPC_IDLE`, `RPC_RUNNING`, `RPC_DONE`, `RPC_FAILED`, `RPC_CANCELLED`, `ShmRpcState`, `shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`, `shm_worker_update_rpc!`) requiring explicit non-zero `req_id`.
   - Trim-safe worker process supervision (`ShmWorkerProcess`, `shm_check_and_restart!`) and Model 2 worker sysimage builder (`./run.sh shm-sysimage`).
-- Windows setup guide for installing FreeType (`freetype.dll`) and setting `STRATA_LIBFREETYPE` (#102).
+- Windows setup guide (`docs/src/windows_setup.md`), now covering `FreeType2_jll` default loading and trim-only `STRATA_LIBFREETYPE` (#102).
 - `begin_table!` accepts an optional `row_key` so inline edits stay on the right record when rows move (#81).
 - `load_png` accepts a `verify` keyword to turn off checksum checks (#84).
 - On Windows, `IOPollEndpoint` now does non-blocking serial I/O on COM ports, including `COM10` and above, and on `PIPE_NOWAIT` named pipes (`io_open_serial!`, `io_poll_read!`, `io_write`, `io_close!`) (#92).
@@ -87,8 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ShmBridge v2 RPC Seqlock:** Fail closed in `shm_rpc_progress` when the 64-retry `HOST_SEQ` or `RESP_SEQ` seqlock cap is exhausted (returning `RPC_IDLE` / `RPC_RUNNING` with zeroed payload fields instead of torn reads) and heal odd `RESP_SEQ` parity monotonically forward (#65).
 - Table inline edits now verify row identity before committing instead of relying on visible row index or row count, preventing wrong-record commits on same-frame or scrolled-out shifts of distinct rows and allowing inline editing while rows are appended (#81, #77).
 - `shm_attach` now rejects a malformed or undersized header with an error instead of crashing (#91).
+- Linux theme probe now spawns through a tiny `x86_64` subreaper (`PR_SET_CHILD_SUBREAPER`) helper so `setsid` double-fork descendants are still reaped when the 20 ms `/proc` scan budget expires (#23).
 
-## [0.1.0] - 2026-11-24
+## 0.1.0 - 2026-11-24
 
 ### Added
 - **Core 2D Graphics & 3 Backends (`Milestones 1–3`):** Zero-dependency concrete `isbits` primitives, 36-byte `DrawCommand` / `DrawList`, pure-Julia CPU SDF rasterizer, multi-threaded Tiled CPU rasterizer, and batched OpenGL 3.3 Core backend (`4× MSAA`, `glScissor`, `fwidth` SDF text).
@@ -98,3 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cross-Process Shared-Memory Bridge (`Milestone 9`):** Zero-copy `ShmBridge` triple-buffered `/dev/shm` IPC (`ShmCmdRing`, UTF-8 `LogRing`) pairing `~4 MiB` `--trim=safe` UIs with stock-Julia workers.
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
+
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dustinthomas/Strata.jl/releases/tag/v0.2.0

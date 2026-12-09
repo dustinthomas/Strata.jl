@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # Docking & Multi-Window Shell
 
-Strata provides an IDE-style binary split-tree [`DockSpace`](@ref) with tab groups, interactive drag-splitters, JSON layout persistence, and a [`WindowManager`](@ref) for multi-window desktop applications.
+Strata provides an IDE-style binary split-tree [`DockSpace`](@ref) with tab groups, interactive drag-splitters, INI layout persistence, and a [`WindowManager`](@ref) for multi-window desktop applications.
 
 ---
 
@@ -63,7 +63,7 @@ end_dock_space!(ui)
 
 ## 2. Multi-Window Shell (`WindowManager`)
 
-**Concept:** [`WindowManager`](@ref) manages a primary [`ManagedWindow`](@ref) plus auxiliary SDL3 windows, routing events per window ID so inspector/tool windows stay independent.
+**Concept:** [`WindowManager`](@ref) manages a primary [`ManagedWindow`](@ref) plus auxiliary SDL2 windows, routing events per window ID so inspector/tool windows stay independent.
 
 ```julia
 wm = WindowManager()
