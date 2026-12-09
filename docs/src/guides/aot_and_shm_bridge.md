@@ -10,16 +10,19 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 ## 1. Building Trimmed Native Binaries
 
-**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 9 native binaries:
+**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 10 native binaries:
 
 ```bash
-./run.sh trim         # Core Strata demo (~3-4 MiB native binary)
-./run.sh gallery-trim # Interactive Widget & Milestone 11 Gallery
-./run.sh rga-trim     # RGA Spectrum Analyzer
-./run.sh vacuum-trim  # Vacuum Telemetry Monitor
-./run.sh hmi-trim     # Vacuum & Thermal Process HMI
-./run.sh studio-trim  # Strata Studio IDE + Designer
-./run.sh shm-lab-trim # SHM Dual-Process Workbench
+./run.sh trim          # Core Strata demo (~3-4 MiB native binary)
+./run.sh gallery-trim  # Interactive Widget & Milestone 11 Gallery
+./run.sh showcase-trim # Complete Platform Showcase
+./run.sh rga-trim      # RGA Spectrum Analyzer
+./run.sh vacuum-trim   # Vacuum Telemetry Monitor
+./run.sh vtools-trim   # Vacuum Units & Gauge Utility
+./run.sh plife-trim    # ParticleLife 2D Simulation
+./run.sh hmi-trim      # Vacuum & Thermal Process HMI
+./run.sh studio-trim   # Strata Studio IDE + Designer
+./run.sh shm-lab-trim  # SHM Dual-Process Workbench
 ```
 
 **Key Takeaways:**

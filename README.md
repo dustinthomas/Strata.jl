@@ -17,7 +17,7 @@ Strata is a Julia 1.12 library for immediate-mode windows and 2D drawing. You de
 
 ## Install
 
-Julia 1.12 or newer is required (`Project.toml` sets `julia = "1.12"`). Install from the General registry:
+Julia 1.12 or newer is required (`Project.toml` sets `julia = "1.12"`; CI runs Julia 1.12 as required and Julia 1.13 as allowed-to-fail). Install from the General registry:
 
 ```julia
 using Pkg
@@ -32,7 +32,7 @@ set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => "/path/to/libfreety
 set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0"; force = true)
 ```
 
-On Linux, a system TrueType font such as DejaVu Sans or Noto Sans is used for text when installed, falling back to the bundled DejaVu Sans / DejaVu Sans Mono fonts in [`assets/fonts/`](assets/fonts/) (`assets/fonts/LICENSE`). The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
+System TrueType fonts (such as DejaVu Sans or Noto Sans on Linux) are used for text when installed, falling back on all platforms to the bundled DejaVu Sans / DejaVu Sans Mono fonts in [`assets/fonts/`](assets/fonts/) (`assets/fonts/LICENSE`). The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
 
 Fedora, Rocky Linux, Arch, and openSUSE package names are in the [reference catalog](docs/src/reference.md). The CPU rasterizer can run with `--headless` and no display. Windows FreeType setup is in [docs/src/windows_setup.md](docs/src/windows_setup.md).
 
@@ -114,7 +114,7 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 
 ## Platforms
 
-**Linux.** Test and docs workflows run on `ubuntu-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/docs.yml`](.github/workflows/docs.yml)). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml): Ubuntu 24.04, Debian 12, Fedora 41, Rocky Linux 9, Arch, and openSUSE Tumbleweed) runs only on `workflow_dispatch` or a `v*` tag push. Day to day, `./run.sh` is the launcher. `Pkg` users load libraries from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (overridable via `Preferences.jl`); `--trim=safe` standalone builds (`./run.sh trim`, `scripts/package_app.jl`) compile with `lib_source = "system"` and load system `libSDL2-2.0.so.0` and `libfreetype.so.6` directly.
+**Linux.** Test and docs workflows run on `ubuntu-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/docs.yml`](.github/workflows/docs.yml)). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml): Ubuntu 24.04, Debian 12, Fedora 41, Rocky Linux 9, Arch, and openSUSE Tumbleweed) runs only on `workflow_dispatch` or a `v*` tag push. Day to day, `./run.sh` is the launcher. `Pkg` users load libraries from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (overridable via `Preferences.jl`); `--trim=safe` standalone builds (`./run.sh trim`, `scripts/package_app.jl`) compile in a temporary project with `LocalPreferences.toml` setting `[Strata] lib_source = "system"` (a compile-time preference) and load system `libSDL2-2.0.so.0` and `libfreetype.so.6` directly.
 
 **Windows.** Use `.\run.ps1` from the clone. `Pkg` users load `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` (overridable in `LocalPreferences.toml` via `Preferences.jl`). For standalone `--trim=safe` `.exe` builds (which compile with `lib_source = "system"` and no JLLs), `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` under `build\win-deps` and sets `STRATA_LIBFREETYPE` (or place `freetype.dll` / `libfreetype-6.dll` next to the `.exe`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
 

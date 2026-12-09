@@ -63,6 +63,8 @@ run_app!(HelloState(Int32(3)), render_hello!; config = cfg)
 - **Trim / Direct-Load System Libraries (`lib_source = "system"`):** Standalone `juliac --trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) load system `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 Core (`libGL`), and `gcc` for AOT builds.
 - **Windows:** `Pkg` users load SDL2/FreeType from JLLs; `STRATA_LIBFREETYPE` and `build\win-deps` are **trim-only** (see [Windows Setup](windows_setup.md)).
 
+For standalone `--trim=safe` builds (which use `lib_source = "system"` and `gcc`), install the system development packages:
+
 ```bash
 # Ubuntu / Debian
 sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc
