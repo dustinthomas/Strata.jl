@@ -1,7 +1,7 @@
 using Test
 using Strata
 
-include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "frame_reader.jl"))
+include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "viewer.jl"))
 include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "julia_worker_example.jl"))
 
 function _test_grpc_poll_alloc(host::ShmBridge, stats::GrpcFrameStats)::Int
@@ -116,6 +116,9 @@ end
             s_line = parse(Int, m.captures[2])
             e_line = parse(Int, m.captures[3])
             j = i + 1
+            if j <= length(lines) && strip(lines[j]) == "```"
+                j += 1
+            end
             while j <= length(lines) && isempty(strip(lines[j]))
                 j += 1
             end
@@ -136,4 +139,29 @@ end
         i += 1
     end
     @test excerpts_checked >= 6
+end
+
+@testset "gRPC + ShmBridge viewer --frames= headless timing resolution" begin
+    base = AppConfig(frames = 20, backend = BACKEND_GL)
+
+    # --frames=10 + --seconds=2.5 must preserve frames=10 and pace at 250ms/frame
+    args_eq = String["--headless", "--backend=cpu", "--seconds=2.5", "--frames=10"]
+    _, sec_eq = _gv_parse_flags(args_eq)
+    cfg_eq, pace_eq = _gv_resolve_headless_timing(parse_app_args(base, args_eq), args_eq, sec_eq)
+    @test cfg_eq.frames == 10
+    @test pace_eq == UInt32(250_000)
+
+    # --seconds=2.5 without --frames= must compute 250 frames at 10ms/frame
+    args_sec = String["--headless", "--backend=cpu", "--seconds=2.5"]
+    _, sec_only = _gv_parse_flags(args_sec)
+    cfg_sec, pace_sec = _gv_resolve_headless_timing(parse_app_args(base, args_sec), args_sec, sec_only)
+    @test cfg_sec.frames == 250
+    @test pace_sec == UInt32(10_000)
+
+    # Space-separated --frames 10 is not parsed by parse_app_args -> treated as absent
+    args_sp = String["--headless", "--backend=cpu", "--seconds=2.5", "--frames", "10"]
+    _, sec_sp = _gv_parse_flags(args_sp)
+    cfg_sp, pace_sp = _gv_resolve_headless_timing(parse_app_args(base, args_sp), args_sp, sec_sp)
+    @test cfg_sp.frames == 250
+    @test pace_sp == UInt32(10_000)
 end

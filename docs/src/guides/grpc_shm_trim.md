@@ -88,7 +88,9 @@ The host initializes `TRIPLE_STATE = 1` (middle = slot 2, worker write = slot 1 
 
 The client passes its `ShmSpec` dimensions (`point_count`, `tex_w`, `tex_h`) in `SubscribeRequest` so the sidecar streams matching frames:
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/rust/proto/frame_stream.proto:1-24 -->
+```
 ```proto
 syntax = "proto3";
 
@@ -120,7 +122,9 @@ message FrameChunk {
 
 `subscribe_frames` spawns a `tokio` task pacing synthetic frames on an interval timer with `MissedTickBehavior::Skip` and forwarding them over a bounded `mpsc` channel:
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/rust/crates/sidecar/src/main.rs:24-58 -->
+```
 ```rust
     async fn subscribe_frames(
         &self,
@@ -159,11 +163,13 @@ message FrameChunk {
     }
 ```
 
-### Client Attach, Write & Publish (`examples/grpc_shm_viewer/rust/crates/shm-client/src/main.rs:45-73` & `shm.rs:292-384`)
+### Client Attach, Write & Publish (`examples/grpc_shm_viewer/rust/crates/shm-client/src/main.rs:45-73` & `shm.rs:351-384`)
 
 The client attaches to the existing region, connects to gRPC, writes each `FrameChunk` into its active write slot, atomically swaps `SHM_OFF_TRIPLE_STATE`, and stamps `SHM_STATUS_READY` (and `SHM_STATUS_STOPPED` on clean exit):
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/rust/crates/shm-client/src/main.rs:45-73 -->
+```
 ```rust
     worker.heartbeat(SHM_STATUS_READY);
 
@@ -196,9 +202,11 @@ The client attaches to the existing region, connects to gRPC, writes each `Frame
 }
 ```
 
-Inside `ShmWorker` (`examples/grpc_shm_viewer/rust/crates/shm-client/src/shm.rs:292-384`), `write_frame` checks texture dimensions before copying bytes and stamps `ShmSlotMeta`, while `publish` and `heartbeat` update atomics:
+Inside `ShmWorker` (`examples/grpc_shm_viewer/rust/crates/shm-client/src/shm.rs:351-384`), `write_frame` checks texture dimensions before copying bytes and stamps `ShmSlotMeta`, while `publish` and `heartbeat` update atomics:
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/rust/crates/shm-client/src/shm.rs:351-384 -->
+```
 ```rust
         let meta = ShmSlotMeta {
             sim_time,
@@ -240,7 +248,9 @@ Inside `ShmWorker` (`examples/grpc_shm_viewer/rust/crates/shm-client/src/shm.rs:
 
 `poll_grpc_frame!` stamps [`shm_host_heartbeat!`](@ref), acquires any dirty slot via [`shm_acquire!`](@ref), reads [`shm_reader_meta`](@ref), and tracks sequence gaps in `GrpcFrameStats` with `0 B` allocation:
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/frame_reader.jl:12-44 -->
+```
 ```julia
 mutable struct GrpcFrameStats
     frames_received::Int64
@@ -281,7 +291,9 @@ end
 
 The step function polls `ShmBridge` and worker health; the frame builder guards `ui_image!` and `ui_plot!` on `frames_received > 0` and updates a preallocated 1-element `Vector{PlotSeriesView}` with `last_valid_len`:
 
+```@raw html
 <!-- excerpt: examples/grpc_shm_viewer/viewer.jl:86-156 -->
+```
 ```julia
 function step_grpc_viewer!(app::GrpcViewerAppState, input::InputState,
                            dt::Float32, w::Float32, h::Float32)::Nothing
@@ -447,8 +459,12 @@ render_fps=82.05
 
 You do not need Rust or gRPC to feed the trimmed viewer. A stock-Julia worker can attach to the viewer's region using [`shm_attach`](@ref), populate the zero-copy slot buffers ([`shm_writer_scalars`](@ref), [`shm_writer_xs`](@ref), [`shm_writer_ys`](@ref), [`shm_writer_texture`](@ref)), stamp [`shm_writer_set_meta!`](@ref), and publish with [`shm_publish!`](@ref) and [`shm_worker_heartbeat!`](@ref):
 
-<!-- excerpt: examples/grpc_shm_viewer/julia_worker_example.jl:6-52 -->
+```@raw html
+<!-- excerpt: examples/grpc_shm_viewer/julia_worker_example.jl:4-52 -->
+```
 ```julia
+using Strata
+
 function publish_julia_worker_frame!(worker::ShmBridge, frame_seq::Int64, sim_time::Float64)::UInt64
     sc = shm_writer_scalars(worker)
     xs = shm_writer_xs(worker)
@@ -519,4 +535,4 @@ end
 - **Windows vs POSIX support**:
   - Strata's Julia [`ShmBridge`](@ref) supports both **POSIX** (`shm_open`/`mmap`/`shm_unlink` on Linux/macOS with `/name`) and **Windows** (`CreateFileMappingA`/`MapViewOfFile` with `Local\name` and owner-only SDDL). The optional Rust `shm-client` in `examples/grpc_shm_viewer/rust/` is POSIX-only (Linux/macOS).
 - **macOS monotonic clock caveat**:
-  - The Rust client timestamps `SHM_OFF_WORKER_HB_NS` using `CLOCK_MONOTONIC`, whereas Julia's `time_ns()` (`uv_hrtime`) uses `mach_absolute_time()`. On Linux they share the same clock, but on macOS they can diverge across system sleep, which may cause `shm_worker_alive` to see `worker_hb_ns > now_ns` (or an early timeout) immediately after wake.
+  - The Rust client timestamps `SHM_OFF_WORKER_HB_NS` using `CLOCK_MONOTONIC`, whereas Julia's `time_ns()` (`uv_hrtime`) uses `mach_absolute_time()`. On Linux they share the same clock, but on macOS `CLOCK_MONOTONIC` keeps advancing across system sleep while `mach_absolute_time` pauses, so `worker_hb_ns` can sit ahead of `now_ns`. Because `shm_is_alive` (`src/shm_protocol.jl:405-408`) returns `true` whenever `now_ns <= worker_hb_ns`, a dead or stalled worker can appear alive immediately after wake.

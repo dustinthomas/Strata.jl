@@ -171,22 +171,7 @@ end
 build_grpc_viewer_frame!(list::DrawList, app::GrpcViewerAppState, ui::UIContext, w::Float32, h::Float32)::Nothing =
     build_grpc_viewer_frame!(list, app, ui, w, h, app.default_metrics)
 
-function (@main)(args::Vector{String})::Cint
-    base = AppConfig(
-        title = "Strata gRPC + ShmBridge Viewer",
-        width = 1200,
-        height = 760,
-        vsync = true,
-        idle_wait = false,
-        backend = BACKEND_GL,
-        frames = 20,
-    )
-    cfg = isempty(args) ? base : parse_app_args(base, args)
-    if cfg.show_help
-        return run_app!(nothing, (l, s, u, w, h, m) -> nothing; config = cfg, args = args)
-    end
-
-    shm_name, seconds = _gv_parse_flags(args)
+function _gv_resolve_headless_timing(cfg::AppConfig, args::Vector{String}, seconds::Float64)::Tuple{AppConfig, UInt32}
     has_frames_flag = any(a -> startswith(a, "--frames="), args)
     target_frames = cfg.frames
     pace_us = UInt32(0)
@@ -209,6 +194,26 @@ function (@main)(args::Vector{String})::Cint
             show_help = cfg.show_help,
         )
     end
+    return (cfg, pace_us)
+end
+
+function (@main)(args::Vector{String})::Cint
+    base = AppConfig(
+        title = "Strata gRPC + ShmBridge Viewer",
+        width = 1200,
+        height = 760,
+        vsync = true,
+        idle_wait = false,
+        backend = BACKEND_GL,
+        frames = 20,
+    )
+    cfg = isempty(args) ? base : parse_app_args(base, args)
+    if cfg.show_help
+        return run_app!(nothing, (l, s, u, w, h, m) -> nothing; config = cfg, args = args)
+    end
+
+    shm_name, seconds = _gv_parse_flags(args)
+    cfg, pace_us = _gv_resolve_headless_timing(cfg, args, seconds)
 
     spec = ShmSpec(
         ; n_scalars = 4,
