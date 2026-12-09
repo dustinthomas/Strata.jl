@@ -3,25 +3,31 @@ param(
     [string]$CacheDir = $(if ($env:STRATA_WIN_DEPS_CACHE) { $env:STRATA_WIN_DEPS_CACHE } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "strata\win-deps-cache" } else { "" }),
     [switch]$NoCache,
     [switch]$Force,
+    [switch]$WithMesa,
     # SHA-256 of the expected DLLs. Only DLLs with these contents are restored from or
     # saved to the cache under the SDL2/FreeType names; override only for another build.
     [string]$Sdl2Sha256 = "9f4c17a07638b711f13704adcb0847e2227099f899fa810bfa5b34dd2ad20ec9",
     [string]$FreetypeSha256 = "48267df7f4619ab4b12a8ee75d513c4c378a30bfec5c48cbabcb678b72f8f697",
+    [string]$MesaSha256 = "7b3235a70bf390d6b15cd3877fa63d3bd303117f162a329ce48f7af5068a4b3b",
     # SHA-256 of SDL2-2.30.11-win32-x64.zip from the libsdl-org/SDL release-2.30.11 assets.
     # A previously downloaded archive in $env:TEMP is reused when it matches.
     [string]$Sdl2ZipSha256 = "865fbaf672d864b86351715603140a0166fb358c30ccb7f8b0b32a65bf1c8659",
+    [string]$MesaZipSha256 = "08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12",
     # Download locations, as http(s) or file:// URLs. Empty means the upstream release
     # for the versions below. Downloads are checked against the pins either way.
     [string]$Sdl2ZipUrl = "",
-    [string]$FreetypeZipUrl = ""
+    [string]$FreetypeZipUrl = "",
+    [string]$MesaZipUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $sdlVer = "2.30.11"
 $ftVer = "2.13.3"
+$mesaVer = "26.3.1"
 if (-not $Sdl2ZipUrl) { $Sdl2ZipUrl = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-$sdlVer-win32-x64.zip" }
 if (-not $FreetypeZipUrl) { $FreetypeZipUrl = "https://github.com/ubawurinna/freetype-windows-binaries/archive/refs/tags/v$ftVer.zip" }
+if (-not $MesaZipUrl) { $MesaZipUrl = "https://github.com/mmozeiko/build-mesa/releases/download/$mesaVer/mesa-llvmpipe-x64-$mesaVer.7z" }
 
 # .NET directly rather than Get-FileHash: Windows PowerShell started from PowerShell 7
 # can inherit a module path under which Get-FileHash is unavailable.
@@ -46,6 +52,33 @@ function Expand-ZipFile {
         Remove-Item -LiteralPath $DestinationPath -Recurse -Force
     }
     [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestinationPath)
+}
+
+function Expand-MesaArchive {
+    param([string]$ArchivePath, [string]$DestinationPath)
+    if (Test-Path -LiteralPath $DestinationPath) {
+        Remove-Item -LiteralPath $DestinationPath -Recurse -Force
+    }
+    if ($ArchivePath -match '\.zip$') {
+        Expand-ZipFile -ZipPath $ArchivePath -DestinationPath $DestinationPath
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $DestinationPath | Out-Null
+    $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+    if (-not $sevenZip -and (Test-Path -LiteralPath "C:\Program Files\7-Zip\7z.exe")) {
+        $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+    }
+    if ($sevenZip) {
+        & $sevenZip x "-o$DestinationPath" -y $ArchivePath | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "7z failed extracting $ArchivePath (exit $LASTEXITCODE)." }
+        return
+    }
+    if (Get-Command tar -ErrorAction SilentlyContinue) {
+        & tar -xf $ArchivePath -C $DestinationPath
+        if ($LASTEXITCODE -ne 0) { throw "tar failed extracting $ArchivePath (exit $LASTEXITCODE)." }
+        return
+    }
+    throw "No 7z or tar extractor found to extract $ArchivePath."
 }
 
 # Fetches $Uri to $OutFile. A file:// URL is copied directly; [System.IO.File]::Copy, like
@@ -266,8 +299,64 @@ if ($Force -or (-not $ftPresent -and -not $ftRestored)) {
     }
 }
 
+function Resolve-JuliaCmd {
+    if ($env:STRATA_JULIA) {
+        $parts = @($env:STRATA_JULIA -split '\s+')
+        $exe = $parts[0]
+        $extra = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
+        return @{ Exe = $exe; Args = $extra }
+    }
+    if (Get-Command juliaup -ErrorAction SilentlyContinue) {
+        return @{ Exe = "julia"; Args = @("+1.12") }
+    }
+    return @{ Exe = "julia"; Args = @() }
+}
+
+if ($WithMesa) {
+    $mesaDll = Join-Path $DestDir "opengl32.dll"
+    if ($Force -or (-not (Test-Path -LiteralPath $mesaDll) -and -not (Restore-CachedDll -Name "opengl32.dll" -DestPath $mesaDll -ExpectedSha256 $MesaSha256))) {
+        $mesaExt = if ($MesaZipUrl -match '\.zip$') { "zip" } else { "7z" }
+        $mesaArchive = Join-Path $env:TEMP "mesa-llvmpipe-x64-$mesaVer.$mesaExt"
+        $mesaExtract = Join-Path $env:TEMP "strata_mesa_$mesaVer"
+        if ((Test-Path -LiteralPath $mesaArchive -PathType Leaf) -and $MesaZipSha256 -and ((Get-Sha256 $mesaArchive) -eq $MesaZipSha256.ToLowerInvariant())) {
+            Write-Host "Using verified Mesa3D archive: $mesaArchive"
+        } else {
+            Write-Host "Downloading Mesa3D $mesaVer (llvmpipe x64)..."
+            Save-Download -Uri $MesaZipUrl -OutFile $mesaArchive
+            if ($MesaZipSha256) {
+                $mesaArchiveHash = Get-Sha256 $mesaArchive
+                if ($mesaArchiveHash -ne $MesaZipSha256.ToLowerInvariant()) {
+                    throw "Mesa3D archive SHA-256 mismatch: expected $MesaZipSha256, got $mesaArchiveHash."
+                }
+            }
+        }
+        Expand-MesaArchive -ArchivePath $mesaArchive -DestinationPath $mesaExtract
+        $foundMesa = Get-ChildItem -LiteralPath $mesaExtract -Filter "opengl32.dll" -Recurse | Select-Object -First 1
+        if (-not $foundMesa) {
+            throw "opengl32.dll not found in downloaded Mesa3D archive."
+        }
+        $mesaHash = Get-Sha256 $foundMesa.FullName
+        if ($MesaSha256 -and ($mesaHash -ne $MesaSha256.ToLowerInvariant())) {
+            throw "opengl32.dll SHA-256 mismatch: expected $MesaSha256, got $mesaHash."
+        }
+        Copy-Item -LiteralPath $foundMesa.FullName -Destination $mesaDll -Force
+        Add-PendingSave -SrcPath $mesaDll -Name "opengl32.dll"
+    } elseif (Test-Path -LiteralPath $mesaDll) {
+        if ($MesaSha256 -and ((Get-Sha256 $mesaDll) -eq $MesaSha256.ToLowerInvariant())) {
+            Add-PendingSave -SrcPath $mesaDll -Name "opengl32.dll"
+        } else {
+            Write-Host "Not caching $($mesaDll): contents do not match Mesa3D $mesaVer."
+        }
+    }
+}
+
 $env:PATH = $DestDir + [IO.Path]::PathSeparator + $env:PATH
-& julia +1.12 --startup-file=no -e 'using Libdl; for f in ARGS; dlclose(dlopen(f)); end; println(:Windows_native_deps_OK)' "SDL2.dll" "freetype.dll"
+$jCmd = Resolve-JuliaCmd
+$jExe = $jCmd.Exe
+$jExtra = $jCmd.Args
+$dlCheck = @("SDL2.dll", "freetype.dll")
+if ($WithMesa) { $dlCheck += "opengl32.dll" }
+& $jExe @jExtra --startup-file=no -e 'using Libdl; for f in ARGS; dlclose(dlopen(f)); end; println(:Windows_native_deps_OK)' @dlCheck
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to verify SDL2.dll / freetype.dll load in Julia."
 }

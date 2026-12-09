@@ -950,13 +950,16 @@ function _o10_gauntlet(shell::AbstractString, base::AbstractString, name::Abstra
     write(joinpath(root, "run.ps1"), _O10_STUB_RUN_PS1)
     if Sys.iswindows()
         write(joinpath(stub, "julia.cmd"), replace(_O10_STUB_JULIA_CMD, "\n" => "\r\n"))
+        write(joinpath(stub, "juliaup.cmd"), "@echo off\r\n")
         write(joinpath(stub, "taskkill.cmd"), replace(_O10_STUB_TASKKILL_CMD, "\n" => "\r\n"))
     else
         write(joinpath(stub, "julia"), _O10_STUB_JULIA_SH)
+        write(joinpath(stub, "juliaup"), "#!/bin/sh\nexit 0\n")
         # windows_gauntlet.ps1 starts its children with `powershell`.
         write(joinpath(stub, "powershell"), "#!/bin/sh\nexec '$(shell)' \"\$@\"\n")
         write(joinpath(stub, "taskkill"), _O10_STUB_TASKKILL_SH)
         chmod(joinpath(stub, "julia"), 0o755)
+        chmod(joinpath(stub, "juliaup"), 0o755)
         chmod(joinpath(stub, "taskkill"), 0o755)
         chmod(joinpath(stub, "powershell"), 0o755)
     end

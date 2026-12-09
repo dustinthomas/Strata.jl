@@ -1,8 +1,13 @@
-name: Cross-Platform Matrix
+name: Windows CI (Informational)
 
-# Currently runs only ubuntu-latest (exact duplicate of ci.yml Pkg.test/trim/gallery-trim).
-# Keep manual-only until windows-latest / macos-latest runners are enabled.
+# Informational-only Windows x64 CI (stages SHA-256-pinned Mesa3D llvmpipe via -WithMesa;
+# visual-check and e2e-ui still pass --cpu-only).
+# GitHub Actions is NOT a merge gate; testing on real Windows machines is the gate.
+# Linux jobs remain in .github/workflows/ci.yml with zero duplication; macOS is deferred.
 on:
+  push:
+    branches: [master, main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -10,25 +15,114 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  cross-platform:
-    runs-on: ubuntu-latest
+  windows-unit-tests:
+    name: Windows Unit Tests (Informational, shard ${{ matrix.shard }}/3)
+    runs-on: windows-latest
     timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install native SDL2 and FreeType (Linux)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
 
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
         with:
           version: '1.12'
 
-      - name: Run unit, invariant & platform abstraction tests
+      - name: Cache Julia depot
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/registries
+          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-1.12-
+
+      - name: Cache Windows native deps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~\AppData\Local\strata\win-deps-cache
+          key: ${{ runner.os }}-win-deps-${{ hashFiles('scripts/setup_windows_deps.ps1') }}
+          restore-keys: |
+            ${{ runner.os }}-win-deps-
+
+      - name: Setup Windows native dependencies
+        shell: pwsh
+        run: |
+          .\scripts\setup_windows_deps.ps1 -WithMesa
+          $winDeps = Join-Path $PWD "build\win-deps"
+          $winDeps | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $ftDll = Join-Path $winDeps "freetype.dll"
+          if (Test-Path -LiteralPath $ftDll) {
+            "STRATA_LIBFREETYPE=$ftDll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Precompile Strata
+        shell: pwsh
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run sharded unit & invariant suite
+        shell: pwsh
+        env:
+          STRATA_TEST_SHARD: ${{ matrix.shard }}/3
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
-      - name: Build and smoke-check --trim=safe binary (Unix)
+  windows-app-and-trim:
+    name: Windows App & Trim CPU-Only (Informational)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Cache Julia depot
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/registries
+          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-1.12-
+
+      - name: Cache Windows native deps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~\AppData\Local\strata\win-deps-cache
+          key: ${{ runner.os }}-win-deps-${{ hashFiles('scripts/setup_windows_deps.ps1') }}
+          restore-keys: |
+            ${{ runner.os }}-win-deps-
+
+      - name: Setup Windows native dependencies
+        shell: pwsh
         run: |
-          ./run.sh trim
-          ./run.sh gallery-trim
+          .\scripts\setup_windows_deps.ps1 -WithMesa
+          $winDeps = Join-Path $PWD "build\win-deps"
+          $winDeps | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $ftDll = Join-Path $winDeps "freetype.dll"
+          if (Test-Path -LiteralPath $ftDll) {
+            "STRATA_LIBFREETYPE=$ftDll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Precompile Strata
+        shell: pwsh
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run CPU-only app, visual-check, e2e-ui, and trim checks
+        shell: pwsh
+        run: |
+          .\run.ps1 app
+          .\run.ps1 visual-check --cpu-only
+          .\run.ps1 e2e-ui --cpu-only
+          .\run.ps1 trim

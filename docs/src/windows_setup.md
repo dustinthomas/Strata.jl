@@ -31,3 +31,13 @@ Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system
 ## Tested FreeType Versions
 
 Strata's Windows x64 (`LLP64`) struct offset table is **tested with FreeType `2.13.3` and `2.15.0`** (the public struct layout Strata uses is identical in `2.14` and `2.15` headers). `load_sdf_font` verifies that the loaded FreeType library reports major version `2` and throws an `ErrorException` otherwise.
+
+## Windows CI (`.github/workflows/cross-platform.yml`, Informational Only)
+
+GitHub Actions runs a `windows-latest` matrix in `.github/workflows/cross-platform.yml` (`windows-unit-tests` × 3 shards and `windows-app-and-trim`). Both jobs set `continue-on-error: true` and are **informational only** — GitHub Actions is never a merge gate, and testing on real Windows machines remains the gate.
+
+For headless or VM Windows environments without a hardware OpenGL 3.3+ GPU, pass `-WithMesa` to stage a SHA-256-pinned Mesa3D `llvmpipe` `opengl32.dll` (`mmozeiko/build-mesa` `26.3.1`, archive SHA-256 `08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12`, `opengl32.dll` SHA-256 `7b3235a70bf390d6b15cd3877fa63d3bd303117f162a329ce48f7af5068a4b3b`) into `build\win-deps`:
+
+```powershell
+.\scripts\setup_windows_deps.ps1 -WithMesa
+```

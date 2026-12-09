@@ -290,6 +290,10 @@ function _exec_foreach!(sim::_PathSim, stmt::_PsForeach)
 end
 
 function _exec_line!(sim::_PathSim, text::AbstractString)
+    if startswith(text, raw"$jCmd ") || startswith(text, raw"$jExe ") ||
+       startswith(text, raw"$jExtra ") || startswith(text, raw"$jBin ")
+        return nothing
+    end
     if text == raw"$script:JuliaBinDir = $jBin.Trim()"
         sim.cached = sim.probe
         return nothing
@@ -389,4 +393,76 @@ const _JULIA_BIN = raw"C:\Julia\bin"
     @test sim_again.path == sim.path
     @test sim_again.cached == _JULIA_BIN
     @test !occursin("OtherJulia", sim_again.path)
+end
+
+const _SETUP_WIN_DEPS_PS1 = normpath(joinpath(@__DIR__, "..", "scripts", "setup_windows_deps.ps1"))
+const _WIN_GAUNTLET_PS1 = normpath(joinpath(@__DIR__, "..", "scripts", "windows_gauntlet.ps1"))
+const _CROSS_PLATFORM_YML = normpath(joinpath(@__DIR__, "..", ".github", "workflows", "cross-platform.yml"))
+
+@testset "Resolve-JuliaCmd and -WithMesa in PowerShell scripts (F2)" begin
+    run_src = read(_RUN_PS1, String)
+    setup_src = read(_SETUP_WIN_DEPS_PS1, String)
+    gauntlet_src = read(_WIN_GAUNTLET_PS1, String)
+
+    for (label, src) in (("run.ps1", run_src), ("setup_windows_deps.ps1", setup_src), ("windows_gauntlet.ps1", gauntlet_src))
+        fn_body = _extract_ps_function(src, "Resolve-JuliaCmd")
+        @test occursin(raw"$env:STRATA_JULIA", fn_body)
+        @test occursin("Get-Command juliaup", fn_body)
+        @test occursin("@(\"+1.12\")", fn_body)
+        @test occursin(raw"Args = @()", fn_body)
+        @test !occursin(r"(?m)^\s*&\s*julia\s+\+1\.12\b", src)
+    end
+
+    @test occursin("[switch]\$WithMesa", setup_src)
+    @test occursin("7b3235a70bf390d6b15cd3877fa63d3bd303117f162a329ce48f7af5068a4b3b", setup_src)
+    @test occursin("08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12", setup_src)
+    @test occursin("https://github.com/mmozeiko/build-mesa/releases/download/\$mesaVer/mesa-llvmpipe-x64-\$mesaVer.7z", setup_src)
+    @test occursin("opengl32.dll SHA-256 mismatch", setup_src)
+
+    @test !occursin(r"(?m)^\s*\$jVer\s*=\s*\"\+1\.12\"", run_src)
+    ensure_body = _extract_ps_function(run_src, "Ensure-JuliaBinPath")
+    invoke_body = _extract_ps_function(run_src, "Invoke-Julia")
+    @test occursin("Resolve-JuliaCmd", ensure_body)
+    @test occursin("Resolve-JuliaCmd", invoke_body)
+    @test occursin(r"(?s)\"app\"\s*\{.*?Resolve-JuliaCmd", run_src)
+
+    xp_txt = read(_CROSS_PLATFORM_YML, String)
+    @test occursin("runs-on: windows-latest", xp_txt)
+    @test occursin("continue-on-error: true", xp_txt)
+    @test occursin("Informational", xp_txt)
+    @test occursin("setup_windows_deps.ps1 -WithMesa", xp_txt)
+    for m in eachmatch(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", xp_txt)
+        @test occursin(r"^[^@\s]+@[0-9a-f]{40}$", String(m.captures[1]))
+    end
+
+    pwsh = Sys.which("pwsh")
+    if pwsh === nothing
+        @info "pwsh not found: Resolve-JuliaCmd runtime PowerShell checks skipped"
+        @test_skip "Resolve-JuliaCmd under pwsh (needs PowerShell 7)" == ""
+    else
+        fn_def = "function Resolve-JuliaCmd {\n" * _extract_ps_function(run_src, "Resolve-JuliaCmd") * "\n}"
+        mktempdir() do td
+            fake_bin = joinpath(td, "bin")
+            mkpath(fake_bin)
+            juliaup_shim = joinpath(fake_bin, Sys.iswindows() ? "juliaup.cmd" : "juliaup")
+            write(juliaup_shim, Sys.iswindows() ? "@echo off\r\n" : "#!/bin/sh\nexit 0\n")
+            Sys.isunix() && chmod(juliaup_shim, 0o755)
+
+            ps_probe = joinpath(td, "probe.ps1")
+            write(ps_probe, fn_def * "\n\$r = Resolve-JuliaCmd\nWrite-Output (\"EXE=\" + \$r.Exe)\nWrite-Output (\"ARGS=\" + (\$r.Args -join ','))\n")
+
+            sep = Sys.iswindows() ? ";" : ":"
+            out_env = read(setenv(`$pwsh -NoProfile -NonInteractive -File $ps_probe`, Dict("STRATA_JULIA" => "custom-julia --flag", "PATH" => ENV["PATH"])), String)
+            @test occursin("EXE=custom-julia", out_env)
+            @test occursin("ARGS=--flag", out_env)
+
+            out_jup = read(setenv(`$pwsh -NoProfile -NonInteractive -File $ps_probe`, Dict("PATH" => fake_bin * sep * ENV["PATH"])), String)
+            @test occursin("EXE=julia", out_jup)
+            @test occursin("ARGS=+1.12", out_jup)
+
+            out_plain = read(setenv(`$pwsh -NoProfile -NonInteractive -File $ps_probe`, Dict("PATH" => "/nonexistent")), String)
+            @test occursin("EXE=julia", out_plain)
+            @test occursin(r"(?m)^ARGS=\r?$", out_plain)
+        end
+    end
 end

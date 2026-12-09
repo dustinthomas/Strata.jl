@@ -18,17 +18,26 @@ if (Test-Path $winDeps) {
     }
 }
 
+function Resolve-JuliaCmd {
+    if ($env:STRATA_JULIA) {
+        $parts = @($env:STRATA_JULIA -split '\s+')
+        $exe = $parts[0]
+        $extra = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
+        return @{ Exe = $exe; Args = $extra }
+    }
+    if (Get-Command juliaup -ErrorAction SilentlyContinue) {
+        return @{ Exe = "julia"; Args = @("+1.12") }
+    }
+    return @{ Exe = "julia"; Args = @() }
+}
+
 $script:JuliaBinDir = $null
 function Ensure-JuliaBinPath {
     if (-not $script:JuliaBinDir) {
-        if ($env:STRATA_JULIA) {
-            $parts = @($env:STRATA_JULIA -split '\s+')
-            $exe = $parts[0]
-            $extra = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
-            $jBin = & $exe @extra --startup-file=no -e "println(Sys.BINDIR)"
-        } else {
-            $jBin = & julia +1.12 --startup-file=no -e "println(Sys.BINDIR)"
-        }
+        $jCmd = Resolve-JuliaCmd
+        $jExe = $jCmd.Exe
+        $jExtra = $jCmd.Args
+        $jBin = & $jExe @jExtra --startup-file=no -e "println(Sys.BINDIR)"
         if ($LASTEXITCODE -eq 0 -and $jBin -and (Test-Path $jBin.Trim())) {
             $script:JuliaBinDir = $jBin.Trim()
             # Prepend, and drop any existing copy, so an older MinGW directory
@@ -55,15 +64,10 @@ function Ensure-JuliaBinPath {
 
 function Invoke-Julia {
     param([string[]]$JuliaArgs)
+    $jCmd = Resolve-JuliaCmd
+    $exe = $jCmd.Exe
     $allArgs = New-Object System.Collections.Generic.List[string]
-    if ($env:STRATA_JULIA) {
-        $parts = @($env:STRATA_JULIA -split '\s+')
-        $exe = $parts[0]
-        for ($i = 1; $i -lt $parts.Count; $i++) { $allArgs.Add($parts[$i]) }
-    } else {
-        $exe = "julia"
-        $allArgs.Add("+1.12")
-    }
+    foreach ($a in $jCmd.Args) { $allArgs.Add($a) }
     foreach ($a in $JuliaArgs) { $allArgs.Add($a) }
     $argArr = $allArgs.ToArray()
     & $exe @argArr
@@ -167,9 +171,6 @@ Subcommands:
 "@ | Write-Host
 }
 
-$jExe = "julia"
-$jVer = "+1.12"
-
 switch ($Subcommand) {
     "test" {
         Invoke-Julia @("--startup-file=no", "--project=.", "test/runtests.jl")
@@ -187,8 +188,10 @@ switch ($Subcommand) {
     }
     "app" {
         Invoke-Julia @("--startup-file=no", "--project=.", "test/visual_regression.jl")
-        Check-ZeroAllocHeadless "scene=1 cpu" @($jExe, $jVer, "--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=1", "--frames=30")
-        Check-ZeroAllocHeadless "scene=4 cpu" @($jExe, $jVer, "--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=4", "--frames=20")
+        $jCmd = Resolve-JuliaCmd
+        $jPrefix = @($jCmd.Exe) + @($jCmd.Args)
+        Check-ZeroAllocHeadless "scene=1 cpu" ($jPrefix + @("--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=1", "--frames=30"))
+        Check-ZeroAllocHeadless "scene=4 cpu" ($jPrefix + @("--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=4", "--frames=20"))
     }
     "e2e-ui" {
         Invoke-Julia (@("--startup-file=no", "--project=.", "scripts/e2e_ui_replay.jl") + $RestArgs)

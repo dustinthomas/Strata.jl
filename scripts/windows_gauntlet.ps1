@@ -12,6 +12,19 @@ $runPs1 = Join-Path $Root "run.ps1"
 $setupPs1 = Join-Path $PSScriptRoot "setup_windows_deps.ps1"
 $gatesPassed = 0
 
+function Resolve-JuliaCmd {
+    if ($env:STRATA_JULIA) {
+        $parts = @($env:STRATA_JULIA -split '\s+')
+        $exe = $parts[0]
+        $extra = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
+        return @{ Exe = $exe; Args = $extra }
+    }
+    if (Get-Command juliaup -ErrorAction SilentlyContinue) {
+        return @{ Exe = "julia"; Args = @("+1.12") }
+    }
+    return @{ Exe = "julia"; Args = @() }
+}
+
 function Invoke-RunPs1 {
     param([string[]]$RunArgs)
     & powershell -NoProfile -ExecutionPolicy Bypass -File $runPs1 @RunArgs
@@ -45,19 +58,22 @@ if (-not $ParallelDocs) {
 }
 
 Write-Host "`n=== [4/9] Example Suites ==="
-& julia +1.12 --startup-file=no --project=. test/test_rga_example.jl
+$jCmd = Resolve-JuliaCmd
+$jExe = $jCmd.Exe
+$jExtra = $jCmd.Args
+& $jExe @jExtra --startup-file=no --project=. test/test_rga_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 -t 4 --startup-file=no --project=. test/test_vacuum_example.jl
+& $jExe @jExtra -t 4 --startup-file=no --project=. test/test_vacuum_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 --startup-file=no --project=. test/test_vtools_example.jl
+& $jExe @jExtra --startup-file=no --project=. test/test_vtools_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 -t 4 --startup-file=no --project=. test/test_plife_example.jl
+& $jExe @jExtra -t 4 --startup-file=no --project=. test/test_plife_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 --startup-file=no --project=. test/test_hmi_example.jl
+& $jExe @jExtra --startup-file=no --project=. test/test_hmi_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 --startup-file=no --project=. test/test_studio_example.jl
+& $jExe @jExtra --startup-file=no --project=. test/test_studio_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& julia +1.12 --startup-file=no --project=. test/test_shm_example.jl
+& $jExe @jExtra --startup-file=no --project=. test/test_shm_example.jl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $gatesPassed++
 
