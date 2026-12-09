@@ -418,6 +418,18 @@ const _CROSS_PLATFORM_YML = normpath(joinpath(@__DIR__, "..", ".github", "workfl
     @test occursin("08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12", setup_src)
     @test occursin("https://github.com/mmozeiko/build-mesa/releases/download/\$mesaVer/mesa-llvmpipe-x64-\$mesaVer.7z", setup_src)
     @test occursin("opengl32.dll SHA-256 mismatch", setup_src)
+    @test occursin("Existing opengl32.dll SHA-256 mismatch", setup_src)
+    @test occursin(raw"$WithMesa -or $sideName -ne \"opengl32.dll\"", setup_src)
+    @test occursin(raw"$env:SDL_OPENGL_LIBRARY = $mesaDll", setup_src)
+    @test occursin(raw"if ($WithMesa) { $dlCheck += $mesaDll }", setup_src)
+    @test !occursin(raw"if ($WithMesa) { $dlCheck += \"opengl32.dll\" }", setup_src)
+
+    # Verify SHA-256 check + throw occur before Copy-Item in the Mesa download path
+    idx_mesa_hash = findfirst(raw"$mesaHash = Get-Sha256 $foundMesa.FullName", setup_src)
+    idx_mesa_throw = findfirst("throw \"opengl32.dll SHA-256 mismatch:", setup_src)
+    idx_mesa_copy = findfirst(raw"Copy-Item -LiteralPath $foundMesa.FullName -Destination $mesaDll -Force", setup_src)
+    @test idx_mesa_hash !== nothing && idx_mesa_throw !== nothing && idx_mesa_copy !== nothing
+    @test first(idx_mesa_hash) < first(idx_mesa_throw) < first(idx_mesa_copy)
 
     @test !occursin(r"(?m)^\s*\$jVer\s*=\s*\"\+1\.12\"", run_src)
     ensure_body = _extract_ps_function(run_src, "Ensure-JuliaBinPath")
@@ -431,6 +443,12 @@ const _CROSS_PLATFORM_YML = normpath(joinpath(@__DIR__, "..", ".github", "workfl
     @test occursin("continue-on-error: true", xp_txt)
     @test occursin("Informational", xp_txt)
     @test occursin("setup_windows_deps.ps1 -WithMesa", xp_txt)
+    @test occursin(r"(?ms)^permissions:\s*\r?\n\s+contents:\s*read\b", xp_txt)
+    @test length(collect(eachmatch(r"\"SDL_OPENGL_LIBRARY=\$mesaDll\"", xp_txt))) == 2
+    @test occursin("github.event_name", xp_txt)
+    for t in ("trim", "gallery-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim", "hmi-trim", "studio-trim", "shm-lab-trim")
+        @test occursin("\"$t\"", xp_txt)
+    end
     for m in eachmatch(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", xp_txt)
         @test occursin(r"^[^@\s]+@[0-9a-f]{40}$", String(m.captures[1]))
     end

@@ -6,22 +6,21 @@
 
 ---
 
-## 1. Current State in Source
+## 1. Baseline & What `F2` Delivers
 
-### 1.1 Existing GitHub Workflows (`.github/workflows/`)
-- Every workflow in `.github/workflows/` runs exclusively on `ubuntu-latest`:
-  - `ci.yml:14`, `cross-platform.yml:14`, `release.yml:25`, `docs.yml`, `linux-matrix.yml`, `CompatHelper.yml`, `TagBot.yml`.
-- `cross-platform.yml:13-34` currently duplicates a subset of `ci.yml` (`Pkg.test()`, `./run.sh trim`, `./run.sh gallery-trim`) on `ubuntu-latest`.
-- Merged PR `#31` (`perf/o5-dedupe-full-suite`, `ae640d7`) converted `cross-platform.yml` to `workflow_dispatch`-only until Windows runners are enabled.
-- Merged PR `#32` (`perf/o7-shard-ci`, `cc357e8`) added `STRATA_TEST_SHARD` partitioning in `test/runtests.jl` and `test/test_ci_sharding.jl`, sharding `ci.yml` into `unit-tests` (3 shards), `trim-matrix` (3 shards), `crap`, and `gauntlet` (and merged PR `#33` / O6, `377b162`, split `test_shm_example.jl` into shards; merged PR `#37` / O10, `cc25cb8`, parallelized Windows gauntlet jobs and ported gauntlet checks to Julia; merged PR `#34` / O9, `7e34fee`, added the `STRATA_TEST_JOBS` local multi-worker test runner; merged PR `#35` / O4, `fe5fde7`, current `origin/master`, added Windows deps/worker-sysimage caching).
-- Windows is currently tested only via manual local runs of `scripts/windows_gauntlet.ps1` and `run.ps1`.
+### 1.1 Pre-`F2` Baseline vs. This Branch
+- Prior to `F2`, every workflow in `.github/workflows/` (`ci.yml:14`, `cross-platform.yml:14`, `release.yml:25`, `docs.yml`, `linux-matrix.yml`, `CompatHelper.yml`, `TagBot.yml`) ran exclusively on `ubuntu-latest`.
+- Merged PR `#31` (`perf/o5-dedupe-full-suite`, `ae640d7`) converted `cross-platform.yml` to `workflow_dispatch`-only on `ubuntu-latest` until Windows runners were enabled.
+- Merged PR `#32` (`perf/o7-shard-ci`, `cc357e8`) added `STRATA_TEST_SHARD` partitioning in `test/runtests.jl` and `test/test_ci_sharding.jl`, sharding `ci.yml` into `unit-tests` (3 shards), `trim-matrix` (3 shards), `crap`, and `gauntlet` (and merged PR `#33` / O6, `377b162`, split `test_shm_example.jl` into shards; merged PR `#37` / O10, `cc25cb8`, parallelized Windows gauntlet jobs and ported gauntlet checks to Julia; merged PR `#34` / O9, `7e34fee`, added the `STRATA_TEST_JOBS` local multi-worker test runner; merged PR `#35` / O4, `fe5fde7`, added Windows deps/worker-sysimage caching).
+- `F2` enables the informational `windows-latest` matrix in `.github/workflows/cross-platform.yml` (`windows-unit-tests` × 3 shards and `windows-app-and-trim`), leaving `ci.yml` untouched on `ubuntu-latest` and leaving local `scripts/windows_gauntlet.ps1` for real Windows machines.
 
-### 1.2 Concrete Windows CI Blockers Found in Source
-1. **Hardcoded `julia +1.12` (`run.ps1:170-171, 190-191`, `scripts/setup_windows_deps.ps1:57`, `scripts/windows_gauntlet.ps1:42-54`):**
-   - `run.ps1:24, 59` already supports `$env:STRATA_JULIA`, but `run.ps1:170-171` hardcodes `$jExe = "julia"; $jVer = "+1.12"` (used by `app` at `:190-191`), and `scripts/setup_windows_deps.ps1:57` + `scripts/windows_gauntlet.ps1:42-54` invoke `julia +1.12` directly.
-   - On `windows-latest` with `julia-actions/setup-julia@v2`, `julia` is installed without `juliaup` `+1.12` shims, so `+1.12` fails immediately.
-2. **Headless OpenGL 3.3 Core on `windows-latest` (`src/gl_backend.jl:742-767`, `test/test_app_shell.jl:107`, `run.ps1:250`):**
-   - Hosted `windows-latest` runners have no hardware GPU (only Microsoft GDI Generic GL 1.1), so `gl_create_backend` fails without a software OpenGL 3.3+ ICD (Mesa3D `opengl32.dll` llvmpipe).
+### 1.2 Windows CI Blockers Resolved by `F2`
+1. **Hardcoded `julia +1.12` (`run.ps1`, `scripts/setup_windows_deps.ps1`, `scripts/windows_gauntlet.ps1`):**
+   - Previously, `run.ps1`, `scripts/setup_windows_deps.ps1`, and `scripts/windows_gauntlet.ps1` hardcoded `julia +1.12` outside `$env:STRATA_JULIA`, which fails on `windows-latest` with `julia-actions/setup-julia@v2` (no `juliaup` `+1.12` shim).
+   - `F2` extracts `Resolve-JuliaCmd` in all three scripts (`$env:STRATA_JULIA` -> `julia +1.12` when `juliaup` exists -> plain `julia`).
+2. **Headless OpenGL 3.3 Core on `windows-latest` (`src/gl_backend.jl:742-767`, `test/test_app_shell.jl:107`):**
+   - Hosted `windows-latest` runners have only Microsoft GDI Generic GL 1.1 (`System32\opengl32.dll`), so `gl_create_backend` fails without a software OpenGL 3.3+ ICD.
+   - `F2` adds `-WithMesa` to `scripts/setup_windows_deps.ps1` (staging SHA-256-pinned `mmozeiko/build-mesa` `26.3.1` `opengl32.dll`) and exports `SDL_OPENGL_LIBRARY` to its full absolute path in `GITHUB_ENV` so SDL loads the staged `llvmpipe` DLL instead of `System32\opengl32.dll`.
 
 ---
 
@@ -47,10 +46,11 @@ Builds on prerequisite PR `#31` (O5, `ae640d7`, which converted `cross-platform.
 - **Runner:** `windows-latest` (x64) only — Linux stays in `ci.yml` with zero duplication.
 - **Job 1 — `windows-unit-tests` (`windows-latest` × 3 shards, `continue-on-error: true`):**
   - `actions/cache` for `~/.julia` depot and `build\win-deps` (aligned with `O4` `fe5fde7`).
-  - Run `scripts/setup_windows_deps.ps1 -WithMesa`, prepend `build\win-deps` to `GITHUB_PATH`, and set `STRATA_LIBFREETYPE` in `GITHUB_ENV`.
+  - Run `scripts/setup_windows_deps.ps1 -WithMesa`, prepend `build\win-deps` to `GITHUB_PATH`, and set `STRATA_LIBFREETYPE` and `SDL_OPENGL_LIBRARY` (full path to `build\win-deps\opengl32.dll`) in `GITHUB_ENV`.
   - Execute `STRATA_TEST_SHARD=${{ matrix.shard }}/3` via `Pkg.test()`.
 - **Job 2 — `windows-app-and-trim` (`windows-latest`, `continue-on-error: true`):**
-  - Run `run.ps1 app` (golden + zero-alloc CPU), `run.ps1 visual-check --cpu-only`, `run.ps1 e2e-ui --cpu-only`, and `run.ps1 trim` (CPU-only `--trim=safe` smoke checks).
+  - Run `run.ps1 app` (golden + zero-alloc CPU), `run.ps1 visual-check --cpu-only`, and `run.ps1 e2e-ui --cpu-only`.
+  - Branch on `github.event_name`: run `trim`, `gallery-trim`, and `shm-lab-trim` on `pull_request`; run all 9 trim targets (`trim`, `gallery-trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, `shm-lab-trim`) on `push` (`master`/`main`) and `workflow_dispatch`.
 
 ---
 
@@ -77,6 +77,6 @@ Builds on prerequisite PR `#31` (O5, `ae640d7`, which converted `cross-platform.
 ## 5. Windows, `--trim=safe`, Core CRAP, and Docs/CHANGELOG Impact
 
 - **Core CRAP:** `F2` touches **zero `src/` files** (`CORE_FILES` untouched -> Core `CRAP <= 30` is mathematically unchanged).
-- **`--trim=safe`:** Zero `src/` changes; exercises CPU-only `trim` on `windows-latest`.
+- **`--trim=safe`:** Zero `src/` changes; exercises `trim`, `gallery-trim`, and `shm-lab-trim` on `pull_request`, and all 9 trim targets on `push` / `workflow_dispatch` on `windows-latest`.
 - **Docs:** Update `docs/src/windows_setup.md`, `CONTRIBUTING.md`, and `docs/src/dev/contributing_with_agents.md` to document `-WithMesa` for headless/VM Windows environments and state plainly that `cross-platform.yml` is informational only (not a merge gate; real Windows machines are the gate).
 - **`CHANGELOG.md`:** **Do NOT touch `CHANGELOG.md`** (CI and build-script tooling changes are not user-facing).

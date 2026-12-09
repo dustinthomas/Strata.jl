@@ -36,8 +36,11 @@ Strata's Windows x64 (`LLP64`) struct offset table is **tested with FreeType `2.
 
 GitHub Actions runs a `windows-latest` matrix in `.github/workflows/cross-platform.yml` (`windows-unit-tests` × 3 shards and `windows-app-and-trim`). Both jobs set `continue-on-error: true` and are **informational only** — GitHub Actions is never a merge gate, and testing on real Windows machines remains the gate.
 
-For headless or VM Windows environments without a hardware OpenGL 3.3+ GPU, pass `-WithMesa` to stage a SHA-256-pinned Mesa3D `llvmpipe` `opengl32.dll` (`mmozeiko/build-mesa` `26.3.1`, archive SHA-256 `08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12`, `opengl32.dll` SHA-256 `7b3235a70bf390d6b15cd3877fa63d3bd303117f162a329ce48f7af5068a4b3b`) into `build\win-deps`:
+For headless or VM Windows environments without a hardware OpenGL 3.3+ GPU, pass `-WithMesa` to stage a SHA-256-pinned Mesa3D `llvmpipe` `opengl32.dll` (`mmozeiko/build-mesa` `26.3.1`, archive SHA-256 `08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12`, `opengl32.dll` SHA-256 `7b3235a70bf390d6b15cd3877fa63d3bd303117f162a329ce48f7af5068a4b3b`) into `build\win-deps`, and set `SDL_OPENGL_LIBRARY` to the **full absolute path** of `build\win-deps\opengl32.dll` so SDL loads the staged `llvmpipe` DLL instead of `System32\opengl32.dll`:
 
 ```powershell
 .\scripts\setup_windows_deps.ps1 -WithMesa
+$env:SDL_OPENGL_LIBRARY = (Resolve-Path ".\build\win-deps\opengl32.dll").Path
 ```
+
+`.github/workflows/cross-platform.yml` exports `SDL_OPENGL_LIBRARY` to `GITHUB_ENV` for both `windows-unit-tests` and `windows-app-and-trim`.

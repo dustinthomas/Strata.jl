@@ -280,7 +280,7 @@ if ($Force -or (-not $ftPresent -and -not $ftRestored)) {
     if ($useCache) {
         $manifestEntries = Read-CacheManifest
         foreach ($sideName in @($manifestEntries.Keys | Sort-Object)) {
-            if ($sideName -ne "SDL2.dll" -and $sideName -ne "freetype.dll") {
+            if ($sideName -ne "SDL2.dll" -and $sideName -ne "freetype.dll" -and ($WithMesa -or $sideName -ne "opengl32.dll")) {
                 $dstSide = Join-Path $DestDir $sideName
                 if (-not (Test-Path -LiteralPath $dstSide)) {
                     if (Test-CachedDll -Name $sideName) {
@@ -342,12 +342,14 @@ if ($WithMesa) {
         Copy-Item -LiteralPath $foundMesa.FullName -Destination $mesaDll -Force
         Add-PendingSave -SrcPath $mesaDll -Name "opengl32.dll"
     } elseif (Test-Path -LiteralPath $mesaDll) {
-        if ($MesaSha256 -and ((Get-Sha256 $mesaDll) -eq $MesaSha256.ToLowerInvariant())) {
+        $existingMesaHash = Get-Sha256 $mesaDll
+        if (-not $MesaSha256 -or ($existingMesaHash -eq $MesaSha256.ToLowerInvariant())) {
             Add-PendingSave -SrcPath $mesaDll -Name "opengl32.dll"
         } else {
-            Write-Host "Not caching $($mesaDll): contents do not match Mesa3D $mesaVer."
+            throw "Existing opengl32.dll SHA-256 mismatch: expected $MesaSha256, got $existingMesaHash. Remove it or re-run with -Force."
         }
     }
+    $env:SDL_OPENGL_LIBRARY = $mesaDll
 }
 
 $env:PATH = $DestDir + [IO.Path]::PathSeparator + $env:PATH
@@ -355,7 +357,7 @@ $jCmd = Resolve-JuliaCmd
 $jExe = $jCmd.Exe
 $jExtra = $jCmd.Args
 $dlCheck = @("SDL2.dll", "freetype.dll")
-if ($WithMesa) { $dlCheck += "opengl32.dll" }
+if ($WithMesa) { $dlCheck += $mesaDll }
 & $jExe @jExtra --startup-file=no -e 'using Libdl; for f in ARGS; dlclose(dlopen(f)); end; println(:Windows_native_deps_OK)' @dlCheck
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to verify SDL2.dll / freetype.dll load in Julia."
