@@ -10,7 +10,7 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 ## 1. Building Trimmed Native Binaries
 
-**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external `Project.toml` dependencies). Build and verify any of the 9 native binaries:
+**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 9 native binaries:
 
 ```bash
 ./run.sh trim         # Core Strata demo (~3-4 MiB native binary)
@@ -76,7 +76,7 @@ Sliders keep the same three command ids (`1`, `2`, `3`). Their labels and ranges
 
 ### Run each simulation
 
-Install the worker environment once. It is a separate project. Strata's own `Project.toml` stays empty of dependencies.
+Install the worker environment once. It is a separate project. Strata's own `Project.toml` declares only `SDL2_jll` and `FreeType2_jll` (and trimmed binaries load zero JLLs).
 
 ```bash
 julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate()'

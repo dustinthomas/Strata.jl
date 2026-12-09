@@ -89,7 +89,7 @@ flowchart LR
 1. **Concrete `isbits` Types:** Primitives, vertices, batches, `DrawCommand`, `LayoutNode`, `WidgetEntry`, and `OverlayItem` remain concrete `isbits`.
 2. **Zero Steady-State Heap Allocations:** `@allocated == 0` (`max_frame_alloc_bytes=0`) across layout, widgets, tessellation, and rendering.
 3. **Zero Dynamic Dispatch:** Hot Core and backend paths pass `code_typed` with `0` dynamic calls.
-4. **Zero-Dependency & `--trim=safe`:** `Project.toml` stays zero-dependency; all binaries compile cleanly under `juliac --experimental --trim=safe`.
+4. **Minimal JLL Dependencies & `--trim=safe`:** `Project.toml` allows only `SDL2_jll` and `FreeType2_jll` for runtime binaries (no other package dependencies); trimmed binaries use `lib_source = "system"` (zero JLLs loaded) and compile cleanly under `juliac --experimental --trim=safe`.
 5. **Core Quality Gate:** `./run.sh crap` maintains `Core CRAP <= 30.0` (`0` Core hotspots).
 
 ---

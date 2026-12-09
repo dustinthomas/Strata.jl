@@ -1,7 +1,8 @@
 """
     Strata
 
-Zero-dependency Julia `1.12+` immediate-mode GUI & 2D graphics library combining
+Julia `1.12+` immediate-mode GUI & 2D graphics library (runtime binaries via `SDL2_jll`
+and `FreeType2_jll`; no other package dependencies, zero-JLL trimmed binaries) combining
 multiple dispatch over concrete `isbits` primitives, a flat reusable [`DrawList`](@ref),
 a 2-pass layout engine backed by retained [`WidgetID`](@ref) state, and whole-program
 native AOT compilation via `juliac --experimental --trim=safe`.

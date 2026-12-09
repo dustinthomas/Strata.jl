@@ -38,7 +38,7 @@ function render_hello!(list::DrawList, st::HelloState, ui::UIContext,
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
     begin_vstack!(ui; gap = 12.0f0, padding = Edges(20.0f0), weight = 1.0f0)
         begin_panel!(ui, "Hello Strata"; weight = 1.0f0)
-            ui_label!(ui, "Zero-dependency Julia GUI with 0 B/frame steady-state rendering.")
+            ui_label!(ui, "Immediate-mode Julia GUI with 0 B/frame steady-state rendering.")
             ui_metric!(ui, "Clicks", Float32(st.clicks); is_int = true)
             ui_progress!(ui, 0.65f0)
             if ui_button!(ui, widget_id("hello_btn"), "Click Me"; min_w = 140.0f0)

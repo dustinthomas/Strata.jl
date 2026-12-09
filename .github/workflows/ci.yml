@@ -275,55 +275,23 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    needs: [crap-coverage]
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Cache apt archives for native SDL2, FreeType, and TrueType fonts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Download shard LCOV tracefiles
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: ~/.cache/strata-apt-archives
-          key: ${{ runner.os }}-apt-sdl2-ft-dejavu-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: |
-            ${{ runner.os }}-apt-sdl2-ft-dejavu-
-
-      - name: Install native SDL2, FreeType, and TrueType fonts
-        run: |
-          mkdir -p "$HOME/.cache/strata-apt-archives/partial"
-          sudo apt-get update
-          sudo apt-get install -y \
-            -o Dir::Cache::archives="$HOME/.cache/strata-apt-archives" \
-            -o APT::Keep-Downloaded-Packages="true" \
-            fonts-dejavu-core
-          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/strata-apt-archives"
-
-      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
-        with:
-          version: '1.12'
-
-      - name: Cache Julia depot
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.julia/packages
-            ~/.julia/artifacts
-            ~/.julia/compiled
-            ~/.julia/registries
-          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-julia-1.12-
-
-      - name: Run tests with coverage
-        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test(; coverage = true)'
-
-      - name: Process coverage
-        uses: julia-actions/julia-processcoverage@03114f09f119417c3242a9fb6e0b722676aedf38 # v1.2.2
+          pattern: crap-lcov-shard-*
+          merge-multiple: true
+          path: build/crap-lcov
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@5975040f7f7d40edaff8d784b576fd65ae95c073 # v5.5.5
         with:
-          files: lcov.info
+          files: build/crap-lcov/lcov-shard-1.info,build/crap-lcov/lcov-shard-2.info
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
