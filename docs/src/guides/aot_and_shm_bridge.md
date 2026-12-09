@@ -10,16 +10,19 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 ## 1. Building Trimmed Native Binaries
 
-**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 9 native binaries:
+**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 10 native binaries:
 
 ```bash
-./run.sh trim         # Core Strata demo (~3-4 MiB native binary)
-./run.sh gallery-trim # Interactive Widget & Milestone 11 Gallery
-./run.sh rga-trim     # RGA Spectrum Analyzer
-./run.sh vacuum-trim  # Vacuum Telemetry Monitor
-./run.sh hmi-trim     # Vacuum & Thermal Process HMI
-./run.sh studio-trim  # Strata Studio IDE + Designer
-./run.sh shm-lab-trim # SHM Dual-Process Workbench
+./run.sh trim          # Core Strata demo (~3-4 MiB native binary)
+./run.sh gallery-trim  # Interactive Widget & Milestone 11 Gallery
+./run.sh showcase-trim # Complete Platform Showcase
+./run.sh rga-trim      # RGA Spectrum Analyzer
+./run.sh vacuum-trim   # Vacuum Telemetry Monitor
+./run.sh vtools-trim   # Vacuum Units & Gauge Utility
+./run.sh plife-trim    # ParticleLife 2D Simulation
+./run.sh hmi-trim      # Vacuum & Thermal Process HMI
+./run.sh studio-trim   # Strata Studio IDE + Designer
+./run.sh shm-lab-trim  # SHM Dual-Process Workbench
 ```
 
 **Key Takeaways:**
@@ -109,7 +112,7 @@ Measured on an AMD Ryzen 9 5950X, 62 GiB RAM, Linux, Julia 1.12.7, after `Pkg.in
 | DifferentialEquations.jl | 10.7 s | 10.1 s |
 | FFTW.jl | 0.23 s | 0.23 s |
 
-The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's empty project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
+The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's root project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
 
 Those numbers are this machine only. A laptop will take longer. The trimmed UI's frame loop is not part of that compile.
 

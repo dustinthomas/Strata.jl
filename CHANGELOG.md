@@ -1,6 +1,6 @@
 # Changelog
 
-Issue numbers (`#N`) in this file point to the pre-public development archive. They do not resolve in this repository.
+Unlinked issue numbers (`#N`) in `0.2.0` point to the pre-public development archive and do not resolve in this repository.
 
 All notable changes to this project will be documented in this file.
 
@@ -9,20 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
-- ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
-- Bundled fallback TrueType fonts (`DejaVuSans.ttf`, `DejaVuSansMono.ttf`, and `LICENSE` from DejaVu 2.37) in `assets/fonts/` so text renders out of the box after `Pkg.add("Strata")` and in `scripts/package_app.jl` bundles even when system fonts are absent.
-
-### Changed
-- `SDL2_jll` and `FreeType2_jll` are now declared in `Project.toml` `[deps]` and loaded via `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` by default so `Pkg.add("Strata")` works without system SDL2/FreeType packages; custom builds are configured via `Preferences.jl` (`LocalPreferences.toml` `libsdl2_path` / `libfreetype_path`). Standalone `--trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) use a trim-only `lib_source = "system"` project to load system libraries and `STRATA_LIBFREETYPE` / `build\win-deps` directly without JLLs.
-- `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
-
-## [0.2.0] - 2026-12-02
+## [0.2.0] - 2026-12-09
 
 **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
 ### Added
+- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
+- ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
+- Bundled fallback TrueType fonts (`DejaVuSans.ttf`, `DejaVuSansMono.ttf`, and `LICENSE` from DejaVu 2.37) in `assets/fonts/` so text renders out of the box after `Pkg.add("Strata")` and in `scripts/package_app.jl` bundles even when system fonts are absent.
 - Local Windows tooling: `run.ps1`, `scripts/setup_windows_deps.ps1`, and `scripts/windows_gauntlet.ps1`.
 - Standard Julia package formalization: `LICENSE` (Apache-2.0), `CONTRIBUTING.md`, `CHANGELOG.md`, `test/Project.toml` (`Pkg.test()` support), and `docs/Project.toml`.
 - Complete standard Julia docstrings with `jldoctest` examples for the `Strata` module and all exported symbols.
@@ -47,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Streaming shared-memory string table channel (`shm_publish_table!`, `shm_reader_table_cell`, `shm_reader_table_cell!`) with 4-byte-aligned cell strides and `0 B/frame` reads.
   - Async RPC slots (`RpcStatus`, `RPC_IDLE`, `RPC_RUNNING`, `RPC_DONE`, `RPC_FAILED`, `RPC_CANCELLED`, `ShmRpcState`, `shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`, `shm_worker_update_rpc!`) requiring explicit non-zero `req_id`.
   - Trim-safe worker process supervision (`ShmWorkerProcess`, `shm_check_and_restart!`) and Model 2 worker sysimage builder (`./run.sh shm-sysimage`).
-- Windows setup guide for installing FreeType (`freetype.dll`) and setting `STRATA_LIBFREETYPE` (#102).
+- Windows setup guide (`docs/src/windows_setup.md`), now covering `FreeType2_jll` default loading and trim-only `STRATA_LIBFREETYPE` (#102).
 - `begin_table!` accepts an optional `row_key` so inline edits stay on the right record when rows move (#81).
 - `load_png` accepts a `verify` keyword to turn off checksum checks (#84).
 - On Windows, `IOPollEndpoint` now does non-blocking serial I/O on COM ports, including `COM10` and above, and on `PIPE_NOWAIT` named pipes (`io_open_serial!`, `io_poll_read!`, `io_write`, `io_close!`) (#92).
@@ -56,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SpriteQuad` and audio loading (`load_audio`); FIFOs and other non-regular files are refused, as are files over 64 MiB.
 
 ### Changed
+- `SDL2_jll` and `FreeType2_jll` are now declared in `Project.toml` `[deps]` and loaded via `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` by default so `Pkg.add("Strata")` works without system SDL2/FreeType packages; custom builds are configured via `Preferences.set_preferences!` on `Strata.SDL2_jll` / `Strata.FreeType2_jll` (`libsdl2_path` / `libfreetype_path` in `LocalPreferences.toml`, followed by a Julia restart). Standalone `--trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) use a trim-only `lib_source = "system"` project to load system libraries and `STRATA_LIBFREETYPE` / `build\win-deps` directly without JLLs.
+- `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
 - Interactive demo helpers (`DemoState`, `init_particles`, `step_demo!`, `build_demo_list!`, `render_demo!`, `render_demo_tiled!`, `record_frame_time!`) are no longer exported. Call them as `Strata.name` (#134).
 - `load_png` now checks the CRC-32 of the IHDR, PLTE, IDAT, tRNS and IEND chunks and the zlib Adler-32 checksum by default, and refuses corrupt files that used to load. Pass `verify = false` to skip the checks (#84).
 - POSIX shared-memory bridges are now created owner-only (0600). A stale bridge left by a crash of your own process is recovered automatically, and attaching to one owned by another user is refused (#91).
@@ -91,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ShmBridge v2 RPC Seqlock:** Fail closed in `shm_rpc_progress` when the 64-retry `HOST_SEQ` or `RESP_SEQ` seqlock cap is exhausted (returning `RPC_IDLE` / `RPC_RUNNING` with zeroed payload fields instead of torn reads) and heal odd `RESP_SEQ` parity monotonically forward (#65).
 - Table inline edits now verify row identity before committing instead of relying on visible row index or row count, preventing wrong-record commits on same-frame or scrolled-out shifts of distinct rows and allowing inline editing while rows are appended (#81, #77).
 - `shm_attach` now rejects a malformed or undersized header with an error instead of crashing (#91).
+- Linux theme probe now spawns through a tiny `x86_64` subreaper (`PR_SET_CHILD_SUBREAPER`) helper so `setsid` double-fork descendants are still reaped when the 20 ms `/proc` scan budget expires ([#23](https://github.com/dustinthomas/Strata.jl/pull/23)).
 
 ## [0.1.0] - 2026-11-24
 
@@ -102,3 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cross-Process Shared-Memory Bridge (`Milestone 9`):** Zero-copy `ShmBridge` triple-buffered `/dev/shm` IPC (`ShmCmdRing`, UTF-8 `LogRing`) pairing `~4 MiB` `--trim=safe` UIs with stock-Julia workers.
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
+
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dustinthomas/Strata.jl/releases/tag/v0.2.0

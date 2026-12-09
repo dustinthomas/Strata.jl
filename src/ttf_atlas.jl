@@ -837,7 +837,8 @@ Returns [`empty_sdf_atlas`](@ref) if `path` cannot be opened.
 
 Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
 version 2.x (struct offsets are only validated for FreeType 2); override `FreeType2_jll` via
-`Preferences.jl` (`libfreetype_path`) to point to a FreeType 2.x library.
+`Preferences.jl` (`libfreetype_path`) or, in `lib_source = "system"` Windows `--trim=safe` builds,
+set `STRATA_LIBFREETYPE` to the absolute path of a FreeType 2.x library.
 """
 function load_sdf_font(path::String; base_px::Int = 40, atlas_size::Int = 1536,
                        mono_path::String = default_system_mono_font_path(),

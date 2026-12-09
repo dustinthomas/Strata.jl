@@ -39,6 +39,8 @@ These milestones are in the tree and listed in [CHANGELOG.md](https://github.com
 
 ## Linux Packages
 
+`Pkg.add("Strata")` installs `SDL2_jll`, `FreeType2_jll`, and bundled fallback DejaVu fonts (`assets/fonts/`) automatically. The distro development packages below are needed for standalone `--trim=safe` builds (`lib_source = "system"`, `gcc`) and contributor/distro test suites (`./run.sh test`, `Pkg.test()`):
+
 ```bash
 # Ubuntu / Debian
 sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc
@@ -101,6 +103,7 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | :--- | :--- |
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard `Pkg.test()` suite |
 | `./run.sh test` | Unit, `isbits`, layout, static-dispatch (`code_typed`), and dependency-rule tests |
+| `./run.sh prepush` | Fast additive pre-push sanity checks (`scripts/prepush_check.jl`; never replaces a gate) |
 | `./run.sh test-png-bounds` | `test/test_png_decode.jl` with `--check-bounds=yes` |
 | `./run.sh app` | Golden visual regression plus headless CPU zero-allocation checks |
 | `./run.sh e2e-ui` | Deterministic multi-frame synthetic `InputState` replay (CPU and OpenGL 3.3) |

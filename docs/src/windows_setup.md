@@ -8,12 +8,15 @@ CurrentModule = Strata
 
 On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging or `STRATA_LIBFREETYPE` environment variable is required.
 
-To use a custom local build of FreeType or SDL2 instead of the JLL artifacts, configure `LocalPreferences.toml` via `Preferences.jl`:
+To use a custom local build of FreeType or SDL2 instead of the JLL artifacts, install `Preferences`, call `set_preferences!` on `FreeType2_jll` / `SDL2_jll`, and **restart Julia** for the compile-time preferences to take effect:
 
 ```julia
+using Pkg
+Pkg.add("Preferences")
 using Preferences, Strata
 set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => raw"C:\deps\freetype-2.13.3\freetype.dll"; force = true)
 set_preferences!(Strata.SDL2_jll, "libsdl2_path" => raw"C:\deps\SDL2\SDL2.dll"; force = true)
+# Restart Julia after setting these preferences.
 ```
 
 ## Standalone `--trim=safe` Executables (`STRATA_LIBFREETYPE` & `build\win-deps`, Trim-Only)
@@ -22,7 +25,8 @@ Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system
 
 1. **`STRATA_LIBFREETYPE` set (non-empty):** must be an absolute path (drive-qualified or UNC); never falls back to the executable directory or searches CWD/`PATH`.
 2. **`STRATA_LIBFREETYPE` unset or empty:** searches only the directory containing the running `.exe` (`GetModuleFileNameW`) for `freetype.dll`, then `libfreetype-6.dll`.
-3. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` for local trimmed `.exe` runs.
+3. **`SDL2.dll` lookup:** standalone trimmed executables load `SDL2.dll` via standard Win32 DLL resolution (place `SDL2.dll` next to the `.exe` or on `PATH`).
+4. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` (with `build\win-deps` on `PATH`) for local trimmed `.exe` runs.
 
 ## Tested FreeType Versions
 
