@@ -11,6 +11,21 @@ function _o9_load_module(path::String, mod_sym::Symbol)
     return sb
 end
 
+macro _o9_with_testset(ts, body)
+    if isdefined(Test, Symbol("@with_testset"))
+        return esc(:(Test.@with_testset $ts $body))
+    else
+        return esc(quote
+            Test.push_testset($ts)
+            try
+                $body
+            finally
+                Test.pop_testset()
+            end
+        end)
+    end
+end
+
 function _o9_rewrite_runtests_body(ex)
     ex isa Expr || return ex
     if ex.head === :macrocall && length(ex.args) >= 4 && ex.args[1] == Symbol("@testset")
@@ -20,15 +35,25 @@ function _o9_rewrite_runtests_body(ex)
             ts_name == "Runtime shard include count guard" ||
             ts_name == "Runtime worker include count guard"
         )
-            return quote
-                push!(_SB_GUARD_TS, $ts_name)
-                let _gts = Test.DefaultTestSet($ts_name)
-                    Test.push_testset(_gts)
-                    try
-                        $(ts_body)
-                    finally
-                        Test.pop_testset()
+            if isdefined(Test, Symbol("@with_testset"))
+                return quote
+                    push!(_SB_GUARD_TS, $ts_name)
+                    let _gts = Test.DefaultTestSet($ts_name)
+                        Test.@with_testset _gts $(ts_body)
                         Test.record(_SB_OUTER_TS, _gts)
+                    end
+                end
+            else
+                return quote
+                    push!(_SB_GUARD_TS, $ts_name)
+                    let _gts = Test.DefaultTestSet($ts_name)
+                        Test.push_testset(_gts)
+                        try
+                            $(ts_body)
+                        finally
+                            Test.pop_testset()
+                            Test.record(_SB_OUTER_TS, _gts)
+                        end
                     end
                 end
             end
@@ -78,15 +103,12 @@ function _o9_eval_runtests_gating(rt_path::String, env_map::Dict{String, String}
     Base.eval(sb, :(flush(::IO) = nothing))
 
     rewritten = _o9_rewrite_runtests_body(outer_body)
-    Test.push_testset(outer_ts)
-    try
+    @_o9_with_testset outer_ts begin
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 Base.eval(sb, rewritten)
             end
         end
-    finally
-        Test.pop_testset()
     end
 
     tc = Test.get_test_counts(outer_ts)
@@ -187,15 +209,12 @@ end
 function _o9_scratch_counts(f)
     ts = Test.DefaultTestSet("o9 scratch")
     local result
-    Test.push_testset(ts)
-    try
+    @_o9_with_testset ts begin
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 result = f()
             end
         end
-    finally
-        Test.pop_testset()
     end
     tc = Test.get_test_counts(ts)
     return (

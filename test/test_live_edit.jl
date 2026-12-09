@@ -446,8 +446,16 @@ function _live_foreign_args(ci, sym::Symbol)
             fc = ex isa Expr && ex.head === :(=) && length(ex.args) >= 2 ? ex.args[2] : ex
             fc isa Expr && fc.head === :foreigncall && length(fc.args) >= 3 || continue
             t = fc.args[1]
-            t isa Expr && length(t.args) >= 2 || continue
-            raw = t.args[2]
+            t = t isa QuoteNode ? t.value : t
+            raw = if t isa Expr && t.head === :call && length(t.args) >= 2
+                t.args[2]
+            elseif t isa Expr && t.head === :tuple && !isempty(t.args)
+                t.args[1]
+            elseif t isa Tuple && !isempty(t)
+                t[1]
+            else
+                continue
+            end
             got = raw isa QuoteNode ? raw.value : raw
             got === sym || continue
             nargs = fc.args[3] isa Core.SimpleVector ? length(fc.args[3]) : 0

@@ -297,7 +297,7 @@ function run_test_jobs(;
     try
         if !fixture_mode
             # Precompile Strata once before spawning parallel workers so workers hit warm caches.
-            pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
+            pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile(; strict = true)"`; dir = root_abs)
             pre_lp = _load_path_with_stdlib()
             if pre_lp !== nothing
                 pre_cmd = addenv(pre_cmd, "JULIA_LOAD_PATH" => pre_lp)
