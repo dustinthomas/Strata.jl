@@ -174,7 +174,8 @@ function _trim_collect_tree_files(dir::AbstractString, rel_prefix::String)::Vect
     isdir(dir) || return Tuple{String, String}[]
     out = Tuple{String, String}[]
     for (rpath, dirs, files) in walkdir(dir; follow_symlinks = false)
-        filter!(d -> d != "target" && !startswith(d, "."), dirs)
+        has_cargo = isfile(joinpath(rpath, "Cargo.toml"))
+        filter!(d -> !startswith(d, ".") && !(has_cargo && d == "target"), dirs)
         rrel = relpath(rpath, dir)
         for fn in files
             (startswith(fn, ".") || endswith(fn, ".cov") || endswith(fn, ".lcov")) && continue

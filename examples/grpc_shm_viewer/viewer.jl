@@ -187,7 +187,7 @@ function (@main)(args::Vector{String})::Cint
     end
 
     shm_name, seconds = _gv_parse_flags(args)
-    has_frames_flag = any(a -> a == "--frames" || startswith(a, "--frames="), args)
+    has_frames_flag = any(a -> startswith(a, "--frames="), args)
     target_frames = cfg.frames
     pace_us = UInt32(0)
     if cfg.headless && seconds > 0.0

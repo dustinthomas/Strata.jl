@@ -534,6 +534,27 @@ end
     @test !occursin("/tmp/probe_png_trim.png", probe_src)
     @test !occursin("strata_probe_png_trim.png", probe_src)
     @test !occursin("mktemp -d)", run_sh_src)
+
+    # 7. _trim_collect_tree_files skips Cargo target/ only when parent has Cargo.toml (N1)
+    mktempdir() do td
+        cargo_dir = joinpath(td, "rust")
+        mkpath(joinpath(cargo_dir, "target", "release"))
+        write(joinpath(cargo_dir, "Cargo.toml"), "[package]\nname = \"x\"\n")
+        write(joinpath(cargo_dir, "target", "release", "blob"), "skipme")
+
+        non_cargo_dir = joinpath(td, "julia_ex")
+        mkpath(joinpath(non_cargo_dir, "target"))
+        write(joinpath(non_cargo_dir, "target", "x.jl"), "println(1)\n")
+
+        mkpath(joinpath(td, ".hidden"))
+        write(joinpath(td, ".hidden", "secret.jl"), "println(2)\n")
+
+        collected = first.(_TrimBuildHelperTest._trim_collect_tree_files(td, "examples"))
+        @test ("examples/rust/Cargo.toml" in collected)
+        @test !("examples/rust/target/release/blob" in collected)
+        @test ("examples/julia_ex/target/x.jl" in collected)
+        @test !("examples/.hidden/secret.jl" in collected)
+    end
 end
 
 @testset "Issue #82: Windows platform_temp_dir validation & UNC paths" begin

@@ -106,4 +106,4 @@ Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots an
 
 ## 11. gRPC + ShmBridge + `juliac --trim=safe` (`examples/grpc_shm_viewer/`)
 
-Streams synthetic waveforms and `128x128` `ARGB8888` frames over gRPC into a `ShmBridge` region read at `0 B/frame` by a `--trim=safe` Strata viewer (with an optional Rust sidecar + client workspace under `examples/grpc_shm_viewer/rust/`). See the [gRPC + ShmBridge + Trim guide](guides/grpc_shm_trim.md).
+Streams live waveforms and `128x128` `ARGB8888` textures over gRPC into a [`ShmBridge`](@ref) region read at `0 B/frame` by a `juliac --experimental --trim=safe` Strata viewer (with an optional isolated Rust sidecar + client workspace under `examples/grpc_shm_viewer/rust/` and a pure-Julia worker example in `examples/grpc_shm_viewer/julia_worker_example.jl`). See the [gRPC + ShmBridge + Trim tutorial](guides/grpc_shm_trim.md).
