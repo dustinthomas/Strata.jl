@@ -447,11 +447,12 @@ function _live_foreign_args(ci, sym::Symbol)
             fc isa Expr && fc.head === :foreigncall && length(fc.args) >= 3 || continue
             t = fc.args[1]
             t = t isa QuoteNode ? t.value : t
-            raw = if t isa Expr && t.head === :call && length(t.args) >= 2
+            raw = if t isa Expr && t.head === :call && length(t.args) == 3 &&
+                     (t.args[1] === Core.tuple || t.args[1] == GlobalRef(Core, :tuple))
                 t.args[2]
-            elseif t isa Expr && t.head === :tuple && !isempty(t.args)
+            elseif t isa Expr && t.head === :tuple && length(t.args) == 2
                 t.args[1]
-            elseif t isa Tuple && !isempty(t)
+            elseif t isa Tuple && length(t) == 2
                 t[1]
             else
                 continue
@@ -461,7 +462,7 @@ function _live_foreign_args(ci, sym::Symbol)
             nargs = fc.args[3] isa Core.SimpleVector ? length(fc.args[3]) : 0
             ssas = Core.SSAValue[]
             seen_conv = false
-            for a in fc.args
+            for a in fc.args[5:end]
                 if a isa QuoteNode
                     seen_conv = true
                     continue

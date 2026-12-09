@@ -801,6 +801,41 @@ end
             @test r_pre_fail.exited
             @test r_pre_fail.rc != 0
             @test !isempty(strip(r_pre_fail.out))
+
+            # Healthy root project with a broken unused transitive dep in Manifest.toml must still exit 0
+            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nend\n")
+            broken_dep_dir = joinpath(td, "BrokenUnusedDep")
+            mkpath(joinpath(broken_dep_dir, "src"))
+            write(
+                joinpath(broken_dep_dir, "Project.toml"),
+                "name = \"BrokenUnusedDep\"\nuuid = \"99999999-8888-7777-6666-555555555555\"\nversion = \"0.1.0\"\n",
+            )
+            write(joinpath(broken_dep_dir, "src", "BrokenUnusedDep.jl"), "module BrokenUnusedDep\nfunction broken(\nend\n")
+            write(
+                joinpath(fake_proj, "Manifest.toml"),
+                """
+                manifest_format = "2.0"
+
+                [[deps.BrokenUnusedDep]]
+                path = $(repr(broken_dep_dir))
+                uuid = "99999999-8888-7777-6666-555555555555"
+                version = "0.1.0"
+
+                [[deps.Test]]
+                uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+                """,
+            )
+            log_dir_trans = joinpath(td, "env_logs_trans")
+            mkpath(log_dir_trans)
+            trans_cmd = addenv(
+                Cmd(`$julia_exe --startup-file=no --project=$_O9_ROOT -e $pre_script`; dir = _O9_ROOT),
+                "O9_ENV_LOG_DIR" => log_dir_trans,
+                "JULIA_DEPOT_PATH" => isolated_depot,
+            )
+            r_trans_ok = _o9_run_bounded(trans_cmd, 120.0; group_kill = Sys.isunix())
+            @test !r_trans_ok.timed_out
+            @test r_trans_ok.exited
+            @test r_trans_ok.rc == 0
         end
 
         # Direct unit killers for _aggregate_worker_results (isolate r.rc != 0 from summary.fail > 0)
