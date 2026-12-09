@@ -42,3 +42,58 @@ Stamp host heartbeat, atomically acquire any newly published [`ShmBridge`](@ref)
     stats.last_tex_valid = meta.tex_valid
     return true
 end
+
+function _gv_parse_flags(args::Vector{String})::Tuple{String, Float64}
+    shm_name = "/strata_grpc_example"
+    seconds = 0.0
+    i = 1
+    n = length(args)
+    while i <= n
+        a = args[i]
+        if a == "--shm" && i < n
+            val = args[i + 1]
+            isempty(val) || (shm_name = val)
+            i += 2
+            continue
+        elseif startswith(a, "--shm=")
+            val = String(SubString(a, 7))
+            isempty(val) || (shm_name = val)
+        elseif a == "--seconds" && i < n
+            v = tryparse(Float64, args[i + 1])
+            v !== nothing && (seconds = max(v, 0.0))
+            i += 2
+            continue
+        elseif startswith(a, "--seconds=")
+            v = tryparse(Float64, SubString(a, 11))
+            v !== nothing && (seconds = max(v, 0.0))
+        end
+        i += 1
+    end
+    return (shm_name, seconds)
+end
+
+function _gv_resolve_headless_timing(cfg::AppConfig, args::Vector{String}, seconds::Float64)::Tuple{AppConfig, UInt32}
+    has_frames_flag = any(a -> startswith(a, "--frames="), args)
+    target_frames = cfg.frames
+    pace_us = UInt32(0)
+    if cfg.headless && seconds > 0.0
+        if !has_frames_flag
+            target_frames = clamp(round(Int, seconds * 100.0), 1, 100_000)
+            pace_us = UInt32(10_000)
+        else
+            pace_us = unsafe_trunc(UInt32, clamp(round((seconds * 1.0e6) / max(target_frames, 1)), 0.0, 1_000_000.0))
+        end
+        cfg = AppConfig(
+            title = cfg.title,
+            width = cfg.width,
+            height = cfg.height,
+            vsync = cfg.vsync,
+            idle_wait = cfg.idle_wait,
+            headless = cfg.headless,
+            backend = cfg.backend,
+            frames = target_frames,
+            show_help = cfg.show_help,
+        )
+    end
+    return (cfg, pace_us)
+end

@@ -287,12 +287,12 @@ Stamp host heartbeat, atomically acquire any newly published [`ShmBridge`](@ref)
 end
 ```
 
-### Viewer Step & Render (`examples/grpc_shm_viewer/viewer.jl:86-156`)
+### Viewer Step & Render (`examples/grpc_shm_viewer/viewer.jl:57-127`)
 
 The step function polls `ShmBridge` and worker health; the frame builder guards `ui_image!` and `ui_plot!` on `frames_received > 0` and updates a preallocated 1-element `Vector{PlotSeriesView}` with `last_valid_len`:
 
 ```@raw html
-<!-- excerpt: examples/grpc_shm_viewer/viewer.jl:86-156 -->
+<!-- excerpt: examples/grpc_shm_viewer/viewer.jl:57-127 -->
 ```
 ```julia
 function step_grpc_viewer!(app::GrpcViewerAppState, input::InputState,

@@ -1,7 +1,7 @@
 using Test
 using Strata
 
-include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "viewer.jl"))
+include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "frame_reader.jl"))
 include(joinpath(@__DIR__, "..", "examples", "grpc_shm_viewer", "julia_worker_example.jl"))
 
 function _test_grpc_poll_alloc(host::ShmBridge, stats::GrpcFrameStats)::Int
