@@ -119,12 +119,12 @@ function _scene_inputs_dropdowns!(atlas::SDFFontAtlas)
         ui.focus.focused_id = widget_id("id_txt")
         begin_panel!(ui, "Inputs & Pickers"; padding = Edges(8.0f0))
             begin_hstack!(ui; gap = 8.0f0)
-                begin_vstack!(ui; gap = 8.0f0, width = 154.0f0)
+                begin_vstack!(ui; gap = 8.0f0, width = 180.0f0)
                     ui_text_input!(ui, widget_id("id_txt"), tb; placeholder = "Name...")
                     ui_dropdown!(ui, widget_id("id_dd"), Int32(2), dd_opts)
                     ui_combobox!(ui, widget_id("id_cb"), cb_st, cb_opts, Int32(1))
                 end_container!(ui)
-                ui_date_picker!(ui, widget_id("id_dt"), dt_val; width = 218.0f0)
+                ui_date_picker!(ui, widget_id("id_dt"), dt_val; width = 192.0f0)
             end_container!(ui)
         end_container!(ui)
         end_frame!(ui, list)
@@ -150,6 +150,10 @@ function _scene_layout_containers!(atlas::SDFFontAtlas)
                             ui_metric!(ui, "TCP", 8080.0f0; is_int = true)
                         end_form_row!(ui)
                     end_form!(ui)
+                    begin_hstack!(ui; gap = 4.0f0)
+                        ui_label!(ui, "HStack:")
+                        ui_badge!(ui, "OK")
+                    end_container!(ui)
                     ui_separator!(ui; label = "Wrap")
                     begin_wrap!(ui; gap = 4.0f0, row_gap = 4.0f0)
                         ui_badge!(ui, "A1")
@@ -254,20 +258,24 @@ function _scene_tree_scroll!(atlas::SDFFontAtlas)
     return _wg_render_scene!(400, 240, atlas, (list, vp, _) -> begin
         begin_frame!(ui, vp, _WG_DT)
         begin_panel!(ui, "Tree & Scroll"; padding = Edges(8.0f0))
-            if begin_section!(ui, widget_id("ts_sec"), "Project Hierarchy")
-                open_node, _ = begin_tree_node!(ui, widget_id("ts_root"), "src/"; default_open = true)
-                if open_node
-                    ui_tree_leaf!(ui, widget_id("ts_l1"), "rasterizer.jl"; selected = true)
-                    ui_tree_leaf!(ui, widget_id("ts_l2"), "layout_engine.jl")
-                    end_tree_node!(ui)
-                end
-                end_section!(ui)
-            end
-            begin_scroll!(ui, widget_id("ts_scr"); height = 84.0f0, horizontal = true, content_width = 640.0f0)
-                for i in 1:8
-                    ui_label!(ui, "Row $(i): deterministic content wider than viewport 0123456789ABCDEF")
-                end
-            end_scroll!(ui)
+            begin_hstack!(ui; gap = 8.0f0)
+                begin_vstack!(ui; gap = 4.0f0, width = 166.0f0)
+                    if begin_section!(ui, widget_id("ts_sec"), "Hierarchy")
+                        open_node, _ = begin_tree_node!(ui, widget_id("ts_root"), "src/"; default_open = true)
+                        if open_node
+                            ui_tree_leaf!(ui, widget_id("ts_l1"), "rasterizer.jl"; selected = true)
+                            ui_tree_leaf!(ui, widget_id("ts_l2"), "layout.jl")
+                            end_tree_node!(ui)
+                        end
+                        end_section!(ui)
+                    end
+                end_container!(ui)
+                begin_scroll!(ui, widget_id("ts_scr"); height = 180.0f0, width = 206.0f0, horizontal = true, content_width = 640.0f0)
+                    for i in 1:10
+                        ui_label!(ui, "Row $(i): deterministic content wider than viewport 0123456789ABCDEF")
+                    end
+                end_scroll!(ui)
+            end_container!(ui)
         end_container!(ui)
         end_frame!(ui, list)
         ui.theme.bg
@@ -281,7 +289,7 @@ function _scene_plot_v4_modes!(atlas::SDFFontAtlas)
     ui = UIContext(atlas, InputState())
     xs = Float64[1, 2, 3, 4, 5, 6, 7, 8]
     y_line = Float64[1.2, 2.4, 3.8, 6.5, 11.0, 18.5, 29.0, 44.0]
-    y_err = Float64[0.2, 0.3, 0.5, 0.8, 1.2, 1.8, 2.5, 3.5]
+    y_err = Float64[0.5, 1.0, 1.6, 2.8, 4.8, 8.0, 12.5, 19.0]
     y_bar = Float64[0.8, 1.5, 2.2, 3.1, 5.0, 8.2, 12.0, 19.0]
     y_scat = Float64[1.6, 2.9, 4.4, 7.2, 12.5, 21.0, 32.0, 48.0]
     s_line = PlotSeriesView[PlotSeriesView(xs, y_line, rgba(56, 189, 248); label = "Signal", y_err = y_err)]
@@ -321,15 +329,15 @@ function _scene_gauges_heatmap!(atlas::SDFFontAtlas)
     return _wg_render_scene!(440, 240, atlas, (list, vp, _) -> begin
         begin_frame!(ui, vp, _WG_DT)
         begin_panel!(ui, "Gauges & Heatmap"; padding = Edges(8.0f0))
-            begin_hstack!(ui; gap = 8.0f0)
-                begin_vstack!(ui; gap = 6.0f0, width = 180.0f0)
-                    begin_hstack!(ui; gap = 8.0f0)
-                        ui_gauge!(ui, widget_id("gh_ok"), 38.0, g_ok; width = 76.0f0, height = 76.0f0)
-                        ui_gauge!(ui, widget_id("gh_wn"), 74.0, g_warn; width = 76.0f0, height = 76.0f0)
+            begin_hstack!(ui; gap = 12.0f0)
+                begin_vstack!(ui; gap = 6.0f0, width = 156.0f0)
+                    begin_hstack!(ui; gap = 6.0f0)
+                        ui_gauge!(ui, widget_id("gh_ok"), 38.0, g_ok; width = 72.0f0, height = 72.0f0)
+                        ui_gauge!(ui, widget_id("gh_wn"), 74.0, g_warn; width = 72.0f0, height = 72.0f0)
                     end_container!(ui)
-                    ui_gauge!(ui, widget_id("gh_fl"), 93.0, g_flt; width = 76.0f0, height = 76.0f0)
+                    ui_gauge!(ui, widget_id("gh_fl"), 93.0, g_flt; width = 72.0f0, height = 72.0f0)
                 end_container!(ui)
-                ui_heatmap!(ui, widget_id("gh_hm"), hs, mat; width = 210.0f0, height = 180.0f0)
+                ui_heatmap!(ui, widget_id("gh_hm"), hs, mat; width = 200.0f0, height = 176.0f0)
             end_container!(ui)
         end_container!(ui)
         end_frame!(ui, list)
@@ -344,12 +352,12 @@ function _scene_color_picker_markdown!(atlas::SDFFontAtlas)
     ui = UIContext(atlas, InputState())
     cp_st = ColorPickerState(rgba(56, 189, 248))
     md_text = "# Strata UI\n- **Zero alloc** CPU\n- `isbits` commands"
-    wrap_text = "Wrapped text block verifying deterministic word wrapping inside panel bounds."
+    wrap_text = "Wrapped text inside panel bounds."
     return _wg_render_scene!(440, 240, atlas, (list, vp, _) -> begin
         begin_frame!(ui, vp, _WG_DT)
         begin_panel!(ui, "Color Picker & Markdown"; padding = Edges(8.0f0))
             begin_hstack!(ui; gap = 10.0f0)
-                ui_color_picker!(ui, widget_id("cpm_cp"), cp_st; width = 190.0f0)
+                ui_color_picker!(ui, widget_id("cpm_cp"), cp_st; width = 176.0f0)
                 begin_vstack!(ui; gap = 6.0f0, weight = 1.0f0)
                     ui_markdown!(ui, widget_id("cpm_md"), md_text)
                     ui_separator!(ui)

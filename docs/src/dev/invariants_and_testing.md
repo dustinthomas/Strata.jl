@@ -66,7 +66,8 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/font.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
 | `src/font_atlas.jl` | `test/runtests.jl` (`SDFFontAtlas`, `measure_text_width`, `draw_sdf_*!`) |
 | `src/drawlist.jl` | `test/runtests.jl` (clipping, `hit_test`, `code_typed`) |
-| `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `test/widget_golden_regression.jl` |
+| `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/ui_containers.jl`, `src/ui_controls.jl`, `src/ui_widgets.jl`, `src/ui_plots.jl`, `src/ui_table.jl`, `src/ui_heatmap.jl`, `src/ui_code_editor.jl`, `src/ui_chrome.jl`, `src/ui_desktop.jl` | `test/widget_golden_regression.jl` |
 | `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/runtests.jl` |
 | `src/ui_overlays.jl`, `src/ui_widgets.jl` | `test/test_input_focus.jl`, `test/overlay_widgets_tests.jl`, `test/test_modal_textarea.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_plots.jl` | `test/test_plots.jl`, `test/test_plots_v3.jl`, `test/test_menus_plotv2.jl` |
@@ -108,7 +109,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 
 ## Per-widget golden regression
 
-- `test/widget_golden_regression.jl` renders 12 deterministic Tier-1 widget scenes on `BACKEND_CPU` and `Tiled CPU` using `empty_sdf_atlas()` (5×7 bitmap font), asserting `0 B` steady-state execution, `fb_seq.pixels == fb_tiled.pixels`, and bit-exact match (`channel_tol = 0`, `max_diff_frac = 0.0`) against `test/golden/widgets/*.png`.
+- `test/widget_golden_regression.jl` renders 12 deterministic Tier-1 widget scenes on `BACKEND_CPU` and `Tiled CPU` using `empty_sdf_atlas()` (5×7 bitmap font), asserting `@allocated execute! == 0` when rasterizing a populated `DrawList` after two warmup frames (it does not measure `begin_frame!` or widget build), `fb_seq.pixels == fb_tiled.pixels`, and bit-exact match (`channel_tol = 0`, `max_diff_frac = 0.0`) against `test/golden/widgets/*.png`.
 - Regenerate baselines with `./run.sh update-golden-widgets` (or `.\run.ps1 update-golden-widgets`, or `STRATA_UPDATE_GOLDENS=1`).
 - On mismatch, `<name>.actual.png` and `<name>.diff.png` are written to `build/golden_diffs/` (never into `test/golden/`). In `.github/workflows/ci.yml`, `unit-tests` uploads `build/golden_diffs/` as an artifact on failure.
 - On Windows, if `test/golden/widgets/windows/<name>.png` exists, comparisons use it; otherwise they fall back to the default `test/golden/widgets/<name>.png`. Update mode writes to `windows/<name>.png` only when `STRATA_GOLDEN_OS_BASELINE=1` or `--update-os-golden` is explicitly passed.

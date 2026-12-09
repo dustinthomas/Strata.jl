@@ -28,6 +28,15 @@ jobs:
       - name: Run unit, invariant & platform abstraction tests
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
+      - name: Upload widget golden diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: golden-diffs-cross-platform
+          path: build/golden_diffs/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Build and smoke-check --trim=safe binary (Unix)
         run: |
           ./run.sh trim
