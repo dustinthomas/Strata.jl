@@ -802,8 +802,10 @@ end
             @test r_pre_fail.rc != 0
             @test !isempty(strip(r_pre_fail.out))
 
-            # Healthy root project with a broken unused transitive dep in Manifest.toml must still exit 0
-            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nend\n")
+            # Healthy root project with a reachable broken unused transitive dep in Manifest.toml must still exit 0
+            # (MiniEnvProj -> DirectGoodDep -> BrokenUnusedDep, without `using BrokenUnusedDep`).
+            direct_dep_dir = joinpath(td, "DirectGoodDep")
+            mkpath(joinpath(direct_dep_dir, "src"))
             broken_dep_dir = joinpath(td, "BrokenUnusedDep")
             mkpath(joinpath(broken_dep_dir, "src"))
             write(
@@ -812,13 +814,30 @@ end
             )
             write(joinpath(broken_dep_dir, "src", "BrokenUnusedDep.jl"), "module BrokenUnusedDep\nfunction broken(\nend\n")
             write(
+                joinpath(direct_dep_dir, "Project.toml"),
+                "name = \"DirectGoodDep\"\nuuid = \"22222222-3333-4444-5555-666666666666\"\nversion = \"0.1.0\"\n\n[deps]\nBrokenUnusedDep = \"99999999-8888-7777-6666-555555555555\"\n",
+            )
+            write(joinpath(direct_dep_dir, "src", "DirectGoodDep.jl"), "module DirectGoodDep\nend\n")
+            write(
+                joinpath(fake_proj, "Project.toml"),
+                "name = \"MiniEnvProj\"\nuuid = \"11111111-2222-3333-4444-555555555555\"\nversion = \"0.1.0\"\n\n[deps]\nDirectGoodDep = \"22222222-3333-4444-5555-666666666666\"\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n",
+            )
+            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nusing DirectGoodDep\nend\n")
+            write(
                 joinpath(fake_proj, "Manifest.toml"),
                 """
+                julia_version = "$(VERSION)"
                 manifest_format = "2.0"
 
                 [[deps.BrokenUnusedDep]]
                 path = $(repr(broken_dep_dir))
                 uuid = "99999999-8888-7777-6666-555555555555"
+                version = "0.1.0"
+
+                [[deps.DirectGoodDep]]
+                deps = ["BrokenUnusedDep"]
+                path = $(repr(direct_dep_dir))
+                uuid = "22222222-3333-4444-5555-666666666666"
                 version = "0.1.0"
 
                 [[deps.Test]]
