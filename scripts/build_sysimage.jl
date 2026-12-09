@@ -1,6 +1,6 @@
 # Build a PackageCompiler.jl sysimage for Strata.
 # Uses an isolated build environment in scripts/sysimage_env so the main
-# Strata Project.toml stays 100% zero-dependency.
+# Strata Project.toml declares only SDL2_jll + FreeType2_jll runtime binaries (no other package dependencies).
 # Usage: julia scripts/build_sysimage.jl
 
 using Pkg

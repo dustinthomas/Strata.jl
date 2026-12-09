@@ -368,7 +368,7 @@ end
                     @test occursin(r"(?m)^\s+restore-keys:.*\r?\n\s+.*julia-1\.12-deps-", jl_steps[1])
                     @test !occursin("~/.julia/compiled", jl_steps[1])
                 else
-                    @test occursin(r"(?m)^\s+key:\s*.*julia-1\.12-\$\{\{", jl_steps[1])
+                    @test occursin(r"(?m)^\s+key:\s*.*julia-(?:1\.12|\$\{\{\s*matrix\.julia-version\s*\}\})-\$\{\{", jl_steps[1])
                 end
             end
         end

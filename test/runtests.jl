@@ -510,9 +510,15 @@ end
         src_dir = normpath(joinpath(@__DIR__, "..", "src"))
         core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
         core_forbidden = (
+            ("SDL2_jll", r"\bSDL2_jll\b"),
+            ("libsdl2", r"\blibsdl2\b"),
+            ("_sdl_ccall", r"\b_sdl_ccall\b"),
             ("LIBSDL2", r"\bLIBSDL2\b"),
             ("SDLWindow", r"\bSDLWindow\b"),
             ("SDL_", r"\bSDL_"),
+            ("FreeType2_jll", r"\bFreeType2_jll\b"),
+            ("libfreetype", r"\blibfreetype\b"),
+            ("_ft_ccall", r"\b_ft_ccall\b"),
             ("LIBFREETYPE", r"\bLIBFREETYPE\b"),
             ("FT_", r"\bFT_"),
             ("GLBackend", r"\bGLBackend\b"),
@@ -532,9 +538,15 @@ end
 
         raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "png_export.jl", "png_decode.jl")
         raster_forbidden = (
+            ("SDL2_jll", r"\bSDL2_jll\b"),
+            ("libsdl2", r"\blibsdl2\b"),
+            ("_sdl_ccall", r"\b_sdl_ccall\b"),
             ("LIBSDL2", r"\bLIBSDL2\b"),
             ("SDLWindow", r"\bSDLWindow\b"),
             ("SDL_", r"\bSDL_"),
+            ("FreeType2_jll", r"\bFreeType2_jll\b"),
+            ("libfreetype", r"\blibfreetype\b"),
+            ("_ft_ccall", r"\b_ft_ccall\b"),
             ("LIBFREETYPE", r"\bLIBFREETYPE\b"),
             ("GLBackend", r"\bGLBackend\b"),
             ("GLProcs", r"\bGLProcs\b"),
