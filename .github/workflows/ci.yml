@@ -234,6 +234,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-julia-1.12-deps-
 
+      - name: Precompile Strata
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
       - name: Collect sharded line coverage (pkgimages=no)
         env:
           STRATA_TEST_SHARD: ${{ matrix.shard }}/2
