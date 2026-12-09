@@ -265,13 +265,17 @@
         @test u16[end] == UInt16(0)
         @test Strata._win_utf16_to_utf8(u16, length(u16) - 1) == u_str
 
-        if Strata._FT_USE_WIN_LOADER
+        if Sys.iswindows()
             _win_is_loaded(p::String)::Bool = begin
                 w = Strata._win_utf8_to_utf16z(p)
                 GC.@preserve w ccall((:GetModuleHandleW, "kernel32.dll"), Ptr{Cvoid}, (Ptr{UInt16},), pointer(w)) != C_NULL
             end
 
-            pr_real = Strata._ft_load_win_procs()
+            _win_ft_seed = isempty(get(ENV, "STRATA_LIBFREETYPE", "")) && !Strata._FT_USE_WIN_LOADER ?
+                Strata.FreeType2_jll.libfreetype : get(ENV, "STRATA_LIBFREETYPE", "")
+            pr_real = withenv("STRATA_LIBFREETYPE" => (isempty(_win_ft_seed) ? nothing : _win_ft_seed)) do
+                Strata._ft_load_win_procs()
+            end
             real_ft_path = try
                 Strata._win_module_path(pr_real.handle)
             finally
@@ -279,15 +283,21 @@
             end
             @test !isempty(real_ft_path) && isfile(real_ft_path)
 
-            pr_decoy = Strata._ft_load_win_procs()
+            pr_decoy = withenv("STRATA_LIBFREETYPE" => real_ft_path) do
+                Strata._ft_load_win_procs()
+            end
             try
                 modp = Strata._win_module_path(pr_decoy.handle)
                 @test !isempty(modp)
                 decoy_env = "C:\\decoy\\not-the-loaded-freetype.dll"
-                withenv("STRATA_LIBFREETYPE" => decoy_env) do
-                    got = Strata._ft_loaded_lib_path(pr_decoy)
-                    @test got == modp
-                    @test got != decoy_env
+                @test Strata._ft_choose_loaded_lib_path(modp, decoy_env, Strata.LIBFREETYPE) == modp
+                @test Strata._ft_choose_loaded_lib_path(modp, decoy_env, Strata.LIBFREETYPE) != decoy_env
+                if Strata._FT_USE_WIN_LOADER
+                    withenv("STRATA_LIBFREETYPE" => decoy_env) do
+                        got = Strata._ft_loaded_lib_path(pr_decoy)
+                        @test got == modp
+                        @test got != decoy_env
+                    end
                 end
             finally
                 Strata._ft_close_win_procs(pr_decoy)
@@ -1229,16 +1239,17 @@
                             [FreeType2_jll]
                             libfreetype_path = "$(_shim_toml_esc(shim_lib))"
                             """)
-                            _julia_depot = get(ENV, "JULIA_DEPOT_PATH", joinpath(homedir(), ".julia"))
+                            _shim_lp_sep = Sys.iswindows() ? ";" : ":"
                             shim_env = _shim_clean_env(
-                                "JULIA_LOAD_PATH" => "@:@stdlib",
+                                "JULIA_LOAD_PATH" => join(["@", "@stdlib"], _shim_lp_sep),
                                 "STRATA_FT_SHIM_LOG" => shim_log,
                                 "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
                                 "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td,
-                                "JULIA_DEPOT_PATH" => _julia_depot,
                             )
-                            # Ensure shim_proj can resolve Strata + FreeType2_jll from the parent repo's Manifest
-                            cp(joinpath(proj_dir, "Manifest.toml"), joinpath(shim_proj, "Manifest.toml"); force = true)
+                            _active_manifest = joinpath(dirname(shim_project), "Manifest.toml")
+                            _repo_manifest = joinpath(proj_dir, "Manifest.toml")
+                            _seed_manifest = isfile(_active_manifest) ? _active_manifest : _repo_manifest
+                            isfile(_seed_manifest) && cp(_seed_manifest, joinpath(shim_proj, "Manifest.toml"); force = true)
                             run(`$(Base.julia_cmd()) --startup-file=no --project=$shim_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $proj_dir`)
                             run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$shim_proj $child_jl $fpath $mpath $bpath $shim_log $res_txt $pager_log`, shim_env))
                             @test isfile(res_txt)
@@ -1256,7 +1267,7 @@
                             @test occursin(shim_lib, msg1)
                             @test occursin("FreeType 2.x", msg1)
                             @test occursin("libfreetype_path", msg1)
-    
+
                             @test get(kv, "ok2", "") == "true"
                             @test get(kv, "i2", "") == "2"
                             @test get(kv, "d2", "") == "2"
@@ -1274,6 +1285,86 @@
                             @test get(kv, "pd190", "") == "1"
                             @test get(kv, "pn190", "") == "0"
                     end
+
+                    # Verify Module-overload Preferences override from a Strata+Preferences-only project
+                    # (no FreeType2_jll in Project.toml [deps] initially).
+                    pref_proj = joinpath(shim_td, "pref_only_proj")
+                    mkpath(pref_proj)
+                    _pref_manifest = isfile(joinpath(dirname(shim_project), "Manifest.toml")) ?
+                        joinpath(dirname(shim_project), "Manifest.toml") : joinpath(proj_dir, "Manifest.toml")
+                    isfile(_pref_manifest) && cp(_pref_manifest, joinpath(pref_proj, "Manifest.toml"); force = true)
+                    _pref_lp = join(["@", "@stdlib"], Sys.iswindows() ? ';' : ':')
+                    _pref_env = _shim_clean_env(
+                        "JULIA_LOAD_PATH" => _pref_lp,
+                        "STRATA_FT_SHIM_LOG" => shim_log,
+                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
+                        "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td,
+                    )
+                    run(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull); Pkg.add("Preferences"; preserve=Pkg.PRESERVE_ALL, io=devnull)' $proj_dir`)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj -e 'using Preferences, Strata; set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => ARGS[1]; force = true)' $shim_lib`, _pref_env))
+                    @test isfile(joinpath(pref_proj, "LocalPreferences.toml"))
+                    @test occursin("FreeType2_jll", read(joinpath(pref_proj, "Project.toml"), String))
+                    pref_out = joinpath(shim_td, "pref_out.txt")
+                    pref_jl = joinpath(shim_td, "run_pref.jl")
+                    write(pref_jl, """
+                    using Strata
+                    function _run_pref(fpath, mpath, bpath, out_path)
+                        msg = ""
+                        try
+                            load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath, bold_path = bpath, use_cache = false)
+                        catch e
+                            msg = e isa ErrorException ? e.msg : string(e)
+                        end
+                        open(out_path, "w") do io
+                            println(io, Strata.FreeType2_jll.libfreetype)
+                            println(io, replace(msg, '\\n' => ' '))
+                        end
+                    end
+                    _run_pref(ARGS[1], ARGS[2], ARGS[3], ARGS[4])
+                    """)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$pref_proj $pref_jl $fpath $mpath $bpath $pref_out`, _pref_env))
+                    pref_lines = readlines(pref_out)
+                    @test !isempty(pref_lines) && pref_lines[1] == shim_lib
+                    @test length(pref_lines) >= 2 && occursin("3.7.11", pref_lines[2])
+                    @test occursin(shim_lib, pref_lines[2])
+
+                    # Verify lib_source = "system" direct-load subprocess (zero JLLs loaded)
+                    sys_proj = joinpath(shim_td, "sys_proj")
+                    mkpath(sys_proj)
+                    write(joinpath(sys_proj, "LocalPreferences.toml"), """
+                    [Strata]
+                    lib_source = "system"
+                    """)
+                    isfile(_pref_manifest) && cp(_pref_manifest, joinpath(sys_proj, "Manifest.toml"); force = true)
+                    run(`$(Base.julia_cmd()) --startup-file=no --project=$sys_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $proj_dir`)
+                    sys_out = joinpath(shim_td, "sys_out.txt")
+                    _sys_ft_env = Sys.iswindows() ?
+                        (isempty(get(ENV, "STRATA_LIBFREETYPE", "")) ? Strata.FreeType2_jll.libfreetype : get(ENV, "STRATA_LIBFREETYPE", "")) :
+                        ""
+                    _sys_env = Sys.iswindows() ?
+                        _shim_clean_env("JULIA_LOAD_PATH" => _pref_lp, "STRATA_LIBFREETYPE" => _sys_ft_env,
+                                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td) :
+                        _shim_clean_env("JULIA_LOAD_PATH" => _pref_lp,
+                                        "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
+                                        "XDG_CACHE_HOME" => cache_td, "HOME" => cache_td)
+                    run(setenv(`$(Base.julia_cmd()) --startup-file=no --project=$sys_proj -e '
+                        using Strata
+                        mods = Set(nameof.(values(Base.loaded_modules)))
+                        a = load_sdf_font(ARGS[1]; base_px = 40, atlas_size = 1536, mono_path = ARGS[2], bold_path = ARGS[3], use_cache = false)
+                        open(ARGS[4], "w") do io
+                            println(io, "lib_source=", Strata._LIB_SOURCE)
+                            println(io, "has_ft_jll=", :FreeType2_jll in mods)
+                            println(io, "has_sdl_jll=", :SDL2_jll in mods)
+                            println(io, "win_loader=", Strata._FT_USE_WIN_LOADER)
+                            println(io, "atlas_loaded=", a.loaded)
+                        end
+                    ' $fpath $mpath $bpath $sys_out`, _sys_env))
+                    sys_kv = _shim_kv(sys_out)
+                    @test get(sys_kv, "lib_source", "") == "system"
+                    @test get(sys_kv, "has_ft_jll", "") == "false"
+                    @test get(sys_kv, "has_sdl_jll", "") == "false"
+                    @test get(sys_kv, "win_loader", "") == string(Sys.iswindows())
+                    @test get(sys_kv, "atlas_loaded", "") == "true"
                 end
             end
         end

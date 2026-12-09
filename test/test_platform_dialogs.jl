@@ -240,4 +240,11 @@ end
     @test startswith(cmd_mac, "osascript")
     cmd_win = platform_build_file_dialog_cmd(:windows, "Pick Folder", "", "", 0x02)
     @test occursin("FolderBrowserDialog", cmd_win)
+
+    # Macro hygiene: @_sdl_ccall / @_ft_ccall must resolve SDL2_jll/FreeType2_jll/LIBSDL2/LIBFREETYPE
+    # inside Strata even when expanded and evaluated from Main (e.g. test_live_edit.jl on Windows).
+    @test Core.eval(Main, :(Strata.@_sdl_ccall(:SDL_GetHint, Ptr{UInt8}, (Cstring,), "SDL_RENDER_DRIVER"))) isa Ptr{UInt8}
+    ft_ref = Ref{Ptr{Cvoid}}(C_NULL)
+    @test Core.eval(Main, :(Strata.@_ft_ccall(:FT_Init_FreeType, Cint, (Ref{Ptr{Cvoid}},), $ft_ref))) == Cint(0)
+    ft_ref[] != C_NULL && Core.eval(Main, :(Strata.@_ft_ccall(:FT_Done_FreeType, Cint, (Ptr{Cvoid},), $(ft_ref[]))))
 end

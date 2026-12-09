@@ -17,7 +17,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia-version: ['1.12', '1.13']
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -42,7 +41,7 @@ jobs:
 
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
         with:
-          version: ${{ matrix.julia-version }}
+          version: '1.12'
 
       - name: Cache Julia depot
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -52,9 +51,9 @@ jobs:
             ~/.julia/artifacts
             ~/.julia/compiled
             ~/.julia/registries
-          key: ${{ runner.os }}-julia-${{ matrix.julia-version }}-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
           restore-keys: |
-            ${{ runner.os }}-julia-${{ matrix.julia-version }}-
+            ${{ runner.os }}-julia-1.12-
 
       - name: Precompile Strata
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
@@ -327,6 +326,43 @@ jobs:
           files: lcov.info
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  julia-1-13:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '~1.13.0-0'
+
+      - name: Cache Julia depot
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/registries
+          key: ${{ runner.os }}-julia-1.13-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-1.13-
+
+      - name: Precompile Strata
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run sharded test & invariant suite (Julia 1.13 informational)
+        env:
+          STRATA_TEST_SHARD: ${{ matrix.shard }}/3
+        run: |
+          julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+          ./run.sh test
 
   gauntlet:
     runs-on: ubuntu-latest

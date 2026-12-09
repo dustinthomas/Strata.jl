@@ -45,8 +45,10 @@ end
 const _FT_NULL_PROCS = _FTProcs(C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL)
 
 @inline function _ft_close_win_procs(pr::_FTProcs)::Nothing
-    if _FT_USE_WIN_LOADER && pr.handle != C_NULL
-        ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), pr.handle)
+    @static if Sys.iswindows()
+        if pr.handle != C_NULL
+            ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), pr.handle)
+        end
     end
     return nothing
 end
@@ -253,7 +255,7 @@ function _ft_validate_version(major::Cint, minor::Cint, patch::Cint, lib_path::S
     if major != Cint(2)
         hint = _LIB_SOURCE == "system" ?
             "Set STRATA_LIBFREETYPE to the absolute path of a FreeType 2.x library (e.g. freetype.dll / libfreetype-6.dll on Windows)." :
-            "Override FreeType2_jll via Preferences.jl (`set_preferences!(\"LocalPreferences.toml\", \"FreeType2_jll\", \"libfreetype_path\" => \"/path/to/libfreetype\")`) to point to a FreeType 2.x library."
+            "Override FreeType2_jll via Preferences.jl (`using Preferences, Strata; set_preferences!(Strata.FreeType2_jll, \"libfreetype_path\" => \"/path/to/libfreetype\"; force = true)`) to point to a FreeType 2.x library."
         error("Unsupported FreeType version " * string(Int(major)) * "." * string(Int(minor)) * "." * string(Int(patch)) *
               " (loaded from " * lib_path * "): Strata requires FreeType 2.x. " * hint)
     end
@@ -322,24 +324,38 @@ end
 
 const _PKG_ASSETS_FONTS_DIR = normpath(joinpath(@__DIR__, "..", "assets", "fonts"))
 
+function _posix_exe_dir()::String
+    @static if Sys.islinux()
+        buf = Vector{UInt8}(undef, 4096)
+        n = GC.@preserve buf ccall(:readlink, Cssize_t, (Cstring, Ptr{UInt8}, Csize_t),
+                                  "/proc/self/exe", pointer(buf), Csize_t(length(buf)))
+        if n > Cssize_t(0) && Int(n) < length(buf)
+            return dirname(String(buf[1:Int(n)]))
+        end
+    elseif Sys.isapple()
+        buf = Vector{UInt8}(undef, 4096)
+        sz = Ref{UInt32}(UInt32(length(buf)))
+        rc = GC.@preserve buf sz ccall(:_NSGetExecutablePath, Cint, (Ptr{UInt8}, Ref{UInt32}), pointer(buf), sz)
+        if rc == Cint(0)
+            z = findfirst(==(0x00), buf)
+            len = z === nothing ? length(buf) : (z - 1)
+            len > 0 && return dirname(abspath(String(buf[1:len])))
+        end
+    end
+    return ""
+end
+
 function _bundled_font_path(filename::String)::String
-    if Sys.iswindows()
-        exe_dir = _win_exe_dir()
-        if !isempty(exe_dir)
-            p1 = joinpath(exe_dir, "assets", "fonts", filename)
-            _file_exists(p1) && return p1
-            p2 = joinpath(dirname(exe_dir), "assets", "fonts", filename)
-            _file_exists(p2) && return p2
-        end
-    else
-        prog = Base.PROGRAM_FILE
-        if !isempty(prog)
-            exe_dir = dirname(abspath(prog))
-            p1 = joinpath(exe_dir, "assets", "fonts", filename)
-            _file_exists(p1) && return p1
-            p2 = joinpath(dirname(exe_dir), "assets", "fonts", filename)
-            _file_exists(p2) && return p2
-        end
+    if _LIB_SOURCE != "system"
+        p_pkg = joinpath(_PKG_ASSETS_FONTS_DIR, filename)
+        _file_exists(p_pkg) && return p_pkg
+    end
+    exe_dir = Sys.iswindows() ? _win_exe_dir() : _posix_exe_dir()
+    if !isempty(exe_dir)
+        p1 = joinpath(exe_dir, "assets", "fonts", filename)
+        _file_exists(p1) && return p1
+        p2 = joinpath(dirname(exe_dir), "assets", "fonts", filename)
+        _file_exists(p2) && return p2
     end
     p3 = joinpath(_PKG_ASSETS_FONTS_DIR, filename)
     _file_exists(p3) && return p3
@@ -819,7 +835,6 @@ Load TrueType Regular/Mono/Bold faces via FreeType 2, rasterize signed-distance-
 into an [`SDFFontAtlas`](@ref), and optionally cache the result on disk (`SGF2` format).
 Returns [`empty_sdf_atlas`](@ref) if `path` cannot be opened.
 
-Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
 Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
 version 2.x (struct offsets are only validated for FreeType 2); override `FreeType2_jll` via
 `Preferences.jl` (`libfreetype_path`) to point to a FreeType 2.x library.

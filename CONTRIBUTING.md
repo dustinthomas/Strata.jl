@@ -18,7 +18,7 @@ From a clone:
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
-That uses the checkout. You do not need `Pkg.add` for local work. The root project has no `[deps]` section. Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
+That uses the checkout. You do not need `Pkg.add` for local work. The root project `[deps]` contains only `FreeType2_jll` and `SDL2_jll` for runtime binaries (no other package dependencies). Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
 
 System libraries are the same ones named in the [README](README.md):
 

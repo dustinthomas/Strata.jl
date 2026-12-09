@@ -27,9 +27,9 @@ Pkg.add("Strata")
 `SDL2_jll` and `FreeType2_jll` are installed automatically. To use a custom local build of SDL2 or FreeType instead of the JLL artifacts, override them via `Preferences.jl` (`LocalPreferences.toml`):
 
 ```julia
-using Preferences
-set_preferences!("LocalPreferences.toml", "FreeType2_jll", "libfreetype_path" => "/path/to/libfreetype.so.6")
-set_preferences!("LocalPreferences.toml", "SDL2_jll", "libsdl2_path" => "/path/to/libSDL2-2.0.so.0")
+using Preferences, Strata
+set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => "/path/to/libfreetype.so.6"; force = true)
+set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0"; force = true)
 ```
 
 On Linux, a system TrueType font such as DejaVu Sans or Noto Sans is used for text when installed, falling back to the bundled DejaVu Sans / DejaVu Sans Mono fonts in [`assets/fonts/`](assets/fonts/) (`assets/fonts/LICENSE`). The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
