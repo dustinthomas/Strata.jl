@@ -296,7 +296,7 @@ jobs:
           sudo apt-get install -y \
             -o Dir::Cache::archives="$HOME/.cache/strata-apt-archives" \
             -o APT::Keep-Downloaded-Packages="true" \
-            libsdl2-dev libfreetype6-dev fonts-dejavu-core
+            fonts-dejavu-core
           sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/strata-apt-archives"
 
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2

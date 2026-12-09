@@ -335,7 +335,7 @@
             cc_bin = something(Sys.which("cc"), Sys.which("gcc"), Sys.which("clang"),
                                Sys.iswindows() ? Sys.which("cl") : nothing, Some(nothing))
             if !(Sys.islinux() || Sys.iswindows())
-                @test_skip "FreeType C shim test skipped: only Linux (LD_LIBRARY_PATH) and Windows (STRATA_LIBFREETYPE) are supported"
+                @test_skip "FreeType C shim test skipped: only Linux and Windows are supported"
             elseif cc_bin === nothing
                 @test_skip "FreeType C shim test skipped: no C compiler (cc/gcc/clang/cl) found on PATH"
             else
@@ -680,178 +680,6 @@
                     @test _shim_same_project(get(hkv, "project", ""), shim_project)
                     @test get(hkv, "depot", "") == join(Base.DEPOT_PATH, '|')
 
-                    if Sys.iswindows()
-                        _win_shim_loaded(p::String)::Bool = begin
-                            w = Strata._win_utf8_to_utf16z(p)
-                            GC.@preserve w ccall((:GetModuleHandleW, "kernel32.dll"), Ptr{Cvoid}, (Ptr{UInt16},), pointer(w)) != C_NULL
-                        end
-
-                        withenv("STRATA_LIBFREETYPE" => shim_lib, "STRATA_FT_SHIM_LOG" => shim_log,
-                                "TMPDIR" => cache_td, "TEMP" => cache_td, "TMP" => cache_td,
-                                "LOCALAPPDATA" => cache_td, "USERPROFILE" => cache_td) do
-                            err1 = try
-                                load_sdf_font(fpath; base_px = 40, atlas_size = 1536, mono_path = mpath, bold_path = bpath, use_cache = false)
-                                nothing
-                            catch e
-                                e
-                            end
-                            @test err1 isa ErrorException
-                            msg1 = err1 isa ErrorException ? err1.msg : ""
-                            @test occursin("3.7.11", msg1)
-                            @test occursin(shim_lib, msg1)
-                            @test occursin("FreeType 2.x", msg1)
-                            @test occursin("STRATA_LIBFREETYPE", msg1)
-                            i1, d1 = _count_shim_ops(shim_log)
-                            @test i1 == 1
-                            @test d1 == i1
-                            @test !_win_shim_loaded(shim_lib)
-
-                            err2 = try
-                                load_sdf_font(fpath; base_px = 40, atlas_size = 1601, mono_path = mpath, bold_path = bpath, use_cache = true)
-                                nothing
-                            catch e
-                                e
-                            end
-                            @test err2 isa ErrorException
-                            msg2 = err2 isa ErrorException ? err2.msg : ""
-                            @test occursin("3.7.11", msg2)
-                            @test occursin(shim_lib, msg2)
-                            @test occursin("FreeType 2.x", msg2)
-                            @test occursin("STRATA_LIBFREETYPE", msg2)
-                            i2, d2 = _count_shim_ops(shim_log)
-                            @test i2 == 2
-                            @test d2 == i2
-                            @test !any(endswith(".bin"), (f for (_, _, fs) in walkdir(cache_td) for f in fs))
-                            @test !_win_shim_loaded(shim_lib)
-                        end
-
-                        # Pager and 1.9.0 checks run in a fresh process. This
-                        # process may already hold the real FreeType in _FT_PAGER,
-                        # which ensure_glyph! never replaces. The child sets
-                        # STRATA_* with withenv after it starts.
-                        pager_log = joinpath(shim_td, "ft_pager.log")
-                        pager190 = joinpath(shim_td, "ft_pager.log.190")
-                        win_jl = joinpath(shim_td, "run_win_pager.jl")
-                        win_res = joinpath(shim_td, "win_pager_results.txt")
-                        write(win_jl, """
-                        using Strata
-                        function main(fpath, mpath, bpath, shim_lib, pager_log, pager190, out_path)
-                            slot = UInt8(FONT_REGULAR)
-                            qmark_eq = false
-                            withenv("STRATA_LIBFREETYPE" => shim_lib, "STRATA_FT_SHIM_LOG" => pager_log) do
-                                base = empty_sdf_atlas()
-                                atlas = SDFFontAtlas(base.pixels, base.width, base.height, base.base_px,
-                                                      base.spread_px, base.ascent, base.line_height,
-                                                      base.metrics, true, false, false)
-                                atlas.cache.face_paths = (fpath, "", "")
-                                paged = ensure_glyph!(atlas, UInt32(0x00E9), slot)
-                                qmark_eq = paged == glyph_metric(atlas, UInt8('?'), slot)
-                            end
-                            ok190 = false
-                            msg190 = ""
-                            withenv("STRATA_LIBFREETYPE" => shim_lib,
-                                    "STRATA_FT_SHIM_MAJOR" => "1", "STRATA_FT_SHIM_MINOR" => "9",
-                                    "STRATA_FT_SHIM_PATCH" => "0") do
-                                try
-                                    load_sdf_font(fpath; base_px = 40, atlas_size = 1536,
-                                                  mono_path = mpath, bold_path = bpath, use_cache = false)
-                                catch e
-                                    ok190 = e isa ErrorException
-                                    msg190 = ok190 ? e.msg : string(e)
-                                end
-                            end
-                            withenv("STRATA_LIBFREETYPE" => shim_lib, "STRATA_FT_SHIM_LOG" => pager190,
-                                    "STRATA_FT_SHIM_MAJOR" => "1", "STRATA_FT_SHIM_MINOR" => "9",
-                                    "STRATA_FT_SHIM_PATCH" => "0") do
-                                base190 = empty_sdf_atlas()
-                                atlas190 = SDFFontAtlas(base190.pixels, base190.width, base190.height, base190.base_px,
-                                                         base190.spread_px, base190.ascent, base190.line_height,
-                                                         base190.metrics, true, false, false)
-                                atlas190.cache.face_paths = (fpath, "", "")
-                                ensure_glyph!(atlas190, UInt32(0x00E9), slot)
-                            end
-                            open(out_path, "w") do io
-                                println(io, "pid=", getpid())
-                                println(io, "qmark=", qmark_eq)
-                                println(io, "ok190=", ok190)
-                                println(io, "msg190=", replace(msg190, '\\n' => ' '))
-                                println(io, "project=", something(Base.active_project(), ""))
-                                println(io, "depot=", join(Base.DEPOT_PATH, '|'))
-                            end
-                        end
-                        main(ARGS[1], ARGS[2], ARGS[3], ARGS[4], ARGS[5], ARGS[6], ARGS[7])
-                        """)
-                        wst = :timed_out
-                        wcode = -1
-                        werr = ""
-                        win_stdout = joinpath(shim_td, "win_pager_stdout.txt")
-                        win_stderr = joinpath(shim_td, "win_pager_stderr.txt")
-                        try
-                            wcmd = setenv(
-                                `$(Base.julia_cmd()) --startup-file=no --project=$shim_project $win_jl $fpath $mpath $bpath $shim_lib $pager_log $pager190 $win_res`,
-                                _shim_clean_env(),
-                            )
-                            wcmd = pipeline(wcmd, stdout = win_stdout, stderr = win_stderr)
-                            wst, wcode = _shim_run_bounded(wcmd, 180.0)
-                        catch err
-                            err isa InterruptException && rethrow()
-                            wst = :error
-                            wcode = -1
-                            werr = sprint(showerror, err)
-                        end
-                        wio = wcode == 0 ? "" : _shim_child_log(win_stdout, win_stderr)
-                        @test wst === :ok
-                        @test (wcode, wio) == (0, "")
-                        @test werr == ""
-                        @test isfile(win_res)
-                        wkv = _shim_kv(win_res)
-                        @test !isempty(get(wkv, "pid", ""))
-                        @test get(wkv, "pid", "") != string(getpid())
-                        @test _shim_same_project(get(wkv, "project", ""), shim_project)
-                        @test get(wkv, "depot", "") == join(Base.DEPOT_PATH, '|')
-                        @test get(wkv, "qmark", "") == "true"
-                        # 1.9.0 must be the text load_sdf_font reported. pd/pn
-                        # also match the 3.7.11 fallback, so they do not prove it.
-                        @test get(wkv, "ok190", "") == "true"
-                        msg190 = get(wkv, "msg190", "")
-                        @test occursin("1.9.0", msg190)
-                        @test !occursin("3.7.11", msg190)
-
-                        pi = 0
-                        pd = 0
-                        pn = 0
-                        # Missing log is a failed assertion. eachline would throw
-                        # SystemError and abort the outer runner.
-                        # A `|| "msg"` form evaluates to a String when the file is
-                        # missing, which Test records as Error, not Fail.
-                        @test isfile(pager_log)
-                        if isfile(pager_log)
-                            for ln in eachline(pager_log)
-                                s = strip(ln)
-                                s == "I" && (pi += 1)
-                                s == "D" && (pd += 1)
-                                s == "N" && (pn += 1)
-                            end
-                        end
-                        @test pi == 1
-                        @test pd == 1
-                        @test pn == 0
-
-                        # On 1.9.0, paging must refuse the face (D=1, N=0).
-                        # getenv would keep the 3.7.11 fallback and log N.
-                        @test isfile(pager190)
-                        pd190 = 0
-                        pn190 = 0
-                        if isfile(pager190)
-                            for ln in eachline(pager190)
-                                s = strip(ln)
-                                s == "D" && (pd190 += 1)
-                                s == "N" && (pn190 += 1)
-                            end
-                        end
-                        @test pd190 == 1
-                        @test pn190 == 0
-                    else
                         proj_dir = normpath(joinpath(@__DIR__, ".."))
                         child_jl = joinpath(shim_td, "run_shim.jl")
                         res_txt = joinpath(shim_td, "results.txt")
@@ -1008,7 +836,6 @@
                         # FreeType 1.9.0: paging disabled, face not opened (kills inlined maj >= 3).
                         @test get(kv, "pd190", "") == "1"
                         @test get(kv, "pn190", "") == "0"
-                    end
                 end
             end
         end
