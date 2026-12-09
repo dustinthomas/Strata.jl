@@ -477,6 +477,38 @@ function should_update_goldens(; args::AbstractVector{<:AbstractString} = ARGS, 
     return ("--update-golden" in args) || (get(env, "STRATA_UPDATE_GOLDENS", "") == "1")
 end
 
+function should_write_os_golden_baseline(; args::AbstractVector{<:AbstractString} = ARGS, env::AbstractDict = ENV)::Bool
+    return ("--update-os-golden" in args) || (get(env, "STRATA_GOLDEN_OS_BASELINE", "") == "1")
+end
+
+"""
+    resolve_widget_golden_path(base_dir, name; is_windows, update, os_baseline) -> String
+
+Select the baseline PNG path for widget golden `name` under `base_dir`:
+- In compare mode (`update == false`), on Windows (`is_windows == true`), if
+  `joinpath(base_dir, "windows", "\$(name).png")` exists, return it; otherwise
+  fall back to `joinpath(base_dir, "\$(name).png")`.
+- In update mode (`update == true`), write to the Windows-specific path only when
+  `is_windows && os_baseline` (`STRATA_GOLDEN_OS_BASELINE=1` or `--update-os-golden`);
+  otherwise write to the default path `joinpath(base_dir, "\$(name).png")`.
+"""
+function resolve_widget_golden_path(
+    base_dir::AbstractString,
+    name::AbstractString;
+    is_windows::Bool = Sys.iswindows(),
+    update::Bool = false,
+    os_baseline::Bool = should_write_os_golden_baseline(),
+)::String
+    dir = String(base_dir)
+    default_path = joinpath(dir, "$(name).png")
+    is_windows || return default_path
+    win_path = joinpath(dir, "windows", "$(name).png")
+    if update
+        return os_baseline ? win_path : default_path
+    end
+    return isfile(win_path) ? win_path : default_path
+end
+
 function _gh_cleanup_artifacts(artifact_dir::AbstractString, name::AbstractString; diff_only::Bool = false)::Nothing
     dir = String(artifact_dir)
     rm(joinpath(dir, "$(name).diff.png"); force = true)

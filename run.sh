@@ -13,6 +13,7 @@ Subcommands:
   test-png-bounds Run test/test_png_decode.jl with --check-bounds=yes
   prepush [args]  Run fast additive pre-push sanity checks (never replaces a gate)
   app             Run golden visual regression + headless CPU zero-alloc checks
+  update-golden-widgets  Regenerate the 12 Tier-1 per-widget golden PNG baselines
   e2e-ui          Run deterministic multi-frame synthetic InputState E2E UI replay (CPU + GL)
   visual-check    Render headless CPU & OpenGL 3.3 Core UI snapshots into build/ui_snapshots/
   distro-test     Run Docker verification across Linux distros (all|rocky|debian|ubuntu|fedora|arch|opensuse)
@@ -248,6 +249,10 @@ case "$cmd" in
             julia --startup-file=no --project=. examples/demo.jl --headless --backend=cpu --scene=1 --frames=30
         check_zero_alloc_headless "scene=4 cpu" \
             julia --startup-file=no --project=. examples/demo.jl --headless --backend=cpu --scene=4 --frames=20
+        ;;
+    update-golden-widgets)
+        shift
+        julia --startup-file=no --project=. test/widget_golden_regression.jl --update-golden "$@"
         ;;
     trim)
         run_in_clean_tmp strata_trim_run julia --startup-file=no --project=. scripts/build_trimmed.jl

@@ -151,6 +151,7 @@ Subcommands:
   test            Run full unit, invariant, dependency-rule, and dispatch suite
   pkg-test        Run Pkg.test()
   app             Run golden visual regression + headless CPU zero-alloc checks
+  update-golden-widgets  Regenerate the 12 Tier-1 per-widget golden PNG baselines
   e2e-ui          Run deterministic multi-frame synthetic InputState E2E UI replay
   visual-check    Render headless CPU & OpenGL 3.3 Core UI snapshots
   gauntlet        Run full local Windows verification gauntlet
@@ -189,6 +190,9 @@ switch ($Subcommand) {
         Invoke-Julia @("--startup-file=no", "--project=.", "test/visual_regression.jl")
         Check-ZeroAllocHeadless "scene=1 cpu" @($jExe, $jVer, "--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=1", "--frames=30")
         Check-ZeroAllocHeadless "scene=4 cpu" @($jExe, $jVer, "--startup-file=no", "--project=.", "examples/demo.jl", "--headless", "--backend=cpu", "--scene=4", "--frames=20")
+    }
+    "update-golden-widgets" {
+        Invoke-Julia (@("--startup-file=no", "--project=.", "test/widget_golden_regression.jl", "--update-golden") + $RestArgs)
     }
     "e2e-ui" {
         Invoke-Julia (@("--startup-file=no", "--project=.", "scripts/e2e_ui_replay.jl") + $RestArgs)

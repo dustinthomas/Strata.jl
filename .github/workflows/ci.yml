@@ -69,6 +69,15 @@ jobs:
         if: matrix.shard == 1
         run: ./run.sh test-png-bounds
 
+      - name: Upload widget golden diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: golden-diffs-shard-${{ matrix.shard }}
+          path: build/golden_diffs/
+          retention-days: 7
+          if-no-files-found: ignore
+
   examples-and-app:
     runs-on: ubuntu-latest
     timeout-minutes: 30

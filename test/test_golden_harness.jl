@@ -354,4 +354,32 @@ end
             @test !isfile(diff_art)
         end
     end
+
+    @testset "OS-specific widget golden baseline fallback" begin
+        @test !should_write_os_golden_baseline(; args = String[], env = Dict{String, String}())
+        @test should_write_os_golden_baseline(; args = String["--update-os-golden"], env = Dict{String, String}())
+        @test should_write_os_golden_baseline(; args = String[], env = Dict("STRATA_GOLDEN_OS_BASELINE" => "1"))
+
+        mktempdir() do dir
+            def_path = joinpath(dir, "btn.png")
+            win_path = joinpath(dir, "windows", "btn.png")
+
+            # Linux always uses default path in both compare and update modes
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = false, update = false, os_baseline = false) == def_path
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = false, update = true, os_baseline = true) == def_path
+
+            # Windows compare mode: falls back to default when windows/btn.png is absent
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = true, update = false, os_baseline = false) == def_path
+
+            # Windows update mode: writes default unless os_baseline is explicitly requested
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = true, update = true, os_baseline = false) == def_path
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = true, update = true, os_baseline = true) == win_path
+
+            # Once windows/btn.png exists, Windows compare mode selects it
+            mkpath(dirname(win_path))
+            write(win_path, UInt8[0x01])
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = true, update = false, os_baseline = false) == win_path
+            @test resolve_widget_golden_path(dir, "btn"; is_windows = false, update = false, os_baseline = false) == def_path
+        end
+    end
 end

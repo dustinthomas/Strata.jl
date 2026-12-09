@@ -91,6 +91,7 @@ const _RUNTEST_FILES_PART1 = String[
     "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
     "test_golden_harness.jl",
+    "widget_golden_regression.jl",
 ]
 
 const _RUNTEST_FILES_PART2 = String[

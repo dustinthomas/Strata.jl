@@ -4,6 +4,8 @@ Manifest.toml
 *.ppm
 *.png
 !docs/src/assets/**/*.png
+!test/golden/widgets/*.png
+!test/golden/widgets/windows/*.png
 *.cov
 *.lcov
 docs/build/
