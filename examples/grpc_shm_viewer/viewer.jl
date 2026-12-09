@@ -144,8 +144,8 @@ function build_grpc_viewer_frame!(list::DrawList, app::GrpcViewerAppState, ui::U
     if app.stats.frames_received > Int64(0) && app.stats.last_valid_len > Int32(0)
         pv = @inbounds shm_reader_plot_views(app.host)[1]
         @inbounds app.plot_views[1] = PlotSeriesView(
-            pv.xs, pv.ys, pv.color, pv.baseline, pv.line_width, pv.marker_size,
-            pv.label, pv.colors, pv.kind, pv.stride, app.stats.last_valid_len,
+            pv.xs, pv.ys, pv.color, pv.fillto, pv.stroke_w, pv.point_r,
+            pv.label, pv.colors, pv.y_axis, pv.start_idx, app.stats.last_valid_len, pv.y_err,
         )
         ui_plot!(ui, widget_id("gv_plot"), app.plot_state, app.plot_views, app.plot_cfg; weight = 1.0f0)
     else
