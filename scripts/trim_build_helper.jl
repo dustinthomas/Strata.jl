@@ -299,20 +299,25 @@ function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_
     println("  output: $out_bin")
 
     t0 = time()
-    with_clean_tempdir(; prefix = "strata_trim_proj_") do trim_proj
-        write(joinpath(trim_proj, "Project.toml"), """
-        [deps]
-        Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
-        """)
-        write(joinpath(trim_proj, "LocalPreferences.toml"), """
-        [Strata]
-        lib_source = "system"
-        """)
-        manifest_src = joinpath(root, "Manifest.toml")
-        isfile(manifest_src) && cp(manifest_src, joinpath(trim_proj, "Manifest.toml"); force = true)
-        dev_cmd = `$(Base.julia_cmd()) --startup-file=no --project=$trim_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $root`
-        run_in_clean_tmpdir(dev_cmd)
-        cmd = `$(Base.julia_cmd()) --project=$trim_proj $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`
+    if isfile(joinpath(root, "src", "Strata.jl"))
+        with_clean_tempdir(; prefix = "strata_trim_proj_") do trim_proj
+            write(joinpath(trim_proj, "Project.toml"), """
+            [deps]
+            Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+            """)
+            write(joinpath(trim_proj, "LocalPreferences.toml"), """
+            [Strata]
+            lib_source = "system"
+            """)
+            manifest_src = joinpath(root, "Manifest.toml")
+            isfile(manifest_src) && cp(manifest_src, joinpath(trim_proj, "Manifest.toml"); force = true)
+            dev_cmd = `$(Base.julia_cmd()) --startup-file=no --project=$trim_proj -e 'using Pkg; Pkg.develop(PackageSpec(path=ARGS[1]); io=devnull)' $root`
+            run_in_clean_tmpdir(dev_cmd)
+            cmd = `$(Base.julia_cmd()) --project=$trim_proj $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`
+            run_in_clean_tmpdir(cmd)
+        end
+    else
+        cmd = `$(Base.julia_cmd()) --project=$root $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`
         run_in_clean_tmpdir(cmd)
     end
     _write_trim_stamp(stamp_path, fp, _sha256_file(out_bin), string(VERSION))
