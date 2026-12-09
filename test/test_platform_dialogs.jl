@@ -3,8 +3,8 @@ using Strata
 
 @testset "M8-S1: Cross-Platform Layer & Pure-Core File Dialog" begin
     @testset "Platform OS abstraction & command builders" begin
-        @test !isempty(Strata.LIBSDL2)
-        @test !isempty(Strata.LIBFREETYPE)
+        @test !isempty(Strata.SDL2_jll.libsdl2)
+        @test !isempty(Strata.FreeType2_jll.libfreetype)
         @test !isempty(platform_temp_dir())
         @test platform_os_symbol() in (:linux, :macos, :windows)
         @test length(platform_regular_font_paths()) >= 3
@@ -229,8 +229,8 @@ end
     @test !isempty(platform_regular_font_paths())
     @test !isempty(platform_mono_font_paths())
     @test !isempty(platform_bold_font_paths())
-    @test !isempty(Strata.LIBSDL2)
-    @test !isempty(Strata.LIBFREETYPE)
+    @test !isempty(Strata.SDL2_jll.libsdl2)
+    @test !isempty(Strata.FreeType2_jll.libfreetype)
     @test platform_is_dark_mode() isa Bool
     cmd_mac = platform_build_file_dialog_cmd(:macos, "Save File", "", "png", 0x01)
     @test startswith(cmd_mac, "osascript")
