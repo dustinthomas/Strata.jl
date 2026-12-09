@@ -15,27 +15,27 @@ mutable struct GrpcViewerAppState
     stats::GrpcFrameStats
     plot_state::PlotState
     plot_cfg::PlotConfig
+    plot_views::Vector{PlotSeriesView}
     worker_status::ShmStatus
     worker_alive::Bool
     t_start_ns::UInt64
-    max_duration_ns::UInt64
     headless_pace_us::UInt32
     render_frames::Int64
     default_metrics::AppMetrics
 end
 
-function GrpcViewerAppState(host::ShmBridge; max_duration_ns::UInt64 = UInt64(0),
-                            headless_pace_us::UInt32 = UInt32(0))
+function GrpcViewerAppState(host::ShmBridge; headless_pace_us::UInt32 = UInt32(0))
     cfg = PlotConfig(; x_label = "x", y_label = "y", show_legend = true, show_grid = true)
+    pviews = PlotSeriesView[@inbounds shm_reader_plot_views(host)[1]]
     return GrpcViewerAppState(
         host,
         GrpcFrameStats(),
         PlotState(),
         cfg,
+        pviews,
         SHM_STATUS_BOOTING,
         false,
         time_ns(),
-        max_duration_ns,
         headless_pace_us,
         Int64(0),
         AppMetrics(),
@@ -45,14 +45,28 @@ end
 function _gv_parse_flags(args::Vector{String})::Tuple{String, Float64}
     shm_name = "/strata_grpc_example"
     seconds = 0.0
-    for a in args
-        if startswith(a, "--shm=")
+    i = 1
+    n = length(args)
+    while i <= n
+        a = args[i]
+        if a == "--shm" && i < n
+            val = args[i + 1]
+            isempty(val) || (shm_name = val)
+            i += 2
+            continue
+        elseif startswith(a, "--shm=")
             val = String(SubString(a, 7))
             isempty(val) || (shm_name = val)
+        elseif a == "--seconds" && i < n
+            v = tryparse(Float64, args[i + 1])
+            v !== nothing && (seconds = max(v, 0.0))
+            i += 2
+            continue
         elseif startswith(a, "--seconds=")
             v = tryparse(Float64, SubString(a, 11))
             v !== nothing && (seconds = max(v, 0.0))
         end
+        i += 1
     end
     return (shm_name, seconds)
 end
@@ -85,12 +99,7 @@ function build_grpc_viewer_frame!(list::DrawList, app::GrpcViewerAppState, ui::U
                                   w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     app.render_frames += Int64(1)
     reset!(list)
-    set_theme!(ui, dark_theme())
     th = ui.theme
-
-    if app.max_duration_ns > UInt64(0) && (time_ns() - app.t_start_ns) >= app.max_duration_ns
-        ui.input.quit = true
-    end
 
     sc = shm_reader_scalars(app.host)
     point_count = length(sc) >= 3 ? Float32(@inbounds sc[3]) : Float32(app.stats.last_valid_len)
@@ -123,11 +132,26 @@ function build_grpc_viewer_frame!(list::DrawList, app::GrpcViewerAppState, ui::U
     split_second!(ui)
     begin_hstack!(ui; gap = 8.0f0, weight = 1.0f0)
     begin_panel!(ui, "Synthetic Field (128x128 ARGB8888)"; weight = 0.45f0, padding = Edges(8.0f0))
-    ui_image!(ui, widget_id("gv_tex"), shm_reader_texture(app.host); weight = 1.0f0)
+    if app.stats.frames_received > Int64(0) && app.stats.last_tex_valid > Int32(0)
+        ui_image!(ui, widget_id("gv_tex"), shm_reader_texture(app.host); weight = 1.0f0)
+    else
+        ui_label!(ui, "Waiting for texture frame..."; size_px = 13.0f0, color = th.text_muted)
+        ui_spacer!(ui; weight = 1.0f0)
+    end
     end_container!(ui)
 
     begin_panel!(ui, "Streamed Waveform (Float64)"; weight = 0.55f0, padding = Edges(8.0f0))
-    ui_plot!(ui, widget_id("gv_plot"), app.plot_state, shm_reader_plot_views(app.host), app.plot_cfg; weight = 1.0f0)
+    if app.stats.frames_received > Int64(0) && app.stats.last_valid_len > Int32(0)
+        pv = @inbounds shm_reader_plot_views(app.host)[1]
+        @inbounds app.plot_views[1] = PlotSeriesView(
+            pv.xs, pv.ys, pv.color, pv.baseline, pv.line_width, pv.marker_size,
+            pv.label, pv.colors, pv.kind, pv.stride, app.stats.last_valid_len,
+        )
+        ui_plot!(ui, widget_id("gv_plot"), app.plot_state, app.plot_views, app.plot_cfg; weight = 1.0f0)
+    else
+        ui_label!(ui, "Waiting for waveform frame..."; size_px = 13.0f0, color = th.text_muted)
+        ui_spacer!(ui; weight = 1.0f0)
+    end
     end_container!(ui)
     end_container!(ui)
 
@@ -135,7 +159,7 @@ function build_grpc_viewer_frame!(list::DrawList, app::GrpcViewerAppState, ui::U
 
     begin_status_bar!(ui)
     ui_status_item!(ui, w_lbl; color = th.accent_hover)
-    ui_status_item!(ui, "Host creates SHM; restart client if viewer restarts"; color = th.text_muted, weight = 1.0f0)
+    ui_status_item!(ui, "Host creates SHM; restart viewer then client if either restarts"; color = th.text_muted, weight = 1.0f0)
     ui_metric!(ui, "Rx:", Float32(app.stats.frames_received); is_int = true, size_px = 13.0f0, value_color = th.success)
     end_status_bar!(ui)
 
@@ -163,7 +187,7 @@ function (@main)(args::Vector{String})::Cint
     end
 
     shm_name, seconds = _gv_parse_flags(args)
-    has_frames_flag = any(a -> startswith(a, "--frames="), args)
+    has_frames_flag = any(a -> a == "--frames" || startswith(a, "--frames="), args)
     target_frames = cfg.frames
     pace_us = UInt32(0)
     if cfg.headless && seconds > 0.0
@@ -185,7 +209,6 @@ function (@main)(args::Vector{String})::Cint
             show_help = cfg.show_help,
         )
     end
-    max_dur_ns = UInt64(0)
 
     spec = ShmSpec(
         ; n_scalars = 4,
@@ -201,16 +224,18 @@ function (@main)(args::Vector{String})::Cint
         series_labels = String["gRPC Stream"],
         series_colors = ColorRGBA[rgba(56, 189, 248)],
     )
-    app = GrpcViewerAppState(host; max_duration_ns = max_dur_ns, headless_pace_us = pace_us)
+    app = GrpcViewerAppState(host; headless_pace_us = pace_us)
     app.t_start_ns = time_ns()
     try
         rc = run_app!(app, build_grpc_viewer_frame!; config = cfg, step_fn = step_grpc_viewer!, args = args)
         if cfg.headless
             elapsed_s = max(Float64(time_ns() - app.t_start_ns) / 1.0e9, 1.0e-6)
-            mean_fps = Float64(app.render_frames) / elapsed_s
+            mean_fps = Float64(app.stats.frames_received) / elapsed_s
+            render_fps = Float64(app.render_frames) / elapsed_s
             @ccall printf("frames_received=%lld\n"::Cstring; Clonglong(app.stats.frames_received)::Clonglong)::Cint
             @ccall printf("frames_dropped=%lld\n"::Cstring; Clonglong(app.stats.frames_dropped)::Clonglong)::Cint
             @ccall printf("mean_fps=%.2f\n"::Cstring; Cdouble(mean_fps)::Cdouble)::Cint
+            @ccall printf("render_fps=%.2f\n"::Cstring; Cdouble(render_fps)::Cdouble)::Cint
         end
         return rc
     finally

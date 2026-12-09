@@ -41,6 +41,10 @@ Any external worker attaching to a Strata `ShmBridge` region must mirror `src/sh
 | `80` | `UInt64` (atomic) | `SHM_OFF_WORKER_HB_NS` | Worker monotonic clock (ns) |
 | `88` | `UInt64` (atomic) | `SHM_OFF_WORKER_PID` | Worker OS process ID |
 | `96` | `UInt64` (atomic) | `SHM_OFF_WORKER_STATUS` | `0=BOOTING`, `1=READY`, `2=BUSY_GC`, `3=STOPPED` |
+| `128` | `UInt64` (atomic) | `SHM_OFF_CMD_HEAD` | Host-to-worker command ring head |
+| `136` | `UInt64` (atomic) | `SHM_OFF_CMD_TAIL` | Host-to-worker command ring tail |
+| `192` | `UInt64` (atomic) | `SHM_OFF_LOG_HEAD` | Worker-to-host log ring head |
+| `200` | `UInt64` (atomic) | `SHM_OFF_LOG_TAIL` | Worker-to-host log ring tail |
 | `256` | `ShmSpec` (48 B) | `SHM_OFF_SPEC` | 12 `Int32` geometry fields |
 
 ### 2. Geometry & 64-Byte Alignment (`compute_shm_layout`)
@@ -90,15 +94,14 @@ This uses `scripts/trim_build_helper.jl` to create a temporary project with `lib
 Requires Rust (`cargo`) and `protoc` (e.g. `/usr/bin/protoc`):
 
 ```bash
-cd examples/grpc_shm_viewer/rust
-cargo build --release
+cargo build --release --manifest-path examples/grpc_shm_viewer/rust/Cargo.toml
 ```
 
 ---
 
 ## Running (Start Order Matters)
 
-Start the three processes in this exact order:
+Run each command in its own terminal from the repository root, in this exact order:
 
 1. **Sidecar server** (gRPC producer):
    ```bash
@@ -114,14 +117,14 @@ Start the three processes in this exact order:
      --endpoint http://127.0.0.1:50061 --shm /strata_grpc_example
    ```
 
-> **Restart rule:** Until a reattach fix lands in Strata, **restart `grpc-shm-client` whenever the viewer or the sidecar restarts**. Because `shm_create` unlinks and recreates the region on viewer startup, a client started before the viewer (or left running across a viewer restart) remains mapped to the deleted region and the viewer will show no new frames.
+> **Restart rule:** Until a reattach fix lands in Strata, if **either** the viewer or the sidecar/client restarts, **restart the viewer first and then `grpc-shm-client`** (in `sidecar -> viewer -> client` order). Because `shm_create` unlinks and recreates the region (reinitializing `TRIPLE_STATE = 1`), restarting only `grpc-shm-client` against a running viewer resets the client's `write_idx` out of sync with the triple buffer, and a client started before the viewer stays mapped to the deleted region.
 
 ### Headless Bounded Smoke Mode
 
-For CI or loopback verification without a display, pass `--headless --backend=cpu` with `--frames=N` or `--seconds=S`:
+For CI or loopback verification without a display, pass `--headless --backend=cpu` with `--seconds=S` (the bounded multi-process smoke flag; `--frames=N` sets the UI render-frame count directly):
 
 ```bash
-./build/strata_grpc_viewer --headless --backend=cpu --seconds=2.0 --shm=/strata_grpc_example
+./build/strata_grpc_viewer --headless --backend=cpu --seconds=2.5 --shm=/strata_grpc_example
 ```
 
-The viewer prints `frames_received=...`, `frames_dropped=...`, `mean_fps=...`, and `max_frame_alloc_bytes=0`, then exits `0`.
+The viewer prints `frames_received=...`, `frames_dropped=...`, `mean_fps=...` (stream RX FPS), `render_fps=...`, and `max_frame_alloc_bytes=0`, then exits `0`.

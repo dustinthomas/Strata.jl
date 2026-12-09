@@ -21,7 +21,15 @@ const SHM_SEQ_MASK: u64 = 0x1fff_ffff_ffff_ffff;
 const SHM_DIRTY_BIT: u64 = 1u64 << 63;
 const SHM_IDX_MASK: u64 = 3;
 
+const SHM_MAX_SCALARS: i32 = 4096;
+const SHM_MAX_SERIES: i32 = 64;
+const SHM_MAX_SERIES_LEN: i32 = 1_048_576;
+const SHM_MAX_TEX_DIM: i32 = 4096;
+const SHM_MAX_LOG_CAP_BYTES: i32 = 1_048_576;
+const SHM_MAX_CMD_RING_CAP: i32 = 4096;
+
 pub const SHM_STATUS_READY: u64 = 1;
+pub const SHM_STATUS_STOPPED: u64 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -64,55 +72,84 @@ pub struct ShmLayout {
 }
 
 #[inline]
-const fn align64(n: usize) -> usize {
-    (n + 63) & !63
+const fn checked_align64(n: usize) -> Option<usize> {
+    match n.checked_add(63) {
+        Some(s) => Some(s & !63),
+        None => None,
+    }
 }
 
 #[inline]
-const fn table_cell_stride(cell_bytes: i32) -> usize {
-    (4 + (cell_bytes as usize) + 3) & !3
+fn checked_table_cell_stride(cell_bytes: i32) -> Option<usize> {
+    if cell_bytes < 0 {
+        return None;
+    }
+    let cb = cell_bytes as usize;
+    cb.checked_add(7).map(|s| s & !3)
+}
+
+#[inline]
+fn valid_v1_spec(spec: &ShmSpec) -> bool {
+    (1..=SHM_MAX_SCALARS).contains(&spec.n_scalars)
+        && (0..=SHM_MAX_SERIES).contains(&spec.n_series)
+        && (1..=SHM_MAX_SERIES_LEN).contains(&spec.series_len)
+        && (1..=SHM_MAX_TEX_DIM).contains(&spec.tex_w)
+        && (1..=SHM_MAX_TEX_DIM).contains(&spec.tex_h)
+        && (256..=SHM_MAX_LOG_CAP_BYTES).contains(&spec.log_cap_bytes)
+        && (8..=SHM_MAX_CMD_RING_CAP).contains(&spec.cmd_ring_cap)
+        && (spec.cmd_ring_cap & (spec.cmd_ring_cap - 1)) == 0
+        && (spec.log_cap_bytes & (spec.log_cap_bytes - 1)) == 0
+}
+
+#[inline]
+fn valid_v2_spec(spec: &ShmSpec) -> bool {
+    if !(0..=4096).contains(&spec.table_rows)
+        || !(0..=64).contains(&spec.table_cols)
+        || !(0..=256).contains(&spec.rpc_slots)
+    {
+        return false;
+    }
+    if spec.table_rows > 0 && spec.table_cols > 0 {
+        (8..=256).contains(&spec.table_cell_bytes)
+    } else {
+        (0..=256).contains(&spec.table_cell_bytes)
+    }
 }
 
 pub fn compute_shm_layout(spec: &ShmSpec) -> Option<ShmLayout> {
-    if spec.n_scalars < 1
-        || spec.n_series < 0
-        || spec.series_len < 1
-        || spec.tex_w < 1
-        || spec.tex_h < 1
-        || spec.log_cap_bytes < 256
-        || spec.cmd_ring_cap < 8
-    {
+    if !valid_v1_spec(spec) || !valid_v2_spec(spec) {
         return None;
     }
-    let cmd_off = align64(SHM_HEADER_BYTES);
+    let cmd_off = checked_align64(SHM_HEADER_BYTES)?;
     let cmd_bytes = (spec.cmd_ring_cap as usize).checked_mul(64)?;
-    let log_off = align64(cmd_off.checked_add(cmd_bytes)?);
-    let slots_base = align64(log_off.checked_add(spec.log_cap_bytes as usize)?);
+    let log_off = checked_align64(cmd_off.checked_add(cmd_bytes)?)?;
+    let slots_base = checked_align64(log_off.checked_add(spec.log_cap_bytes as usize)?)?;
 
     let meta_rel = 0usize;
-    let scalars_rel = align64(std::mem::size_of::<ShmSlotMeta>());
-    let xs_rel = align64(scalars_rel.checked_add((spec.n_scalars as usize).checked_mul(8)?)?);
-    let ys_stride = align64((spec.series_len as usize).checked_mul(8)?);
-    let ys_rel = align64(xs_rel.checked_add(ys_stride)?);
-    let tex_rel = align64(ys_rel.checked_add((spec.n_series as usize).checked_mul(ys_stride)?)?);
+    let scalars_rel = checked_align64(std::mem::size_of::<ShmSlotMeta>())?;
+    let xs_rel = checked_align64(scalars_rel.checked_add((spec.n_scalars as usize).checked_mul(8)?)?)?;
+    let ys_stride = checked_align64((spec.series_len as usize).checked_mul(8)?)?;
+    let ys_rel = checked_align64(xs_rel.checked_add(ys_stride)?)?;
+    let tex_rel = checked_align64(ys_rel.checked_add((spec.n_series as usize).checked_mul(ys_stride)?)?)?;
     let tex_bytes = (spec.tex_w as usize)
         .checked_mul(spec.tex_h as usize)?
         .checked_mul(4)?;
-    let slot_stride = align64(tex_rel.checked_add(tex_bytes)?);
+    let slot_stride = checked_align64(tex_rel.checked_add(tex_bytes)?)?;
 
     let s1 = slots_base;
     let s2 = s1.checked_add(slot_stride)?;
     let s3 = s2.checked_add(slot_stride)?;
-    let mut cur_end = align64(s3.checked_add(slot_stride)?);
+    let mut cur_end = checked_align64(s3.checked_add(slot_stride)?)?;
 
     if spec.table_rows > 0 && spec.table_cols > 0 {
         let cells = (spec.table_rows as usize).checked_mul(spec.table_cols as usize)?;
-        let table_bytes = cells.checked_mul(table_cell_stride(spec.table_cell_bytes))?;
-        cur_end = align64(cur_end.checked_add(table_bytes)?);
+        let stride = checked_table_cell_stride(spec.table_cell_bytes)?;
+        let table_bytes = cells.checked_mul(stride)?;
+        cur_end = checked_align64(cur_end.checked_add(table_bytes)?)?;
     }
     if spec.rpc_slots > 0 {
         let rpc_bytes = (spec.rpc_slots as usize).checked_mul(64)?;
-        cur_end = align64(cur_end.checked_add(rpc_bytes)?);
+        cur_end = checked_align64(cur_end.checked_add(rpc_bytes)?)?;
     }
 
     Some(ShmLayout {
@@ -174,10 +211,11 @@ impl ShmWorker {
             unsafe { libc::close(fd) };
             return Err("shm object ownership or permissions check failed".to_string());
         }
-        if (st.st_size as usize) < SHM_HEADER_BYTES {
+        if st.st_size < 0 || (st.st_size as usize) < SHM_HEADER_BYTES {
             unsafe { libc::close(fd) };
             return Err("shm object smaller than 320B header".to_string());
         }
+        let st_size = st.st_size as usize;
 
         let hdr = unsafe {
             libc::mmap(
@@ -211,7 +249,7 @@ impl ShmWorker {
             }
         };
 
-        if (st.st_size as usize) < layout.total_bytes {
+        if st_size < layout.total_bytes {
             unsafe {
                 libc::munmap(hdr, SHM_HEADER_BYTES);
                 libc::close(fd);
@@ -257,22 +295,31 @@ impl ShmWorker {
         sim_time: f64,
         xs: &[f64],
         ys: &[f64],
+        tex_w: u32,
+        tex_h: u32,
         tex_argb: &[u8],
     ) {
         let base_slot = self.slot_ptr();
+        let slen = self.spec.series_len as usize;
+        let valid = xs.len().min(ys.len()).min(slen);
+
         let n_sc = self.spec.n_scalars as usize;
         let scalars = unsafe {
             std::slice::from_raw_parts_mut(base_slot.add(self.layout.scalars_rel) as *mut f64, n_sc)
         };
-        if n_sc >= 4 {
+        if n_sc >= 1 {
             scalars[0] = frame_seq as f64;
+        }
+        if n_sc >= 2 {
             scalars[1] = sim_time;
-            scalars[2] = xs.len().min(self.spec.series_len as usize) as f64;
+        }
+        if n_sc >= 3 {
+            scalars[2] = valid as f64;
+        }
+        if n_sc >= 4 {
             scalars[3] = ys.first().copied().unwrap_or(0.0);
         }
 
-        let slen = self.spec.series_len as usize;
-        let valid = xs.len().min(ys.len()).min(slen);
         let dst_xs = unsafe {
             std::slice::from_raw_parts_mut(base_slot.add(self.layout.xs_rel) as *mut f64, slen)
         };
@@ -285,14 +332,17 @@ impl ShmWorker {
         }
 
         let expected_tex_bytes = (self.spec.tex_w as usize) * (self.spec.tex_h as usize) * 4;
-        let tex_valid = if tex_argb.len() >= expected_tex_bytes {
+        let dims_match = tex_w == self.spec.tex_w as u32
+            && tex_h == self.spec.tex_h as u32
+            && tex_argb.len() == expected_tex_bytes;
+        let tex_valid = if dims_match {
             let dst_tex = unsafe {
                 std::slice::from_raw_parts_mut(
                     base_slot.add(self.layout.tex_rel),
                     expected_tex_bytes,
                 )
             };
-            dst_tex.copy_from_slice(&tex_argb[..expected_tex_bytes]);
+            dst_tex.copy_from_slice(tex_argb);
             1i32
         } else {
             0i32

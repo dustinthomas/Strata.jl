@@ -14,7 +14,7 @@
 cargo build --release
 ```
 
-## Run (in order!)
+## Run (in order, from `examples/grpc_shm_viewer/rust/`)
 
 1. Start the synthetic gRPC sidecar:
    ```bash
@@ -22,11 +22,11 @@ cargo build --release
    ```
 2. Start the Strata Julia viewer (creates the `ShmBridge` region as host):
    ```bash
-   ./build/strata_grpc_viewer --shm=/strata_grpc_example
+   ../../../build/strata_grpc_viewer --shm=/strata_grpc_example
    ```
 3. Start the gRPC-to-ShmBridge client (attaches as worker):
    ```bash
    ./target/release/grpc-shm-client --endpoint http://127.0.0.1:50061 --shm /strata_grpc_example
    ```
 
-> **Restart rule:** Always restart `grpc-shm-client` if the viewer or sidecar restarts. The viewer unlinks and recreates the shared-memory region on startup, so an older client would keep writing to the unlinked region.
+> **Restart rule:** Until a reattach fix lands in Strata, if either the viewer or the sidecar/client restarts, restart the **viewer first and then `grpc-shm-client`** (in `sidecar -> viewer -> client` order) so `shm_create` reinitializes the triple buffer.

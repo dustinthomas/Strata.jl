@@ -60,9 +60,10 @@ end
         @test stats.frames_dropped == 2
         @test stats.last_seq == 4
 
-        # Zero-allocation check after warmup in a function barrier
+        # Zero-allocation check after warmup in a function barrier (both active and idle branches)
         shm_writer_set_meta!(worker, 1.25, Int64(5), Int32(64), Int32(1))
         shm_publish!(worker)
+        @test _test_grpc_poll_alloc(host, stats) == 0
         @test _test_grpc_poll_alloc(host, stats) == 0
         @test stats.frames_received == 3
         @test stats.frames_dropped == 2

@@ -6,7 +6,7 @@ pub mod pb {
 
 use pb::frame_stream_client::FrameStreamClient;
 use pb::SubscribeRequest;
-use shm::{ShmWorker, SHM_STATUS_READY};
+use shm::{ShmWorker, SHM_STATUS_READY, SHM_STATUS_STOPPED};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,6 +28,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if let Some(v) = arg.strip_prefix("--shm=") {
             shm_name = v.to_string();
+        } else if arg == "--fps" {
+            if let Some(v) = args.next() {
+                if let Ok(fps) = v.parse::<u32>() {
+                    target_fps = fps;
+                }
+            }
         } else if let Some(v) = arg.strip_prefix("--fps=") {
             if let Ok(fps) = v.parse::<u32>() {
                 target_fps = fps;
@@ -42,6 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let req = SubscribeRequest {
         target_fps,
         point_count: worker.spec.series_len as u32,
+        tex_w: worker.spec.tex_w as u32,
+        tex_h: worker.spec.tex_h as u32,
     };
     let mut stream = client.subscribe_frames(req).await?.into_inner();
     eprintln!("grpc-shm-client connected to {endpoint}, publishing to {shm_name}");
@@ -52,11 +60,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             chunk.sim_time,
             &chunk.xs,
             &chunk.ys,
+            chunk.tex_w,
+            chunk.tex_h,
             &chunk.tex_argb,
         );
         worker.publish();
         worker.heartbeat(SHM_STATUS_READY);
     }
 
+    worker.heartbeat(SHM_STATUS_STOPPED);
     Ok(())
 }

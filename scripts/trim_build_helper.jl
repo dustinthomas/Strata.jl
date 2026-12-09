@@ -173,7 +173,8 @@ _sha256_file(path::AbstractString)::String = _sha256_bytes(read(path))
 function _trim_collect_tree_files(dir::AbstractString, rel_prefix::String)::Vector{Tuple{String, String}}
     isdir(dir) || return Tuple{String, String}[]
     out = Tuple{String, String}[]
-    for (rpath, _, files) in walkdir(dir; follow_symlinks = false)
+    for (rpath, dirs, files) in walkdir(dir; follow_symlinks = false)
+        filter!(d -> d != "target" && !startswith(d, "."), dirs)
         rrel = relpath(rpath, dir)
         for fn in files
             (startswith(fn, ".") || endswith(fn, ".cov") || endswith(fn, ".lcov")) && continue

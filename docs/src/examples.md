@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # Examples Gallery
 
-Strata includes **10 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations.
+Strata includes **11 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations.
 
 ---
 

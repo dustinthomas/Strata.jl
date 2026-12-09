@@ -28,8 +28,8 @@ impl FrameStream for SyntheticFrameService {
         let req = request.into_inner();
         let fps = req.target_fps.clamp(1, 240);
         let point_count = req.point_count.clamp(16, 256) as usize;
-        let tex_w: u32 = 128;
-        let tex_h: u32 = 128;
+        let tex_w: u32 = if req.tex_w == 0 { 128 } else { req.tex_w.clamp(16, 512) };
+        let tex_h: u32 = if req.tex_h == 0 { 128 } else { req.tex_h.clamp(16, 512) };
 
         let (tx, rx) = mpsc::channel::<Result<FrameChunk, Status>>(4);
         tokio::spawn(async move {
