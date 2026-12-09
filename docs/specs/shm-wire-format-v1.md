@@ -212,32 +212,34 @@ For `n_scalars=8, n_series=2, series_len=64, tex_w=32, tex_h=32, log_cap_bytes=2
 - **Bits `0..1` (2 bits):** `0`-based middle slot index (`0`, `1`, or `2`).
 
 ### 7.2 Steady-State Protocol
-- **Initial state:** `write_idx = 0` (1-based `1`), `middle = 1` (`triple_state = 1`, `dirty = 0`, `seq = 0`), `read_idx = 2` (`host_read_slot = 3`).
+Julia's `ShmBridge.write_idx` / `ShmBridge.read_idx` and `strata_shm_recover_worker_slot` use **1-based** slot indices (`1..3`), whereas the `triple_state` bitfield (bits `0..1`) stores **0-based** slot indices (`0..2`, i.e., `index_1b - 1`). Below, `write_idx_1b` and `read_idx_1b` are 1-based locals (`1..3`):
+
+- **Initial state:** `write_idx_1b = 1` (0-based `0`), `middle = 1` (`triple_state = 1`, `dirty = 0`, `seq = 0`), `read_idx_1b = 3` (0-based `2`, `host_read_slot = 3`).
 - **`shm_publish!` (Worker):**
-  1. Write slot data and `ShmSlotMeta` into `slot[write_idx]`.
+  1. Write slot data and `ShmSlotMeta` into `slot[write_idx_1b - 1]` (0-based slot `0..2`).
   2. `next_seq = (prod_seq + 1) & 0x1fffffffffffffff`; `prod_seq = next_seq`.
-  3. `new_val = (1ULL << 63) | (next_seq << 2) | write_idx`.
+  3. `new_val = (1ULL << 63) | (next_seq << 2) | (write_idx_1b - 1)`.
   4. `old_val = atomic_swap_seq_cst(&triple_state, new_val)`.
-  5. `write_idx = old_val & 3`.
+  5. `write_idx_1b = (old_val & 3) + 1` (1-based `1..3`).
 - **`shm_acquire!` (Host):**
   1. `cur = atomic_load_acquire(&triple_state)`. If `(cur & (1ULL << 63)) == 0`, return `false`.
   2. `cur_seq = (cur >> 2) & 0x1fffffffffffffff`.
-  3. `new_val = (cur_seq << 2) | read_idx`.
+  3. `new_val = (cur_seq << 2) | (read_idx_1b - 1)`.
   4. `old_val = atomic_swap_seq_cst(&triple_state, new_val)`.
-  5. `read_idx = old_val & 3`; `cons_seq = (old_val >> 2) & 0x1fffffffffffffff`.
+  5. `read_idx_1b = (old_val & 3) + 1` (1-based `1..3`); `cons_seq = (old_val >> 2) & 0x1fffffffffffffff`.
   6. If `cons_seq != cur_seq` (worker published again between step 1 and step 4), CAS `triple_state` from `new_val` to `(cons_seq << 2) | (new_val & 3)` (`seq_cst` success, `monotonic`/`relaxed` failure) so `triple_state` carries the sequence of the slot the host actually acquired.
-  7. `atomic_store_release(&host_read_slot, read_idx + 1)` (1-based `1..3`).
+  7. `atomic_store_release(&host_read_slot, read_idx_1b)` (1-based `1..3`).
 
 ### 7.3 F4a Worker-Restart Slot Recovery (`shm_attach`)
 On worker attach (assuming the prior worker has exited):
 1. Spin up to `1024` iterations (sleeping `50 us` per iteration after iteration `64`):
-   - `r1 = atomic_load_acquire(&host_read_slot)`
+   - `r1 = atomic_load_acquire(&host_read_slot)` (1-based `1..3`, or `0` for legacy host)
    - `ts = atomic_load_acquire(&triple_state)`
    - Fail closed immediately if `r1 > 3` or `(ts & 3) > 2`.
-   - Extract `seq = (ts >> 2) & 0x1fffffffffffffff` and `m = ts & 3`.
-   - If `r1 == 0` (legacy pre-F4a host): recover `(write_idx = 0, prod_seq = seq)`.
-   - Otherwise `r0 = r1 - 1`. If `r0 == m` (torn observation across an in-flight `shm_acquire!`), retry.
-   - Otherwise `w0 = 3 - r0 - m`, `write_idx = w0`, `prod_seq = seq`.
+   - Extract `seq = (ts >> 2) & 0x1fffffffffffffff` and `m = ts & 3` (0-based `0..2`).
+   - If `r1 == 0` (legacy pre-F4a host): recover `(write_idx_1b = 1, prod_seq = seq)` (0-based slot `0`).
+   - Otherwise `r0 = r1 - 1` (0-based `0..2`). If `r0 == m` (torn observation across an in-flight `shm_acquire!`), retry.
+   - Otherwise `w0 = 3 - r0 - m` (0-based `0..2`), `write_idx_1b = w0 + 1` (1-based `1..3`), `prod_seq = seq`.
 2. If all `1024` iterations fail, fail closed (close mapping and return error).
 3. Heal any odd RPC `resp_seq` (`_shm_heal_rpc_resp_seq!`): for each RPC slot, `seq_cst` load `resp_seq`; if `(rseq & 1) != 0`, `release`-store `resp_req_id = 0` and `seq_cst`-store `resp_seq = rseq + 1`.
 
@@ -252,8 +254,9 @@ On worker attach (assuming the prior worker has exited):
   - Producer stores `ShmCommand` then `release`-stores `cmd_head = head + 1`. Consumer `acquire`-loads `cmd_head`, reads `ShmCommand`, then `release`-stores `cmd_tail = tail + 1`.
   - On worker restart, `cmd_head`/`cmd_tail` remain in the header so unconsumed commands are delivered once.
 - **LogRing (Worker -> Host SPSC):**
-  - `log_head` (worker) and `log_tail` (host) are monotonic `uint64_t` byte offsets masked by `log_cap_bytes - 1`.
-  - Entries are UTF-8 bytes terminated by `'\n'`. Writer rejects empty messages or messages with `ncodeunits >= log_cap_bytes - 1`. Host drains lines up to `512` bytes per line (`log_line_buf`).
+  - `log_head` (worker) and `log_tail` (host) are **unmasked** monotonic `uint64_t` byte counters; the ring byte address is `counter & (log_cap_bytes - 1)`.
+  - Entries are UTF-8 bytes terminated by `'\n'`. The writer rejects empty messages or messages with `ncodeunits >= log_cap_bytes - 1`, treats the ring as full when `log_cap_bytes - (head - tail) < ncodeunits + 1`, writes bytes at `(head + i) & (log_cap_bytes - 1)` followed by `'\n'`, and `release`-stores `log_head = head + ncodeunits + 1`.
+  - The reference host drain (`shm_drain_logs!`) `release`-stores `log_tail = log_head` and keeps at most `512` bytes of a line in `log_line_buf` (`src/shm_bridge.jl:173`); `512` is that host buffer size, not a wire maximum.
 - **Heartbeats:**
   - `host_hb_ns` and `worker_hb_ns` are monotonic nanoseconds (`time_ns()`).
   - On Linux, `clock_gettime(CLOCK_MONOTONIC)` matches Julia's `time_ns()`. On Windows, `QueryPerformanceCounter` vs `uv_hrtime()` parity is **unverified** in CI.
