@@ -1,6 +1,6 @@
 # Changelog
 
-Issue numbers (`#N`) in this file point to the pre-public development archive. They do not resolve in this repository.
+Unlinked issue numbers (`#N`) in `0.2.0` point to the pre-public development archive and do not resolve in this repository.
 
 All notable changes to this project will be documented in this file.
 
@@ -87,9 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ShmBridge v2 RPC Seqlock:** Fail closed in `shm_rpc_progress` when the 64-retry `HOST_SEQ` or `RESP_SEQ` seqlock cap is exhausted (returning `RPC_IDLE` / `RPC_RUNNING` with zeroed payload fields instead of torn reads) and heal odd `RESP_SEQ` parity monotonically forward (#65).
 - Table inline edits now verify row identity before committing instead of relying on visible row index or row count, preventing wrong-record commits on same-frame or scrolled-out shifts of distinct rows and allowing inline editing while rows are appended (#81, #77).
 - `shm_attach` now rejects a malformed or undersized header with an error instead of crashing (#91).
-- Linux theme probe now spawns through a tiny `x86_64` subreaper (`PR_SET_CHILD_SUBREAPER`) helper so `setsid` double-fork descendants are still reaped when the 20 ms `/proc` scan budget expires (#23).
+- Linux theme probe now spawns through a tiny `x86_64` subreaper (`PR_SET_CHILD_SUBREAPER`) helper so `setsid` double-fork descendants are still reaped when the 20 ms `/proc` scan budget expires ([#23](https://github.com/dustinthomas/Strata.jl/pull/23)).
 
-## 0.1.0 - 2026-11-24
+## [0.1.0] - 2026-11-24
 
 ### Added
 - **Core 2D Graphics & 3 Backends (`Milestones 1–3`):** Zero-dependency concrete `isbits` primitives, 36-byte `DrawCommand` / `DrawList`, pure-Julia CPU SDF rasterizer, multi-threaded Tiled CPU rasterizer, and batched OpenGL 3.3 Core backend (`4× MSAA`, `glScissor`, `fwidth` SDF text).
