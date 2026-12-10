@@ -39,6 +39,7 @@ Subcommands:
   plife-trim      Build juliac --trim=safe standalone ParticleLife binary and smoke-check it
   hmi [args...]   Launch the Vacuum & Thermal Process HMI (uses build/strata_hmi if built)
   hmi-trim        Build juliac --trim=safe standalone Process HMI binary and smoke-check it
+  element-viewer  Launch the Periodic Table Element Viewer (uses build/strata_element_viewer if built)
   studio [args..] Launch Strata Studio / Inspector (uses build/strata_studio if built)
   studio-trim     Build juliac --trim=safe standalone Studio binary and smoke-check it
   shm-lab [args]  Launch ShmWorkbench (trimmed UI + stock-Julia worker; uses build/strata_shm_workbench if built)
@@ -417,6 +418,14 @@ case "$cmd" in
             exec ./build/strata_hmi --backend=gl "$@"
         else
             exec julia --startup-file=no --project=. examples/process_hmi.jl --backend=gl "$@"
+        fi
+        ;;
+    element-viewer)
+        shift
+        if [[ -x "./build/strata_element_viewer" ]]; then
+            exec ./build/strata_element_viewer --backend=gl "$@"
+        else
+            exec julia --startup-file=no --project=. examples/element_viewer.jl --backend=gl "$@"
         fi
         ;;
     studio-trim)
