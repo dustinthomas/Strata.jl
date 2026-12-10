@@ -57,4 +57,7 @@ makedocs(
 deploydocs(
     repo = "github.com/dustinthomas/Strata.jl.git",
     devbranch = "master",
+    # stable -> newest release, v#.# -> latest patch per minor (0.x), dev -> master
+    versions = ["stable" => "v^", "v#.#", "dev" => "dev"],
+    push_preview = false,
 )
