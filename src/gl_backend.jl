@@ -79,7 +79,13 @@ end
 """
     BatchCmd
 
-Concrete `isbits` OpenGL draw-batch descriptor storing index range, scissor clip, and texture slot.
+Concrete `isbits` OpenGL draw-batch descriptor storing index range, scissor clip,
+optional rounded-clip `SdfParams` table index (`rclip_param`, `-1` = none), and texture slot.
+
+Nesting limitation (ADR-0015 D5): at most one rounded clip is active per batch; a nested
+`CMD_SET_ROUNDED_CLIP` replaces any outer rounded clip and intersects its scissor bbox with
+the active rect scissor (`CMD_SET_CLIP`), not with the outer rounded clip. `CMD_RESET_CLIP`
+clears both the rect scissor and the rounded clip.
 """
 struct BatchCmd
     index_offset::Int32
@@ -88,6 +94,7 @@ struct BatchCmd
     clip_y::Int32
     clip_w::Int32
     clip_h::Int32
+    rclip_param::Int32
     tex_slot::UInt16
     has_clip::Bool
     _p1::UInt8
@@ -154,6 +161,16 @@ end
     return SdfParams(cx, cy, hx, hy, r, sigma, sp, flags, dx2, dy2, 0.0f0, 0.0f0)
 end
 
+@inline function _pack_rclip_sdf_params(x::Float32, y::Float32, w::Float32, h::Float32,
+                                        rad::Float32)::SdfParams
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    cx = x + hx
+    cy = y + hy
+    r = clamp(_glass_mag(rad), 0.0f0, max(min(hx, hy), 0.0f0))
+    return SdfParams(cx, cy, hx, hy, r, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0)
+end
+
 """
     MeshBuffer(vcap = 65536, icap = 196608, bcap = 128, sdf_cap = 4096)
 
@@ -174,17 +191,26 @@ mutable struct MeshBuffer
     cur_clip_w::Int32
     cur_clip_h::Int32
     cur_has_clip::Bool
+    cur_rect_clip::ClipRect
+    cur_has_rect_clip::Bool
+    cur_rclip_bbox::ClipRect
+    cur_has_rclip::Bool
+    cur_rclip_param::Int32
+    cur_rclip_params::SdfParams
     cur_tex_slot::UInt16
     batch_start_idx::Int32
 end
 
 function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128, sdf_cap::Int = Int(SDF_PARAM_CAPACITY))
+    zero_clip = ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
     MeshBuffer(
         Vector{Vertex}(undef, vcap), Int32(0),
         Vector{UInt32}(undef, icap), Int32(0),
         Vector{BatchCmd}(undef, bcap), Int32(0),
         fill(_ZERO_SDF_PARAMS, clamp(sdf_cap, 0, Int(SDF_PARAM_CAPACITY))), Int32(0), Int32(0),
-        Int32(0), Int32(0), Int32(0), Int32(0), false, UInt16(0), Int32(0)
+        Int32(0), Int32(0), Int32(0), Int32(0), false,
+        zero_clip, false, zero_clip, false, Int32(-1), _ZERO_SDF_PARAMS,
+        UInt16(0), Int32(0)
     )
 end
 
@@ -194,12 +220,19 @@ end
 Reset vertex, index, batch, and SDF param counts in `m` to zero without freeing capacity (`0 B` allocation).
 """
 @inline function reset_mesh!(m::MeshBuffer)::Nothing
+    zero_clip = ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
     m.vcount = Int32(0)
     m.icount = Int32(0)
     m.bcount = Int32(0)
     m.sdf_count = Int32(0)
     m.sdf_overflow_count = Int32(0)
     m.cur_has_clip = false
+    m.cur_rect_clip = zero_clip
+    m.cur_has_rect_clip = false
+    m.cur_rclip_bbox = zero_clip
+    m.cur_has_rclip = false
+    m.cur_rclip_param = Int32(-1)
+    m.cur_rclip_params = _ZERO_SDF_PARAMS
     m.cur_tex_slot = UInt16(0)
     m.batch_start_idx = Int32(0)
     return nothing
@@ -260,6 +293,7 @@ end
     @inbounds m.batches[b] = BatchCmd(
         m.batch_start_idx, cnt,
         m.cur_clip_x, m.cur_clip_y, m.cur_clip_w, m.cur_clip_h,
+        m.cur_rclip_param,
         m.cur_tex_slot, m.cur_has_clip, 0x00
     )
     m.bcount = Int32(b)
@@ -650,12 +684,75 @@ function _tess_bitmap_glyph!(m::MeshBuffer, gx::Float32, gy::Float32, scale::Flo
     return nothing
 end
 
+@inline function _set_rounded_clip_gl!(mesh::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                       rad::Float32, fb_w::Int32, fb_h::Int32)::Nothing
+    rbox = _rounded_clip_bbox(x, y, w, h, fb_w, fb_h)
+    eff = mesh.cur_has_rect_clip ? _intersect_clip(mesh.cur_rect_clip, rbox) : rbox
+    new_cx = eff.x0
+    new_cw = eff.x1 - eff.x0
+    new_ch = eff.y1 - eff.y0
+    new_cy = max(fb_h - eff.y1, Int32(0))
+
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    cx = x + hx
+    cy = y + hy
+    valid_sdf = isfinite(x) && isfinite(y) && isfinite(w) && isfinite(h) &&
+                w > 0.0f0 && h > 0.0f0 &&
+                isfinite(cx) && isfinite(cy) && isfinite(hx) && isfinite(hy)
+
+    if valid_sdf
+        p = _pack_rclip_sdf_params(x, y, w, h, rad)
+        if mesh.cur_has_rclip && mesh.cur_rclip_param >= Int32(0) &&
+           mesh.cur_rclip_params == p &&
+           mesh.cur_has_clip &&
+           mesh.cur_clip_x == new_cx && mesh.cur_clip_y == new_cy &&
+           mesh.cur_clip_w == new_cw && mesh.cur_clip_h == new_ch
+            return nothing
+        end
+        _flush_batch!(mesh)
+        mesh.cur_has_rclip = true
+        mesh.cur_rclip_bbox = rbox
+        mesh.cur_rclip_params = p
+        mesh.cur_rclip_param = _push_sdf_param!(mesh, p) # -1 on overflow (+ increments sdf_overflow_count)
+        mesh.cur_clip_x = new_cx
+        mesh.cur_clip_y = new_cy
+        mesh.cur_clip_w = new_cw
+        mesh.cur_clip_h = new_ch
+        mesh.cur_has_clip = true
+    else
+        if mesh.cur_has_rclip && mesh.cur_rclip_param == Int32(-1) &&
+           mesh.cur_has_clip &&
+           mesh.cur_clip_x == new_cx && mesh.cur_clip_y == new_cy &&
+           mesh.cur_clip_w == new_cw && mesh.cur_clip_h == new_ch
+            return nothing
+        end
+        _flush_batch!(mesh)
+        mesh.cur_has_rclip = true
+        mesh.cur_rclip_bbox = rbox
+        mesh.cur_rclip_params = _ZERO_SDF_PARAMS
+        mesh.cur_rclip_param = Int32(-1)
+        mesh.cur_clip_x = new_cx
+        mesh.cur_clip_y = new_cy
+        mesh.cur_clip_w = new_cw
+        mesh.cur_clip_h = new_ch
+        mesh.cur_has_clip = true
+    end
+    return nothing
+end
+
 """
     tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32)
 
 Tessellate an entire [`DrawList`](@ref) into indexed triangles and scissor batches inside `mesh`
 (`0 B/frame` steady-state allocation). Dispatches on the exact same [`DrawCommand`](@ref) stream
 used by the CPU software rasterizer.
+
+Rounded clip (`CMD_SET_ROUNDED_CLIP`) limitation (ADR-0015 D5): nesting is non-stacking—the
+innermost rounded clip wins and its bounding box is intersected with the active rect scissor
+(`CMD_SET_CLIP`), not with an outer rounded clip. If the `SdfParams` table (`4096` entries)
+overflows, `rclip_param` falls back to `-1` (rect scissor only) and increments
+`mesh.sdf_overflow_count`.
 """
 function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32)::Nothing
     return _tessellate_impl!(mesh, list, atlas, fb_w, fb_h, 0.0f0, 0.0f0)
@@ -739,7 +836,7 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             _tess_rot_quad!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3,
                             u0, v0, u1, v1, cmd.aux, col, 2.0f0)
             continue
-        elseif k != CMD_SET_CLIP && k != CMD_RESET_CLIP && mesh.cur_tex_slot != UInt16(0)
+        elseif k != CMD_SET_CLIP && k != CMD_RESET_CLIP && k != CMD_SET_ROUNDED_CLIP && mesh.cur_tex_slot != UInt16(0)
             _flush_batch!(mesh)
             mesh.cur_tex_slot = UInt16(0)
         end
@@ -811,15 +908,37 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             cy = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), fb_h)
             cw = clamp(unsafe_trunc(Int32, ceil(cmd.p2)), Int32(0), fb_w - cx)
             ch = clamp(unsafe_trunc(Int32, ceil(cmd.p3)), Int32(0), fb_h - cy)
-            # OpenGL glScissor uses bottom-left origin!
-            mesh.cur_clip_x = cx
-            mesh.cur_clip_y = max(fb_h - (cy + ch), Int32(0))
-            mesh.cur_clip_w = cw
-            mesh.cur_clip_h = ch
+            rect_clip = ClipRect(cx, cy, cx + cw, cy + ch)
+            mesh.cur_rect_clip = rect_clip
+            mesh.cur_has_rect_clip = true
+            if mesh.cur_has_rclip
+                eff = _intersect_clip(rect_clip, mesh.cur_rclip_bbox)
+                mesh.cur_clip_x = eff.x0
+                mesh.cur_clip_y = max(fb_h - eff.y1, Int32(0))
+                mesh.cur_clip_w = eff.x1 - eff.x0
+                mesh.cur_clip_h = eff.y1 - eff.y0
+            else
+                # OpenGL glScissor uses bottom-left origin!
+                mesh.cur_clip_x = cx
+                mesh.cur_clip_y = max(fb_h - (cy + ch), Int32(0))
+                mesh.cur_clip_w = cw
+                mesh.cur_clip_h = ch
+            end
             mesh.cur_has_clip = true
+        elseif k == CMD_SET_ROUNDED_CLIP
+            _set_rounded_clip_gl!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, fb_w, fb_h)
         elseif k == CMD_RESET_CLIP
-            _flush_batch!(mesh)
+            if mesh.cur_has_clip || mesh.cur_has_rect_clip || mesh.cur_has_rclip
+                _flush_batch!(mesh)
+            end
             mesh.cur_has_clip = false
+            mesh.cur_has_rect_clip = false
+            mesh.cur_has_rclip = false
+            mesh.cur_rclip_param = Int32(-1)
+            mesh.cur_rclip_params = _ZERO_SDF_PARAMS
+            zero_clip = ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
+            mesh.cur_rect_clip = zero_clip
+            mesh.cur_rclip_bbox = zero_clip
         elseif k == CMD_FILL_GRADIENT_RECT
             _tess_fill_gradient_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4,
                                        cmd.color, _f32_to_color(cmd.p5), cmd.extra, sx, sy)
@@ -980,6 +1099,7 @@ flat in float vMode;
 uniform sampler2D uAtlas;
 uniform sampler2D uImage;
 uniform sampler2D uSdfParams;
+uniform int uRClipParam;
 out vec4 FragColor;
 
 uint pcgHash(uint v) {
@@ -1002,6 +1122,7 @@ float erfcApprox(float x) {
 }
 
 void main() {
+    vec4 outColor;
     if (vMode > 7.5) {
         int pidx = clamp(int(floor(vMode - 8.0 + 0.5)), 0, 4095);
         int tx = (pidx & 63) * 3;
@@ -1035,23 +1156,44 @@ void main() {
 
         float base_alpha = vColor.a * coverage * knock;
         if (base_alpha <= 0.0) {
-            discard;
+            outColor = vec4(0.0);
+        } else {
+            uvec2 px = uvec2(floor(max(vPos, vec2(0.0))));
+            float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);
+            outColor = vec4(vColor.rgb, alpha);
         }
-        uvec2 px = uvec2(floor(max(vPos, vec2(0.0))));
-        float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);
-        FragColor = vec4(vColor.rgb, alpha);
     } else if (vMode > 1.5) {
-        FragColor = texture(uImage, vUV) * vColor;
+        outColor = texture(uImage, vUV) * vColor;
     } else if (vMode > 0.5) {
         float d = texture(uAtlas, vUV).r;
         // Half the screen-space derivative gives a ~1 px AA ramp around the
         // 0.5 iso-line (full fwidth was ~2 px wide and read as blur).
         float w = max(0.5 * fwidth(d), 0.01);
         float alpha = smoothstep(0.5 - w, 0.5 + w, d);
-        FragColor = vec4(vColor.rgb, vColor.a * alpha);
+        outColor = vec4(vColor.rgb, vColor.a * alpha);
     } else {
-        FragColor = vColor;
+        outColor = vColor;
     }
+
+    if (uRClipParam >= 0) {
+        int ridx = clamp(uRClipParam, 0, 4095);
+        int rtx = (ridx & 63) * 3;
+        int rty = ridx >> 6;
+        vec4 rp0 = texelFetch(uSdfParams, ivec2(rtx, rty), 0);
+        vec4 rp1 = texelFetch(uSdfParams, ivec2(rtx + 1, rty), 0);
+        vec2 rc = rp0.xy;
+        vec2 rh = rp0.zw;
+        float rr = rp1.x;
+        vec2 rq = abs(vPos - rc) - rh + rr;
+        float rd = length(max(rq, vec2(0.0))) + min(max(rq.x, rq.y), 0.0) - rr;
+        float rw = max(0.5 * fwidth(rd), 1e-4);
+        float rcov = 1.0 - smoothstep(-rw, rw, rd);
+        outColor.a *= rcov;
+    }
+    if (outColor.a <= 0.0) {
+        discard;
+    }
+    FragColor = outColor;
 }
 """
 
@@ -1076,6 +1218,7 @@ mutable struct GLBackend
     u_atlas::Cint
     u_image::Cint
     u_sdf_params::Cint
+    u_rclip_param::Cint
     img_gl_ids::Vector{UInt32}
     img_w::Vector{Int32}
     img_h::Vector{Int32}
@@ -1191,6 +1334,7 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     u_at = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uAtlas")
     u_im = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uImage")
     u_sdf = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uSdfParams")
+    u_rclip = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uRClipParam")
 
     vao_ref = Ref{UInt32}(0); ccall(procs.glGenVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), vao_ref)
     vbo_ref = Ref{UInt32}(0); ccall(procs.glGenBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), vbo_ref)
@@ -1255,7 +1399,7 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     sdl_start_text_input!()
 
     return GLBackend(
-        win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex, u_vp, u_at, u_im, u_sdf,
+        win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex, u_vp, u_at, u_im, u_sdf, u_rclip,
         UInt32[], Int32[], Int32[], UInt64[], UInt[],
         Int32(width), Int32(height), dw, dh, dpi, MeshBuffer(), atlas,
         atlas.cache.dirty_version, zeros(UInt8, 64)
@@ -1403,6 +1547,7 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_atlas, Cint(0))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_image, Cint(1))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_sdf_params, Cint(2))
+    ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(-1))
     ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
     ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.atlas_tex)
     ccall(p.glBindVertexArray, Cvoid, (UInt32,), gl.vao)
@@ -1424,12 +1569,17 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     sx = Float32(gl.drawable_width) / Float32(max(gl.width, Int32(1)))
     sy = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
     last_img = UInt16(0)
+    last_rclip = Int32(-1)
     @inbounds for i in 1:Int(m.bcount)
         bc = batches[i]
         if bc.tex_slot != UInt16(0) && bc.tex_slot != last_img && Int(bc.tex_slot) <= length(gl.img_gl_ids)
             ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE1)
             ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.img_gl_ids[bc.tex_slot])
             last_img = bc.tex_slot
+        end
+        if bc.rclip_param != last_rclip
+            ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(bc.rclip_param))
+            last_rclip = bc.rclip_param
         end
         if bc.has_clip
             ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
@@ -1444,6 +1594,9 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
         byte_off = Ptr{Cvoid}(UInt(bc.index_offset) * UInt(sizeof(UInt32)))
         ccall(p.glDrawElements, Cvoid, (UInt32, Cint, UInt32, Ptr{Cvoid}),
               GL_TRIANGLES, Cint(bc.index_count), GL_UNSIGNED_INT, byte_off)
+    end
+    if last_rclip != Int32(-1)
+        ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(-1))
     end
     ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
     if sdf_bound

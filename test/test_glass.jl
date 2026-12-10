@@ -10,4 +10,5 @@ using Strata
     include(joinpath(@__DIR__, "glass", "test_gradients.jl"))
     include(joinpath(@__DIR__, "glass", "test_shadow_cpu.jl"))
     include(joinpath(@__DIR__, "glass", "test_shadow_gl.jl"))
+    include(joinpath(@__DIR__, "glass", "test_rounded_clip.jl"))
 end
