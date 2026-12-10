@@ -23,7 +23,7 @@ flowchart TD
 
 | Layer | Boundary Rules | Files |
 | :--- | :--- | :--- |
-| **Pure Core** | Zero I/O (`open`, `println`), zero C/FFI (`ccall`, `@ccall`, `SDL_`, `FT_`), zero `Framebuffer` / `GLBackend`. 100% concrete `isbits` / flat arrays, `0 B/frame`, `CRAP <= 30.0`. | `src/types.jl`, `src/snapshot.jl`, `src/font.jl`, `src/font_atlas.jl`, `src/drawlist.jl`, `src/widgets.jl`, `src/ui_state.jl`, `src/ui_overlays.jl`, `src/ui_plots.jl`, `src/ui_heatmap.jl`, `src/ui_icons.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_widgets.jl`, `src/ui_table.jl`, `src/ui_controls.jl`, `src/ui_chrome.jl`, `src/ui_desktop.jl`, `src/ui_code_editor.jl`, `src/live_edit.jl` |
+| **Pure Core** | Zero I/O (`open`, `println`), zero C/FFI (`ccall`, `@ccall`, `SDL_`, `FT_`), zero `Framebuffer` / `GLBackend`. 100% concrete `isbits` / flat arrays, `0 B/frame`, `CRAP <= 30.0`. | `src/types.jl`, `src/snapshot.jl`, `src/font.jl`, `src/font_atlas.jl`, `src/drawlist.jl`, `src/widgets.jl`, `src/ui_state.jl`, `src/ui_overlays.jl`, `src/ui_plots.jl`, `src/ui_heatmap.jl`, `src/ui_icons.jl`, `src/layout_engine.jl`, `src/ui_containers.jl`, `src/ui_glass.jl`, `src/ui_widgets.jl`, `src/ui_table.jl`, `src/ui_controls.jl`, `src/ui_chrome.jl`, `src/ui_desktop.jl`, `src/ui_code_editor.jl`, `src/live_edit.jl` |
 | **Adapters** | Font loading (FreeType) & rendering backends (CPU, Tiled CPU, OpenGL 3.3 Core, PNG). Consume `DrawList` + `SDFFontAtlas`; never import SDL2 or shell state. | `src/ttf_atlas.jl`, `src/rasterizer.jl`, `src/tiled_rasterizer.jl`, `src/gl_backend.jl`, `src/png_export.jl` |
 | **Platform Shell** | OS windowing, SDL2 event/clipboard/idle-wait decoding, INI settings persistence, POSIX `poll()` I/O, `run_app!`, interactive demo scenes. | `src/sdl_events.jl`, `src/sdl.jl`, `src/settings.jl`, `src/io_poll.jl`, `src/app_shell.jl`, `src/demo_scenes.jl` |
 | **Apps / Examples** | Domain models, custom canvases, and `@main` entrypoints built *on top of* `Strata` without modifying `src/` or `Project.toml`. | `examples/demo.jl`, `examples/rga_viewer.jl`, `examples/vacuum_monitor.jl`, `examples/vacuum_tools.jl`, `examples/particle_life.jl`, `examples/process_hmi.jl`, `examples/studio_inspector.jl` |
@@ -68,7 +68,7 @@ flowchart LR
 | Concept | Source | Role & Invariant |
 | :--- | :--- | :--- |
 | `UIContext` | `src/layout_engine.jl` | Per-app orchestrator holding `SDFFontAtlas`, `InputState`, `Theme`, `LayoutBuffer`, `WidgetStateStore`, `FocusState`, `OverlayQueue`. |
-| `LayoutBuffer`, `LayoutNode`, `NodeKind` | `src/layout_engine.jl` | Pre-allocated flat `Vector{LayoutNode}` arena resolved in 2 linear passes (bottom-up measure, top-down place) and emitted iteratively with a hierarchical clip stack. |
+| `LayoutBuffer`, `LayoutNode`, `NodeKind` | `src/layout_engine.jl` | Pre-allocated flat `Vector{LayoutNode}` arena resolved in 2 linear passes (bottom-up measure, top-down place) and emitted iteratively with a hierarchical clip stack. Includes `NODE_GLASS_PANEL` with preallocated `glass_styles` table. |
 | `Edges`, `Align`, `Theme` | `src/ui_state.jl` | Concrete `isbits` padding, cross-axis alignment (`ALIGN_START/CENTER/END/STRETCH`), and palette/radius tokens. |
 | `WidgetID`, `widget_id`, `push_id!` / `pop_id!` | `src/ui_state.jl`, `src/ui_containers.jl` | 64-bit FNV-1a scoped widget identifier (`WIDGET_ID_NONE == 0` sentinel). |
 | `WidgetStateStore`, `WidgetEntry` | `src/ui_state.jl` | Power-of-two open-addressed flat table storing persistent widget geometry/scroll/split/open state. |
@@ -203,6 +203,8 @@ flowchart LR
 | `compact_theme`, `high_contrast_theme`, `scale_theme`, `with_theme`, `save_theme_ini`, `load_theme_ini` | Core (`src/ui_state.jl`) + Shell (`src/settings.jl`, `src/app_shell.jl`) | Density/accessibility presets, runtime `Ctrl±`/`Ctrl+0` UI scaling, INI persistence, and custom font paths. |
 | `ui_separator!`, `ui_badge!`, `ui_radio_group!`, `ui_range_slider!`, `begin_popover!`, `ui_text_wrapped!`, `ui_knob!` | Core (`src/ui_widgets.jl`, `src/ui_containers.jl`, `src/ui_controls.jl`, `src/layout_engine.jl`) | Zero-alloc desktop widgets, `Z_POPUP` anchored popovers with layered shadows, and rotary engineering knob. |
 | `PLOT_STEP`, `PLOT_AREA`, `PlotSeriesView.y_err`, `PlotState.hidden_mask`, `export_plot_png!` | Core (`src/ui_plots.jl`) + Adapter (`src/png_export.jl`) | Plot v4 series modes, shaded `y ± σ` error bands, clickable legend series toggling, and offscreen PNG export. |
+
+| `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL` | Core (`src/types.jl`, `src/drawlist.jl`, `src/layout_engine.jl`, `src/ui_glass.jl`) + Adapters | `isbits` frosted-glass style, Dual-Kawase GL backdrop blur (8/frame budget, `reuse_backdrop` snapshot sharing) with deterministic CPU/Tiled `fallback_alpha` tint, analytic SDF shadow/glow (`DropShadow`, `GlowRect`), linear gradient fill/stroke (`GradientFill`, `GradientStroke`), and `RoundedClip` / `set_rounded_clip!` (`0 B/frame`). |
 
 ---
 

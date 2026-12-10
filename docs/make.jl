@@ -26,6 +26,7 @@ makedocs(
             "Live Editing from the REPL" => "guides/live_editing.md",
             "Windows Setup" => "windows_setup.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
+            "Glassmorphism" => "guides/glassmorphism.md",
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",

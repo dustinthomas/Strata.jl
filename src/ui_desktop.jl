@@ -189,6 +189,14 @@ function _contains_ci_bytes(haystack::String, needle::Vector{UInt8}, nlen::Int):
     return false
 end
 
+@inline function _tb_reset_empty!(tb::TextBuffer)::Nothing
+    tb.len = Int32(0)
+    tb.cursor = Int32(0)
+    tb.sel_anchor = Int32(-1)
+    edit_history_clear!(tb.history)
+    return nothing
+end
+
 function _combobox_filter!(st::ComboBoxState, options::Vector{String})::Nothing
     cap = length(st.matched_idx)
     n = length(options)
@@ -236,8 +244,7 @@ function _combobox_popup!(ui::UIContext, sid::WidgetID, prev::Rect, st::ComboBox
         if ui.input.mouse_clicked && hov_row >= Int32(1)
             sel = @inbounds st.matched_idx[hov_row]
             st.is_open = false
-            st.filter.len = Int32(0)
-            st.filter.cursor = Int32(0)
+            _tb_reset_empty!(st.filter)
         end
     elseif was_open && ui.input.mouse_clicked && !hit_test(prev, mp)
         st.is_open = false
@@ -276,8 +283,7 @@ function _combobox_handle_keys!(ui::UIContext, st::ComboBoxState, sel::Int32)::I
     elseif ui.input.last_key == KEY_RETURN && st.is_open && st.match_count > Int32(0)
         sel = @inbounds st.matched_idx[1]
         st.is_open = false
-        st.filter.len = Int32(0)
-        st.filter.cursor = Int32(0)
+        _tb_reset_empty!(st.filter)
     end
     return sel
 end
@@ -473,9 +479,7 @@ Open the [`CommandPaletteState`](@ref) modal overlay and reset its query buffer.
 """
 function open_command_palette!(st::CommandPaletteState)::Nothing
     st.is_open = true
-    st.query.len = Int32(0)
-    st.query.cursor = Int32(0)
-    st.query.sel_anchor = Int32(-1)
+    _tb_reset_empty!(st.query)
     st.selected_idx = Int32(1)
     return nothing
 end

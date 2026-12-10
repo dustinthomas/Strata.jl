@@ -7,4 +7,10 @@ using Strata
 
 @testset "Glassmorphism (ADR-0015)" begin
     include(joinpath(@__DIR__, "glass", "test_commands.jl"))
+    include(joinpath(@__DIR__, "glass", "test_gradients.jl"))
+    include(joinpath(@__DIR__, "glass", "test_shadow_cpu.jl"))
+    include(joinpath(@__DIR__, "glass", "test_shadow_gl.jl"))
+    include(joinpath(@__DIR__, "glass", "test_rounded_clip.jl"))
+    include(joinpath(@__DIR__, "glass", "test_backdrop_blur.jl"))
+    include(joinpath(@__DIR__, "glass", "test_glass_api.jl"))
 end

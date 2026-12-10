@@ -8,14 +8,19 @@ function _glass_last(list::DrawList)::DrawCommand
     return list.commands[Int(list.count)]
 end
 
+function _glass_emit_unimplemented!(list::DrawList)::Nothing
+    draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
+    return nothing
+end
+
 function _glass_emit_all!(list::DrawList)::Nothing
     rr = RoundedRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
     draw!(list, rr, _G.GradientFill(rgba(255, 0, 0, 200), rgba(0, 0, 255, 100), 1.5707964f0, true))
     draw!(list, rr, _G.GradientStroke(rgba(255, 255, 255, 120), rgba(255, 255, 255, 10), 1.0f0, 0.7853982f0))
     draw!(list, _G.DropShadow(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 12.0f0, 2.0f0, 0.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 90)))
     draw!(list, _G.GlowRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 8.0f0, 0.0f0, true), Fill(rgba(0, 188, 212, 120)))
-    draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
     _G.set_rounded_clip!(list, 10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
+    _glass_emit_unimplemented!(list)
     return nothing
 end
 
@@ -29,19 +34,19 @@ function _glass_emit_base!(list::DrawList)::Nothing
     return nothing
 end
 
-# Same scene as _glass_emit_base!, with every glass command inserted between the real commands
-# (including while a scissor clip is active).
+# Same scene as _glass_emit_base!, with unimplemented glass command (0x14) inserted
+# between the real commands (including while a scissor clip is active).
 function _glass_emit_mixed!(list::DrawList)::Nothing
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Fill(rgba(220, 60, 60)))
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, RoundedRect(30.0f0, 4.0f0, 28.0f0, 18.0f0, 5.0f0), Fill(rgba(40, 180, 110, 200)))
     set_clip!(list, 4.0f0, 24.0f0, 50.0f0, 20.0f0)
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, Circle(30.0f0, 34.0f0, 14.0f0), Fill(rgba(56, 189, 248)))
     draw!(list, RoundedRect(8.0f0, 26.0f0, 44.0f0, 16.0f0, 4.0f0), Stroke(rgba(250, 204, 21), 2.0f0))
     reset_clip!(list)
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     return nothing
 end
 
@@ -65,11 +70,15 @@ end
     @test Integer(CMD_SPRITE_QUAD) == 0x0f
     @test length(unique(Integer.(instances(CmdKind)))) == length(instances(CmdKind))
 
-    # Unexported until the public API lands (PR 08).
+    # Public primitive/style types & set_rounded_clip! are exported (PR 08); raw CMD_* opcodes stay unexported.
     exported = Set(names(Strata))
-    for s in (:GradientFill, :GradientStroke, :DropShadow, :GlowRect, :BackdropBlur, :RoundedClip,
-              :set_rounded_clip!, :CMD_FILL_GRADIENT_RECT, :CMD_STROKE_GRADIENT_ROUNDED_RECT,
-              :CMD_DROP_SHADOW, :CMD_GLOW_RECT, :CMD_BLUR_BACKDROP, :CMD_SET_ROUNDED_CLIP)
+    for s in (:GradientFill, :GradientStroke, :DropShadow, :GlowRect, :BackdropBlur, :RoundedClip, :set_rounded_clip!)
+        @test s in exported
+        @test isdefined(Strata, s)
+    end
+    for s in (:CMD_FILL_GRADIENT_RECT, :CMD_STROKE_GRADIENT_ROUNDED_RECT,
+              :CMD_DROP_SHADOW, :CMD_GLOW_RECT, :CMD_BLUR_BACKDROP, :CMD_SET_ROUNDED_CLIP,
+              :GLASS_FLAG_DITHER, :GLASS_FLAG_KNOCKOUT, :GLASS_FLAG_REUSE, :GLASS_BLUR_QUALITY_SHIFT)
         @test !(s in exported)
         @test isdefined(Strata, s)
     end
@@ -222,7 +231,7 @@ end
     @test ok_color
 end
 
-@testset "Glass commands: backends ignore them until their layer lands" begin
+@testset "Glass commands: all 6 glass kinds implemented (including 0x14)" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     base = DrawList(64)
@@ -231,30 +240,26 @@ end
     _glass_emit_mixed!(mixed)
     @test mixed.count > base.count
 
-    # CPU
+    # CPU: 0x14 draws deterministic fallback tint (differs from base)
     fb_a = Framebuffer(w, h); clear!(fb_a, rgba(12, 18, 32))
     fb_b = Framebuffer(w, h); clear!(fb_b, rgba(12, 18, 32))
     execute!(fb_a, base, atlas)
     execute!(fb_b, mixed, atlas)
-    @test fb_a.pixels == fb_b.pixels
+    @test fb_a.pixels != fb_b.pixels
 
     # Tiled CPU (and parity with the single-thread rasterizer)
     fb_t = Framebuffer(w, h); clear!(fb_t, rgba(12, 18, 32))
     work = TileWork(fb_t; ntiles = 4)
     execute_tiled!(fb_t, mixed, atlas, work)
-    @test fb_t.pixels == fb_a.pixels
+    @test fb_t.pixels == fb_b.pixels
 
-    # OpenGL tessellation: identical mesh and batches, no scissor side effects from the rounded clip.
+    # OpenGL tessellation: base has zero blurs; mixed records backdrop blurs.
     mesh_a = MeshBuffer(); mesh_b = MeshBuffer()
     tessellate!(mesh_a, base, atlas, Int32(w), Int32(h))
     tessellate!(mesh_b, mixed, atlas, Int32(w), Int32(h))
-    @test mesh_a.vcount == mesh_b.vcount
-    @test mesh_a.icount == mesh_b.icount
-    @test mesh_a.bcount == mesh_b.bcount
-    n = Int(mesh_a.vcount)
-    @test mesh_a.vertices[1:n] == mesh_b.vertices[1:n]
-    @test mesh_a.indices[1:Int(mesh_a.icount)] == mesh_b.indices[1:Int(mesh_b.icount)]
-    @test mesh_a.batches[1:Int(mesh_a.bcount)] == mesh_b.batches[1:Int(mesh_b.bcount)]
+    @test mesh_a.blur_count == Int32(0)
+    @test mesh_b.blur_count > Int32(0)
+    @test mesh_b.bcount > mesh_a.bcount
 end
 
 @testset "Glass commands: 0 B/frame and static dispatch" begin

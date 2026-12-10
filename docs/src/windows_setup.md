@@ -6,7 +6,7 @@ CurrentModule = Strata
 
 ## `Pkg.add("Strata")` Users (Default JLL Mode)
 
-On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging, `STRATA_LIBFREETYPE` environment variable, or `LocalPreferences.toml` override is required.
+On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging, `STRATA_LIBFREETYPE` environment variable, or `LocalPreferences.toml` override is required. For visible OpenGL windows, Strata automatically enables per-monitor-v2 Windows DPI scaling (`SDL_WINDOWS_DPI_SCALING`) so UI and text stay sharp on 125%/150%+ displays.
 
 **Optional custom FreeType or SDL2 builds.** Only to use a custom local build instead of the JLL artifacts, set `libfreetype_path` / `libsdl2_path` with `Preferences` and **restart Julia**:
 
@@ -36,6 +36,11 @@ Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system
 2. **`STRATA_LIBFREETYPE` unset or empty:** searches only the directory containing the running `.exe` (`GetModuleFileNameW`) for `freetype.dll`, then `libfreetype-6.dll`.
 3. **`SDL2.dll` lookup:** standalone trimmed executables load `SDL2.dll` via standard Win32 DLL resolution (place `SDL2.dll` next to the `.exe` or on `PATH`).
 4. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` (with `build\win-deps` on `PATH`) for local trimmed `.exe` runs.
+5. **Distributing a Windows `.exe`:** `scripts/package_app.jl` packages Linux and macOS bundles (POSIX-only), and `.github/workflows/release.yml` builds Linux `x86_64` bundles only; Windows is not packaged yet. To run a locally built `build\*.exe` on another Windows machine, ship `SDL2.dll`, `freetype.dll` (next to the `.exe` or via `STRATA_LIBFREETYPE`), Julia 1.12's runtime DLLs (from `Sys.BINDIR`), and system fonts or `assets/fonts/` beside or one directory above the `.exe`.
+
+## Windows CI
+
+An informational Windows x64 workflow ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml), `windows-latest`, `continue-on-error: true`) runs `Pkg.test()`, golden visual regression (`test/visual_regression.jl`), and headless CPU `examples/demo.jl` zero-allocation checks. Locally, run `.\run.ps1 gauntlet`.
 
 ## Tested FreeType Versions
 

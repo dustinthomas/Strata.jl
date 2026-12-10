@@ -220,6 +220,169 @@ using Strata
             @test !Strata._fd_is_win_drive("C:\\Users", 8)
         end
 
+        @testset "Issue #14: _fd_set_text! clears undo/redo history" begin
+            tb = TextBuffer("/old")
+            @test text_buffer_insert_bytes!(tb, collect(codeunits("/a")), tb.len)
+            @test text_buffer_insert_bytes!(tb, collect(codeunits("/b")), tb.len)
+            @test text_buffer_undo!(tb)
+            @test Strata.edit_history_can_undo(tb.history)
+            @test Strata.edit_history_can_redo(tb.history)
+
+            Strata._fd_set_text!(tb, "/new/path")
+            @test text_buffer_string(tb) == "/new/path"
+            @test !Strata.edit_history_can_undo(tb.history)
+            @test !Strata.edit_history_can_redo(tb.history)
+            @test tb.history.count == Int32(0)
+            @test tb.history.cursor == Int32(0)
+            @test tb.history.slab_used == Int32(0)
+            @test !text_buffer_undo!(tb)
+            @test !text_buffer_redo!(tb)
+
+            inp_cz = InputState()
+            inp_cz.last_key = KEY_Z
+            inp_cz.key_mod = MOD_CTRL
+            @test !text_buffer_handle_input!(tb, inp_cz)
+            @test text_buffer_string(tb) == "/new/path"
+
+            # New user edit after _fd_set_text! still undoes back to "/new/path"
+            @test text_buffer_insert_bytes!(tb, collect(codeunits("/c")), tb.len)
+            @test text_buffer_string(tb) == "/new/path/c"
+            @test text_buffer_undo!(tb)
+            @test text_buffer_string(tb) == "/new/path"
+
+            if @isdefined(assert_zero_dynamic_dispatch)
+                assert_zero_dynamic_dispatch(Strata._fd_set_text!, (TextBuffer, String))
+            end
+
+            # End-to-end ui_file_dialog!: open_file_dialog!, dir click, Up button, file click
+            fd_inp = InputState()
+            fd_ui = UIContext(empty_sdf_atlas(), fd_inp)
+            fd_dl = DrawList(4096)
+            fd_st = FileDialogState()
+            fd_id = widget_id("m8_fd_14")
+            function _fd14_step!()
+                reset!(fd_dl)
+                begin_frame!(fd_ui, Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0), 0.016f0)
+                res = ui_file_dialog!(fd_ui, fd_id, fd_st)
+                end_frame!(fd_ui, fd_dl)
+                return res
+            end
+
+            # Prime edits into dir_buf and filename_buf, then open_file_dialog!
+            @test text_buffer_insert_bytes!(fd_st.dir_buf, collect(codeunits("/stale")), Int32(6))
+            @test text_buffer_backspace!(fd_st.dir_buf)
+            @test text_buffer_insert_bytes!(fd_st.filename_buf, collect(codeunits("stale.txt")), Int32(9))
+            @test text_buffer_backspace!(fd_st.filename_buf)
+            @test Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            @test Strata.edit_history_can_undo(fd_st.filename_buf.history)
+
+            open_file_dialog!(fd_st; mode = FILE_DIALOG_OPEN, start_dir = "/proj", default_name = "init.jl")
+            file_dialog_set_entries!(fd_st, [
+                FileEntry("src", true, Int64(0)),
+                FileEntry("main.jl", false, Int64(120))
+            ])
+            @test !Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            @test !Strata.edit_history_can_redo(fd_st.dir_buf.history)
+            @test !Strata.edit_history_can_undo(fd_st.filename_buf.history)
+            @test !Strata.edit_history_can_redo(fd_st.filename_buf.history)
+
+            _fd14_step!()
+            r_dir = widget_rect(fd_ui, widget_id("fd_dir"))
+            r_file = widget_rect(fd_ui, widget_id("fd_file"))
+            r_up = widget_rect(fd_ui, widget_id("fd_up"))
+            push_id!(fd_ui, Int32(1))
+            r_src14 = widget_rect(fd_ui, Strata._scoped_id(fd_ui, widget_id("fd_row")))
+            pop_id!(fd_ui)
+            push_id!(fd_ui, Int32(2))
+            r_jl14 = widget_rect(fd_ui, Strata._scoped_id(fd_ui, widget_id("fd_row")))
+            pop_id!(fd_ui)
+
+            # Focus fd_dir and send Ctrl+Z -> stays "/proj"
+            reset_frame_input!(fd_inp)
+            fd_inp.mouse_x = r_dir.x + 10.0f0; fd_inp.mouse_y = r_dir.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp)
+            fd_inp.last_key = KEY_Z; fd_inp.key_mod = MOD_CTRL
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj"
+
+            # Focus fd_file and send Ctrl+Z -> stays "init.jl"
+            reset_frame_input!(fd_inp)
+            fd_inp.mouse_x = r_file.x + 10.0f0; fd_inp.mouse_y = r_file.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp)
+            fd_inp.last_key = KEY_Z; fd_inp.key_mod = MOD_CTRL
+            _fd14_step!()
+            @test text_buffer_string(fd_st.filename_buf) == "init.jl"
+
+            # Type into fd_dir, then click dir row "src" -> Ctrl+Z must keep "/proj/src"
+            fd_st.dir_buf = TextBuffer("/pro")
+            @test text_buffer_insert_bytes!(fd_st.dir_buf, collect(codeunits("j")), Int32(1))
+            @test Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_src14.x + 10.0f0; fd_inp.mouse_y = r_src14.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj/src"
+            @test !Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_dir.x + 10.0f0; fd_inp.mouse_y = r_dir.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp)
+            fd_inp.last_key = KEY_Z; fd_inp.key_mod = MOD_CTRL
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj/src"
+
+            # Type into fd_dir, then click "Up" -> Ctrl+Z must keep "/proj"
+            fd_st.dir_buf.cursor = fd_st.dir_buf.len
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            input_push_text!(fd_inp, "Y")
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj/srcY"
+            @test Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_up.x + 10.0f0; fd_inp.mouse_y = r_up.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj"
+            @test !Strata.edit_history_can_undo(fd_st.dir_buf.history)
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_dir.x + 10.0f0; fd_inp.mouse_y = r_dir.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp)
+            fd_inp.last_key = KEY_Z; fd_inp.key_mod = MOD_CTRL
+            _fd14_step!()
+            @test text_buffer_string(fd_st.dir_buf) == "/proj"
+
+            # Type into fd_file, then click file row "main.jl" -> Ctrl+Z must keep "main.jl"
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_file.x + 10.0f0; fd_inp.mouse_y = r_file.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            input_push_text!(fd_inp, "Z")
+            _fd14_step!()
+            @test Strata.edit_history_can_undo(fd_st.filename_buf.history)
+            reset_frame_input!(fd_inp); fd_inp.key_mod = MOD_NONE
+            fd_inp.mouse_x = r_jl14.x + 10.0f0; fd_inp.mouse_y = r_jl14.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            @test text_buffer_string(fd_st.filename_buf) == "main.jl"
+            @test !Strata.edit_history_can_undo(fd_st.filename_buf.history)
+            reset_frame_input!(fd_inp)
+            fd_inp.mouse_x = r_file.x + 10.0f0; fd_inp.mouse_y = r_file.y + 10.0f0
+            fd_inp.mouse_clicked = true
+            _fd14_step!()
+            reset_frame_input!(fd_inp)
+            fd_inp.last_key = KEY_Z; fd_inp.key_mod = MOD_CTRL
+            _fd14_step!()
+            @test text_buffer_string(fd_st.filename_buf) == "main.jl"
+        end
+
         if @isdefined(assert_zero_dynamic_dispatch)
             assert_zero_dynamic_dispatch(ui_file_dialog!, (UIContext, WidgetID, FileDialogState))
         end

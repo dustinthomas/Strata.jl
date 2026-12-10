@@ -346,10 +346,9 @@ end
 end
 
 # ---------------------------------------------------------------------------
-# Glassmorphism primitives (ADR-0015, tracking issue #54)
+# Glassmorphism primitives & styles (ADR-0015, tracking issue #54)
 #
-# Unexported until the public API lands (PR 08 of the stack); reach them as Strata.X.
-# Every type is isbits. Each is encoded into the existing 36-byte DrawCommand:
+# Every type is isbits. Each primitive/style is encoded into the existing 36-byte DrawCommand:
 #
 #   CMD_FILL_GRADIENT_RECT            p0..p3 rect, p4 radius, p5 end color (ARGB bits),
 #                                     color = start color, extra = angle (q8), _pad1 bit0 = dither
@@ -373,7 +372,6 @@ const GLASS_BLUR_QUALITY_SHIFT = 0x01  # backdrop blur: extra bits 1-2 hold the 
 
 Two-stop linear gradient style for a [`RoundedRect`](@ref) (`isbits`). `angle` is in radians,
 measured so that `0` runs top to bottom and `pi/2` left to right; it is stored quantized to 256 steps.
-Unexported (ADR-0015).
 """
 struct GradientFill <: AbstractStyle
     start::ColorRGBA
@@ -387,7 +385,7 @@ end
     GradientStroke(start::ColorRGBA, stop::ColorRGBA, width::Float32, angle::Float32)
 
 Two-stop linear gradient stroke style for a [`RoundedRect`](@ref) (`isbits`), used for specular hairline
-borders. Angle convention as in `GradientFill`. Unexported (ADR-0015).
+borders. Angle convention as in `GradientFill`.
 """
 struct GradientStroke <: AbstractStyle
     start::ColorRGBA
@@ -401,7 +399,7 @@ end
 
 Analytic rounded-box drop shadow primitive (`isbits`) drawn with `Fill(color)`. The caster rect is
 `(x, y, w, h)`; `dx`/`dy` offset the shadow in whole pixels (clamped to -128..127). With `knockout`
-the caster interior is left clear so translucent glass is not darkened. Unexported (ADR-0015).
+the caster interior is left clear so translucent glass is not darkened.
 """
 struct DropShadow <: AbstractPrimitive
     x::Float32
@@ -420,7 +418,7 @@ end
     GlowRect(x, y, w, h, radius, blur, spread, knockout)
 
 Outer glow primitive (`isbits`) drawn with `Fill(color)`: the same shader as `DropShadow`
-with zero offset. Unexported (ADR-0015).
+with zero offset.
 """
 struct GlowRect <: AbstractPrimitive
     x::Float32
@@ -438,7 +436,7 @@ end
 
 Backdrop blur primitive (`isbits`) drawn with `Fill(tint)`. On OpenGL it blurs what was drawn behind
 the rounded rect; CPU backends draw the tint at `fallback_alpha` instead. `saturation` 1.0 is neutral,
-`quality` 0 means automatic, `reuse` re-uses the previous snapshot. Unexported (ADR-0015).
+`quality` 0 means automatic, `reuse` re-uses the previous snapshot.
 """
 struct BackdropBlur <: AbstractPrimitive
     x::Float32
@@ -457,7 +455,7 @@ end
 """
     RoundedClip(x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
 
-Rounded-rectangle clip primitive (`isbits`), emitted with `set_rounded_clip!`. Unexported (ADR-0015).
+Rounded-rectangle clip primitive (`isbits`), emitted with [`set_rounded_clip!`](@ref).
 """
 struct RoundedClip <: AbstractPrimitive
     x::Float32
@@ -469,6 +467,137 @@ end
 
 # Non-finite or negative magnitudes never reach a backend loop bound.
 @inline _glass_mag(v::Float32)::Float32 = (isfinite(v) && v > 0.0f0) ? v : 0.0f0
+
+"""
+    GlassStyle(; tint, blur_radius, saturation, grain, radius, border_hi, border_lo, border_width, shadow_color, shadow_blur, shadow_dx, shadow_dy, shadow_spread, glow_color, glow_blur, glow_spread, fallback_alpha, blur_quality, reuse_backdrop)
+
+Concrete `isbits` style descriptor for frosted-glass panels ([`draw_glass!`](@ref),
+[`begin_glass_panel!`](@ref), [`ui_glass_panel!`](@ref)). Derive theme-matched defaults via
+[`glass_style`](@ref).
+
+# Fields & Defaults
+- `tint::ColorRGBA = rgba(24, 34, 56, 115)`: translucent tint composited over the blurred backdrop (and used for the gradient sheen).
+- `blur_radius::Float32 = 16.0f0`: Dual-Kawase backdrop blur radius in logical px on OpenGL (`0` skips backdrop blur).
+- `saturation::Float32 = 1.25f0`: backdrop saturation multiplier (`0.0..2.0`, `1.0` neutral; `NaN` sanitizes to `1.0`).
+- `grain::Float32 = 0.015f0`: frost noise amplitude (`0.0..0.1`).
+- `radius::Float32 = 12.0f0`: corner radius in logical px.
+- `border_hi::ColorRGBA = rgba(255, 255, 255, 118)`: top-left specular hairline color.
+- `border_lo::ColorRGBA = rgba(255, 255, 255, 10)`: bottom-right specular hairline color.
+- `border_width::Float32 = 1.0f0`: specular border width in logical px (`0` skips stroke).
+- `shadow_color::ColorRGBA = rgba(0, 0, 0, 96)`: drop shadow color (`alpha == 0` skips shadow).
+- `shadow_blur::Float32 = 18.0f0`: shadow blur radius in logical px.
+- `shadow_dx::Float32 = 0.0f0`, `shadow_dy::Float32 = 6.0f0`: shadow offset in logical px (clamped to `-128..127`).
+- `shadow_spread::Float32 = 0.0f0`: signed shadow spread in logical px.
+- `glow_color::ColorRGBA = rgba(0, 0, 0, 0)`: outer glow color (`alpha == 0` skips glow).
+- `glow_blur::Float32 = 0.0f0`: outer glow blur radius in logical px.
+- `glow_spread::Float32 = 0.0f0`: signed outer glow spread in logical px.
+- `fallback_alpha::UInt8 = 0xd8`: tint alpha used on CPU / Tiled CPU and over-budget OpenGL paths.
+- `blur_quality::UInt8 = 0x00`: Dual-Kawase level cap (`0x00` auto, `0x01..0x03` capped).
+- `reuse_backdrop::Bool = false`: reuse the previous backdrop blur snapshot for sibling cards in a layer.
+
+Non-finite and out-of-range numeric inputs are sanitized on construction (`0 B` allocation).
+"""
+struct GlassStyle
+    tint::ColorRGBA
+    blur_radius::Float32
+    saturation::Float32
+    grain::Float32
+    radius::Float32
+    border_hi::ColorRGBA
+    border_lo::ColorRGBA
+    border_width::Float32
+    shadow_color::ColorRGBA
+    shadow_blur::Float32
+    shadow_dx::Float32
+    shadow_dy::Float32
+    shadow_spread::Float32
+    glow_color::ColorRGBA
+    glow_blur::Float32
+    glow_spread::Float32
+    fallback_alpha::UInt8
+    blur_quality::UInt8
+    reuse_backdrop::Bool
+
+    @inline function GlassStyle(
+        tint::ColorRGBA,
+        blur_radius::Float32,
+        saturation::Float32,
+        grain::Float32,
+        radius::Float32,
+        border_hi::ColorRGBA,
+        border_lo::ColorRGBA,
+        border_width::Float32,
+        shadow_color::ColorRGBA,
+        shadow_blur::Float32,
+        shadow_dx::Float32,
+        shadow_dy::Float32,
+        shadow_spread::Float32,
+        glow_color::ColorRGBA,
+        glow_blur::Float32,
+        glow_spread::Float32,
+        fallback_alpha::UInt8,
+        blur_quality::UInt8,
+        reuse_backdrop::Bool,
+    )
+        sat = isfinite(saturation) ? clamp(saturation, 0.0f0, 2.0f0) : 1.0f0
+        gr = clamp(_glass_mag(grain), 0.0f0, 0.1f0)
+        sdx = isfinite(shadow_dx) ? clamp(shadow_dx, -128.0f0, 127.0f0) : 0.0f0
+        sdy = isfinite(shadow_dy) ? clamp(shadow_dy, -128.0f0, 127.0f0) : 0.0f0
+        ssp = isfinite(shadow_spread) ? shadow_spread : 0.0f0
+        gsp = isfinite(glow_spread) ? glow_spread : 0.0f0
+        return new(
+            tint,
+            _glass_mag(blur_radius),
+            sat,
+            gr,
+            _glass_mag(radius),
+            border_hi,
+            border_lo,
+            _glass_mag(border_width),
+            shadow_color,
+            _glass_mag(shadow_blur),
+            sdx,
+            sdy,
+            ssp,
+            glow_color,
+            _glass_mag(glow_blur),
+            gsp,
+            fallback_alpha,
+            min(blur_quality, 0x03),
+            reuse_backdrop,
+        )
+    end
+end
+
+@inline function GlassStyle(;
+    tint::ColorRGBA = rgba(24, 34, 56, 115),
+    blur_radius::Float32 = 16.0f0,
+    saturation::Float32 = 1.25f0,
+    grain::Float32 = 0.015f0,
+    radius::Float32 = 12.0f0,
+    border_hi::ColorRGBA = rgba(255, 255, 255, 118),
+    border_lo::ColorRGBA = rgba(255, 255, 255, 10),
+    border_width::Float32 = 1.0f0,
+    shadow_color::ColorRGBA = rgba(0, 0, 0, 96),
+    shadow_blur::Float32 = 18.0f0,
+    shadow_dx::Float32 = 0.0f0,
+    shadow_dy::Float32 = 6.0f0,
+    shadow_spread::Float32 = 0.0f0,
+    glow_color::ColorRGBA = rgba(0, 0, 0, 0),
+    glow_blur::Float32 = 0.0f0,
+    glow_spread::Float32 = 0.0f0,
+    fallback_alpha::UInt8 = 0xd8,
+    blur_quality::UInt8 = 0x00,
+    reuse_backdrop::Bool = false,
+)
+    return GlassStyle(
+        tint, blur_radius, saturation, grain, radius,
+        border_hi, border_lo, border_width,
+        shadow_color, shadow_blur, shadow_dx, shadow_dy, shadow_spread,
+        glow_color, glow_blur, glow_spread,
+        fallback_alpha, blur_quality, reuse_backdrop,
+    )
+end
 
 # Bits-in-Float32 transport: the value is only ever copied/reinterpreted, never used in arithmetic.
 @inline _color_to_f32(c::ColorRGBA)::Float32 = reinterpret(Float32, c.argb)
@@ -498,6 +627,147 @@ end
     return reinterpret(UInt8, unsafe_trunc(Int8, clamp(floor(v + 0.5f0), -128.0f0, 127.0f0)))
 end
 @inline _unpack_i8_px(q::UInt8)::Float32 = Float32(reinterpret(Int8, q))
+
+# Shared linear gradient & deterministic PCG dither helpers (ADR-0015 D2; unexported).
+struct _GradientParams
+    cx::Float32
+    cy::Float32
+    dx::Float32
+    dy::Float32
+    inv_span::Float32
+    r0::Float32
+    g0::Float32
+    b0::Float32
+    a0::Float32
+    dr::Float32
+    dg::Float32
+    db::Float32
+    da::Float32
+end
+
+@inline function _gradient_params(x::Float32, y::Float32, w::Float32, h::Float32,
+                                  c0::ColorRGBA, c1::ColorRGBA, angle_q8::UInt8)::_GradientParams
+    hw = w * 0.5f0
+    hh = h * 0.5f0
+    cx = x + hw
+    cy = y + hh
+    dx, dy = sincospi(Float32(angle_q8) * 0.0078125f0)
+    half_ext = abs(dx) * hw + abs(dy) * hh
+    inv_span = half_ext > 1.0f-6 ? (0.5f0 / half_ext) : 0.0f0
+    r0 = Float32(color_r(c0))
+    g0 = Float32(color_g(c0))
+    b0 = Float32(color_b(c0))
+    a0 = Float32(color_a(c0))
+    return _GradientParams(
+        cx, cy, dx, dy, inv_span,
+        r0, g0, b0, a0,
+        Float32(color_r(c1)) - r0,
+        Float32(color_g(c1)) - g0,
+        Float32(color_b(c1)) - b0,
+        Float32(color_a(c1)) - a0,
+    )
+end
+
+@inline function _gradient_t(gp::_GradientParams, px::Float32, py::Float32)::Float32
+    proj = (px - gp.cx) * gp.dx + (py - gp.cy) * gp.dy
+    t = proj * gp.inv_span + 0.5f0
+    return isfinite(t) ? clamp(t, 0.0f0, 1.0f0) : 0.0f0
+end
+
+@inline function _pcg_hash(v::UInt32)::UInt32
+    state = v * UInt32(747796405) + UInt32(2891336453)
+    word = ((state >> ((state >> UInt32(28)) + UInt32(4))) ⊻ state) * UInt32(277803737)
+    return (word >> UInt32(22)) ⊻ word
+end
+
+@inline function _glass_dither(px::UInt32, py::UInt32)::Float32
+    h = _pcg_hash(px + _pcg_hash(py))
+    return (Float32(h >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+end
+@inline _glass_dither(px::Int, py::Int)::Float32 = _glass_dither(px % UInt32, py % UInt32)
+
+@inline _quant_u8(v::Float32)::UInt32 = unsafe_trunc(UInt32, clamp(floor(v + 0.5f0), 0.0f0, 255.0f0))
+
+@inline function _gradient_eval_argb(gp::_GradientParams, t::Float32, dither::Float32 = 0.0f0)::Tuple{UInt32, UInt32}
+    r = _quant_u8(gp.r0 + gp.dr * t + dither)
+    g = _quant_u8(gp.g0 + gp.dg * t + dither)
+    b = _quant_u8(gp.b0 + gp.db * t + dither)
+    a = _quant_u8(gp.a0 + gp.da * t + dither)
+    return ((a << 24) | (r << 16) | (g << 8) | b, a)
+end
+
+@inline function _clamp_i32_floor(v::Float32, lo::Int32, hi::Int32)::Int32
+    isfinite(v) || return lo
+    fv = floor(v)
+    fv <= Float32(lo) && return lo
+    fv >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, fv)
+end
+
+@inline function _clamp_i32_ceil(v::Float32, lo::Int32, hi::Int32)::Int32
+    isfinite(v) || return lo
+    fv = ceil(v)
+    fv <= Float32(lo) && return lo
+    fv >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, fv)
+end
+
+const _GLASS_SQRT2 = sqrt(2.0f0)
+
+# Abramowitz & Stegun 7.1.27 rational erf approximation (Float32; max error <= 5e-4).
+@inline function _glass_erf_approx(x::Float32)::Float32
+    t = abs(x)
+    p = 1.0f0 + t * (0.278393f0 + t * (0.230389f0 + t * (0.000972f0 + t * 0.078108f0)))
+    p2 = p * p
+    y = 1.0f0 - 1.0f0 / (p2 * p2)
+    return x < 0.0f0 ? -y : y
+end
+
+@inline _glass_erfc_approx(x::Float32)::Float32 = 1.0f0 - _glass_erf_approx(x)
+
+# Signed distance from pixel centre (px, py) to rounded box centred at (cx, cy) with
+# half-size (hx, hy) and corner radius r (matches GLSL: q = abs(p - c) - h + r).
+@inline function _glass_rounded_box_sdf(px::Float32, py::Float32,
+                                        cx::Float32, cy::Float32,
+                                        hx::Float32, hy::Float32, r::Float32)::Float32
+    qx = abs(px - cx) - hx + r
+    qy = abs(py - cy) - hy + r
+    ox = max(qx, 0.0f0)
+    oy = max(qy, 0.0f0)
+    return sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0.0f0) - r
+end
+
+# Analytic Gaussian-CDF shadow coverage: 0.5 * erfc(d / (sigma * sqrt(2))).
+@inline function _shadow_coverage(d::Float32, sigma::Float32)::Float32
+    isnan(d) && return 0.0f0
+    s = (isfinite(sigma) && sigma > 1.0f-3) ? sigma : 1.0f-3
+    return clamp(0.5f0 * _glass_erfc_approx(d / (s * _GLASS_SQRT2)), 0.0f0, 1.0f0)
+end
+
+# Un-offset caster interior knockout mask: 1 - clamp(0.5 - d_caster, 0, 1).
+@inline function _shadow_knockout(px::Float32, py::Float32,
+                                  ccx::Float32, ccy::Float32,
+                                  chx::Float32, chy::Float32, rc::Float32)::Float32
+    d_caster = _glass_rounded_box_sdf(px, py, ccx, ccy, chx, chy, rc)
+    return 1.0f0 - clamp(0.5f0 - d_caster, 0.0f0, 1.0f0)
+end
+
+# Infinity-safe bbox clamps: -Inf clamps to lo, +Inf clamps to hi, NaN clamps to lo.
+# Unlike _clamp_i32_ceil (which maps +Inf to lo), huge blur pads (3*sigma+1 -> +Inf32)
+# clamp cleanly to the active clip/framebuffer bounds without collapsing or overflowing.
+@inline function _clamp_i32_floor_inf(v::Float32, lo::Int32, hi::Int32)::Int32
+    isnan(v) && return lo
+    v <= Float32(lo) && return lo
+    v >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, floor(v))
+end
+
+@inline function _clamp_i32_ceil_inf(v::Float32, lo::Int32, hi::Int32)::Int32
+    isnan(v) && return lo
+    v <= Float32(lo) && return lo
+    v >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, ceil(v))
+end
 
 # ---------------------------------------------------------------------------
 # Flat Reusable Command Buffer (Dear ImGui / Skia style)

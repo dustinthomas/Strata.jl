@@ -309,6 +309,24 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Cache apt archives for native SDL2, FreeType, and TrueType fonts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/strata-apt-archives
+          key: ${{ runner.os }}-apt-sdl2-ft-dejavu-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-apt-sdl2-ft-dejavu-
+
+      - name: Install native SDL2, FreeType, and TrueType fonts
+        run: |
+          mkdir -p "$HOME/.cache/strata-apt-archives/partial"
+          sudo apt-get update
+          sudo apt-get install -y \
+            -o Dir::Cache::archives="$HOME/.cache/strata-apt-archives" \
+            -o APT::Keep-Downloaded-Packages="true" \
+            libsdl2-dev libfreetype6-dev fonts-dejavu-core
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/strata-apt-archives"
+
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
         with:
           version: '~1.13.0-0'
@@ -334,6 +352,10 @@ jobs:
         run: |
           julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
           ./run.sh test
+
+      - name: Run PNG bounds-checked test suite
+        if: matrix.shard == 1
+        run: ./run.sh test-png-bounds
 
   gauntlet:
     runs-on: ubuntu-latest
