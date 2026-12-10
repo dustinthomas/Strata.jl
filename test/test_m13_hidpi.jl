@@ -84,3 +84,30 @@ end
     end
     @test !isempty(cpu_body) && !occursin("_sdl_arm_dpi_scaling!", cpu_body)
 end
+
+@testset "GL SDF text smoothing ramp (~1 px)" begin
+    src = Strata._GL_FRAG_SRC
+    @test occursin("float w = max(0.5 * fwidth(d), 0.01);", src)
+    @test !occursin("max(fwidth(d), 0.02)", src)
+    @test occursin("smoothstep(0.5 - w, 0.5 + w, d)", src)
+
+    # The shader compiles and links in a hidden context and SDF text renders
+    # with both solid and anti-aliased edge pixels.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    gl = gl_create_backend("SDF ramp", 160, 48, atlas; vsync = false, hidden = true)
+    try
+        list = DrawList(256)
+        bg = rgba(0, 0, 0)
+        draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", 14.0f0, rgba(255, 255, 255))
+        execute!(gl, list, bg)
+        gl_finish!(gl)
+        pix = Vector{UInt32}(undef, Int(gl.drawable_width) * Int(gl.drawable_height))
+        @test gl_read_framebuffer!(gl, pix)
+        lum = [Int(p & 0xff) for p in pix]
+        @test count(>=(250), lum) > 0
+        @test count(v -> 0 < v < 250, lum) > 0
+        @test (@allocated execute!(gl, list, bg)) == 0
+    finally
+        gl_destroy!(gl)
+    end
+end
