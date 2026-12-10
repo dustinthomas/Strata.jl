@@ -9,8 +9,6 @@ function _glass_last(list::DrawList)::DrawCommand
 end
 
 function _glass_emit_unimplemented!(list::DrawList)::Nothing
-    draw!(list, _G.DropShadow(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 12.0f0, 2.0f0, 0.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 90)))
-    draw!(list, _G.GlowRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 8.0f0, 0.0f0, true), Fill(rgba(0, 188, 212, 120)))
     draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
     _G.set_rounded_clip!(list, 10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
     return nothing
@@ -20,6 +18,8 @@ function _glass_emit_all!(list::DrawList)::Nothing
     rr = RoundedRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
     draw!(list, rr, _G.GradientFill(rgba(255, 0, 0, 200), rgba(0, 0, 255, 100), 1.5707964f0, true))
     draw!(list, rr, _G.GradientStroke(rgba(255, 255, 255, 120), rgba(255, 255, 255, 10), 1.0f0, 0.7853982f0))
+    draw!(list, _G.DropShadow(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 12.0f0, 2.0f0, 0.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 90)))
+    draw!(list, _G.GlowRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 8.0f0, 0.0f0, true), Fill(rgba(0, 188, 212, 120)))
     _glass_emit_unimplemented!(list)
     return nothing
 end
@@ -34,7 +34,7 @@ function _glass_emit_base!(list::DrawList)::Nothing
     return nothing
 end
 
-# Same scene as _glass_emit_base!, with unimplemented glass commands (0x12-0x15) inserted
+# Same scene as _glass_emit_base!, with unimplemented glass commands (0x14-0x15) inserted
 # between the real commands (including while a scissor clip is active).
 function _glass_emit_mixed!(list::DrawList)::Nothing
     _glass_emit_unimplemented!(list)
@@ -227,7 +227,7 @@ end
     @test ok_color
 end
 
-@testset "Glass commands: backends ignore unimplemented kinds (0x12-0x15)" begin
+@testset "Glass commands: backends ignore unimplemented kinds (0x14-0x15)" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     base = DrawList(64)

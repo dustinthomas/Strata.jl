@@ -61,6 +61,21 @@ end
         pad = sw * 0.5f0 + 1.5f0
         return (_clamp_i32_floor(cmd.p1 - pad, Int32(0), fb_h),
                 _clamp_i32_ceil(cmd.p1 + cmd.p3 + pad, Int32(0), fb_h))
+    elseif k == CMD_DROP_SHADOW || k == CMD_GLOW_RECT
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3)) &&
+            return (Int32(0), Int32(0))
+        sp = isfinite(cmd.p5) ? cmd.p5 : 0.0f0
+        shx = cmd.p2 * 0.5f0 + sp
+        shy = cmd.p3 * 0.5f0 + sp
+        (!isfinite(shx) || !isfinite(shy) || shx <= 0.0f0 || shy <= 0.0f0) && return (Int32(0), Int32(0))
+        dy = k == CMD_DROP_SHADOW ? _unpack_i8_px(cmd._pad2) : 0.0f0
+        scy = cmd.p1 + cmd.p3 * 0.5f0 + dy
+        !isfinite(scy) && return (Int32(0), Int32(0))
+        sigma = max(_glass_mag(cmd.p4) * 0.5f0, 1.0f-3)
+        pad = 3.0f0 * sigma + 1.0f0
+        return (_clamp_i32_floor_inf(scy - shy - pad, Int32(0), fb_h),
+                _clamp_i32_ceil_inf(scy + shy + pad, Int32(0), fb_h))
     elseif k == CMD_FILL_CIRCLE
         r = cmd.p2 + 1.5f0
         return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))
