@@ -40,6 +40,7 @@ const GL_TEXTURE_2D          = UInt32(0x0de1)
 const GL_TEXTURE0            = UInt32(0x84c0)
 const GL_TEXTURE1            = UInt32(0x84c1)
 const GL_TEXTURE2            = UInt32(0x84c2)
+const GL_TEXTURE3            = UInt32(0x84c3)
 const GL_RED                 = UInt32(0x1903)
 const GL_RGBA                = UInt32(0x1908)
 const GL_R8                  = UInt32(0x8229)
@@ -55,6 +56,19 @@ const GL_CLAMP_TO_EDGE       = Cint(0x812f)
 const GL_TEXTURE_WRAP_S      = UInt32(0x2802)
 const GL_TEXTURE_WRAP_T      = UInt32(0x2803)
 const GL_UNPACK_ALIGNMENT    = UInt32(0x0cf5)
+const GL_FRAMEBUFFER         = UInt32(0x8d40)
+const GL_READ_FRAMEBUFFER    = UInt32(0x8ca8)
+const GL_DRAW_FRAMEBUFFER    = UInt32(0x8ca9)
+const GL_COLOR_ATTACHMENT0   = UInt32(0x8ce0)
+const GL_FRAMEBUFFER_COMPLETE = UInt32(0x8cd5)
+const GL_SCISSOR_BOX         = UInt32(0x0c10)
+const GL_VIEWPORT            = UInt32(0x0ba2)
+const GL_CURRENT_PROGRAM     = UInt32(0x8b8d)
+const GL_VERTEX_ARRAY_BINDING = UInt32(0x85b5)
+const GL_ACTIVE_TEXTURE      = UInt32(0x84e0)
+const GL_TEXTURE_BINDING_2D  = UInt32(0x8069)
+const GL_READ_FRAMEBUFFER_BINDING = UInt32(0x8caa)
+const GL_DRAW_FRAMEBUFFER_BINDING = UInt32(0x8ca6)
 const GL_FALSE               = UInt8(0)
 const GL_TRUE                = UInt8(1)
 
@@ -97,7 +111,7 @@ struct BatchCmd
     rclip_param::Int32
     tex_slot::UInt16
     has_clip::Bool
-    _p1::UInt8
+    blur_op::UInt8
 end
 
 # ---------------------------------------------------------------------------
@@ -171,6 +185,172 @@ end
     return SdfParams(cx, cy, hx, hy, r, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0)
 end
 
+# ---------------------------------------------------------------------------
+# Backdrop Blur Pool, Op Descriptors & Pure-Julia Helpers (ADR-0015 D6)
+# ---------------------------------------------------------------------------
+
+const MAX_BACKDROP_BLURS   = Int32(8)
+const GLASS_BLUR_MAX_LEVELS = Int32(4)
+const GLASS_BLUR_MAX_GRAIN  = 0.1f0
+const SDF_BLUR_MODE_BASE    = 4104.0f0
+
+@inline _sdf_blur_mode_encode(param_idx::Int32)::Float32 = SDF_BLUR_MODE_BASE + Float32(param_idx)
+@inline _sdf_blur_mode_decode(mode::Float32)::Int32 = unsafe_trunc(Int32, floor(mode - SDF_BLUR_MODE_BASE + 0.5f0))
+@inline _blur_clamp_grain(grain::Float32)::Float32 = clamp(_glass_mag(grain), 0.0f0, GLASS_BLUR_MAX_GRAIN)
+
+@inline function _blur_select_levels(radius::Float32, quality::UInt8)::Int32
+    r = _glass_mag(radius)
+    r <= 0.0f0 && return Int32(0)
+    base = r <= 16.0f0 ? Int32(2) : (r <= 40.0f0 ? Int32(3) : Int32(4))
+    q = quality & 0x03
+    cap = q == 0x00 ? Int32(3) : (q == 0x01 ? Int32(1) : (q == 0x02 ? Int32(2) : GLASS_BLUR_MAX_LEVELS))
+    return min(min(base, cap), GLASS_BLUR_MAX_LEVELS)
+end
+
+@inline function _blur_kawase_offset(radius_px::Float32, levels::Int32)::Float32
+    r = _glass_mag(radius_px)
+    (levels <= Int32(0) || r <= 0.0f0) && return 0.0f0
+    lv = min(levels, GLASS_BLUR_MAX_LEVELS)
+    return clamp(r / Float32(Int32(2) << lv), 0.25f0, 3.0f0)
+end
+
+@inline function _pack_backdrop_sdf_params(x::Float32, y::Float32, w::Float32, h::Float32,
+                                           rad::Float32, saturation::UInt8,
+                                           grain::Float32, fallback_alpha::UInt8)::SdfParams
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    cx = x + hx
+    cy = y + hy
+    r = clamp(_glass_mag(rad), 0.0f0, max(min(hx, hy), 0.0f0))
+    sat = _unpack_saturation(saturation)
+    gr = _blur_clamp_grain(grain)
+    fb_a = Float32(fallback_alpha) * (1.0f0 / 255.0f0)
+    return SdfParams(cx, cy, hx, hy, r, sat, gr, 0.0f0, fb_a, 0.0f0, 0.0f0, 0.0f0)
+end
+
+"""
+    BlurOp
+
+`isbits` descriptor for a single capturing `CMD_BLUR_BACKDROP` pass (and any sibling cards
+reusing its snapshot via `GLASS_FLAG_REUSE`). Unexported (ADR-0015 D6).
+"""
+struct BlurOp
+    x0::Float32
+    y0::Float32
+    x1::Float32
+    y1::Float32
+    blur_radius::Float32
+    levels::Int32
+    reuse_count::Int32
+end
+
+const _ZERO_BLUR_OP = BlurOp(0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, Int32(0), Int32(0))
+
+"""
+    GLGlassPool
+
+`isbits` pool of 5 Dual-Kawase pyramid FBO/texture levels (`1:1` through `1/16`), plus the
+fullscreen-triangle Kawase shader program and empty VAO. Created lazily on first backdrop
+blur and reallocated only on resize / DPI change (ADR-0015 D6). Unexported.
+"""
+struct GLGlassPool
+    fbos::NTuple{5, UInt32}
+    texs::NTuple{5, UInt32}
+    widths::NTuple{5, Int32}
+    heights::NTuple{5, Int32}
+    kawase_prog::UInt32
+    empty_vao::UInt32
+    u_src::Cint
+    u_halfpixel::Cint
+    u_offset::Cint
+    u_pass_dir::Cint
+    base_w::Int32
+    base_h::Int32
+    ready::Bool
+    failed::Bool
+end
+
+const _EMPTY_GLASS_POOL = GLGlassPool(
+    (UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0)),
+    (UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0)),
+    (Int32(0), Int32(0), Int32(0), Int32(0), Int32(0)),
+    (Int32(0), Int32(0), Int32(0), Int32(0), Int32(0)),
+    UInt32(0), UInt32(0),
+    Cint(-1), Cint(-1), Cint(-1), Cint(-1),
+    Int32(0), Int32(0), false, false
+)
+
+@inline function _glass_pool_dims(dw::Int32, dh::Int32)::Tuple{NTuple{5, Int32}, NTuple{5, Int32}}
+    w0 = max(dw, Int32(1)); h0 = max(dh, Int32(1))
+    w1 = max(cld(w0, Int32(2)), Int32(1)); h1 = max(cld(h0, Int32(2)), Int32(1))
+    w2 = max(cld(w1, Int32(2)), Int32(1)); h2 = max(cld(h1, Int32(2)), Int32(1))
+    w3 = max(cld(w2, Int32(2)), Int32(1)); h3 = max(cld(h2, Int32(2)), Int32(1))
+    w4 = max(cld(w3, Int32(2)), Int32(1)); h4 = max(cld(h3, Int32(2)), Int32(1))
+    return ((w0, w1, w2, w3, w4), (h0, h1, h2, h3, h4))
+end
+
+@inline function _glass_pool_needs_realloc(pool::GLGlassPool, dw::Int32, dh::Int32)::Bool
+    (!pool.ready && !pool.failed) && return true
+    return pool.base_w != dw || pool.base_h != dh
+end
+
+"""
+    GLBlurState
+
+`isbits` snapshot of OpenGL bindings touched by Dual-Kawase passes, used for explicit state
+restoration (`program`, `VAO`, `viewport`, `active texture`, texture bindings, `scissor`,
+`blend`). Unexported (ADR-0015 D6).
+"""
+struct GLBlurState
+    program::UInt32
+    vao::UInt32
+    viewport_w::Int32
+    viewport_h::Int32
+    active_tex_unit::UInt32
+    atlas_tex::UInt32
+    image_tex::UInt32
+    sdf_tex::UInt32
+    backdrop_tex::UInt32
+    has_scissor::Bool
+    scissor_x::Cint
+    scissor_y::Cint
+    scissor_w::Cint
+    scissor_h::Cint
+    blend_enabled::Bool
+end
+
+@inline _blur_reach_down(offset::Float32, level::Int32)::Int32 =
+    unsafe_trunc(Int32, ceil((offset + 3.0f0) * Float32(Int32(1) << level)))
+
+@inline _blur_reach_up(offset::Float32, level::Int32)::Int32 =
+    unsafe_trunc(Int32, ceil((offset + 3.0f0) * Float32(Int32(1) << (level + Int32(1)))))
+
+@inline function _blur_total_margin(offset::Float32, levels::Int32)::Int32
+    levels <= Int32(0) && return Int32(2)
+    m = Int32(4)
+    lv = min(levels, GLASS_BLUR_MAX_LEVELS)
+    for k in Int32(0):(lv - Int32(1))
+        m += _blur_reach_down(offset, k) + _blur_reach_up(offset, k)
+    end
+    return m
+end
+
+@inline function _blur_level_box(px0::Int32, py0::Int32, px1::Int32, py1::Int32,
+                                 margin::Int32, dw::Int32, dh::Int32,
+                                 lw::Int32, lh::Int32)::NTuple{4, Int32}
+    bx0 = max(px0 - margin, Int32(0))
+    by0 = max(py0 - margin, Int32(0))
+    bx1 = min(px1 + margin, dw)
+    by1 = min(py1 + margin, dh)
+    sx = Float32(lw) / Float32(max(dw, Int32(1)))
+    sy = Float32(lh) / Float32(max(dh, Int32(1)))
+    x0 = clamp(unsafe_trunc(Int32, floor(Float32(bx0) * sx)), Int32(0), lw)
+    y0 = clamp(unsafe_trunc(Int32, floor(Float32(by0) * sy)), Int32(0), lh)
+    x1 = clamp(unsafe_trunc(Int32, ceil(Float32(bx1) * sx)), x0, lw)
+    y1 = clamp(unsafe_trunc(Int32, ceil(Float32(by1) * sy)), y0, lh)
+    return (x0, y0, x1, y1)
+end
+
 """
     MeshBuffer(vcap = 65536, icap = 196608, bcap = 128, sdf_cap = 4096)
 
@@ -199,6 +379,11 @@ mutable struct MeshBuffer
     cur_rclip_params::SdfParams
     cur_tex_slot::UInt16
     batch_start_idx::Int32
+    blur_ops::Vector{BlurOp}
+    blur_count::Int32
+    blur_reuse_count::Int32
+    blur_fallback_count::Int32
+    cur_blur_op::UInt8
 end
 
 function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128, sdf_cap::Int = Int(SDF_PARAM_CAPACITY))
@@ -210,14 +395,15 @@ function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128, sdf_
         fill(_ZERO_SDF_PARAMS, clamp(sdf_cap, 0, Int(SDF_PARAM_CAPACITY))), Int32(0), Int32(0),
         Int32(0), Int32(0), Int32(0), Int32(0), false,
         zero_clip, false, zero_clip, false, Int32(-1), _ZERO_SDF_PARAMS,
-        UInt16(0), Int32(0)
+        UInt16(0), Int32(0),
+        fill(_ZERO_BLUR_OP, Int(MAX_BACKDROP_BLURS)), Int32(0), Int32(0), Int32(0), 0x00
     )
 end
 
 """
     reset_mesh!(m::MeshBuffer)
 
-Reset vertex, index, batch, and SDF param counts in `m` to zero without freeing capacity (`0 B` allocation).
+Reset vertex, index, batch, SDF param, and backdrop blur counts in `m` to zero without freeing capacity (`0 B` allocation).
 """
 @inline function reset_mesh!(m::MeshBuffer)::Nothing
     zero_clip = ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
@@ -235,6 +421,10 @@ Reset vertex, index, batch, and SDF param counts in `m` to zero without freeing 
     m.cur_rclip_params = _ZERO_SDF_PARAMS
     m.cur_tex_slot = UInt16(0)
     m.batch_start_idx = Int32(0)
+    m.blur_count = Int32(0)
+    m.blur_reuse_count = Int32(0)
+    m.blur_fallback_count = Int32(0)
+    m.cur_blur_op = 0x00
     return nothing
 end
 
@@ -294,10 +484,11 @@ end
         m.batch_start_idx, cnt,
         m.cur_clip_x, m.cur_clip_y, m.cur_clip_w, m.cur_clip_h,
         m.cur_rclip_param,
-        m.cur_tex_slot, m.cur_has_clip, 0x00
+        m.cur_tex_slot, m.cur_has_clip, m.cur_blur_op
     )
     m.bcount = Int32(b)
     m.batch_start_idx = m.icount
+    m.cur_blur_op = 0x00
     return nothing
 end
 
@@ -665,6 +856,84 @@ function _tess_sdf_shadow!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h:
     return nothing
 end
 
+function _tess_backdrop_blur!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                              rad::Float32, blur::Float32, grain::Float32, col::UInt32,
+                              flags::UInt8, sat_u8::UInt8, fallback_alpha::UInt8,
+                              fb_w::Int32, fb_h::Int32)::Nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+    (fb_w <= Int32(0) || fb_h <= Int32(0)) && return nothing
+
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    cx = x + hx
+    cy = y + hy
+    (!isfinite(hx) || !isfinite(hy) || !isfinite(cx) || !isfinite(cy)) && return nothing
+
+    if m.cur_has_clip
+        clip_x0 = Float32(m.cur_clip_x)
+        clip_x1 = Float32(m.cur_clip_x + m.cur_clip_w)
+        clip_y0 = Float32(fb_h - (m.cur_clip_y + m.cur_clip_h))
+        clip_y1 = Float32(fb_h - m.cur_clip_y)
+    else
+        clip_x0 = 0.0f0
+        clip_y0 = 0.0f0
+        clip_x1 = Float32(fb_w)
+        clip_y1 = Float32(fb_h)
+    end
+    qx0 = max(x, clip_x0)
+    qy0 = max(y, clip_y0)
+    qx1 = min(x + w, clip_x1)
+    qy1 = min(y + h, clip_y1)
+    (qx0 >= qx1 || qy0 >= qy1) && return nothing
+
+    want_reuse = (flags & GLASS_FLAG_REUSE) != 0x00
+    can_reuse = want_reuse && (m.blur_count > Int32(0))
+
+    if !can_reuse && m.blur_count >= MAX_BACKDROP_BLURS
+        m.blur_fallback_count += Int32(1)
+        if fallback_alpha != 0x00
+            fb_col = (col & 0x00ffffff) | (UInt32(fallback_alpha) << 24)
+            _tess_fill_rounded_rect!(m, x, y, w, h, _glass_mag(rad), fb_col)
+        end
+        return nothing
+    end
+
+    pidx = _push_sdf_param!(m, _pack_backdrop_sdf_params(x, y, w, h, rad, sat_u8, grain, fallback_alpha))
+    if pidx < Int32(0)
+        m.blur_fallback_count += Int32(1)
+        if fallback_alpha != 0x00
+            fb_col = (col & 0x00ffffff) | (UInt32(fallback_alpha) << 24)
+            _tess_fill_rounded_rect!(m, x, y, w, h, _glass_mag(rad), fb_col)
+        end
+        return nothing
+    end
+
+    if can_reuse
+        idx = Int(m.blur_count)
+        prev = @inbounds m.blur_ops[idx]
+        @inbounds m.blur_ops[idx] = BlurOp(
+            min(prev.x0, qx0), min(prev.y0, qy0),
+            max(prev.x1, qx1), max(prev.y1, qy1),
+            prev.blur_radius, prev.levels, prev.reuse_count + Int32(1)
+        )
+        m.blur_reuse_count += Int32(1)
+        _tess_quad!(m, qx0, qy0, qx1, qy1, 0.0f0, 0.0f0, 1.0f0, 1.0f0, col, _sdf_blur_mode_encode(pidx))
+        return nothing
+    end
+
+    _flush_batch!(m)
+    quality = (flags >> GLASS_BLUR_QUALITY_SHIFT) & 0x03
+    blur_r = _glass_mag(blur)
+    levels = _blur_select_levels(blur_r, quality)
+    cnt = m.blur_count
+    @inbounds m.blur_ops[Int(cnt) + 1] = BlurOp(qx0, qy0, qx1, qy1, blur_r, levels, Int32(0))
+    m.blur_count = cnt + Int32(1)
+    m.cur_blur_op = UInt8(m.blur_count)
+    _tess_quad!(m, qx0, qy0, qx1, qy1, 0.0f0, 0.0f0, 1.0f0, 1.0f0, col, _sdf_blur_mode_encode(pidx))
+    return nothing
+end
+
 function _tess_bitmap_glyph!(m::MeshBuffer, gx::Float32, gy::Float32, scale::Float32, code::UInt8, col::UInt32)::Nothing
     bits = glyph_bitmap(code)
     bits == UInt64(0) && return nothing
@@ -953,6 +1222,9 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             _tess_sdf_shadow!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
                               0.0f0, 0.0f0,
                               (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00, col, fb_w, fb_h)
+        elseif k == CMD_BLUR_BACKDROP
+            _tess_backdrop_blur!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
+                                 col, cmd.extra, cmd._pad1, cmd._pad2, fb_w, fb_h)
         end
     end
     _flush_batch!(mesh)
@@ -1010,6 +1282,17 @@ struct GLProcs
     glReadPixels::Ptr{Cvoid}
     glActiveTexture::Ptr{Cvoid}
     glPixelStorei::Ptr{Cvoid}
+    glGenFramebuffers::Ptr{Cvoid}
+    glBindFramebuffer::Ptr{Cvoid}
+    glDeleteFramebuffers::Ptr{Cvoid}
+    glFramebufferTexture2D::Ptr{Cvoid}
+    glCheckFramebufferStatus::Ptr{Cvoid}
+    glBlitFramebuffer::Ptr{Cvoid}
+    glDrawArrays::Ptr{Cvoid}
+    glUniform1f::Ptr{Cvoid}
+    glUniform4f::Ptr{Cvoid}
+    glGetIntegerv::Ptr{Cvoid}
+    glIsEnabled::Ptr{Cvoid}
 end
 
 function _gl_proc(name::String)::Ptr{Cvoid}
@@ -1061,6 +1344,17 @@ function load_gl_procs()::GLProcs
         _gl_proc("glReadPixels"),
         _gl_proc("glActiveTexture"),
         _gl_proc("glPixelStorei"),
+        _gl_proc("glGenFramebuffers"),
+        _gl_proc("glBindFramebuffer"),
+        _gl_proc("glDeleteFramebuffers"),
+        _gl_proc("glFramebufferTexture2D"),
+        _gl_proc("glCheckFramebufferStatus"),
+        _gl_proc("glBlitFramebuffer"),
+        _gl_proc("glDrawArrays"),
+        _gl_proc("glUniform1f"),
+        _gl_proc("glUniform4f"),
+        _gl_proc("glGetIntegerv"),
+        _gl_proc("glIsEnabled"),
     )
 end
 
@@ -1099,6 +1393,8 @@ flat in float vMode;
 uniform sampler2D uAtlas;
 uniform sampler2D uImage;
 uniform sampler2D uSdfParams;
+uniform sampler2D uBackdrop;
+uniform int uBackdropReady;
 uniform int uRClipParam;
 out vec4 FragColor;
 
@@ -1123,7 +1419,40 @@ float erfcApprox(float x) {
 
 void main() {
     vec4 outColor;
-    if (vMode > 7.5) {
+    if (vMode > 4103.5) {
+        int pidx = clamp(int(floor(vMode - 4104.0 + 0.5)), 0, 4095);
+        int tx = (pidx & 63) * 3;
+        int ty = pidx >> 6;
+        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);
+        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);
+        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);
+
+        vec2 bc = p0.xy;
+        vec2 bh = p0.zw;
+        float br = p1.x;
+        vec2 bq = abs(vPos - bc) - bh + br;
+        float bd = length(max(bq, vec2(0.0))) + min(max(bq.x, bq.y), 0.0) - br;
+        float bw = max(0.5 * fwidth(bd), 1e-4);
+        float bcov = 1.0 - smoothstep(-bw, bw, bd);
+
+        if (uBackdropReady == 0) {
+            outColor = vec4(vColor.rgb, p2.x * bcov);
+        } else {
+            vec2 bsize = max(vec2(textureSize(uBackdrop, 0)), vec2(1.0));
+            vec2 buv = clamp(gl_FragCoord.xy / bsize, vec2(0.0), vec2(1.0));
+            vec3 col = texture(uBackdrop, buv).rgb;
+            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            col = mix(vec3(luma), col, p1.y);
+            col = mix(col, vColor.rgb, vColor.a);
+            if (p1.z > 0.0) {
+                uvec2 gpx = uvec2(floor(max(gl_FragCoord.xy, vec2(0.0))));
+                uint gh = pcgHash(gpx.x + pcgHash(gpx.y));
+                float gnoise = (float(gh >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5;
+                col += gnoise * p1.z;
+            }
+            outColor = vec4(clamp(col, 0.0, 1.0), bcov);
+        }
+    } else if (vMode > 7.5) {
         int pidx = clamp(int(floor(vMode - 8.0 + 0.5)), 0, 4095);
         int tx = (pidx & 63) * 3;
         int ty = pidx >> 6;
@@ -1197,6 +1526,52 @@ void main() {
 }
 """
 
+const _GL_KAWASE_VERT_SRC = """
+#version 330 core
+out vec2 vUV;
+void main() {
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0,
+                    (gl_VertexID == 2) ? 3.0 : -1.0);
+    gl_Position = vec4(pos, 0.0, 1.0);
+    vUV = pos * 0.5 + 0.5;
+}
+"""
+
+const _GL_KAWASE_FRAG_SRC = """
+#version 330 core
+in vec2 vUV;
+uniform sampler2D uSrc;
+uniform vec2 uHalfPixel;
+uniform float uOffset;
+uniform int uPassDir;
+out vec4 FragColor;
+
+void main() {
+    vec2 uv = vUV;
+    vec2 hp = uHalfPixel * uOffset;
+    vec4 sum;
+    if (uPassDir == 0) {
+        sum  = texture(uSrc, uv) * 4.0;
+        sum += texture(uSrc, uv - hp);
+        sum += texture(uSrc, uv + hp);
+        sum += texture(uSrc, uv + vec2(hp.x, -hp.y));
+        sum += texture(uSrc, uv - vec2(hp.x, -hp.y));
+        sum *= (1.0 / 8.0);
+    } else {
+        sum  = texture(uSrc, uv + vec2(-hp.x * 2.0, 0.0));
+        sum += texture(uSrc, uv + vec2(-hp.x, hp.y)) * 2.0;
+        sum += texture(uSrc, uv + vec2(0.0, hp.y * 2.0));
+        sum += texture(uSrc, uv + vec2(hp.x, hp.y)) * 2.0;
+        sum += texture(uSrc, uv + vec2(hp.x * 2.0, 0.0));
+        sum += texture(uSrc, uv + vec2(hp.x, -hp.y)) * 2.0;
+        sum += texture(uSrc, uv + vec2(0.0, -hp.y * 2.0));
+        sum += texture(uSrc, uv + vec2(-hp.x, -hp.y)) * 2.0;
+        sum *= (1.0 / 12.0);
+    }
+    FragColor = vec4(sum.rgb, 1.0);
+}
+"""
+
 """
     GLBackend
 
@@ -1218,6 +1593,8 @@ mutable struct GLBackend
     u_atlas::Cint
     u_image::Cint
     u_sdf_params::Cint
+    u_backdrop::Cint
+    u_backdrop_ready::Cint
     u_rclip_param::Cint
     img_gl_ids::Vector{UInt32}
     img_w::Vector{Int32}
@@ -1232,6 +1609,7 @@ mutable struct GLBackend
     mesh::MeshBuffer
     atlas::SDFFontAtlas
     font_dirty_version::UInt32
+    glass_pool::GLGlassPool
     event_buf::Vector{UInt8}
 end
 
@@ -1334,6 +1712,8 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     u_at = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uAtlas")
     u_im = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uImage")
     u_sdf = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uSdfParams")
+    u_bd = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uBackdrop")
+    u_bdr = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uBackdropReady")
     u_rclip = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uRClipParam")
 
     vao_ref = Ref{UInt32}(0); ccall(procs.glGenVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), vao_ref)
@@ -1399,11 +1779,211 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     sdl_start_text_input!()
 
     return GLBackend(
-        win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex, u_vp, u_at, u_im, u_sdf, u_rclip,
+        win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex,
+        u_vp, u_at, u_im, u_sdf, u_bd, u_bdr, u_rclip,
         UInt32[], Int32[], Int32[], UInt64[], UInt[],
         Int32(width), Int32(height), dw, dh, dpi, MeshBuffer(), atlas,
-        atlas.cache.dirty_version, zeros(UInt8, 64)
+        atlas.cache.dirty_version, _EMPTY_GLASS_POOL, zeros(UInt8, 64)
     )
+end
+
+@inline function _gl_gen_fbo(p::GLProcs)::UInt32
+    r = Ref{UInt32}(0)
+    ccall(p.glGenFramebuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+    return r[]
+end
+
+@inline function _gl_gen_tex(p::GLProcs)::UInt32
+    r = Ref{UInt32}(0)
+    ccall(p.glGenTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+    return r[]
+end
+
+@inline function _gl_gen_vao(p::GLProcs)::UInt32
+    r = Ref{UInt32}(0)
+    ccall(p.glGenVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+    return r[]
+end
+
+function _gl_compile_shader_safe(procs::GLProcs, stype::UInt32, src::String)::UInt32
+    sh = ccall(procs.glCreateShader, UInt32, (UInt32,), stype)
+    sh == UInt32(0) && return UInt32(0)
+    GC.@preserve src begin
+        p_ref = Ref{Ptr{UInt8}}(pointer(src))
+        ccall(procs.glShaderSource, Cvoid, (UInt32, Cint, Ref{Ptr{UInt8}}, Ptr{Cint}), sh, Cint(1), p_ref, C_NULL)
+    end
+    ccall(procs.glCompileShader, Cvoid, (UInt32,), sh)
+    ok = Ref{Cint}(0)
+    ccall(procs.glGetShaderiv, Cvoid, (UInt32, UInt32, Ref{Cint}), sh, GL_COMPILE_STATUS, ok)
+    if ok[] == Cint(0)
+        ccall(procs.glDeleteShader, Cvoid, (UInt32,), sh)
+        return UInt32(0)
+    end
+    return sh
+end
+
+function _gl_create_kawase_program(procs::GLProcs)::UInt32
+    vs = _gl_compile_shader_safe(procs, GL_VERTEX_SHADER, _GL_KAWASE_VERT_SRC)
+    vs == UInt32(0) && return UInt32(0)
+    fs = _gl_compile_shader_safe(procs, GL_FRAGMENT_SHADER, _GL_KAWASE_FRAG_SRC)
+    if fs == UInt32(0)
+        ccall(procs.glDeleteShader, Cvoid, (UInt32,), vs)
+        return UInt32(0)
+    end
+    prog = ccall(procs.glCreateProgram, UInt32, ())
+    if prog == UInt32(0)
+        ccall(procs.glDeleteShader, Cvoid, (UInt32,), vs)
+        ccall(procs.glDeleteShader, Cvoid, (UInt32,), fs)
+        return UInt32(0)
+    end
+    ccall(procs.glAttachShader, Cvoid, (UInt32, UInt32), prog, vs)
+    ccall(procs.glAttachShader, Cvoid, (UInt32, UInt32), prog, fs)
+    ccall(procs.glLinkProgram, Cvoid, (UInt32,), prog)
+    linked = Ref{Cint}(0)
+    ccall(procs.glGetProgramiv, Cvoid, (UInt32, UInt32, Ref{Cint}), prog, GL_LINK_STATUS, linked)
+    ccall(procs.glDeleteShader, Cvoid, (UInt32,), vs)
+    ccall(procs.glDeleteShader, Cvoid, (UInt32,), fs)
+    if linked[] == Cint(0)
+        ccall(procs.glDeleteProgram, Cvoid, (UInt32,), prog)
+        return UInt32(0)
+    end
+    return prog
+end
+
+function _gl_destroy_glass_pool!(p::GLProcs, pool::GLGlassPool)::GLGlassPool
+    for k in 1:5
+        fid = pool.fbos[k]
+        if fid != UInt32(0)
+            r = Ref{UInt32}(fid)
+            ccall(p.glDeleteFramebuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+        end
+        tid = pool.texs[k]
+        if tid != UInt32(0)
+            r = Ref{UInt32}(tid)
+            ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+        end
+    end
+    if pool.empty_vao != UInt32(0)
+        r = Ref{UInt32}(pool.empty_vao)
+        ccall(p.glDeleteVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), r)
+    end
+    if pool.kawase_prog != UInt32(0)
+        ccall(p.glDeleteProgram, Cvoid, (UInt32,), pool.kawase_prog)
+    end
+    return _EMPTY_GLASS_POOL
+end
+
+function _gl_allocate_glass_pool_levels!(p::GLProcs, fbos::NTuple{5, UInt32}, texs::NTuple{5, UInt32},
+                                         ws::NTuple{5, Int32}, hs::NTuple{5, Int32})::Bool
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(4))
+    ok = true
+    for k in 1:5
+        fid = fbos[k]
+        tid = texs[k]
+        w = ws[k]
+        h = hs[k]
+        if fid == UInt32(0) || tid == UInt32(0) || w <= Int32(0) || h <= Int32(0)
+            ok = false
+            break
+        end
+        ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, tid)
+        ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        ccall(p.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        ccall(p.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{Cvoid}),
+              GL_TEXTURE_2D, Cint(0), Cint(GL_RGBA8), Cint(w), Cint(h),
+              Cint(0), GL_RGBA, GL_UNSIGNED_BYTE, C_NULL)
+        ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_FRAMEBUFFER, fid)
+        ccall(p.glFramebufferTexture2D, Cvoid, (UInt32, UInt32, UInt32, UInt32, Cint),
+              GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tid, Cint(0))
+        status = ccall(p.glCheckFramebufferStatus, UInt32, (UInt32,), GL_FRAMEBUFFER)
+        if status != GL_FRAMEBUFFER_COMPLETE
+            ok = false
+            break
+        end
+    end
+    ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_FRAMEBUFFER, UInt32(0))
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    return ok
+end
+
+function _gl_ensure_glass_pool!(gl::GLBackend)::Bool
+    dw = gl.drawable_width
+    dh = gl.drawable_height
+    pool = gl.glass_pool
+    if !_glass_pool_needs_realloc(pool, dw, dh)
+        return pool.ready
+    end
+    p = gl.procs
+    if dw <= Int32(0) || dh <= Int32(0)
+        gl.glass_pool = _gl_destroy_glass_pool!(p, pool)
+        gl.glass_pool = GLGlassPool(
+            _EMPTY_GLASS_POOL.fbos, _EMPTY_GLASS_POOL.texs,
+            _EMPTY_GLASS_POOL.widths, _EMPTY_GLASS_POOL.heights,
+            UInt32(0), UInt32(0), Cint(-1), Cint(-1), Cint(-1), Cint(-1),
+            dw, dh, false, true
+        )
+        return false
+    end
+
+    ws, hs = _glass_pool_dims(dw, dh)
+    if pool.ready
+        if _gl_allocate_glass_pool_levels!(p, pool.fbos, pool.texs, ws, hs)
+            gl.glass_pool = GLGlassPool(
+                pool.fbos, pool.texs, ws, hs,
+                pool.kawase_prog, pool.empty_vao,
+                pool.u_src, pool.u_halfpixel, pool.u_offset, pool.u_pass_dir,
+                dw, dh, true, false
+            )
+            return true
+        end
+        gl.glass_pool = _gl_destroy_glass_pool!(p, pool)
+        gl.glass_pool = GLGlassPool(
+            _EMPTY_GLASS_POOL.fbos, _EMPTY_GLASS_POOL.texs,
+            _EMPTY_GLASS_POOL.widths, _EMPTY_GLASS_POOL.heights,
+            UInt32(0), UInt32(0), Cint(-1), Cint(-1), Cint(-1), Cint(-1),
+            dw, dh, false, true
+        )
+        return false
+    end
+
+    gl.glass_pool = _gl_destroy_glass_pool!(p, pool)
+    prog = _gl_create_kawase_program(p)
+    empty_vao = _gl_gen_vao(p)
+    fbos = (_gl_gen_fbo(p), _gl_gen_fbo(p), _gl_gen_fbo(p), _gl_gen_fbo(p), _gl_gen_fbo(p))
+    texs = (_gl_gen_tex(p), _gl_gen_tex(p), _gl_gen_tex(p), _gl_gen_tex(p), _gl_gen_tex(p))
+    if prog == UInt32(0) || empty_vao == UInt32(0) || !_gl_allocate_glass_pool_levels!(p, fbos, texs, ws, hs)
+        tmp = GLGlassPool(fbos, texs, ws, hs, prog, empty_vao, Cint(-1), Cint(-1), Cint(-1), Cint(-1), dw, dh, false, true)
+        _gl_destroy_glass_pool!(p, tmp)
+        gl.glass_pool = GLGlassPool(
+            _EMPTY_GLASS_POOL.fbos, _EMPTY_GLASS_POOL.texs,
+            _EMPTY_GLASS_POOL.widths, _EMPTY_GLASS_POOL.heights,
+            UInt32(0), UInt32(0), Cint(-1), Cint(-1), Cint(-1), Cint(-1),
+            dw, dh, false, true
+        )
+        return false
+    end
+    u_src = ccall(p.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uSrc")
+    u_hp = ccall(p.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uHalfPixel")
+    u_off = ccall(p.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uOffset")
+    u_dir = ccall(p.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uPassDir")
+    gl.glass_pool = GLGlassPool(
+        fbos, texs, ws, hs, prog, empty_vao,
+        u_src, u_hp, u_off, u_dir,
+        dw, dh, true, false
+    )
+    return true
+end
+
+@inline function _gl_resize_glass_pool!(gl::GLBackend, dw::Int32, dh::Int32)::Nothing
+    pool = gl.glass_pool
+    (!pool.ready && !pool.failed) && return nothing
+    (pool.base_w == dw && pool.base_h == dh) && return nothing
+    _gl_ensure_glass_pool!(gl)
+    return nothing
 end
 
 """
@@ -1418,6 +1998,7 @@ Update `gl`'s viewport dimensions and query the current HiDPI drawable scale.
     gl.drawable_width = dw
     gl.drawable_height = dh
     gl.dpi_scale = dpi
+    _gl_resize_glass_pool!(gl, dw, dh)
     ccall(gl.procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
     return nothing
 end
@@ -1522,6 +2103,115 @@ function _gl_sync_sdf_params!(gl::GLBackend)::Bool
     return true
 end
 
+function _gl_restore_blur_state!(p::GLProcs, st::GLBlurState)::Nothing
+    ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_FRAMEBUFFER, UInt32(0))
+    ccall(p.glUseProgram, Cvoid, (UInt32,), st.program)
+    ccall(p.glBindVertexArray, Cvoid, (UInt32,), st.vao)
+    ccall(p.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(st.viewport_w), Cint(st.viewport_h))
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, st.backdrop_tex)
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE2)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, st.sdf_tex)
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE1)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, st.image_tex)
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, st.atlas_tex)
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), st.active_tex_unit)
+    if st.has_scissor
+        ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+        ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), st.scissor_x, st.scissor_y, st.scissor_w, st.scissor_h)
+    else
+        ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+    end
+    if st.blend_enabled
+        ccall(p.glEnable, Cvoid, (UInt32,), GL_BLEND)
+    else
+        ccall(p.glDisable, Cvoid, (UInt32,), GL_BLEND)
+    end
+    return nothing
+end
+
+function _gl_run_backdrop_blur!(gl::GLBackend, op::BlurOp, sx::Float32, sy::Float32, st::GLBlurState)::Bool
+    pool = gl.glass_pool
+    pool.ready || return false
+    dw = gl.drawable_width
+    dh = gl.drawable_height
+    (dw <= Int32(0) || dh <= Int32(0)) && return false
+
+    px0 = clamp(unsafe_trunc(Int32, floor(op.x0 * sx)), Int32(0), dw)
+    px1 = clamp(unsafe_trunc(Int32, ceil(op.x1 * sx)), px0, dw)
+    py0 = clamp(unsafe_trunc(Int32, floor(Float32(dh) - op.y1 * sy)), Int32(0), dh)
+    py1 = clamp(unsafe_trunc(Int32, ceil(Float32(dh) - op.y0 * sy)), py0, dh)
+    (px0 >= px1 || py0 >= py1) && return false
+
+    r_phys = op.blur_radius * max(sx, sy)
+    N = min(Int(op.levels), Int(GLASS_BLUR_MAX_LEVELS))
+    offset = _blur_kawase_offset(r_phys, op.levels)
+    M0 = _blur_total_margin(offset, op.levels)
+    bx0 = max(px0 - M0, Int32(0))
+    by0 = max(py0 - M0, Int32(0))
+    bx1 = min(px1 + M0, dw)
+    by1 = min(py1 + M0, dh)
+    (bx0 >= bx1 || by0 >= by1) && return false
+
+    p = gl.procs
+    ccall(p.glDisable, Cvoid, (UInt32,), GL_BLEND)
+    ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+    ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_READ_FRAMEBUFFER, UInt32(0))
+    ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_DRAW_FRAMEBUFFER, pool.fbos[1])
+    ccall(p.glBlitFramebuffer, Cvoid,
+          (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32),
+          Cint(bx0), Cint(by0), Cint(bx1), Cint(by1),
+          Cint(bx0), Cint(by0), Cint(bx1), Cint(by1),
+          GL_COLOR_BUFFER_BIT, UInt32(GL_NEAREST))
+
+    if N > 0
+        ccall(p.glUseProgram, Cvoid, (UInt32,), pool.kawase_prog)
+        ccall(p.glBindVertexArray, Cvoid, (UInt32,), pool.empty_vao)
+        ccall(p.glUniform1i, Cvoid, (Cint, Cint), pool.u_src, Cint(3))
+        ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
+        ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+
+        m_cur = M0
+        for k in 1:N
+            m_cur = max(m_cur - _blur_reach_down(offset, Int32(k - 1)), Int32(2))
+            src_w = pool.widths[k]
+            src_h = pool.heights[k]
+            dst_w = pool.widths[k + 1]
+            dst_h = pool.heights[k + 1]
+            ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_DRAW_FRAMEBUFFER, pool.fbos[k + 1])
+            ccall(p.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dst_w), Cint(dst_h))
+            sx0, sy0, sx1, sy1 = _blur_level_box(px0, py0, px1, py1, m_cur, dw, dh, dst_w, dst_h)
+            ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), Cint(sx0), Cint(sy0), Cint(sx1 - sx0), Cint(sy1 - sy0))
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, pool.texs[k])
+            ccall(p.glUniform2f, Cvoid, (Cint, Float32, Float32), pool.u_halfpixel, 1.0f0 / Float32(src_w), 1.0f0 / Float32(src_h))
+            ccall(p.glUniform1f, Cvoid, (Cint, Float32), pool.u_offset, offset)
+            ccall(p.glUniform1i, Cvoid, (Cint, Cint), pool.u_pass_dir, Cint(0))
+            ccall(p.glDrawArrays, Cvoid, (UInt32, Cint, Cint), GL_TRIANGLES, Cint(0), Cint(3))
+        end
+
+        for k in N:-1:1
+            m_cur = max(m_cur - _blur_reach_up(offset, Int32(k - 1)), Int32(2))
+            src_w = pool.widths[k + 1]
+            src_h = pool.heights[k + 1]
+            dst_w = pool.widths[k]
+            dst_h = pool.heights[k]
+            ccall(p.glBindFramebuffer, Cvoid, (UInt32, UInt32), GL_DRAW_FRAMEBUFFER, pool.fbos[k])
+            ccall(p.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dst_w), Cint(dst_h))
+            sx0, sy0, sx1, sy1 = _blur_level_box(px0, py0, px1, py1, m_cur, dw, dh, dst_w, dst_h)
+            ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), Cint(sx0), Cint(sy0), Cint(sx1 - sx0), Cint(sy1 - sy0))
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, pool.texs[k + 1])
+            ccall(p.glUniform2f, Cvoid, (Cint, Float32, Float32), pool.u_halfpixel, 0.5f0 / Float32(src_w), 0.5f0 / Float32(src_h))
+            ccall(p.glUniform1f, Cvoid, (Cint, Float32), pool.u_offset, offset)
+            ccall(p.glUniform1i, Cvoid, (Cint, Cint), pool.u_pass_dir, Cint(1))
+            ccall(p.glDrawArrays, Cvoid, (UInt32, Cint, Cint), GL_TRIANGLES, Cint(0), Cint(3))
+        end
+    end
+
+    _gl_restore_blur_state!(p, st)
+    return true
+end
+
 function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(11, 17, 32))::Nothing
     snap_x = Float32(gl.drawable_width) / Float32(max(gl.width, Int32(1)))
     snap_y = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
@@ -1541,12 +2231,18 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     m.bcount == Int32(0) && return nothing
 
     sdf_bound = _gl_sync_sdf_params!(gl)
+    has_blurs = m.blur_count > Int32(0)
+    pool_ok = has_blurs ? _gl_ensure_glass_pool!(gl) : false
 
     ccall(p.glUseProgram, Cvoid, (UInt32,), gl.program)
     ccall(p.glUniform2f, Cvoid, (Cint, Float32, Float32), gl.u_viewport, Float32(gl.width), Float32(gl.height))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_atlas, Cint(0))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_image, Cint(1))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_sdf_params, Cint(2))
+    if has_blurs
+        ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop, Cint(3))
+        ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop_ready, Cint(0))
+    end
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(-1))
     ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
     ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.atlas_tex)
@@ -1581,6 +2277,40 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
             ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(bc.rclip_param))
             last_rclip = bc.rclip_param
         end
+        if bc.blur_op != 0x00
+            op_idx = Int(bc.blur_op)
+            if pool_ok && op_idx <= Int(m.blur_count)
+                op = @inbounds m.blur_ops[op_idx]
+                img_tex = (last_img != UInt16(0) && Int(last_img) <= length(gl.img_gl_ids)) ? @inbounds(gl.img_gl_ids[last_img]) : UInt32(0)
+                scx = Cint(0); scy = Cint(0); scw = Cint(gl.drawable_width); sch = Cint(gl.drawable_height)
+                if bc.has_clip
+                    scx = unsafe_trunc(Cint, floor(Float32(bc.clip_x) * sx))
+                    scy = unsafe_trunc(Cint, floor(Float32(bc.clip_y) * sy))
+                    scw = unsafe_trunc(Cint, ceil(Float32(bc.clip_w) * sx))
+                    sch = unsafe_trunc(Cint, ceil(Float32(bc.clip_h) * sy))
+                end
+                st = GLBlurState(
+                    gl.program, gl.vao, gl.drawable_width, gl.drawable_height,
+                    GL_TEXTURE0, gl.atlas_tex, img_tex,
+                    sdf_bound ? gl.sdf_tex : UInt32(0), gl.glass_pool.texs[1],
+                    bc.has_clip, scx, scy, scw, sch, true
+                )
+                blur_ok = _gl_run_backdrop_blur!(gl, op, sx, sy, st)
+                ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
+                ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, blur_ok ? gl.glass_pool.texs[1] : UInt32(0))
+                ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+                ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop_ready, blur_ok ? Cint(1) : Cint(0))
+                if !blur_ok
+                    m.blur_fallback_count += Int32(1) + op.reuse_count
+                end
+            else
+                ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop_ready, Cint(0))
+                if op_idx <= Int(m.blur_count)
+                    op = @inbounds m.blur_ops[op_idx]
+                    m.blur_fallback_count += Int32(1) + op.reuse_count
+                end
+            end
+        end
         if bc.has_clip
             ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
             cx = unsafe_trunc(Cint, floor(Float32(bc.clip_x) * sx))
@@ -1597,6 +2327,12 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     end
     if last_rclip != Int32(-1)
         ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_rclip_param, Cint(-1))
+    end
+    if has_blurs
+        ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop_ready, Cint(0))
+        ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
+        ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
+        ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
     end
     ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
     if sdf_bound
@@ -1691,6 +2427,7 @@ function gl_make_current!(gl::GLBackend, sdl_win::Ptr{Cvoid}, width::Int32, heig
     gl.drawable_width = dw
     gl.drawable_height = dh
     gl.dpi_scale = dpi
+    _gl_resize_glass_pool!(gl, dw, dh)
     ccall(gl.procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
     return nothing
 end
@@ -1759,6 +2496,7 @@ function gl_destroy!(gl::GLBackend)::Nothing
         ccall(p.glDeleteProgram, Cvoid, (UInt32,), gl.program)
         gl.program = UInt32(0)
     end
+    gl.glass_pool = _gl_destroy_glass_pool!(p, gl.glass_pool)
     if gl.context != C_NULL
         @_sdl_ccall(:SDL_GL_DeleteContext, Cvoid, (Ptr{Cvoid},), gl.context)
         gl.context = C_NULL

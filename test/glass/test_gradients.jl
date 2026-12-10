@@ -368,44 +368,40 @@ end
     end
 end
 
-@testset "Glass gradients: 0 B/frame, static dispatch and 0x14 still ignored" begin
+@testset "Glass gradients: 0 B/frame, static dispatch and 0x14 implemented" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     list_live = DrawList(16)
-    list_with_unimpl = DrawList(32)
-    for l in (list_live, list_with_unimpl)
+    list_with_blur = DrawList(32)
+    for l in (list_live, list_with_blur)
         draw!(l, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
               _GG.GradientFill(rgba(200, 60, 80, 220), rgba(40, 120, 220, 180), Float32(pi / 4), true))
         draw!(l, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
               _GG.GradientStroke(rgba(255, 255, 255, 118), rgba(255, 255, 255, 10), 1.5f0, Float32(pi / 4)))
     end
-    draw!(list_with_unimpl, _GG.BackdropBlur(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(20, 30, 60, 120)))
+    draw!(list_with_blur, _GG.BackdropBlur(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(20, 30, 60, 120)))
 
     fb_a = Framebuffer(w, h); clear!(fb_a, rgba(10, 15, 25))
     fb_b = Framebuffer(w, h); clear!(fb_b, rgba(10, 15, 25))
+    fb_t = Framebuffer(w, h); clear!(fb_t, rgba(10, 15, 25))
     execute!(fb_a, list_live, atlas)
-    execute!(fb_b, list_with_unimpl, atlas)
-    @test fb_a.pixels == fb_b.pixels
+    execute!(fb_b, list_with_blur, atlas)
+    @test fb_a.pixels != fb_b.pixels
 
     work = TileWork(fb_a; ntiles = 4)
+    execute_tiled!(fb_t, list_with_blur, atlas, work)
+    @test fb_t.pixels == fb_b.pixels
     execute_tiled!(fb_a, list_live, atlas, work)
     @test (@allocated execute!(fb_a, list_live, atlas)) == 0
     if Threads.nthreads() == 1
         @test (@allocated execute_tiled!(fb_a, list_live, atlas, work)) == 0
     end
 
-    list_with_unimpl_gl = DrawList(32)
-    draw!(list_with_unimpl_gl, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
-          _GG.GradientFill(rgba(200, 60, 80, 220), rgba(40, 120, 220, 180), Float32(pi / 4), true))
-    draw!(list_with_unimpl_gl, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
-          _GG.GradientStroke(rgba(255, 255, 255, 118), rgba(255, 255, 255, 10), 1.5f0, Float32(pi / 4)))
-    draw!(list_with_unimpl_gl, _GG.BackdropBlur(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(20, 30, 60, 120)))
-
     mesh_a = MeshBuffer(); mesh_b = MeshBuffer()
     tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h))
-    tessellate!(mesh_b, list_with_unimpl_gl, atlas, Int32(w), Int32(h))
-    @test mesh_a.vcount == mesh_b.vcount && mesh_a.icount == mesh_b.icount && mesh_a.bcount == mesh_b.bcount
-    @test mesh_a.vertices[1:Int(mesh_a.vcount)] == mesh_b.vertices[1:Int(mesh_b.vcount)]
+    tessellate!(mesh_b, list_with_blur, atlas, Int32(w), Int32(h))
+    @test mesh_a.blur_count == Int32(0)
+    @test mesh_b.blur_count == Int32(1)
     @test (@allocated tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h))) == 0
     tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h), 1.5f0, 1.5f0)
     @test (@allocated tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h), 1.5f0, 1.5f0)) == 0
