@@ -395,9 +395,17 @@ end
         @test (@allocated execute_tiled!(fb_a, list_live, atlas, work)) == 0
     end
 
+    list_with_unimpl_gl = DrawList(32)
+    draw!(list_with_unimpl_gl, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
+          _GG.GradientFill(rgba(200, 60, 80, 220), rgba(40, 120, 220, 180), Float32(pi / 4), true))
+    draw!(list_with_unimpl_gl, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
+          _GG.GradientStroke(rgba(255, 255, 255, 118), rgba(255, 255, 255, 10), 1.5f0, Float32(pi / 4)))
+    draw!(list_with_unimpl_gl, _GG.BackdropBlur(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(20, 30, 60, 120)))
+    _GG.set_rounded_clip!(list_with_unimpl_gl, 4.0f0, 4.0f0, 20.0f0, 20.0f0, 4.0f0)
+
     mesh_a = MeshBuffer(); mesh_b = MeshBuffer()
     tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h))
-    tessellate!(mesh_b, list_with_unimpl, atlas, Int32(w), Int32(h))
+    tessellate!(mesh_b, list_with_unimpl_gl, atlas, Int32(w), Int32(h))
     @test mesh_a.vcount == mesh_b.vcount && mesh_a.icount == mesh_b.icount && mesh_a.bcount == mesh_b.bcount
     @test mesh_a.vertices[1:Int(mesh_a.vcount)] == mesh_b.vertices[1:Int(mesh_b.vcount)]
     @test (@allocated tessellate!(mesh_a, list_live, atlas, Int32(w), Int32(h))) == 0
