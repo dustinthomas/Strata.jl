@@ -653,7 +653,9 @@ void main() {
         FragColor = texture(uImage, vUV) * vColor;
     } else if (vMode > 0.5) {
         float d = texture(uAtlas, vUV).r;
-        float w = max(fwidth(d), 0.02);
+        // Half the screen-space derivative gives a ~1 px AA ramp around the
+        // 0.5 iso-line (full fwidth was ~2 px wide and read as blur).
+        float w = max(0.5 * fwidth(d), 0.01);
         float alpha = smoothstep(0.5 - w, 0.5 + w, d);
         FragColor = vec4(vColor.rgb, vColor.a * alpha);
     } else {
