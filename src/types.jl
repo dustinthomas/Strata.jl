@@ -346,6 +346,160 @@ end
 end
 
 # ---------------------------------------------------------------------------
+# Glassmorphism primitives (ADR-0015, tracking issue #54)
+#
+# Unexported until the public API lands (PR 08 of the stack); reach them as Strata.X.
+# Every type is isbits. Each is encoded into the existing 36-byte DrawCommand:
+#
+#   CMD_FILL_GRADIENT_RECT            p0..p3 rect, p4 radius, p5 end color (ARGB bits),
+#                                     color = start color, extra = angle (q8), _pad1 bit0 = dither
+#   CMD_STROKE_GRADIENT_ROUNDED_RECT  same, aux = stroke width
+#   CMD_DROP_SHADOW / CMD_GLOW_RECT   p0..p3 caster rect, aux radius, p4 blur, p5 spread,
+#                                     color, extra bit0 = knock out caster, _pad1/_pad2 = dx/dy (Int8 px)
+#   CMD_BLUR_BACKDROP                 p0..p3 rect, aux radius, p4 blur radius, p5 grain,
+#                                     color = tint, extra bit0 = reuse snapshot, bits1-2 = quality cap,
+#                                     _pad1 = saturation (128 = 1.0x), _pad2 = fallback alpha
+#   CMD_SET_ROUNDED_CLIP              p0..p3 rect, aux radius
+# ---------------------------------------------------------------------------
+
+const GLASS_FLAG_DITHER   = 0x01  # gradient commands: _pad1 bit 0
+const GLASS_FLAG_KNOCKOUT = 0x01  # shadow / glow commands: extra bit 0
+const GLASS_FLAG_REUSE    = 0x01  # backdrop blur: extra bit 0 (reuse previous snapshot)
+const GLASS_BLUR_QUALITY_SHIFT = 0x01  # backdrop blur: extra bits 1-2 hold the quality cap (0 = auto)
+
+"""
+    GradientFill(start::ColorRGBA, stop::ColorRGBA, angle::Float32, dither::Bool)
+    GradientFill(start::ColorRGBA, stop::ColorRGBA)
+
+Two-stop linear gradient style for a [`RoundedRect`](@ref) (`isbits`). `angle` is in radians,
+measured so that `0` runs top to bottom and `pi/2` left to right; it is stored quantized to 256 steps.
+Unexported (ADR-0015).
+"""
+struct GradientFill <: AbstractStyle
+    start::ColorRGBA
+    stop::ColorRGBA
+    angle::Float32
+    dither::Bool
+end
+@inline GradientFill(start::ColorRGBA, stop::ColorRGBA) = GradientFill(start, stop, 0.0f0, true)
+
+"""
+    GradientStroke(start::ColorRGBA, stop::ColorRGBA, width::Float32, angle::Float32)
+
+Two-stop linear gradient stroke style for a [`RoundedRect`](@ref) (`isbits`), used for specular hairline
+borders. Angle convention as in `GradientFill`. Unexported (ADR-0015).
+"""
+struct GradientStroke <: AbstractStyle
+    start::ColorRGBA
+    stop::ColorRGBA
+    width::Float32
+    angle::Float32
+end
+
+"""
+    DropShadow(x, y, w, h, radius, blur, spread, dx, dy, knockout)
+
+Analytic rounded-box drop shadow primitive (`isbits`) drawn with `Fill(color)`. The caster rect is
+`(x, y, w, h)`; `dx`/`dy` offset the shadow in whole pixels (clamped to -128..127). With `knockout`
+the caster interior is left clear so translucent glass is not darkened. Unexported (ADR-0015).
+"""
+struct DropShadow <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    radius::Float32
+    blur::Float32
+    spread::Float32
+    dx::Float32
+    dy::Float32
+    knockout::Bool
+end
+
+"""
+    GlowRect(x, y, w, h, radius, blur, spread, knockout)
+
+Outer glow primitive (`isbits`) drawn with `Fill(color)`: the same shader as `DropShadow`
+with zero offset. Unexported (ADR-0015).
+"""
+struct GlowRect <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    radius::Float32
+    blur::Float32
+    spread::Float32
+    knockout::Bool
+end
+
+"""
+    BackdropBlur(x, y, w, h, radius, blur, grain, saturation, fallback_alpha, quality, reuse)
+
+Backdrop blur primitive (`isbits`) drawn with `Fill(tint)`. On OpenGL it blurs what was drawn behind
+the rounded rect; CPU backends draw the tint at `fallback_alpha` instead. `saturation` 1.0 is neutral,
+`quality` 0 means automatic, `reuse` re-uses the previous snapshot. Unexported (ADR-0015).
+"""
+struct BackdropBlur <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    radius::Float32
+    blur::Float32
+    grain::Float32
+    saturation::Float32
+    fallback_alpha::UInt8
+    quality::UInt8
+    reuse::Bool
+end
+
+"""
+    RoundedClip(x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
+
+Rounded-rectangle clip primitive (`isbits`), emitted with `set_rounded_clip!`. Unexported (ADR-0015).
+"""
+struct RoundedClip <: AbstractPrimitive
+    x::Float32
+    y::Float32
+    w::Float32
+    h::Float32
+    radius::Float32
+end
+
+# Non-finite or negative magnitudes never reach a backend loop bound.
+@inline _glass_mag(v::Float32)::Float32 = (isfinite(v) && v > 0.0f0) ? v : 0.0f0
+
+# Bits-in-Float32 transport: the value is only ever copied/reinterpreted, never used in arithmetic.
+@inline _color_to_f32(c::ColorRGBA)::Float32 = reinterpret(Float32, c.argb)
+@inline _f32_to_color(f::Float32)::ColorRGBA = ColorRGBA(reinterpret(UInt32, f))
+
+# Gradient angle: radians -> 0..255 (2*pi/256 per step); non-finite -> 0. Reduced to one turn first,
+# so huge angles cannot overflow the integer conversion.
+@inline function _pack_angle_q8(angle::Float32)::UInt8
+    isfinite(angle) || return 0x00
+    turns = angle * (1.0f0 / 6.2831855f0)
+    turns -= floor(turns)
+    q = unsafe_trunc(Int32, floor(turns * 256.0f0 + 0.5f0))
+    return UInt8(q & Int32(0xff))
+end
+@inline _unpack_angle_q8(q::UInt8)::Float32 = Float32(q) * (6.2831855f0 / 256.0f0)
+
+# Saturation 1.0 -> 128 (0..255 => 0.0..~2.0); NaN -> neutral.
+@inline function _pack_saturation(s::Float32)::UInt8
+    isnan(s) && return 0x80
+    return UInt8(clamp(unsafe_trunc(Int32, floor(clamp(s, 0.0f0, 2.0f0) * 128.0f0 + 0.5f0)), Int32(0), Int32(255)))
+end
+@inline _unpack_saturation(q::UInt8)::Float32 = Float32(q) * (1.0f0 / 128.0f0)
+
+# Whole-pixel signed offset stored in a UInt8 pad byte; non-finite -> 0.
+@inline function _pack_i8_px(v::Float32)::UInt8
+    isfinite(v) || return 0x00
+    return reinterpret(UInt8, unsafe_trunc(Int8, clamp(floor(v + 0.5f0), -128.0f0, 127.0f0)))
+end
+@inline _unpack_i8_px(q::UInt8)::Float32 = Float32(reinterpret(Int8, q))
+
+# ---------------------------------------------------------------------------
 # Flat Reusable Command Buffer (Dear ImGui / Skia style)
 # Eliminates heterogeneous Vector{AbstractPrimitive} boxing & dynamic dispatch.
 # ---------------------------------------------------------------------------
@@ -366,6 +520,14 @@ end
     CMD_SDF_GLYPH = 0x0d
     CMD_IMAGE_QUAD = 0x0e
     CMD_SPRITE_QUAD = 0x0f
+    # Glassmorphism commands (ADR-0015, tracking issue #54). Unexported; backends that do not
+    # implement a kind ignore it, so the stack can land layer by layer.
+    CMD_FILL_GRADIENT_RECT = 0x10
+    CMD_STROKE_GRADIENT_ROUNDED_RECT = 0x11
+    CMD_DROP_SHADOW = 0x12
+    CMD_GLOW_RECT = 0x13
+    CMD_BLUR_BACKDROP = 0x14
+    CMD_SET_ROUNDED_CLIP = 0x15
 end
 """
     CmdKind

@@ -133,6 +133,73 @@ Push a `CMD_RESET_CLIP` command into `list` to restore full-viewport scissor cli
 end
 
 # ---------------------------------------------------------------------------
+# Glassmorphism draw commands (ADR-0015, tracking issue #54). Unexported until PR 08 of the stack:
+# CPU, Tiled and OpenGL backends ignore these kinds until their layer lands.
+# ---------------------------------------------------------------------------
+
+@inline function draw!(list::DrawList, r::RoundedRect, s::GradientFill)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, _glass_mag(r.radius), _color_to_f32(s.stop), 0.0f0,
+        s.start, CMD_FILL_GRADIENT_RECT, _pack_angle_q8(s.angle),
+        s.dither ? GLASS_FLAG_DITHER : 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, r::RoundedRect, s::GradientStroke)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, _glass_mag(r.radius), _color_to_f32(s.stop), _glass_mag(s.width),
+        s.start, CMD_STROKE_GRADIENT_ROUNDED_RECT, _pack_angle_q8(s.angle), 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, sh::DropShadow, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        sh.x, sh.y, sh.w, sh.h, _glass_mag(sh.blur), isfinite(sh.spread) ? sh.spread : 0.0f0, _glass_mag(sh.radius),
+        s.color, CMD_DROP_SHADOW, sh.knockout ? GLASS_FLAG_KNOCKOUT : 0x00,
+        _pack_i8_px(sh.dx), _pack_i8_px(sh.dy)
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, g::GlowRect, s::Fill)::Nothing
+    push_cmd!(list, DrawCommand(
+        g.x, g.y, g.w, g.h, _glass_mag(g.blur), isfinite(g.spread) ? g.spread : 0.0f0, _glass_mag(g.radius),
+        s.color, CMD_GLOW_RECT, g.knockout ? GLASS_FLAG_KNOCKOUT : 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function draw!(list::DrawList, b::BackdropBlur, s::Fill)::Nothing
+    flags = (b.reuse ? GLASS_FLAG_REUSE : 0x00) |
+            (min(b.quality, 0x03) << GLASS_BLUR_QUALITY_SHIFT)
+    push_cmd!(list, DrawCommand(
+        b.x, b.y, b.w, b.h, _glass_mag(b.blur), min(_glass_mag(b.grain), 1.0f0), _glass_mag(b.radius),
+        s.color, CMD_BLUR_BACKDROP, flags, _pack_saturation(b.saturation), b.fallback_alpha
+    ))
+    return nothing
+end
+
+"""
+    set_rounded_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
+    set_rounded_clip!(list::DrawList, c::RoundedClip)
+
+Push a `CMD_SET_ROUNDED_CLIP` command into `list` (`0 B` allocation). Unexported (ADR-0015).
+"""
+@inline function set_rounded_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)::Nothing
+    push_cmd!(list, DrawCommand(
+        x, y, w, h, 0.0f0, 0.0f0, _glass_mag(radius),
+        ColorRGBA(0x00000000), CMD_SET_ROUNDED_CLIP, 0x00, 0x00, 0x00
+    ))
+    return nothing
+end
+
+@inline function set_rounded_clip!(list::DrawList, c::RoundedClip)::Nothing
+    return set_rounded_clip!(list, c.x, c.y, c.w, c.h, c.radius)
+end
+
+# ---------------------------------------------------------------------------
 # Zero-allocation text & numeric HUD drawing helpers
 # ---------------------------------------------------------------------------
 
