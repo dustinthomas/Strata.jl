@@ -728,10 +728,15 @@ end
 
 Create an SDL2 window with an OpenGL 3.3 Core context (4x MSAA), compile shaders,
 and upload `atlas` to the GPU. Pass `hidden = true` for headless GPU rendering.
+On Windows a visible window opts into per-monitor DPI scaling (`SDL_WINDOWS_DPI_SCALING=1`
+before `SDL_Init`): window size and mouse coordinates stay logical, while the drawable and
+`dpi_scale` follow the physical pixels. Set the `SDL_WINDOWS_DPI_SCALING` environment
+variable to `0` to opt out.
 """
 function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFontAtlas;
                            vsync::Bool = true, hidden::Bool = false)::GLBackend
     _sdl_phase_enable!()
+    _sdl_arm_dpi_scaling!(hidden)
     _sdl_phase!("before_sdl_init_video")
     rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     if rc != 0 && hidden && Sys.islinux()
