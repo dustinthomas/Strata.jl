@@ -323,11 +323,12 @@ end
         draw!(slist, Circle(12.0f0, 14.0f0, 8.0f0), Fill(rgba(255, 255, 255)))
         draw!(slist, Line(Vec2(1.0f0, 2.0f0), Vec2(3.0f0, 4.0f0)), Stroke(rgba(255, 255, 255), 2.0f0))
         draw!(slist, SDFGlyph(10.2f0, 20.4f0, 16.0f0, UInt8('A'), UInt8(0)), Fill(rgba(255, 255, 255)))
-        tex = Texture2D(2, 2, UInt32[0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff])
-        draw!(slist, SpriteQuad(Rect(4.0f0, 6.0f0, 8.0f0, 10.0f0), 0.1f0, 0.2f0, 0.8f0, 0.9f0, 0.5f0), tex, rgba(255, 255, 255))
-        draw!(slist, DropShadow(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 8.0f0, 2.0f0, 2.0f0, 4.0f0, false), Fill(rgba(0, 0, 0, 128)))
-        draw!(slist, BackdropBlur(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 10.0f0, 1.2f0, 0.05f0, UInt8(180)), Fill(rgba(20, 30, 40)))
-        set_rounded_clip!(slist, RoundedRect(2.0f0, 4.0f0, 10.0f0, 12.0f0, 3.0f0))
+        tex = Texture2D(2, 2)
+        slot = push_texture!(slist, tex)
+        draw!(slist, SpriteQuad(4.0f0, 6.0f0, 8.0f0, 10.0f0, slot, 0.1f0, 0.2f0, 0.8f0, 0.9f0, 0.5f0), Fill(rgba(255, 255, 255)))
+        draw!(slist, Strata.DropShadow(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 8.0f0, 2.0f0, 2.0f0, 4.0f0, false), Fill(rgba(0, 0, 0, 128)))
+        draw!(slist, Strata.BackdropBlur(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 10.0f0, 0.05f0, 1.2f0, UInt8(180), UInt8(0), false), Fill(rgba(20, 30, 40)))
+        Strata.set_rounded_clip!(slist, 2.0f0, 4.0f0, 10.0f0, 12.0f0, 3.0f0)
 
         uv4_before = slist.commands[7].p4
         uv5_before = slist.commands[7].p5
@@ -336,7 +337,7 @@ end
         _TestGalleryRecorder.scale_draw_list!(slist, 1.5f0)
         @test slist.commands[1].p0 == 15.0f0 && slist.commands[1].p2 == 45.0f0
         @test slist.commands[2].aux == 2.0f0 # round(1.0 * 1.5)
-        @test slist.commands[3].p4 == 6.0f0  # radius 4 * 1.5
+        @test slist.commands[3].aux == 6.0f0 # radius 4 * 1.5
         @test slist.commands[4].p2 == 12.0f0 # radius 8 * 1.5
         @test slist.commands[5].aux == 3.0f0 # line width 2 * 1.5
         @test slist.commands[6].p0 == 15.0f0 && slist.commands[6].aux == 24.0f0
@@ -345,5 +346,9 @@ end
         @test Strata._unpack_i8_px(slist.commands[8]._pad2) == 6.0f0
         @test slist.commands[9].p4 == 15.0f0 && slist.commands[9].p5 == grain_before
         @test slist.commands[10].p0 == 3.0f0 && slist.commands[10].aux == 4.5f0
+
+        p0_before = slist.commands[1].p0
+        _TestGalleryRecorder.scale_draw_list!(slist, 1.0f0)
+        @test slist.commands[1].p0 == p0_before
     end
 end
