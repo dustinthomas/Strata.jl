@@ -524,7 +524,7 @@ Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`
     _bool_widget!(ui, NODE_TOGGLE, id, label, on, height, weight)
 
 """
-    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 0.0f0, height = 28.0f0, weight = 0.0f0, is_int = false) -> Float32
+    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 180.0f0, height = 40.0f0, weight = 0.0f0, is_int = false) -> Float32
 
 Emit a horizontal slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
 Set `is_int = true` to display the readout rounded as an integer instead of two decimals.

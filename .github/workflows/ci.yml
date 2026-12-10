@@ -140,7 +140,7 @@ jobs:
           - name: apps-a
             targets: "rga-trim vacuum-trim vtools-trim plife-trim"
           - name: apps-b
-            targets: "hmi-trim studio-trim shm-lab-trim"
+            targets: "hmi-trim studio-trim shm-lab-trim starship-trim"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

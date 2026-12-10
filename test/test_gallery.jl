@@ -453,4 +453,62 @@ end
         @test cnt > 500
         @test (@allocated _sc_step_and_build!(list, sc, ui, wf, hf)) == 0
     end
+
+    @testset "ui_slider! is_int readout (finite, NaN, Inf, Int32 saturation, 0 B)" begin
+        function _emit_int_slider!(u::UIContext, l::DrawList, val::Float32, lo::Float32, hi::Float32)::String
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 120.0f0), 0.016f0)
+            ui_slider!(u, widget_id("tg_int_sld"), "Count", val, lo, hi; is_int = true)
+            end_frame!(u, l)
+            chars = Char[]
+            for i in 1:Int(l.count)
+                c = l.commands[i]
+                c.kind == Strata.CMD_GLYPH && push!(chars, Char(c.extra))
+            end
+            return String(chars)
+        end
+
+        ui_e = UIContext(empty_sdf_atlas(), InputState())
+        list_e = DrawList(1024)
+
+        txt_fin = _emit_int_slider!(ui_e, list_e, 1500.0f0, 0.0f0, 2400.0f0)
+        @test occursin("1500", txt_fin)
+        @test !occursin("1500.00", txt_fin)
+
+        txt_nan = _emit_int_slider!(ui_e, list_e, NaN32, 0.0f0, 100.0f0)
+        @test occursin("NaN", txt_nan)
+
+        txt_pinf = _emit_int_slider!(ui_e, list_e, Inf32, -Inf32, Inf32)
+        @test occursin("Inf", txt_pinf) && !occursin("-Inf", txt_pinf)
+
+        txt_ninf = _emit_int_slider!(ui_e, list_e, -Inf32, -Inf32, Inf32)
+        @test occursin("-Inf", txt_ninf)
+
+        txt_big_pos = _emit_int_slider!(ui_e, list_e, 3.0f9, -1.0f21, 1.0f21)
+        @test occursin("2147483647", txt_big_pos)
+        txt_huge_pos = _emit_int_slider!(ui_e, list_e, 1.0f20, -1.0f21, 1.0f21)
+        @test occursin("2147483647", txt_huge_pos)
+
+        txt_big_neg = _emit_int_slider!(ui_e, list_e, -3.0f9, -1.0f21, 1.0f21)
+        @test occursin("-2147483648", txt_big_neg)
+        txt_huge_neg = _emit_int_slider!(ui_e, list_e, -1.0f20, -1.0f21, 1.0f21)
+        @test occursin("-2147483648", txt_huge_neg)
+
+        # Steady-state 0 B/frame with a loaded SDF font atlas
+        sdf_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        ui_s = UIContext(sdf_atlas, InputState())
+        function _emit_sdf_once!(u::UIContext, l::DrawList, val::Float32, lo::Float32, hi::Float32)::Int
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 120.0f0), 0.016f0)
+            ui_slider!(u, widget_id("tg_int_sld_sdf"), "Count", val, lo, hi; is_int = true)
+            end_frame!(u, l)
+            return Int(l.count)
+        end
+        for v in (1500.0f0, NaN32, Inf32, -Inf32, 1.0f20, -1.0f20)
+            @test _emit_sdf_once!(ui_s, list_e, v, -1.0f21, 1.0f21) > 0
+        end
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, 1500.0f0, 0.0f0, 2400.0f0)) == 0
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, NaN32, 0.0f0, 100.0f0)) == 0
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, 1.0f20, -1.0f21, 1.0f21)) == 0
+    end
 end
