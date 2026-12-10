@@ -39,3 +39,48 @@ using Strata
     @test (@allocated wm_route_event!(wm, eb)) == 0
     wm_destroy!(wm)
 end
+
+@testset "Windows DPI scaling hint (SDL_WINDOWS_DPI_SCALING)" begin
+    # Visible windows on Windows opt in. Hidden windows and other OSes never do.
+    @test Strata._sdl_wants_dpi_scaling(true, false)
+    @test !Strata._sdl_wants_dpi_scaling(true, true)
+    @test !Strata._sdl_wants_dpi_scaling(false, false)
+    @test !Strata._sdl_wants_dpi_scaling(false, true)
+    @test Strata._sdl_arm_dpi_scaling!(true) === nothing
+    @test (@allocated Strata._sdl_wants_dpi_scaling(true, false)) == 0
+
+    # The Windows helper is lowered on every OS, so the hint name, value, and
+    # SDL_HINT_DEFAULT priority are checked here. It must not touch the
+    # DPI-awareness hint that the quiet-window path pins to "unaware".
+    body = string(code_lowered(Strata._sdl_win_arm_dpi_scaling!, ())[1])
+    @test occursin("SDL_SetHintWithPriority", body)
+    @test occursin("SDL_WINDOWS_DPI_SCALING", body)
+    @test occursin("\"1\"", body)
+    @test !occursin("SDL_WINDOWS_DPI_AWARENESS", body)
+    @test !occursin("\"unaware\"", body)
+    @test !occursin("SDL_SetHint,", body)
+
+    # The OpenGL window arms the hint before the first SDL_Init, and passes
+    # its hidden flag. The CPU window path stays out until its framebuffer is
+    # drawable-sized (RenderCopy would otherwise nearest-neighbor stretch it).
+    gl_body = ""
+    for n in names(Strata; all = true)
+        startswith(string(n), "#gl_create_backend#") || continue
+        fn = getfield(Strata, n)
+        fn isa Function || continue
+        gl_body = string(code_lowered(fn)[1])
+        break
+    end
+    arm_at = findfirst("_sdl_arm_dpi_scaling!", gl_body)
+    init_at = findfirst("SDL_Init", gl_body)
+    @test arm_at !== nothing && init_at !== nothing && last(arm_at) < first(init_at)
+    cpu_body = ""
+    for n in names(Strata; all = true)
+        startswith(string(n), "#sdl_create_window#") || continue
+        fn = getfield(Strata, n)
+        fn isa Function || continue
+        cpu_body = string(code_lowered(fn)[1])
+        break
+    end
+    @test !isempty(cpu_body) && !occursin("_sdl_arm_dpi_scaling!", cpu_body)
+end
