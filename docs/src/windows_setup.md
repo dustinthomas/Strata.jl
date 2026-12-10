@@ -6,18 +6,27 @@ CurrentModule = Strata
 
 ## `Pkg.add("Strata")` Users (Default JLL Mode)
 
-On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging or `STRATA_LIBFREETYPE` environment variable is required.
+On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging, `STRATA_LIBFREETYPE` environment variable, or `LocalPreferences.toml` override is required.
 
-To use a custom local build of FreeType or SDL2 instead of the JLL artifacts, install `Preferences`, call `set_preferences!` on `FreeType2_jll` / `SDL2_jll`, and **restart Julia** for the compile-time preferences to take effect:
+**Optional custom FreeType or SDL2 builds.** Only to use a custom local build instead of the JLL artifacts, set `libfreetype_path` / `libsdl2_path` with `Preferences` and **restart Julia**:
 
 ```julia
 using Pkg
+Pkg.activate(".")   # project-specific environment
 Pkg.add("Preferences")
 using Preferences, Strata
-set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => raw"C:\deps\freetype-2.13.3\freetype.dll"; force = true)
-set_preferences!(Strata.SDL2_jll, "libsdl2_path" => raw"C:\deps\SDL2\SDL2.dll"; force = true)
-# Restart Julia after setting these preferences.
+# Placeholders: replace with the absolute paths of your own DLLs.
+set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => raw"C:\path\to\your\freetype.dll"; force = true)
+set_preferences!(Strata.SDL2_jll, "libsdl2_path" => raw"C:\path\to\your\SDL2.dll"; force = true)
 ```
+
+The DLL paths are **placeholders**; do not copy them verbatim unless those files exist. An override that points at a nonexistent DLL fails when `FreeType2_jll` or `SDL2_jll` initializes (`InitError: could not load library "..."`) and breaks precompilation of Strata and of other packages that use these JLLs (such as `Fontconfig_jll`, `HarfBuzz_jll`, `Cairo_jll`, `libass_jll`, and `FFMPEG_jll`). `set_preferences!` writes `LocalPreferences.toml` into the active environment, which is the shared default environment (`%USERPROFILE%\.julia\environments\v1.x` on Windows) unless you activate a project, so set custom overrides in a project-specific environment (`julia --project=.` or `Pkg.activate(...)`).
+
+**Restoring the bundled JLL DLLs.** `using Strata` fails while a broken override is in place, so edit the file directly:
+
+1. Open `LocalPreferences.toml` in the environment where the override was saved: `%USERPROFILE%\.julia\environments\v1.x\LocalPreferences.toml` for the shared default environment, or the file next to `Project.toml` for a project-specific environment.
+2. Delete the `libfreetype_path` line under `[FreeType2_jll]` and the `libsdl2_path` line under `[SDL2_jll]`, or delete the file if it contains only these overrides.
+3. **Restart Julia**, then run `using Strata` or `Pkg.precompile()`.
 
 ## Standalone `--trim=safe` Executables (`STRATA_LIBFREETYPE` & `build\win-deps`, Trim-Only)
 
