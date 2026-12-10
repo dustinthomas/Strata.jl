@@ -4,6 +4,37 @@
 using TOML
 
 const GALLERY_ID_RE = r"^[a-z0-9][a-z0-9_-]*$"
+const GALLERY_MIN_WIDTH = 1280
+const GALLERY_MIN_HEIGHT = 720
+
+function _valid_square_sar(sar::AbstractString)::Bool
+    s = strip(String(sar))
+    return isempty(s) || s == "1:1" || s == "N/A"
+end
+
+function _parse_ffprobe_csv(out::AbstractString)
+    line = strip(String(out))
+    isempty(line) && return nothing
+    first_line = strip(split(line, '\n'; keepempty = false)[1])
+    parts = split(first_line, ',')
+    length(parts) >= 2 || return nothing
+    w = tryparse(Int, strip(parts[1]))
+    h = tryparse(Int, strip(parts[2]))
+    (w === nothing || h === nothing || w <= 0 || h <= 0) && return nothing
+    sar = length(parts) >= 3 ? String(strip(parts[3])) : "N/A"
+    return (width = w, height = h, sar = sar)
+end
+
+function _probe_media_stream(path::String)
+    Sys.which("ffprobe") === nothing && return nothing
+    isfile(path) || return nothing
+    try
+        out = read(`ffprobe -v error -select_streams v:0 -show_entries stream=width,height,sample_aspect_ratio -of csv=p=0 $path`, String)
+        return _parse_ffprobe_csv(out)
+    catch
+        return nothing
+    end
+end
 
 function _ast_has_error(ex)::Bool
     ex isa Expr || return false
@@ -321,10 +352,49 @@ function validate_gallery_manifest(root::String)::Tuple{Int, Vector{String}}
         video_rel  = String(get(entry, "video", ""))
         poster_rel = String(get(entry, "poster", ""))
 
+        has_w = haskey(entry, "width")
+        has_h = haskey(entry, "height")
+        exp_w = nothing
+        exp_h = nothing
+        if has_w || has_h
+            if !(has_w && has_h)
+                push!(errors, "docs/gallery.toml[$id]: 'width' and 'height' must both be specified together")
+            else
+                wv = entry["width"]
+                hv = entry["height"]
+                if !(wv isa Integer) || !(hv isa Integer) || wv <= 0 || hv <= 0
+                    push!(errors, "docs/gallery.toml[$id]: 'width' and 'height' must be positive integers")
+                elseif isodd(wv) || isodd(hv)
+                    push!(errors, "docs/gallery.toml[$id]: 'width' ($(wv)) and 'height' ($(hv)) must be even for yuv420p")
+                elseif wv < GALLERY_MIN_WIDTH || hv < GALLERY_MIN_HEIGHT
+                    push!(errors, "docs/gallery.toml[$id]: resolution $(wv)x$(hv) is below minimum $(GALLERY_MIN_WIDTH)x$(GALLERY_MIN_HEIGHT)")
+                else
+                    exp_w = Int(wv)
+                    exp_h = Int(hv)
+                end
+            end
+        end
+
+        vid_info = nothing
+        pos_info = nothing
+
         if !isempty(video_rel)
             vp = joinpath(root, video_rel)
             if !isfile(vp) || filesize(vp) == 0
                 push!(errors, "docs/gallery.toml[$id]: missing or empty video $video_rel")
+            else
+                vid_info = _probe_media_stream(vp)
+                if vid_info !== nothing
+                    if !_valid_square_sar(vid_info.sar)
+                        push!(errors, "docs/gallery.toml[$id]: video $video_rel has non-square SAR=$(repr(vid_info.sar))")
+                    end
+                    if vid_info.width < GALLERY_MIN_WIDTH || vid_info.height < GALLERY_MIN_HEIGHT
+                        push!(errors, "docs/gallery.toml[$id]: video $video_rel resolution $(vid_info.width)x$(vid_info.height) is below minimum $(GALLERY_MIN_WIDTH)x$(GALLERY_MIN_HEIGHT)")
+                    end
+                    if exp_w !== nothing && (vid_info.width != exp_w || vid_info.height != exp_h)
+                        push!(errors, "docs/gallery.toml[$id]: video $video_rel resolution $(vid_info.width)x$(vid_info.height) != manifest $(exp_w)x$(exp_h)")
+                    end
+                end
             end
         end
 
@@ -332,6 +402,25 @@ function validate_gallery_manifest(root::String)::Tuple{Int, Vector{String}}
             pp = joinpath(root, poster_rel)
             if !isfile(pp) || filesize(pp) == 0
                 push!(errors, "docs/gallery.toml[$id]: missing or empty poster $poster_rel")
+            else
+                pos_info = _probe_media_stream(pp)
+                if pos_info !== nothing
+                    if !_valid_square_sar(pos_info.sar)
+                        push!(errors, "docs/gallery.toml[$id]: poster $poster_rel has non-square SAR=$(repr(pos_info.sar))")
+                    end
+                    if pos_info.width < GALLERY_MIN_WIDTH || pos_info.height < GALLERY_MIN_HEIGHT
+                        push!(errors, "docs/gallery.toml[$id]: poster $poster_rel resolution $(pos_info.width)x$(pos_info.height) is below minimum $(GALLERY_MIN_WIDTH)x$(GALLERY_MIN_HEIGHT)")
+                    end
+                    if exp_w !== nothing && (pos_info.width != exp_w || pos_info.height != exp_h)
+                        push!(errors, "docs/gallery.toml[$id]: poster $poster_rel resolution $(pos_info.width)x$(pos_info.height) != manifest $(exp_w)x$(exp_h)")
+                    end
+                end
+            end
+        end
+
+        if vid_info !== nothing && pos_info !== nothing
+            if vid_info.width != pos_info.width || vid_info.height != pos_info.height
+                push!(errors, "docs/gallery.toml[$id]: video $(vid_info.width)x$(vid_info.height) != poster $(pos_info.width)x$(pos_info.height)")
             end
         end
 
