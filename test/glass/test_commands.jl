@@ -70,11 +70,15 @@ end
     @test Integer(CMD_SPRITE_QUAD) == 0x0f
     @test length(unique(Integer.(instances(CmdKind)))) == length(instances(CmdKind))
 
-    # Unexported until the public API lands (PR 08).
+    # Public primitive/style types & set_rounded_clip! are exported (PR 08); raw CMD_* opcodes stay unexported.
     exported = Set(names(Strata))
-    for s in (:GradientFill, :GradientStroke, :DropShadow, :GlowRect, :BackdropBlur, :RoundedClip,
-              :set_rounded_clip!, :CMD_FILL_GRADIENT_RECT, :CMD_STROKE_GRADIENT_ROUNDED_RECT,
-              :CMD_DROP_SHADOW, :CMD_GLOW_RECT, :CMD_BLUR_BACKDROP, :CMD_SET_ROUNDED_CLIP)
+    for s in (:GradientFill, :GradientStroke, :DropShadow, :GlowRect, :BackdropBlur, :RoundedClip, :set_rounded_clip!)
+        @test s in exported
+        @test isdefined(Strata, s)
+    end
+    for s in (:CMD_FILL_GRADIENT_RECT, :CMD_STROKE_GRADIENT_ROUNDED_RECT,
+              :CMD_DROP_SHADOW, :CMD_GLOW_RECT, :CMD_BLUR_BACKDROP, :CMD_SET_ROUNDED_CLIP,
+              :GLASS_FLAG_DITHER, :GLASS_FLAG_KNOCKOUT, :GLASS_FLAG_REUSE, :GLASS_BLUR_QUALITY_SHIFT)
         @test !(s in exported)
         @test isdefined(Strata, s)
     end

@@ -61,8 +61,12 @@ end
     @test isbitstype(_GR.SdfParams)
 
     exported = Set(names(Strata))
+    for s in (:set_rounded_clip!, :RoundedClip)
+        @test s in exported
+        @test isdefined(Strata, s)
+    end
     for s in (:_pack_rclip_sdf_params, :_rounded_clip_bbox, :_set_rounded_clip_gl!,
-              :_intersect_clip, :set_rounded_clip!, :RoundedClip, :CMD_SET_ROUNDED_CLIP)
+              :_intersect_clip, :CMD_SET_ROUNDED_CLIP)
         @test !(s in exported)
         @test isdefined(Strata, s)
     end
