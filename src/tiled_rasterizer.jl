@@ -47,6 +47,20 @@ end
         y0 = unsafe_trunc(Int32, floor(cmd.p1 - pad))
         y1 = unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3 + pad))
         return (y0, y1)
+    elseif k == CMD_FILL_GRADIENT_RECT
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3)) &&
+            return (Int32(0), Int32(0))
+        return (_clamp_i32_floor(cmd.p1 - 1.0f0, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + 1.0f0, Int32(0), fb_h))
+    elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+        sw = _glass_mag(cmd.aux)
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3) ||
+         sw <= 0.0f0) && return (Int32(0), Int32(0))
+        pad = sw * 0.5f0 + 1.5f0
+        return (_clamp_i32_floor(cmd.p1 - pad, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + pad, Int32(0), fb_h))
     elseif k == CMD_FILL_CIRCLE
         r = cmd.p2 + 1.5f0
         return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))

@@ -7,4 +7,5 @@ using Strata
 
 @testset "Glassmorphism (ADR-0015)" begin
     include(joinpath(@__DIR__, "glass", "test_commands.jl"))
+    include(joinpath(@__DIR__, "glass", "test_gradients.jl"))
 end
