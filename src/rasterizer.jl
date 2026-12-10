@@ -981,6 +981,83 @@ end
                                        s.start, s.stop, _pack_angle_q8(s.angle), false)
 end
 
+# ---------------------------------------------------------------------------
+# Glassmorphism analytic SDF shadows & glows (ADR-0015 D3/D7; unexported)
+# ---------------------------------------------------------------------------
+
+function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                            radius::Float32, blur::Float32, spread::Float32,
+                            dx::Float32, dy::Float32, color::ColorRGBA, knockout::Bool)::Nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+    a = color_a(color)
+    a == 0x00000000 && return nothing
+    (!isfinite(dx) || !isfinite(dy)) && return nothing
+
+    s = isfinite(spread) ? spread : 0.0f0
+    r = _glass_mag(radius)
+    b = _glass_mag(blur)
+
+    chx = w * 0.5f0
+    chy = h * 0.5f0
+    ccx = x + chx
+    ccy = y + chy
+    scx = ccx + dx
+    scy = ccy + dy
+    shx = chx + s
+    shy = chy + s
+    (!isfinite(scx) || !isfinite(scy) || !isfinite(shx) || !isfinite(shy) ||
+     shx <= 0.0f0 || shy <= 0.0f0) && return nothing
+
+    rs = clamp(r + s, 0.0f0, min(shx, shy))
+    rc = clamp(r, 0.0f0, min(chx, chy))
+    sigma = max(b * 0.5f0, 1.0f-3)
+    pad = 3.0f0 * sigma + 1.0f0
+
+    c = fb.clip
+    x0 = _clamp_i32_floor_inf(scx - shx - pad, c.x0, c.x1)
+    y0 = _clamp_i32_floor_inf(scy - shy - pad, c.y0, c.y1)
+    x1 = _clamp_i32_ceil_inf(scx + shx + pad, x0, c.x1)
+    y1 = _clamp_i32_ceil_inf(scy + shy + pad, y0, c.y1)
+    (x0 >= x1 || y0 >= y1) && return nothing
+
+    fb_w = Int(fb.width)
+    pixels = fb.pixels
+    src = color.argb
+    fa = Float32(a)
+
+    @inbounds for py_i in Int(y0):(Int(y1) - 1)
+        row_off = py_i * fb_w
+        py = Float32(py_i) + 0.5f0
+        for px_i in Int(x0):(Int(x1) - 1)
+            px = Float32(px_i) + 0.5f0
+            knock = knockout ? _shadow_knockout(px, py, ccx, ccy, chx, chy, rc) : 1.0f0
+            knock <= 0.0f0 && continue
+            d = _glass_rounded_box_sdf(px, py, scx, scy, shx, shy, rs)
+            cov = _shadow_coverage(d, sigma)
+            eff_a = _quant_u8(fa * cov * knock + _glass_dither(px_i, py_i))
+            if eff_a > 0x00000000
+                idx = row_off + px_i + 1
+                pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function rasterize!(fb::Framebuffer, sh::DropShadow, s::Fill)::Nothing
+    return _rasterize_shadow!(fb, sh.x, sh.y, sh.w, sh.h, _glass_mag(sh.radius),
+                              _glass_mag(sh.blur), isfinite(sh.spread) ? sh.spread : 0.0f0,
+                              _unpack_i8_px(_pack_i8_px(sh.dx)), _unpack_i8_px(_pack_i8_px(sh.dy)),
+                              s.color, sh.knockout)
+end
+
+@inline function rasterize!(fb::Framebuffer, g::GlowRect, s::Fill)::Nothing
+    return _rasterize_shadow!(fb, g.x, g.y, g.w, g.h, _glass_mag(g.radius),
+                              _glass_mag(g.blur), isfinite(g.spread) ? g.spread : 0.0f0,
+                              0.0f0, 0.0f0, s.color, g.knockout)
+end
+
 const _EMPTY_TEXTURES = Texture2D[]
 
 @inline function _dispatch_cmd!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
@@ -1034,6 +1111,14 @@ const _EMPTY_TEXTURES = Texture2D[]
         _rasterize_gradient_stroke!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux,
                                     cmd.color, _f32_to_color(cmd.p5), cmd.extra,
                                     (cmd._pad1 & GLASS_FLAG_DITHER) != 0x00)
+    elseif k == CMD_DROP_SHADOW
+        _rasterize_shadow!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
+                           _unpack_i8_px(cmd._pad1), _unpack_i8_px(cmd._pad2),
+                           cmd.color, (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00)
+    elseif k == CMD_GLOW_RECT
+        _rasterize_shadow!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
+                           0.0f0, 0.0f0,
+                           cmd.color, (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00)
     end
     return nothing
 end

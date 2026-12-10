@@ -583,6 +583,63 @@ end
     return unsafe_trunc(Int32, fv)
 end
 
+const _GLASS_SQRT2 = sqrt(2.0f0)
+
+# Abramowitz & Stegun 7.1.27 rational erf approximation (Float32; max error <= 5e-4).
+@inline function _glass_erf_approx(x::Float32)::Float32
+    t = abs(x)
+    p = 1.0f0 + t * (0.278393f0 + t * (0.230389f0 + t * (0.000972f0 + t * 0.078108f0)))
+    p2 = p * p
+    y = 1.0f0 - 1.0f0 / (p2 * p2)
+    return x < 0.0f0 ? -y : y
+end
+
+@inline _glass_erfc_approx(x::Float32)::Float32 = 1.0f0 - _glass_erf_approx(x)
+
+# Signed distance from pixel centre (px, py) to rounded box centred at (cx, cy) with
+# half-size (hx, hy) and corner radius r (matches GLSL: q = abs(p - c) - h + r).
+@inline function _glass_rounded_box_sdf(px::Float32, py::Float32,
+                                        cx::Float32, cy::Float32,
+                                        hx::Float32, hy::Float32, r::Float32)::Float32
+    qx = abs(px - cx) - hx + r
+    qy = abs(py - cy) - hy + r
+    ox = max(qx, 0.0f0)
+    oy = max(qy, 0.0f0)
+    return sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0.0f0) - r
+end
+
+# Analytic Gaussian-CDF shadow coverage: 0.5 * erfc(d / (sigma * sqrt(2))).
+@inline function _shadow_coverage(d::Float32, sigma::Float32)::Float32
+    isnan(d) && return 0.0f0
+    s = (isfinite(sigma) && sigma > 1.0f-3) ? sigma : 1.0f-3
+    return clamp(0.5f0 * _glass_erfc_approx(d / (s * _GLASS_SQRT2)), 0.0f0, 1.0f0)
+end
+
+# Un-offset caster interior knockout mask: 1 - clamp(0.5 - d_caster, 0, 1).
+@inline function _shadow_knockout(px::Float32, py::Float32,
+                                  ccx::Float32, ccy::Float32,
+                                  chx::Float32, chy::Float32, rc::Float32)::Float32
+    d_caster = _glass_rounded_box_sdf(px, py, ccx, ccy, chx, chy, rc)
+    return 1.0f0 - clamp(0.5f0 - d_caster, 0.0f0, 1.0f0)
+end
+
+# Infinity-safe bbox clamps: -Inf clamps to lo, +Inf clamps to hi, NaN clamps to lo.
+# Unlike _clamp_i32_ceil (which maps +Inf to lo), huge blur pads (3*sigma+1 -> +Inf32)
+# clamp cleanly to the active clip/framebuffer bounds without collapsing or overflowing.
+@inline function _clamp_i32_floor_inf(v::Float32, lo::Int32, hi::Int32)::Int32
+    isnan(v) && return lo
+    v <= Float32(lo) && return lo
+    v >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, floor(v))
+end
+
+@inline function _clamp_i32_ceil_inf(v::Float32, lo::Int32, hi::Int32)::Int32
+    isnan(v) && return lo
+    v <= Float32(lo) && return lo
+    v >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, ceil(v))
+end
+
 # ---------------------------------------------------------------------------
 # Flat Reusable Command Buffer (Dear ImGui / Skia style)
 # Eliminates heterogeneous Vector{AbstractPrimitive} boxing & dynamic dispatch.

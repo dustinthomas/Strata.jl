@@ -368,7 +368,7 @@ end
     end
 end
 
-@testset "Glass gradients: 0 B/frame, static dispatch and 0x12-0x15 still ignored" begin
+@testset "Glass gradients: 0 B/frame, static dispatch and 0x14-0x15 still ignored" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     list_live = DrawList(16)
@@ -379,8 +379,6 @@ end
         draw!(l, RoundedRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0),
               _GG.GradientStroke(rgba(255, 255, 255, 118), rgba(255, 255, 255, 10), 1.5f0, Float32(pi / 4)))
     end
-    draw!(list_with_unimpl, _GG.DropShadow(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 12.0f0, 0.0f0, 0.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 120)))
-    draw!(list_with_unimpl, _GG.GlowRect(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 8.0f0, 0.0f0, true), Fill(rgba(0, 200, 255, 120)))
     draw!(list_with_unimpl, _GG.BackdropBlur(4.0f0, 4.0f0, 48.0f0, 32.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(20, 30, 60, 120)))
     _GG.set_rounded_clip!(list_with_unimpl, 4.0f0, 4.0f0, 20.0f0, 20.0f0, 4.0f0)
 
