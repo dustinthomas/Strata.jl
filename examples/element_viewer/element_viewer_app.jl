@@ -540,7 +540,7 @@ function _ev_render_controls!(c::_EVCanvas, st::ElementViewerState)::Nothing
     _ev_box!(c, Rect(24.0f0, 88.0f0, 1232.0f0, 114.0f0), EV_EDGE; radius = 10.0f0, border = true)
     _ev_text!(c, 44.0f0, 102.0f0, "TEMPERATURE (1 ATM)", 11.0f0, EV_HEAT; mono = true)
     _ev_text!(c, 44.0f0, 122.0f0, st.temp_str, 30.0f0, EV_INK; bold = true)
-    _ev_text!(c, 44.0f0, 166.0f0, "Drag slider, click presets, or press Left/Right/Space", 11.0f0, EV_MUTED)
+    _ev_text!(c, 44.0f0, 168.0f0, "← / →  temp   •   Space  pause", 11.0f0, EV_MUTED; max_w = 196.0f0)
 
     _ev_box!(c, EV_TRACK, rgba(55, 62, 78); radius = 4.0f0)
     filled = Float32(ev_slider_pos(st.temperature)) * EV_TRACK.w

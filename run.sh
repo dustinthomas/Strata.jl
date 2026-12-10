@@ -18,6 +18,7 @@ Subcommands:
   distro-test     Run Docker verification across Linux distros (all|rocky|debian|ubuntu|fedora|arch|opensuse)
   docs            Build and verify Documenter.jl HTML documentation in docs/build/
   docs-assets     Generate reproducible PNG screenshots and MP4 clips for the User Manual
+  gallery-assets  Generate scripted MP4 + WebP assets for the Showcase Gallery
   trim            Build juliac --trim=safe standalone binary and smoke-check it
   crap [args...]  Compute per-method CRAP scores (CC + LCOV coverage; Core <= 30)
   mutate [args..] Run scoped AST mutation testing on a pure-logic src/ file
@@ -500,6 +501,10 @@ case "$cmd" in
     docs-assets)
         shift
         julia --startup-file=no --project=. docs/generate_assets.jl "$@"
+        ;;
+    gallery-assets)
+        shift
+        julia --startup-file=no --project=. docs/gallery/record.jl "$@"
         ;;
     package)
         shift
