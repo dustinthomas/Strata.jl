@@ -287,3 +287,81 @@ end
         assert_zero_dynamic_dispatch(_G.set_rounded_clip!, (DrawList, _G.RoundedClip))
     end
 end
+
+@testset "Glass commands: review killers (guards, bit layout, untested fields)" begin
+    q0 = _G._pack_angle_q8
+    q(a) = try q0(a) catch; nothing end   # a throw must surface as Test Failed, not Error During Test
+    # one-turn wrap: values that round up to step 256 must wrap to 0 (not throw, not clamp to 255)
+    @test q(-1.0f-10) === 0x00
+    @test q(6.2831845f0) === 0x00
+    @test q(6.28f0) === 0x00
+
+    # extreme & non-finite angles: non-finite -> 0x00; large finite angles reduce to one turn
+    # before scaling by 256 so +0.5f0 rounding above 2^23 and huge values (1.0f10) stay deterministic
+    @test q(Inf32) === 0x00
+    @test q(-Inf32) === 0x00
+    @test q(NaN32) === 0x00
+    @test q(1.0f10) === 0x00
+    @test q(-1.0f10) === 0x00
+    @test q(262143.7f0) === 0x77   # 41721 + 119/256 turns; without reduction 10680695.0f0 + 0.5f0 rounds to 0x78
+
+    # saturation rounds to nearest step; +-Inf clamp
+    @test _G._pack_saturation(0.1f0) == 0x0d
+    @test _G._pack_saturation(0.504f0) == 0x41
+    @test _G._pack_saturation(Inf32) == 0xff
+    @test _G._pack_saturation(-Inf32) == 0x00
+
+    # non-finite pixel offsets (including +-Inf) encode as 0
+    @test _G._pack_i8_px(Inf32) == 0x00
+    @test _G._pack_i8_px(-Inf32) == 0x00
+    @test _G._pack_i8_px(NaN32) == 0x00
+
+    # documented bit layout pinned by literals (ADR-0015 D1), not by the constants themselves
+    @test _G.GLASS_FLAG_DITHER == 0x01 && _G.GLASS_FLAG_KNOCKOUT == 0x01 && _G.GLASS_FLAG_REUSE == 0x01
+    @test _G.GLASS_BLUR_QUALITY_SHIFT == 0x01
+
+    list = DrawList(16)
+    col = rgba(10, 20, 30, 200)
+    c0 = rgba(255, 0, 0, 200); c1 = rgba(0, 0, 255, 100)
+    rr = RoundedRect(1.0f0, 2.0f0, 30.0f0, 40.0f0, 6.0f0)
+
+    draw!(list, rr, _G.GradientFill(c0, c1, 0.0f0, true));  c = _glass_last(list)
+    @test c._pad1 == 0x01 && c._pad2 == 0x00 && c.aux == 0.0f0
+    draw!(list, rr, _G.GradientStroke(c0, c1, 1.5f0, 0.0f0)); c = _glass_last(list)
+    @test c._pad1 == 0x00 && c._pad2 == 0x00 && (c.p0, c.p1, c.p2, c.p3) == (1.0f0, 2.0f0, 30.0f0, 40.0f0)
+
+    # shadow: non-finite spread (incl. Inf) -> 0, literal flag, rect, color
+    for sp in (NaN32, Inf32, -Inf32)
+        draw!(list, _G.DropShadow(1.0f0, 2.0f0, 3.0f0, 4.0f0, 2.0f0, 5.0f0, sp, Inf32, -Inf32, true), Fill(col)); c = _glass_last(list)
+        @test c.p5 == 0.0f0 && c.extra == 0x01 && c._pad1 == 0x00 && c._pad2 == 0x00
+    end
+
+    # glow: every field, hostile values, knockout true
+    draw!(list, _G.GlowRect(1.0f0, 2.0f0, 3.0f0, 4.0f0, 2.0f0, 9.0f0, 1.0f0, true), Fill(col)); c = _glass_last(list)
+    @test c.kind == _G.CMD_GLOW_RECT && (c.p0, c.p1, c.p2, c.p3) == (1.0f0, 2.0f0, 3.0f0, 4.0f0)
+    @test c.color == col && c.extra == 0x01 && c._pad1 == 0x00 && c._pad2 == 0x00
+    for bad in (NaN32, Inf32, -Inf32, -1.0f0)
+        draw!(list, _G.GlowRect(0.0f0, 0.0f0, 1.0f0, 1.0f0, bad, bad, bad, false), Fill(col)); c = _glass_last(list)
+        @test c.aux == 0.0f0 && c.p4 == 0.0f0
+        @test c.p5 == (isfinite(bad) ? bad : 0.0f0)   # spread is signed: -1 survives, non-finite -> 0
+    end
+
+    # backdrop blur: rect, hostile radius/grain, quality/reuse literal bit layout
+    draw!(list, _G.BackdropBlur(1.0f0, 2.0f0, 3.0f0, 4.0f0, -2.0f0, 8.0f0, NaN32, 1.0f0, 0x10, 0x00, false), Fill(col)); c = _glass_last(list)
+    @test (c.p0, c.p1, c.p2, c.p3) == (1.0f0, 2.0f0, 3.0f0, 4.0f0)
+    @test c.aux == 0.0f0 && c.p5 == 0.0f0 && c.extra == 0x00
+    for g in (-1.0f0, Inf32, -Inf32)
+        draw!(list, _G.BackdropBlur(0.0f0, 0.0f0, 1.0f0, 1.0f0, Inf32, 1.0f0, g, 1.0f0, 0x00, 0x00, false), Fill(col)); c = _glass_last(list)
+        @test c.aux == 0.0f0 && c.p5 == 0.0f0   # negative and non-finite grain -> 0
+    end
+    draw!(list, _G.BackdropBlur(0.0f0, 0.0f0, 1.0f0, 1.0f0, 0.0f0, 1.0f0, 0.0f0, 1.0f0, 0x00, 0x02, true), Fill(col)); @test _glass_last(list).extra == 0x05
+    draw!(list, _G.BackdropBlur(0.0f0, 0.0f0, 1.0f0, 1.0f0, 0.0f0, 1.0f0, 0.0f0, 1.0f0, 0x00, 0x03, false), Fill(col)); @test _glass_last(list).extra == 0x06
+    draw!(list, _G.BackdropBlur(0.0f0, 0.0f0, 1.0f0, 1.0f0, 0.0f0, 1.0f0, 0.0f0, 1.0f0, 0x00, 0x00, true), Fill(col)); @test _glass_last(list).extra == 0x01
+
+    # rounded clip: unused fields are zero, struct overload forwards the radius
+    _G.set_rounded_clip!(list, 1.0f0, 2.0f0, 30.0f0, 40.0f0, 7.0f0); c = _glass_last(list)
+    @test c.p4 == 0.0f0 && c.p5 == 0.0f0 && c.extra == 0x00 && c._pad1 == 0x00 && c._pad2 == 0x00
+    _G.set_rounded_clip!(list, _G.RoundedClip(1.0f0, 2.0f0, 30.0f0, 40.0f0, 7.0f0)); c = _glass_last(list)
+    @test c.kind == _G.CMD_SET_ROUNDED_CLIP && c.aux == 7.0f0 && (c.p0, c.p1, c.p2, c.p3) == (1.0f0, 2.0f0, 30.0f0, 40.0f0)
+    _G.set_rounded_clip!(list, 0.0f0, 0.0f0, 1.0f0, 1.0f0, Inf32); @test _glass_last(list).aux == 0.0f0
+end
