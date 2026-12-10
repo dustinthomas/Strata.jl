@@ -1,24 +1,36 @@
-# Strata ParticleLife 2D Interactive Simulation (M4-S4)
-# Wait-free SnapshotBridge{PLifeSnapshot} + Core ui_heatmap! + Texture2D + export_png + 0 B/frame.
+# Strata ParticleLife 2D Interactive Simulation (Flagship Showcase)
+# Uniform spatial grid cell-lists, 6-species attraction/repulsion matrix,
+# preallocated fading trail ring buffer, cosmic glow rendering, and 0 B/frame.
 
 using Strata
 
-const PLIFE_SPECIES = 6
-const PLIFE_MIN_N   = 30
-const PLIFE_MAX_N   = 600
-const PLIFE_N       = 240
-const PLIFE_GRID    = 24
-const PLIFE_HIST    = 120
-const PLIFE_W       = 600.0
-const PLIFE_H       = 460.0
+const PLIFE_SPECIES   = 6
+const PLIFE_MIN_N     = 30
+const PLIFE_MAX_N     = 2400
+const PLIFE_N         = 1500
+const PLIFE_GRID      = 24
+const PLIFE_HIST      = 120
+const PLIFE_TRAIL_LEN = 4
+const PLIFE_CELL_MAX  = 64
+const PLIFE_W         = 900.0
+const PLIFE_H         = 720.0
 
 const PLIFE_COLORS = (
-    rgba(56, 189, 248),  # cyan-blue
-    rgba(52, 211, 153),  # emerald
-    rgba(250, 204, 21),  # amber
-    rgba(248, 113, 113), # rose
-    rgba(167, 139, 250), # violet
-    rgba(251, 146, 60),  # orange
+    rgba(34, 211, 238),   # 1: Electric Cyan
+    rgba(52, 211, 153),   # 2: Neon Emerald
+    rgba(250, 204, 21),   # 3: Solar Gold
+    rgba(244, 63, 94),    # 4: Plasma Rose
+    rgba(168, 85, 247),   # 5: Ultraviolet
+    rgba(251, 146, 60),   # 6: Comet Amber
+)
+
+const PLIFE_PRESET_NAMES = (
+    "Symbiosis",
+    "Chains",
+    "Clusters",
+    "Chaos",
+    "Reset",
+    "Snakes",
 )
 
 @inline _pl_lcg(s::UInt32)::UInt32 = s * UInt32(1664525) + UInt32(1013904223)
@@ -35,6 +47,11 @@ mutable struct PLifeSnapshot
     ke_count::Int32
     density::Matrix{Float64}
     rules_snap::Matrix{Float64}
+    trail_x::Matrix{Float32}
+    trail_y::Matrix{Float32}
+    trail_head::Int32
+    step_ms::Float32
+    active_preset::Int32
 end
 
 function PLifeSnapshot()
@@ -43,13 +60,16 @@ function PLifeSnapshot()
     return PLifeSnapshot(
         zeros(Float64, PLIFE_MAX_N), zeros(Float64, PLIFE_MAX_N), ones(UInt8, PLIFE_MAX_N),
         Int32(PLIFE_N), Int64(0), kxs, kys, Int32(0),
-        zeros(Float64, PLIFE_GRID, PLIFE_GRID), zeros(Float64, PLIFE_SPECIES, PLIFE_SPECIES)
+        zeros(Float64, PLIFE_GRID, PLIFE_GRID), zeros(Float64, PLIFE_SPECIES, PLIFE_SPECIES),
+        zeros(Float32, PLIFE_TRAIL_LEN, PLIFE_MAX_N), zeros(Float32, PLIFE_TRAIL_LEN, PLIFE_MAX_N),
+        Int32(1), 0.0f0, Int32(1),
     )
 end
 
 mutable struct PLifeControl
     running::Threads.Atomic{Bool}
     paused::Threads.Atomic{Bool}
+    step_once::Threads.Atomic{Bool}
     pending_preset::Threads.Atomic{Int32}
     active_n::Threads.Atomic{Int32}
     friction::Threads.Atomic{Float64}
@@ -66,23 +86,82 @@ mutable struct PLifeControl
     ke_count::Int32
     step_count::Int64
     density::Matrix{Float64}
+    trail_x::Matrix{Float32}
+    trail_y::Matrix{Float32}
+    trail_head::Int32
+    cell_head::Vector{Int32}
+    cell_next::Vector{Int32}
+    step_ms::Float32
+    active_preset::Int32
+end
+
+function _reset_trails!(ctrl::PLifeControl)::Nothing
+    tx = ctrl.trail_x; ty = ctrl.trail_y
+    xs = ctrl.xs; ys = ctrl.ys
+    @inbounds for i in 1:PLIFE_MAX_N
+        fx = Float32(xs[i]); fy = Float32(ys[i])
+        for k in 1:PLIFE_TRAIL_LEN
+            tx[k, i] = fx
+            ty[k, i] = fy
+        end
+    end
+    ctrl.trail_head = Int32(1)
+    return nothing
 end
 
 function _apply_plife_preset!(ctrl::PLifeControl, preset::Int32)::Nothing
     r = ctrl.rules
     if preset == Int32(1) # Symbiosis
         @inbounds for i in 1:PLIFE_SPECIES, j in 1:PLIFE_SPECIES
-            r[i, j] = i == j ? 0.65 : (j == mod1(i + 1, PLIFE_SPECIES) ? 0.45 : -0.25)
+            if i == j
+                r[i, j] = 0.65
+            elseif j == mod1(i + 1, PLIFE_SPECIES)
+                r[i, j] = 0.50
+            elseif j == mod1(i + 2, PLIFE_SPECIES)
+                r[i, j] = -0.20
+            else
+                r[i, j] = -0.35
+            end
         end
+        ctrl.active_preset = Int32(1)
     elseif preset == Int32(2) # Chains
         @inbounds for i in 1:PLIFE_SPECIES, j in 1:PLIFE_SPECIES
-            r[i, j] = i == j ? 0.25 : (j == mod1(i + 1, PLIFE_SPECIES) ? 0.85 : (j == mod1(i - 1, PLIFE_SPECIES) ? -0.45 : -0.10))
+            if i == j
+                r[i, j] = 0.25
+            elseif j == mod1(i + 1, PLIFE_SPECIES)
+                r[i, j] = 0.85
+            elseif j == mod1(i - 1, PLIFE_SPECIES)
+                r[i, j] = -0.45
+            else
+                r[i, j] = -0.10
+            end
         end
-    elseif preset == Int32(3) # Swarms
+        ctrl.active_preset = Int32(2)
+    elseif preset == Int32(3) # Clusters (galaxies)
         @inbounds for i in 1:PLIFE_SPECIES, j in 1:PLIFE_SPECIES
-            r[i, j] = i == j ? 0.90 : -0.35
+            if i == j
+                r[i, j] = 0.90
+            elseif mod1(i + j, 2) == 1
+                r[i, j] = -0.45
+            else
+                r[i, j] = 0.15
+            end
         end
-    elseif preset == Int32(5) # Scatter
+        ctrl.active_preset = Int32(3)
+    elseif preset == Int32(6) # Snakes
+        @inbounds for i in 1:PLIFE_SPECIES, j in 1:PLIFE_SPECIES
+            if i == j
+                r[i, j] = 0.90
+            elseif j == mod1(i + 1, PLIFE_SPECIES)
+                r[i, j] = 0.60
+            elseif j == mod1(i - 1, PLIFE_SPECIES)
+                r[i, j] = -0.35
+            else
+                r[i, j] = -0.15
+            end
+        end
+        ctrl.active_preset = Int32(6)
+    elseif preset == Int32(5) # Reset / Scatter
         s = ctrl.rng_seed
         xs = ctrl.xs; ys = ctrl.ys; vxs = ctrl.vxs; vys = ctrl.vys
         @inbounds for i in 1:PLIFE_MAX_N
@@ -92,82 +171,147 @@ function _apply_plife_preset!(ctrl::PLifeControl, preset::Int32)::Nothing
             vys[i] = 0.0
         end
         ctrl.rng_seed = s
-    else # Chaos / Randomize
+        _reset_trails!(ctrl)
+    else # Chaos / Randomize (4)
         s = ctrl.rng_seed
         @inbounds for i in 1:PLIFE_SPECIES, j in 1:PLIFE_SPECIES
             s = _pl_lcg(s)
-            r[i, j] = _pl_f64(s) * 2.0 - 1.0
+            r[i, j] = round((_pl_f64(s) * 2.0 - 1.0) * 20.0) / 20.0
         end
         ctrl.rng_seed = s
+        ctrl.active_preset = Int32(4)
     end
     return nothing
 end
 
-function PLifeControl()
+function PLifeControl(; seed::UInt32 = UInt32(0x2468ace1))
     xs = Vector{Float64}(undef, PLIFE_MAX_N)
     ys = Vector{Float64}(undef, PLIFE_MAX_N)
     vxs = zeros(Float64, PLIFE_MAX_N)
     vys = zeros(Float64, PLIFE_MAX_N)
     sp = Vector{UInt8}(undef, PLIFE_MAX_N)
-    seed = UInt32(0x2468ace1)
+    s = seed
     @inbounds for i in 1:PLIFE_MAX_N
-        seed = _pl_lcg(seed); xs[i] = _pl_f64(seed) * PLIFE_W
-        seed = _pl_lcg(seed); ys[i] = _pl_f64(seed) * PLIFE_H
+        s = _pl_lcg(s); xs[i] = _pl_f64(s) * PLIFE_W
+        s = _pl_lcg(s); ys[i] = _pl_f64(s) * PLIFE_H
         sp[i] = UInt8(mod1(i, PLIFE_SPECIES))
     end
     ctrl = PLifeControl(
-        Threads.Atomic{Bool}(true), Threads.Atomic{Bool}(false),
+        Threads.Atomic{Bool}(true), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false),
         Threads.Atomic{Int32}(0), Threads.Atomic{Int32}(Int32(PLIFE_N)),
-        Threads.Atomic{Float64}(0.86), Threads.Atomic{Float64}(1.2), Threads.Atomic{Float64}(75.0),
-        seed, xs, ys, vxs, vys, sp,
+        Threads.Atomic{Float64}(0.84), Threads.Atomic{Float64}(1.25), Threads.Atomic{Float64}(75.0),
+        s, xs, ys, vxs, vys, sp,
         zeros(Float64, PLIFE_SPECIES, PLIFE_SPECIES),
         fill(NaN, PLIFE_HIST), Int32(0), Int64(0),
-        zeros(Float64, PLIFE_GRID, PLIFE_GRID)
+        zeros(Float64, PLIFE_GRID, PLIFE_GRID),
+        zeros(Float32, PLIFE_TRAIL_LEN, PLIFE_MAX_N),
+        zeros(Float32, PLIFE_TRAIL_LEN, PLIFE_MAX_N),
+        Int32(1),
+        zeros(Int32, PLIFE_CELL_MAX * PLIFE_CELL_MAX),
+        zeros(Int32, PLIFE_MAX_N),
+        0.0f0, Int32(1),
     )
+    _reset_trails!(ctrl)
     _apply_plife_preset!(ctrl, Int32(1))
     return ctrl
+end
+
+@inline function _wrap_coord(v::Float64, span::Float64)::Float64
+    if v < 0.0
+        v += span
+        v < 0.0 && (v = mod(v, span))
+    elseif v >= span
+        v -= span
+        v >= span && (v = mod(v, span))
+    end
+    return v
 end
 
 function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, dt::Float64)::Int64
     pset = Threads.atomic_xchg!(ctrl.pending_preset, Int32(0))
     pset > Int32(0) && _apply_plife_preset!(ctrl, pset)
     n = clamp(Int(ctrl.active_n[]), PLIFE_MIN_N, PLIFE_MAX_N)
+    do_step = !ctrl.paused[] || Threads.atomic_xchg!(ctrl.step_once, false)
 
-    if !ctrl.paused[]
+    if do_step
+        t0 = time_ns()
         fric = ctrl.friction[]
         fscale = ctrl.force_scale[] * 32.0 * dt
         rmax = max(ctrl.radius[], 10.0)
-        rmin = rmax * 0.25
-        inv_rmax = 1.0 / rmax
+        rmax2 = rmax * rmax
+        rmin = rmax * 0.24
+        mid = (rmin + rmax) * 0.5
+        inv_half = 1.0 / max((rmax - rmin) * 0.5, 1e-6)
+        inv_rmin = 1.0 / max(rmin, 1e-6)
+
         xs = ctrl.xs; ys = ctrl.ys; vxs = ctrl.vxs; vys = ctrl.vys; sp = ctrl.species
         rules = ctrl.rules
 
+        # Uniform spatial grid cell-list (cell size >= rmax so 3x3 covers all neighbors)
+        nx_c = clamp(unsafe_trunc(Int, floor(PLIFE_W / rmax)), 3, PLIFE_CELL_MAX)
+        ny_c = clamp(unsafe_trunc(Int, floor(PLIFE_H / rmax)), 3, PLIFE_CELL_MAX)
+        inv_cw = Float64(nx_c) / PLIFE_W
+        inv_ch = Float64(ny_c) / PLIFE_H
+        n_cells = nx_c * ny_c
+        chead = ctrl.cell_head
+        cnext = ctrl.cell_next
+
+        @inbounds for c in 1:n_cells
+            chead[c] = Int32(0)
+        end
+        @inbounds for i in 1:n
+            cx = clamp(unsafe_trunc(Int, floor(xs[i] * inv_cw)), 0, nx_c - 1)
+            cy = clamp(unsafe_trunc(Int, floor(ys[i] * inv_ch)), 0, ny_c - 1)
+            cid = cy * nx_c + cx + 1
+            cnext[i] = chead[cid]
+            chead[cid] = Int32(i)
+        end
+
+        hw = PLIFE_W * 0.5
+        hh = PLIFE_H * 0.5
         @inbounds for i in 1:n
             xi = xs[i]; yi = ys[i]; si = Int(sp[i])
+            cxi = clamp(unsafe_trunc(Int, floor(xi * inv_cw)), 0, nx_c - 1)
+            cyi = clamp(unsafe_trunc(Int, floor(yi * inv_ch)), 0, ny_c - 1)
             fx = 0.0; fy = 0.0
-            for j in 1:n
-                i == j && continue
-                dx = xs[j] - xi
-                dy = ys[j] - yi
-                dx >  PLIFE_W * 0.5 && (dx -= PLIFE_W)
-                dx < -PLIFE_W * 0.5 && (dx += PLIFE_W)
-                dy >  PLIFE_H * 0.5 && (dy -= PLIFE_H)
-                dy < -PLIFE_H * 0.5 && (dy += PLIFE_H)
-                d2 = dx * dx + dy * dy
-                (d2 <= 1e-6 || d2 >= rmax * rmax) && continue
-                d = sqrt(d2)
-                f = if d < rmin
-                    1.4 * ((d / rmin) - 1.0)
-                else
-                    att = rules[si, Int(sp[j])]
-                    mid = (rmin + rmax) * 0.5
-                    half = max((rmax - rmin) * 0.5, 1e-6)
-                    att * (1.0 - abs(d - mid) / half)
+
+            for oy in -1:1
+                ny_idx = cyi + oy
+                ny_idx < 0 && (ny_idx += ny_c)
+                ny_idx >= ny_c && (ny_idx -= ny_c)
+                row_off = ny_idx * nx_c
+                for ox in -1:1
+                    nx_idx = cxi + ox
+                    nx_idx < 0 && (nx_idx += nx_c)
+                    nx_idx >= nx_c && (nx_idx -= nx_c)
+                    j = Int(chead[row_off + nx_idx + 1])
+                    while j != 0
+                        if j != i
+                            dx = xs[j] - xi
+                            dy = ys[j] - yi
+                            dx >  hw && (dx -= PLIFE_W)
+                            dx < -hw && (dx += PLIFE_W)
+                            dy >  hh && (dy -= PLIFE_H)
+                            dy < -hh && (dy += PLIFE_H)
+                            d2 = dx * dx + dy * dy
+                            if d2 > 1e-6 && d2 < rmax2
+                                d = sqrt(d2)
+                                f = if d < rmin
+                                    1.6 * (d * inv_rmin - 1.0)
+                                else
+                                    att = rules[si, Int(sp[j])]
+                                    att * (1.0 - abs(d - mid) * inv_half)
+                                end
+                                inv_d = f / d
+                                fx += dx * inv_d
+                                fy += dy * inv_d
+                            end
+                        end
+                        j = Int(cnext[j])
+                    end
                 end
-                inv_d = f / d
-                fx += dx * inv_d
-                fy += dy * inv_d
             end
+
             vx = vxs[i] * fric + fx * fscale
             vy = vys[i] * fric + fy * fscale
             v2 = vx * vx + vy * vy
@@ -180,14 +324,19 @@ function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, 
             vys[i] = vy
         end
 
+        head = Int(ctrl.trail_head) + 1
+        head > PLIFE_TRAIL_LEN && (head = 1)
+        ctrl.trail_head = Int32(head)
+        tx = ctrl.trail_x; ty = ctrl.trail_y
+
         ke_sum = 0.0
         fill!(ctrl.density, 0.0)
         @inbounds for i in 1:n
-            nx = xs[i] + vxs[i] * dt * 60.0
-            ny = ys[i] + vys[i] * dt * 60.0
-            nx < 0.0 && (nx += PLIFE_W); nx >= PLIFE_W && (nx -= PLIFE_W)
-            ny < 0.0 && (ny += PLIFE_H); ny >= PLIFE_H && (ny -= PLIFE_H)
+            nx = _wrap_coord(xs[i] + vxs[i] * dt * 60.0, PLIFE_W)
+            ny = _wrap_coord(ys[i] + vys[i] * dt * 60.0, PLIFE_H)
             xs[i] = nx; ys[i] = ny
+            tx[head, i] = Float32(nx)
+            ty[head, i] = Float32(ny)
             ke_sum += 0.5 * (vxs[i] * vxs[i] + vys[i] * vys[i])
             gx = clamp(unsafe_trunc(Int, floor((nx / PLIFE_W) * Float64(PLIFE_GRID))) + 1, 1, PLIFE_GRID)
             gy = clamp(unsafe_trunc(Int, floor((ny / PLIFE_H) * Float64(PLIFE_GRID))) + 1, 1, PLIFE_GRID)
@@ -207,6 +356,7 @@ function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, 
             ctrl.ke_count = Int32(kc)
         end
         ctrl.step_count += Int64(1)
+        ctrl.step_ms = Float32(time_ns() - t0) * 1.0f-6
     end
 
     dst = writer_buffer(bridge)
@@ -214,6 +364,10 @@ function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, 
         dst.xs[i] = ctrl.xs[i]
         dst.ys[i] = ctrl.ys[i]
         dst.species[i] = ctrl.species[i]
+        for k in 1:PLIFE_TRAIL_LEN
+            dst.trail_x[k, i] = ctrl.trail_x[k, i]
+            dst.trail_y[k, i] = ctrl.trail_y[k, i]
+        end
     end
     @inbounds for i in 1:PLIFE_HIST
         dst.ke_ys[i] = ctrl.ke_ys[i]
@@ -227,6 +381,9 @@ function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, 
     dst.n_particles = Int32(n)
     dst.step_count = ctrl.step_count
     dst.ke_count = ctrl.ke_count
+    dst.trail_head = ctrl.trail_head
+    dst.step_ms = ctrl.step_ms
+    dst.active_preset = ctrl.active_preset
     return publish!(bridge)
 end
 
@@ -243,10 +400,16 @@ mutable struct PLifeAppState
     ctrl::PLifeControl
     light_mode::Bool
     show_density_hm::Bool
+    show_trails::Bool
+    show_ke_plot::Bool
     count_s::Float32
     friction_s::Float32
     force_s::Float32
     radius_s::Float32
+    dragging_matrix::Bool
+    drag_paint_val::Float64
+    last_drag_i::Int
+    last_drag_j::Int
     status_msg::String
     density_hm::HeatmapState
     plot_state::PlotState
@@ -255,9 +418,9 @@ mutable struct PLifeAppState
     default_metrics::AppMetrics
 end
 
-function PLifeAppState()
+function PLifeAppState(; seed::UInt32 = UInt32(0x2468ace1))
     bridge = SnapshotBridge(PLifeSnapshot(), PLifeSnapshot(), PLifeSnapshot())
-    ctrl = PLifeControl()
+    ctrl = PLifeControl(; seed = seed)
     for _ in 1:20
         step_plife!(bridge, ctrl, 0.016)
         acquire_latest!(bridge)
@@ -275,30 +438,97 @@ function PLifeAppState()
         log_y = false,
         show_legend = true,
         default_domain = PlotDomain(1.0, Float64(PLIFE_HIST), 0.0, 5.0),
-        markers = markers
+        markers = markers,
     )
     return PLifeAppState(
-        bridge, ctrl, false, false,
-        Float32(PLIFE_N), 0.86f0, 1.20f0, 75.0f0, "Ready",
-        dhm, PlotState(pcfg.default_domain), sv, pcfg, AppMetrics()
+        bridge, ctrl, false, false, true, false,
+        Float32(PLIFE_N), 0.84f0, 1.25f0, 75.0f0,
+        false, 0.0, 0, 0,
+        "Spatial Grid 0 B/step",
+        dhm, PlotState(pcfg.default_domain), sv, pcfg, AppMetrics(),
     )
 end
 
-function _draw_particles!(list::DrawList, buf::LayoutBuffer, theme::Theme,
-                          r::Rect, snap::PLifeSnapshot)::Nothing
+function _draw_particles!(list::DrawList, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme,
+                          r::Rect, snap::PLifeSnapshot, light_mode::Bool, show_trails::Bool)::Nothing
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, theme.radius_md), Fill(theme.surface))
+
+    if light_mode
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, theme.radius_md), Fill(theme.surface))
+    else
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, theme.radius_md),
+              GradientFill(rgba(6, 10, 22), rgba(13, 21, 42), 90.0f0, true))
+    end
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, theme.radius_md), Stroke(theme.border, 1.0f0))
+
     Strata._push_clip!(list, buf, Rect(r.x + 2.0f0, r.y + 2.0f0, r.w - 4.0f0, r.h - 4.0f0))
+
+    # Subtle cosmic coordinate grid
+    grid_col = light_mode ? rgba(15, 23, 42, 16) : rgba(56, 189, 248, 13)
+    for k in 1:5
+        gx = r.x + r.w * (Float32(k) / 6.0f0)
+        draw!(list, Line(Vec2(gx, r.y), Vec2(gx, r.y + r.h)), Stroke(grid_col, 1.0f0))
+    end
+    for k in 1:4
+        gy = r.y + r.h * (Float32(k) / 5.0f0)
+        draw!(list, Line(Vec2(r.x, gy), Vec2(r.x + r.w, gy)), Stroke(grid_col, 1.0f0))
+    end
+
     sx = r.w / Float32(PLIFE_W)
     sy = r.h / Float32(PLIFE_H)
     n = Int(snap.n_particles)
+    head = clamp(Int(snap.trail_head), 1, PLIFE_TRAIL_LEN)
+    prev1 = head == 1 ? PLIFE_TRAIL_LEN : head - 1
+    prev2 = prev1 == 1 ? PLIFE_TRAIL_LEN : prev1 - 1
+    jump_x = Float32(PLIFE_W * 0.4)
+    jump_y = Float32(PLIFE_H * 0.4)
+    tx = snap.trail_x; ty = snap.trail_y
+
     @inbounds for i in 1:n
-        px = r.x + Float32(snap.xs[i]) * sx
-        py = r.y + Float32(snap.ys[i]) * sy
         col = PLIFE_COLORS[clamp(Int(snap.species[i]), 1, PLIFE_SPECIES)]
-        draw!(list, Circle(px, py, 3.6f0), Fill(col))
+        x0 = Float32(snap.xs[i])
+        y0 = Float32(snap.ys[i])
+        px = r.x + x0 * sx
+        py = r.y + y0 * sy
+
+        if show_trails
+            x1 = tx[prev1, i]; y1 = ty[prev1, i]
+            if abs(x0 - x1) < jump_x && abs(y0 - y1) < jump_y
+                px1 = r.x + x1 * sx; py1 = r.y + y1 * sy
+                draw!(list, Line(Vec2(px1, py1), Vec2(px, py)), Stroke(with_alpha(col, 0x68), 1.6f0))
+                x2 = tx[prev2, i]; y2 = ty[prev2, i]
+                if abs(x1 - x2) < jump_x && abs(y1 - y2) < jump_y
+                    px2 = r.x + x2 * sx; py2 = r.y + y2 * sy
+                    draw!(list, Line(Vec2(px2, py2), Vec2(px1, py1)), Stroke(with_alpha(col, 0x2c), 1.2f0))
+                end
+            end
+        end
+
+        if !light_mode
+            draw!(list, Circle(px, py, 6.2f0), Fill(with_alpha(col, 0x1a)))
+        end
+        draw!(list, Circle(px, py, 2.3f0), Fill(col))
     end
+
+    # Compact translucent HUD pill in top-left of canvas
+    pill_w = 248.0f0
+    pill_h = 26.0f0
+    pill_x = r.x + 12.0f0
+    pill_y = r.y + 10.0f0
+    pill_bg = light_mode ? rgba(248, 250, 252, 220) : rgba(12, 19, 34, 210)
+    pill_bd = light_mode ? rgba(148, 163, 184, 140) : rgba(56, 189, 248, 90)
+    draw!(list, RoundedRect(pill_x, pill_y, pill_w, pill_h, 6.0f0), Fill(pill_bg))
+    draw!(list, RoundedRect(pill_x, pill_y, pill_w, pill_h, 6.0f0), Stroke(pill_bd, 1.0f0))
+
+    pset_idx = clamp(Int(snap.active_preset), 1, length(PLIFE_PRESET_NAMES))
+    draw_sdf_text!(list, atlas, pill_x + 10.0f0, pill_y + 5.0f0,
+                   PLIFE_PRESET_NAMES[pset_idx], 13.0f0, theme.text)
+    @inbounds for s_idx in 1:PLIFE_SPECIES
+        dot_x = pill_x + 148.0f0 + Float32(s_idx - 1) * 15.0f0
+        dot_y = pill_y + pill_h * 0.5f0
+        draw!(list, Circle(dot_x, dot_y, 4.2f0), Fill(PLIFE_COLORS[s_idx]))
+    end
+
     Strata._pop_clip!(list, buf)
     return nothing
 end
@@ -307,17 +537,17 @@ function _rule_cell_color(val::Float64, light_mode::Bool)::ColorRGBA
     v = clamp(val, -1.0, 1.0)
     av = abs(v)
     if av <= 0.01
-        return light_mode ? rgba(226, 232, 240) : rgba(36, 42, 56)
+        return light_mode ? rgba(226, 232, 240) : rgba(32, 39, 54)
     end
-    t = 0.18 + 0.82 * av
+    t = 0.20 + 0.80 * av
     if v > 0.0
-        base_r, base_g, base_b = light_mode ? (220.0, 235.0, 224.0) : (26.0, 34.0, 46.0)
-        r = unsafe_trunc(UInt8, clamp(round(Int, base_r + (28.0 - base_r) * t), 0, 255))
+        base_r, base_g, base_b = light_mode ? (220.0, 235.0, 224.0) : (20.0, 34, 44.0)
+        r = unsafe_trunc(UInt8, clamp(round(Int, base_r + (22.0 - base_r) * t), 0, 255))
         g = unsafe_trunc(UInt8, clamp(round(Int, base_g + (197.0 - base_g) * t), 0, 255))
         b = unsafe_trunc(UInt8, clamp(round(Int, base_b + (94.0 - base_b) * t), 0, 255))
         return rgba(r, g, b)
     else
-        base_r, base_g, base_b = light_mode ? (238.0, 224.0, 226.0) : (38.0, 28.0, 38.0)
+        base_r, base_g, base_b = light_mode ? (238.0, 224.0, 226.0) : (40.0, 24.0, 38.0)
         r = unsafe_trunc(UInt8, clamp(round(Int, base_r + (235.0 - base_r) * t), 0, 255))
         g = unsafe_trunc(UInt8, clamp(round(Int, base_g + (64.0 - base_g) * t), 0, 255))
         b = unsafe_trunc(UInt8, clamp(round(Int, base_b + (72.0 - base_b) * t), 0, 255))
@@ -352,7 +582,7 @@ function _draw_rule_val!(list::DrawList, atlas::SDFFontAtlas, cx::Float32, cy::F
 end
 
 @inline function _matrix_cell_geometry(r::Rect)
-    pad = 8.0f0
+    pad = 6.0f0
     side = min(r.w - 2.0f0 * pad, r.h - 2.0f0 * pad)
     ox = r.x + (r.w - side) * 0.5f0
     oy = r.y + (r.h - side) * 0.5f0
@@ -373,6 +603,12 @@ function _draw_and_handle_rules_matrix!(list::DrawList, ui::UIContext, app::PLif
 
     ox, oy, hdr, gx, gy, cell, gap, block = _matrix_cell_geometry(r)
     inp = ui.input
+    if !inp.mouse_down
+        app.dragging_matrix = false
+        app.last_drag_i = 0
+        app.last_drag_j = 0
+    end
+
     hov_i = 0
     hov_j = 0
     if can_interact && inp.mouse_x >= gx && inp.mouse_x < gx + cell * Float32(PLIFE_SPECIES) &&
@@ -391,6 +627,17 @@ function _draw_and_handle_rules_matrix!(list::DrawList, ui::UIContext, app::PLif
                 nxt = round((cur + 0.25) * 20.0) / 20.0
                 nxt > 1.001 && (nxt = -1.0)
                 changed_cell = true
+                if inp.mouse_down
+                    app.dragging_matrix = true
+                    app.drag_paint_val = nxt
+                    app.last_drag_i = i
+                    app.last_drag_j = j
+                end
+            elseif app.dragging_matrix && inp.mouse_down && (i != app.last_drag_i || j != app.last_drag_j)
+                nxt = app.drag_paint_val
+                changed_cell = true
+                app.last_drag_i = i
+                app.last_drag_j = j
             elseif inp.mouse_right_clicked
                 nxt = round((cur - 0.25) * 20.0) / 20.0
                 nxt < -1.001 && (nxt = 1.0)
@@ -461,91 +708,123 @@ function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w
     matrix_id = widget_id("pl_rules_mat")
 
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
-    begin_vstack!(ui; gap = 10.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(10.0f0), weight = 1.0f0)
 
-    # Toolbar
+    # Top Telemetry Toolbar
     begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER, height = 34.0f0)
-    ui_label!(ui, "ParticleLife 2D Simulation"; size_px = 20.0f0, color = th.text)
+    ui_label!(ui, "Particle Life"; size_px = 20.0f0, color = th.text, bold = true)
     ui_label!(ui, app.status_msg; size_px = 13.0f0, color = th.text_muted, weight = 1.0f0)
+    ui_metric!(ui, "N:", Float32(snap.n_particles); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.text)
+    ui_metric!(ui, "Step ms:", snap.step_ms; is_int = false, size_px = 13.0f0, label_color = th.text_muted, value_color = th.accent_hover)
+    ui_metric!(ui, "Steps:", Float32(snap.step_count); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.accent_hover)
     th_id = widget_id("plife_theme")
-    if ui_button!(ui, th_id, app.light_mode ? "Dark" : "Light"; min_w = 64.0f0, height = 30.0f0,
+    if ui_button!(ui, th_id, app.light_mode ? "Dark" : "Light"; min_w = 58.0f0, height = 28.0f0,
                   bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
         app.light_mode = !app.light_mode
     end
     ui_tooltip!(ui, th_id, "Toggle Light / Dark theme")
-    ui_metric!(ui, "Steps:", Float32(snap.step_count); is_int = true, size_px = 14.0f0, label_color = th.text_muted, value_color = th.accent_hover)
     ui_app_metrics!(ui, metrics; size_px = 13.0f0)
     end_container!(ui)
 
-    begin_split!(ui, widget_id("plife_split"); vertical = false, default_ratio = 0.29f0, min_px = 290.0f0, weight = 1.0f0)
+    begin_split!(ui, widget_id("plife_split"); vertical = false, default_ratio = 0.27f0, min_px = 310.0f0, weight = 1.0f0)
     begin_panel!(ui, "Simulation Controls"; weight = 1.0f0, padding = Edges(10.0f0), gap = 6.0f0)
 
+    # Playback controls
     is_paused = app.ctrl.paused[]
     begin_hstack!(ui; gap = 6.0f0)
-    if ui_button!(ui, widget_id("pl_pause"), is_paused ? "Resume" : "Pause"; min_w = 100.0f0, height = 30.0f0, weight = 1.0f0)
+    if ui_button!(ui, widget_id("pl_pause"), is_paused ? "Play" : "Pause"; min_w = 72.0f0, height = 28.0f0, weight = 1.0f0)
         app.ctrl.paused[] = !is_paused
     end
-    if ui_button!(ui, widget_id("pl_scatter"), "Scatter"; min_w = 100.0f0, height = 30.0f0, weight = 1.0f0)
+    if ui_button!(ui, widget_id("pl_step"), "Step"; min_w = 64.0f0, height = 28.0f0, weight = 1.0f0)
+        app.ctrl.paused[] = true
+        app.ctrl.step_once[] = true
+    end
+    if ui_button!(ui, widget_id("pl_scatter"), "Reset"; min_w = 64.0f0, height = 28.0f0, weight = 1.0f0)
         app.ctrl.pending_preset[] = Int32(5)
     end
     end_container!(ui)
 
+    # Named presets (2 clean rows of 3)
     ui_label!(ui, "Rule Presets"; size_px = 12.0f0, color = th.text_muted)
     begin_hstack!(ui; gap = 6.0f0)
-    if ui_button!(ui, widget_id("pl_p1"), "Sym"; min_w = 54.0f0, height = 26.0f0, weight = 1.0f0)
+    if ui_button!(ui, widget_id("pl_p1"), "Symbiosis"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
         app.ctrl.pending_preset[] = Int32(1)
     end
-    if ui_button!(ui, widget_id("pl_p2"), "Chain"; min_w = 54.0f0, height = 26.0f0, weight = 1.0f0)
+    if ui_button!(ui, widget_id("pl_p2"), "Chains"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
         app.ctrl.pending_preset[] = Int32(2)
     end
-    if ui_button!(ui, widget_id("pl_p3"), "Swarm"; min_w = 54.0f0, height = 26.0f0, weight = 1.0f0)
+    if ui_button!(ui, widget_id("pl_p3"), "Clusters"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
         app.ctrl.pending_preset[] = Int32(3)
     end
-    if ui_button!(ui, widget_id("pl_p4"), "Rand"; min_w = 54.0f0, height = 26.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 6.0f0)
+    if ui_button!(ui, widget_id("pl_p6"), "Snakes"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(6)
+    end
+    if ui_button!(ui, widget_id("pl_p4"), "Chaos"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(4)
+    end
+    if ui_button!(ui, widget_id("pl_rand"), "Randomize"; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
         app.ctrl.pending_preset[] = Int32(4)
     end
     end_container!(ui)
 
-    new_n = ui_slider!(ui, widget_id("pl_count"), "Particles", app.count_s, Float32(PLIFE_MIN_N), Float32(PLIFE_MAX_N); width = 200.0f0)
+    # Sliders
+    new_n = ui_slider!(ui, widget_id("pl_count"), "Particles", app.count_s, Float32(PLIFE_MIN_N), Float32(PLIFE_MAX_N); width = 200.0f0, height = 34.0f0)
     if new_n != app.count_s
         app.count_s = new_n
         app.ctrl.active_n[] = Int32(clamp(round(Int, new_n), PLIFE_MIN_N, PLIFE_MAX_N))
     end
-    new_f = ui_slider!(ui, widget_id("pl_fric"), "Friction", app.friction_s, 0.50f0, 0.98f0; width = 200.0f0)
+    new_f = ui_slider!(ui, widget_id("pl_fric"), "Friction", app.friction_s, 0.50f0, 0.98f0; width = 200.0f0, height = 34.0f0)
     if new_f != app.friction_s
         app.friction_s = new_f; app.ctrl.friction[] = Float64(new_f)
     end
-    new_fs = ui_slider!(ui, widget_id("pl_force"), "Force", app.force_s, 0.2f0, 3.0f0; width = 200.0f0)
+    new_fs = ui_slider!(ui, widget_id("pl_force"), "Force", app.force_s, 0.2f0, 3.0f0; width = 200.0f0, height = 34.0f0)
     if new_fs != app.force_s
         app.force_s = new_fs; app.ctrl.force_scale[] = Float64(new_fs)
     end
-    new_r = ui_slider!(ui, widget_id("pl_rad"), "Radius", app.radius_s, 25.0f0, 140.0f0; width = 200.0f0)
+    new_r = ui_slider!(ui, widget_id("pl_rad"), "Radius", app.radius_s, 25.0f0, 140.0f0; width = 200.0f0, height = 34.0f0)
     if new_r != app.radius_s
         app.radius_s = new_r; app.ctrl.radius[] = Float64(new_r)
     end
 
-    app.show_density_hm = ui_toggle!(ui, widget_id("pl_hm_tog"), "Spatial Density Heatmap", app.show_density_hm; height = 24.0f0)
-    ui_label!(ui, "Force Matrix (L/R click, Scroll)"; size_px = 12.0f0, color = th.text_muted)
-    ui_canvas!(ui, matrix_id; width = 240.0f0, height = 220.0f0, weight = 1.0f0)
+    begin_hstack!(ui; gap = 6.0f0)
+    app.show_trails = ui_toggle!(ui, widget_id("pl_trails_tog"), "Trails", app.show_trails; height = 24.0f0, weight = 1.0f0)
+    app.show_density_hm = ui_toggle!(ui, widget_id("pl_hm_tog"), "Map", app.show_density_hm; height = 24.0f0, weight = 1.0f0)
+    app.show_ke_plot = ui_toggle!(ui, widget_id("pl_ke_tog"), "KE", app.show_ke_plot; height = 24.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    ui_label!(ui, "Force Matrix (Click/Drag, R-Click, Scroll)"; size_px = 12.0f0, color = th.text_muted)
+    ui_canvas!(ui, matrix_id; width = 240.0f0, height = 210.0f0, weight = 1.0f0)
     end_container!(ui)
 
     split_second!(ui)
-    begin_split!(ui, widget_id("plife_right"); vertical = true, default_ratio = 0.66f0, min_px = 140.0f0, weight = 1.0f0)
-    if app.show_density_hm
-        ui_heatmap!(ui, canvas_id, app.density_hm, snap.density;
-                    title = "Spatial Density Heatmap", show_colorbar = true, width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+    if app.show_ke_plot
+        begin_split!(ui, widget_id("plife_right"); vertical = true, default_ratio = 0.72f0, min_px = 140.0f0, weight = 1.0f0)
+        if app.show_density_hm
+            ui_heatmap!(ui, canvas_id, app.density_hm, snap.density;
+                        title = "Spatial Density Heatmap", show_colorbar = true, width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        else
+            ui_canvas!(ui, canvas_id; width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        end
+        split_second!(ui)
+        ui_plot!(ui, plot_id, app.plot_state, app.series_views, app.plot_config;
+                 width = 360.0f0, height = 130.0f0, weight = 1.0f0)
+        end_split!(ui)
     else
-        ui_canvas!(ui, canvas_id; width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        if app.show_density_hm
+            ui_heatmap!(ui, canvas_id, app.density_hm, snap.density;
+                        title = "Spatial Density Heatmap", show_colorbar = true, width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        else
+            ui_canvas!(ui, canvas_id; width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        end
     end
-    split_second!(ui)
-    ui_plot!(ui, plot_id, app.plot_state, app.series_views, app.plot_config;
-             width = 360.0f0, height = 130.0f0, weight = 1.0f0)
-    end_split!(ui)
     end_split!(ui)
 
     end_container!(ui)
 
-    if begin_context_menu!(ui, widget_id("plife_ctx"), plot_id; width = 168.0f0)
+    if app.show_ke_plot && begin_context_menu!(ui, widget_id("plife_ctx"), plot_id; width = 168.0f0)
         if ui_menu_item!(ui, widget_id("pl_ctx_reset"), "Reset Zoom")
             reset_plot_zoom!(app.plot_state)
         end
@@ -566,7 +845,7 @@ function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w
     end_canvas!(ui, list)
     if !app.show_density_hm
         cr, _ = begin_canvas!(ui, list, canvas_id)
-        _draw_particles!(list, ui.layout, th, cr, snap)
+        _draw_particles!(list, ui.layout, ui.atlas, th, cr, snap, app.light_mode, app.show_trails)
         end_canvas!(ui, list)
     end
     end_overlays!(ui, list)
