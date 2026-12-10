@@ -16,6 +16,16 @@ module _TestGalleryRecorder
     include(joinpath(@__DIR__, "..", "docs", "gallery", "record.jl"))
 end
 
+module _TestParticleLife
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "particle_life", "plife_app.jl"))
+end
+
+module _TestStarshipConsole
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "starship_console", "console_app.jl"))
+end
+
 @testset "Showcase Gallery & ElementViewer" begin
     @testset "ElementViewer physics, interaction & 0 B/frame" begin
         @test length(_TestElementViewer.ELEMENT_TABLE) == 36
@@ -350,5 +360,80 @@ end
         p0_before = slist.commands[1].p0
         _TestGalleryRecorder.scale_draw_list!(slist, 1.0f0)
         @test slist.commands[1].p0 == p0_before
+    end
+
+    @testset "ParticleLife flagship invariants (determinism, wrap, presets, 0 B/step)" begin
+        c1 = _TestParticleLife.PLifeControl(; seed = UInt32(0xabcdef01))
+        b1 = SnapshotBridge(_TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot())
+        c2 = _TestParticleLife.PLifeControl(; seed = UInt32(0xabcdef01))
+        b2 = SnapshotBridge(_TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot())
+        for _ in 1:15
+            _TestParticleLife.step_plife!(b1, c1, 0.016)
+            _TestParticleLife.step_plife!(b2, c2, 0.016)
+        end
+        @test c1.xs == c2.xs && c1.ys == c2.ys
+        @test 0.0 <= _TestParticleLife._wrap_coord(-0.25, _TestParticleLife.PLIFE_W) < _TestParticleLife.PLIFE_W
+        @test 0.0 <= _TestParticleLife._wrap_coord(_TestParticleLife.PLIFE_H + 0.25, _TestParticleLife.PLIFE_H) < _TestParticleLife.PLIFE_H
+        for p in (Int32(1), Int32(2), Int32(3), Int32(4), Int32(6))
+            _TestParticleLife._apply_plife_preset!(c1, p)
+            @test all(v -> isfinite(v) && -1.0 <= v <= 1.0, c1.rules)
+        end
+        c1.active_n[] = Int32(2000)
+        _TestParticleLife.step_plife!(b1, c1, 0.016)
+        @test (@allocated _TestParticleLife.step_plife!(b1, c1, 0.016)) == 0
+    end
+
+    @testset "Starship Console (power budget, alert state, telemetry & 0 B/frame)" begin
+        sc = _TestStarshipConsole.StarshipConsoleState()
+        inp = InputState()
+        ui = UIContext(empty_sdf_atlas(), inp)
+        list = DrawList(16384)
+        wf, hf = 1280.0f0, 800.0f0
+
+        # Power budget clamping (over-budget, negative, NaN/Inf)
+        _TestStarshipConsole.set_starship_power!(sc, 1, 80.0f0)
+        total1 = sc.power_shields + sc.power_reactor + sc.power_weapons + sc.power_engines
+        @test 0.0f0 <= sc.power_shields <= 100.0f0
+        @test total1 <= 100.0f0 + 1.0f-4
+
+        _TestStarshipConsole.set_starship_power!(sc, 3, NaN32)
+        @test sc.power_weapons == 0.0f0
+        _TestStarshipConsole.set_starship_power!(sc, 2, Inf32)
+        @test sc.power_reactor == 0.0f0
+        _TestStarshipConsole.set_starship_power!(sc, 4, -25.0f0)
+        @test sc.power_engines == 0.0f0
+
+        for p in (1, 2, 3)
+            _TestStarshipConsole.apply_starship_power_preset!(sc, p)
+            @test sc.power_shields + sc.power_reactor + sc.power_weapons + sc.power_engines ≈ 100.0f0
+        end
+
+        # Alert state transitions & GlassStyle
+        @test isbitstype(GlassStyle)
+        g_green = _TestStarshipConsole._starship_glass_style(_TestStarshipConsole.STARSHIP_ALERT_GREEN, 0.0f0)
+        g_red = _TestStarshipConsole._starship_glass_style(_TestStarshipConsole.STARSHIP_ALERT_RED, 0.0f0)
+        @test g_green.tint != g_red.tint
+        @test g_green.border_hi != g_red.border_hi
+
+        inp.last_key = KEY_3
+        _TestStarshipConsole.step_starship_console!(sc, inp, 0.016f0, wf, hf)
+        @test sc.alert_level == _TestStarshipConsole.STARSHIP_ALERT_RED
+        inp.last_key = KEY_1
+        _TestStarshipConsole.step_starship_console!(sc, inp, 0.016f0, wf, hf)
+        @test sc.alert_level == _TestStarshipConsole.STARSHIP_ALERT_GREEN
+        inp.last_key = Int32(0)
+
+        # Steady-state 0 B/frame check
+        function _sc_step_and_build!(l, s, u, w, h)
+            _TestStarshipConsole.step_starship_console!(s, u.input, 0.016f0, w, h)
+            _TestStarshipConsole.build_starship_frame!(l, s, u, w, h)
+            return Int(l.count)
+        end
+        for _ in 1:3
+            _sc_step_and_build!(list, sc, ui, wf, hf)
+        end
+        cnt = _sc_step_and_build!(list, sc, ui, wf, hf)
+        @test cnt > 500
+        @test (@allocated _sc_step_and_build!(list, sc, ui, wf, hf)) == 0
     end
 end

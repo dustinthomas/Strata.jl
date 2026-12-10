@@ -373,6 +373,16 @@ module _GalHMI
     include(joinpath(@__DIR__, "..", "..", "examples", "process_hmi", "hmi_app.jl"))
 end
 
+module _GalParticleLife
+    using Strata
+    include(joinpath(@__DIR__, "..", "..", "examples", "particle_life", "plife_app.jl"))
+end
+
+module _GalStarshipConsole
+    using Strata
+    include(joinpath(@__DIR__, "..", "..", "examples", "starship_console", "console_app.jl"))
+end
+
 # ---------------------------------------------------------------------------
 # Widget Geometry Helpers for Scripted Timelines
 # ---------------------------------------------------------------------------
@@ -688,6 +698,95 @@ function record_process_hmi!(atlas::SDFFontAtlas)::Nothing
     return nothing
 end
 
+const GAL_HD_W = 1280
+const GAL_HD_H = 800
+const GAL_HD_WF = Float32(GAL_HD_W)
+const GAL_HD_HF = Float32(GAL_HD_H)
+
+function record_particle_life!(atlas::SDFFontAtlas)::Nothing
+    app = _GalParticleLife.PLifeAppState()
+    app.ctrl.active_n[] = Int32(900)
+    app.count_s = 900.0f0
+    for _ in 1:35
+        _GalParticleLife.step_plife!(app.bridge, app.ctrl, 0.016)
+    end
+    metrics = AppMetrics()
+    tl = Timeline(; x = 640.0f0, y = 400.0f0)
+
+    # Switch to Snakes preset
+    tl_move_click!(tl, 8, 18, ui -> _wcenter(ui, widget_id("pl_p6")))
+    # Drag across 3 cells of the 6x6 force matrix
+    tl_move!(tl, 32, 40, ui -> _wpoint(ui, widget_id("pl_rules_mat"), 0.30f0, 0.35f0))
+    tl_drag!(tl, 42, 58,
+             ui -> _wpoint(ui, widget_id("pl_rules_mat"), 0.30f0, 0.35f0),
+             ui -> _wpoint(ui, widget_id("pl_rules_mat"), 0.72f0, 0.58f0))
+    # Drag Force slider
+    tl_move!(tl, 64, 70, ui -> _wpoint(ui, widget_id("pl_force"), 0.45f0, 0.72f0))
+    tl_drag!(tl, 72, 84,
+             ui -> _wpoint(ui, widget_id("pl_force"), 0.45f0, 0.72f0),
+             ui -> _wpoint(ui, widget_id("pl_force"), 0.85f0, 0.72f0))
+    # Switch to Clusters preset
+    tl_move_click!(tl, 88, 96, ui -> _wcenter(ui, widget_id("pl_p3")))
+    # Click Randomize
+    tl_move_click!(tl, 104, 112, ui -> _wcenter(ui, widget_id("pl_rand")))
+
+    record_scene(
+        joinpath(GALLERY_ASSET_DIR, "particle_life.mp4"),
+        GAL_HD_W, GAL_HD_H, GAL_FPS, 120,
+        (list, ui, fi, dt) -> begin
+            _GalParticleLife.step_plife!(app.bridge, app.ctrl, Float64(dt))
+            _GalParticleLife.build_plife_frame!(list, app, ui, GAL_HD_WF, GAL_HD_HF, metrics)
+        end,
+        tl;
+        atlas = atlas,
+        poster_frame = 32,
+        crf = 30,
+    )
+    return nothing
+end
+
+function record_starship_console!(atlas::SDFFontAtlas)::Nothing
+    app = _GalStarshipConsole.StarshipConsoleState()
+    metrics = AppMetrics()
+    inp = InputState()
+    for _ in 1:40
+        _GalStarshipConsole.step_starship_console!(app, inp, 0.04f0, GAL_HD_WF, GAL_HD_HF)
+    end
+    tl = Timeline(; x = 640.0f0, y = 400.0f0)
+
+    # Drag Warp Factor slider up
+    tl_move!(tl, 10, 20, ui -> _wpoint(ui, widget_id("sc_warp_sld"), 0.42f0, 0.72f0))
+    tl_drag!(tl, 22, 42,
+             ui -> _wpoint(ui, widget_id("sc_warp_sld"), 0.42f0, 0.72f0),
+             ui -> _wpoint(ui, widget_id("sc_warp_sld"), 0.88f0, 0.72f0))
+    # Drag Phaser power slider up (budget-rebalances other channels)
+    tl_move!(tl, 48, 58, ui -> _wpoint(ui, widget_id("sc_pwr_weapons"), 0.22f0, 0.72f0))
+    tl_drag!(tl, 60, 78,
+             ui -> _wpoint(ui, widget_id("sc_pwr_weapons"), 0.22f0, 0.72f0),
+             ui -> _wpoint(ui, widget_id("sc_pwr_weapons"), 0.56f0, 0.72f0))
+    # Switch Alert to YELLOW then RED
+    tl_move_click!(tl, 84, 94, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.50f0, 0.50f0))
+    tl_move_click!(tl, 106, 116, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.84f0, 0.50f0))
+    # Click Combat power preset
+    tl_move_click!(tl, 124, 134, ui -> _wcenter(ui, widget_id("sc_pwr_cbt")))
+    # Return to GREEN alert
+    tl_move_click!(tl, 146, 156, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.16f0, 0.50f0))
+
+    record_scene(
+        joinpath(GALLERY_ASSET_DIR, "starship_console.mp4"),
+        GAL_HD_W, GAL_HD_H, GAL_FPS, 168,
+        (list, ui, fi, dt) -> begin
+            _GalStarshipConsole.step_starship_console!(app, ui.input, dt, GAL_HD_WF, GAL_HD_HF)
+            _GalStarshipConsole.build_starship_frame!(list, app, ui, GAL_HD_WF, GAL_HD_HF, metrics)
+        end,
+        tl;
+        atlas = atlas,
+        poster_frame = 120,
+        crf = 23,
+    )
+    return nothing
+end
+
 function main()::Cint
     mkpath(GALLERY_ASSET_DIR)
     atlas = _gallery_atlas()
@@ -699,7 +798,9 @@ function main()::Cint
     record_sortable_table!(atlas)
     record_theme_toggle!(atlas)
     record_process_hmi!(atlas)
-    println("All 7 Showcase Gallery scenes generated successfully.")
+    record_particle_life!(atlas)
+    record_starship_console!(atlas)
+    println("All 9 Showcase Gallery scenes generated successfully.")
     return Cint(0)
 end
 

@@ -110,6 +110,7 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | `./run.sh e2e-ui` | Deterministic multi-frame synthetic `InputState` replay (CPU and OpenGL 3.3) |
 | `./run.sh docs` | Build and verify the Documenter site (`docs/build/`) |
 | `./run.sh docs-assets` | Regenerate the user-manual PNGs and MP4s |
+| `./run.sh gallery-assets` | Regenerate scripted MP4 and WebP assets for the Showcase Gallery |
 | `./run.sh visual-check` | Headless CPU and OpenGL UI snapshots (`build/ui_snapshots/*.png`) |
 | `./run.sh distro-test` | Docker verification across the Linux distro matrix |
 | `./run.sh trim` | `juliac --experimental --trim=safe` binary `build/strata_demo`, then a smoke check |
@@ -128,6 +129,8 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | `./run.sh vacuum` / `./run.sh vacuum-trim` | Vacuum telemetry monitor (`examples/vacuum_monitor.jl`, `build/strata_vacuum`) |
 | `./run.sh vtools` / `./run.sh vtools-trim` | Vacuum units and gauges (`examples/vacuum_tools.jl`, `build/strata_vtools`) |
 | `./run.sh plife` / `./run.sh plife-trim` | ParticleLife (`examples/particle_life.jl`, `build/strata_plife`) |
+| `./run.sh starship` / `./run.sh starship-trim` | Glassmorphism Starship Console (`examples/starship_console.jl`, `build/strata_starship`) |
+| `./run.sh element-viewer` | Periodic Table Element Viewer (`examples/element_viewer.jl`) |
 | `./run.sh hmi` / `./run.sh hmi-trim` | Process HMI (`examples/process_hmi.jl`, `build/strata_hmi`) |
 | `./run.sh studio` / `./run.sh studio-trim` | Strata Studio (`examples/studio_inspector.jl`, `build/strata_studio`) |
 | `./run.sh shm-lab` / `./run.sh shm-lab-trim` | Shared-memory workbench (`examples/shm_workbench.jl`, `build/strata_shm_workbench`) |

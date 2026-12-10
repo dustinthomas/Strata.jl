@@ -79,3 +79,25 @@ video = "docs/src/assets/gallery/process_hmi.mp4"
 poster = "docs/src/assets/gallery/process_hmi.webp"
 width = 2070
 height = 1320
+
+[[scenes]]
+id = "particle-life"
+title = "Particle Life 2D Simulation"
+description = "Six-species artificial-life particle physics powered by a 0 B/step uniform spatial grid, fading trail ring buffers, named presets, and a live click-and-drag 6x6 force matrix editor."
+source = "examples/particle_life/plife_app.jl"
+functions = ["step_plife!", "build_plife_frame!"]
+video = "docs/src/assets/gallery/particle_life.mp4"
+poster = "docs/src/assets/gallery/particle_life.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "starship-console"
+title = "Glassmorphism Starship Console"
+description = "Sci-fi bridge console with frosted GlassStyle panels over an animated parallax starfield and ringed planet, budget-constrained power matrix, tactical radar sweep, and alert-state lighting."
+source = "examples/starship_console/console_app.jl"
+functions = ["step_starship_console!", "build_starship_frame!"]
+video = "docs/src/assets/gallery/starship_console.mp4"
+poster = "docs/src/assets/gallery/starship_console.webp"
+width = 1920
+height = 1200
