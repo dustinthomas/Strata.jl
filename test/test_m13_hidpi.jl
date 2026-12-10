@@ -39,3 +39,262 @@ using Strata
     @test (@allocated wm_route_event!(wm, eb)) == 0
     wm_destroy!(wm)
 end
+
+@testset "Windows DPI scaling hint (SDL_WINDOWS_DPI_SCALING)" begin
+    # Visible windows on Windows opt in. Hidden windows and other OSes never do.
+    @test Strata._sdl_wants_dpi_scaling(true, false)
+    @test !Strata._sdl_wants_dpi_scaling(true, true)
+    @test !Strata._sdl_wants_dpi_scaling(false, false)
+    @test !Strata._sdl_wants_dpi_scaling(false, true)
+    @test Strata._sdl_arm_dpi_scaling!(true) === nothing
+    @test (@allocated Strata._sdl_wants_dpi_scaling(true, false)) == 0
+
+    # The Windows helper is lowered on every OS, so the hint name, value, and
+    # SDL_HINT_DEFAULT priority are checked here. It must not touch the
+    # DPI-awareness hint that the quiet-window path pins to "unaware".
+    body = string(code_lowered(Strata._sdl_win_arm_dpi_scaling!, ())[1])
+    @test occursin("SDL_SetHintWithPriority", body)
+    @test occursin("SDL_WINDOWS_DPI_SCALING", body)
+    @test occursin("\"1\"", body)
+    @test !occursin("SDL_WINDOWS_DPI_AWARENESS", body)
+    @test !occursin("\"unaware\"", body)
+    @test !occursin("SDL_SetHint,", body)
+
+    # Behavioral check of the default priority: SDL_HINT_DEFAULT lets the
+    # SDL_WINDOWS_DPI_SCALING environment variable win, so "0" is a real opt-out.
+    # Hints do not need SDL_Init. The hint is reset (not SDL_ClearHints) so other
+    # hints set earlier in this process survive.
+    gethint(n) = (p = Strata.@_sdl_ccall(:SDL_GetHint, Cstring, (Cstring,), n);
+                  p == C_NULL ? nothing : unsafe_string(p))
+    resethint() = Strata.@_sdl_ccall(:SDL_ResetHint, Cint, (Cstring,), "SDL_WINDOWS_DPI_SCALING")
+    old_env = get(ENV, "SDL_WINDOWS_DPI_SCALING", nothing)
+    try
+        delete!(ENV, "SDL_WINDOWS_DPI_SCALING")
+        resethint()
+        Strata._sdl_win_arm_dpi_scaling!()
+        @test gethint("SDL_WINDOWS_DPI_SCALING") == "1"    # armed by default
+        resethint()
+        ENV["SDL_WINDOWS_DPI_SCALING"] = "0"
+        Strata._sdl_win_arm_dpi_scaling!()
+        @test gethint("SDL_WINDOWS_DPI_SCALING") == "0"    # env opt-out wins at DEFAULT priority
+    finally
+        old_env === nothing ? delete!(ENV, "SDL_WINDOWS_DPI_SCALING") : (ENV["SDL_WINDOWS_DPI_SCALING"] = old_env)
+        resethint()
+    end
+
+    # The OpenGL window arms the hint before the first SDL_Init, and passes
+    # its hidden flag. The CPU window path stays out until its framebuffer is
+    # drawable-sized (RenderCopy would otherwise nearest-neighbor stretch it).
+    gl_body = ""
+    for n in names(Strata; all = true)
+        startswith(string(n), "#gl_create_backend#") || continue
+        fn = getfield(Strata, n)
+        fn isa Function || continue
+        gl_body = string(code_lowered(fn)[1])
+        break
+    end
+    arm_at = findfirst("_sdl_arm_dpi_scaling!", gl_body)
+    init_at = findfirst("SDL_Init", gl_body)
+    @test arm_at !== nothing && init_at !== nothing && last(arm_at) < first(init_at)
+    # The call site forwards its own `hidden` argument (not a literal true/false),
+    # so a hidden GL window never opts into DPI scaling. Lowered IR shows "(%N)(hidden)".
+    @test occursin(r"_sdl_arm_dpi_scaling!\n[^\n]*\(%\d+\)\(hidden\)", gl_body)
+    cpu_body = ""
+    for n in names(Strata; all = true)
+        startswith(string(n), "#sdl_create_window#") || continue
+        fn = getfield(Strata, n)
+        fn isa Function || continue
+        cpu_body = string(code_lowered(fn)[1])
+        break
+    end
+    @test !isempty(cpu_body) && !occursin("_sdl_arm_dpi_scaling!", cpu_body)
+end
+
+@testset "GL SDF text smoothing ramp (~1 px)" begin
+    src = Strata._GL_FRAG_SRC
+    @test occursin("float w = max(0.5 * fwidth(d), 0.01);", src)
+    @test !occursin("max(fwidth(d), 0.02)", src)
+    @test occursin("smoothstep(0.5 - w, 0.5 + w, d)", src)
+
+    # The shader compiles and links in a hidden context and SDF text renders
+    # with both solid and anti-aliased edge pixels.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    gl = gl_create_backend("SDF ramp", 160, 48, atlas; vsync = false, hidden = true)
+    try
+        list = DrawList(256)
+        bg = rgba(0, 0, 0)
+        draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", 14.0f0, rgba(255, 255, 255))
+        execute!(gl, list, bg)
+        gl_finish!(gl)
+        pix = Vector{UInt32}(undef, Int(gl.drawable_width) * Int(gl.drawable_height))
+        @test gl_read_framebuffer!(gl, pix)
+        lum = [Int(p & 0xff) for p in pix]
+        @test count(>=(250), lum) > 0
+        @test count(v -> 0 < v < 250, lum) > 0
+        @test (@allocated execute!(gl, list, bg)) == 0
+    finally
+        gl_destroy!(gl)
+    end
+end
+
+@testset "GL physical pixel snapping (7-arg tessellate!)" begin
+    W = Int32(200); H = Int32(120)
+    mesh = MeshBuffer(1024, 4096, 16)
+    empty_atlas = empty_sdf_atlas()
+    _xy(m, i) = (m.vertices[i].x, m.vertices[i].y)
+    _verts(m) = [_xy(m, i) for i in 1:Int(m.vcount)]
+    near(a, b) = isapprox(a, b; atol = 1.0f-4)
+
+    fill_list = DrawList(8)
+    draw!(fill_list, Rect(10.3f0, 20.6f0, 15.4f0, 3.3f0), Fill(rgba(255, 0, 0)))
+
+    # 5-arg path is unchanged: raw fractional corners.
+    tessellate!(mesh, fill_list, empty_atlas, W, H)
+    @test _xy(mesh, 1) == (10.3f0, 20.6f0)
+    @test _xy(mesh, 3) == (10.3f0 + 15.4f0, 20.6f0 + 3.3f0)
+    unsnapped = _verts(mesh)
+
+    # Fill rect edges land on physical pixels: (x0, y0) / (x1, y1).
+    for (s, x0, y0, x1, y1) in ((1.0f0, 10.0f0, 21.0f0, 26.0f0, 24.0f0),
+                                (1.25f0, 10.4f0, 20.8f0, 25.6f0, 24.0f0),
+                                (1.5f0, 10.0f0, 31.0f0 / 1.5f0, 26.0f0, 24.0f0))
+        tessellate!(mesh, fill_list, empty_atlas, W, H, s, s)
+        a = _xy(mesh, 1); c = _xy(mesh, 3)
+        @test near(a[1], x0) && near(a[2], y0)
+        @test near(c[1], x1) && near(c[2], y1)
+        for v in (a[1], a[2], c[1], c[2])
+            @test near(v * s, round(v * s))
+        end
+    end
+
+    # Degenerate scales disable snapping and match the 5-arg output exactly.
+    for (sx, sy) in ((0.0f0, 0.0f0), (-1.0f0, -2.0f0), (NaN32, NaN32), (Inf32, Inf32))
+        tessellate!(mesh, fill_list, empty_atlas, W, H, sx, sy)
+        @test _verts(mesh) == unsnapped
+    end
+    # Per-axis guard: x snaps, y stays raw.
+    tessellate!(mesh, fill_list, empty_atlas, W, H, 1.0f0, 0.0f0)
+    @test _xy(mesh, 1) == (10.0f0, 20.6f0)
+
+    # A non-empty sub-pixel rect keeps one physical pixel instead of vanishing.
+    thin = DrawList(4)
+    draw!(thin, Rect(5.2f0, 5.0f0, 0.2f0, 10.0f0), Fill(rgba(0, 255, 0)))
+    tessellate!(mesh, thin, empty_atlas, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 1)[1] == 5.0f0 && _xy(mesh, 3)[1] == 6.0f0
+    tessellate!(mesh, thin, empty_atlas, W, H, 2.0f0, 2.0f0)
+    @test near(_xy(mesh, 3)[1] - _xy(mesh, 1)[1], 0.5f0)
+
+    # Stroke rect: snapped frame and stroke width max(round(t * s), 1) / s.
+    stroke = DrawList(4)
+    draw!(stroke, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 1.3f0))
+    tessellate!(mesh, stroke, empty_atlas, W, H)
+    @test _xy(mesh, 1) == (10.3f0, 20.6f0)
+    @test _xy(mesh, 3) == (10.3f0 + 40.0f0, 20.6f0 + 1.3f0)
+    for (s, x0, y0, t) in ((1.0f0, 10.0f0, 21.0f0, 1.0f0),
+                           (1.25f0, 10.4f0, 20.8f0, 2.0f0 / 1.25f0),
+                           (1.5f0, 10.0f0, 31.0f0 / 1.5f0, 2.0f0 / 1.5f0))
+        tessellate!(mesh, stroke, empty_atlas, W, H, s, s)
+        @test mesh.vcount == Int32(16)
+        a = _xy(mesh, 1); c = _xy(mesh, 3)
+        @test near(a[1], x0) && near(a[2], y0)
+        @test near(c[2] - a[2], t)             # top bar height
+        l = _xy(mesh, 9); lc = _xy(mesh, 11)   # left bar
+        @test near(lc[1] - l[1], t)
+    end
+    hair = DrawList(4)
+    draw!(hair, Rect(10.0f0, 10.0f0, 20.0f0, 20.0f0), Stroke(rgba(0, 0, 255), 0.4f0))
+    tessellate!(mesh, hair, empty_atlas, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 3)[2] - _xy(mesh, 1)[2] == 1.0f0
+    tessellate!(mesh, hair, empty_atlas, W, H)
+    @test near(_xy(mesh, 3)[2] - _xy(mesh, 1)[2], 0.4f0)
+
+    # SDF glyph: the pen origin snaps, the quad size is unchanged.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    if atlas.loaded
+        glyphs = DrawList(8)
+        draw_sdf_text!(glyphs, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        cmd = glyphs.commands[1]
+        tessellate!(mesh, glyphs, atlas, W, H)
+        ua = _xy(mesh, 1); uc = _xy(mesh, 3)
+        for s in (1.0f0, 1.25f0, 1.5f0)
+            tessellate!(mesh, glyphs, atlas, W, H, s, s)
+            sa = _xy(mesh, 1); sc = _xy(mesh, 3)
+            px = round(cmd.p0 * s) / s; py = round(cmd.p1 * s) / s
+            @test near(sa[1] - ua[1], px - cmd.p0)
+            @test near(sa[2] - ua[2], py - cmd.p1)
+            @test near(sc[1] - sa[1], uc[1] - ua[1])
+            @test near(sc[2] - sa[2], uc[2] - ua[2])
+        end
+    end
+
+    for l in (fill_list, stroke, thin)
+        tessellate!(mesh, l, empty_atlas, W, H, 1.5f0, 1.25f0)
+        @test (@allocated tessellate!(mesh, l, empty_atlas, W, H, 1.5f0, 1.25f0)) == 0
+    end
+end
+
+@testset "GL physical pixel snapping: guards, far edges, per-axis (7-arg tessellate!)" begin
+    W = Int32(200); H = Int32(120)
+    mesh = MeshBuffer(1024, 4096, 16)
+    at = empty_sdf_atlas()
+    _xy(m, i) = (m.vertices[i].x, m.vertices[i].y)
+    near(a, b) = isapprox(a, b; atol = 1.0f-4)
+    nearxy(p, q) = near(p[1], q[1]) && near(p[2], q[2])
+
+    # An empty rect stays empty (only a non-empty rect keeps one physical pixel).
+    zw = DrawList(4); draw!(zw, Rect(5.2f0, 5.0f0, 0.0f0, 10.0f0), Fill(rgba(0, 255, 0)))
+    zh = DrawList(4); draw!(zh, Rect(5.0f0, 5.2f0, 10.0f0, 0.0f0), Fill(rgba(0, 255, 0)))
+    for s in (1.0f0, 2.0f0)
+        tessellate!(mesh, zw, at, W, H, s, s)
+        @test _xy(mesh, 3)[1] == _xy(mesh, 1)[1]
+        tessellate!(mesh, zh, at, W, H, s, s)
+        @test _xy(mesh, 3)[2] == _xy(mesh, 1)[2]
+    end
+    # A zero stroke width is not widened to one physical pixel.
+    z0 = DrawList(4); draw!(z0, Rect(10.0f0, 10.0f0, 20.0f0, 20.0f0), Stroke(rgba(0, 0, 255), 0.0f0))
+    tessellate!(mesh, z0, at, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 3)[2] == _xy(mesh, 1)[2]
+    @test _xy(mesh, 11)[1] == _xy(mesh, 9)[1]
+
+    # A sub-pixel rect that snaps to one edge grows by 1/s on that axis (fractional scale, each axis).
+    sp = DrawList(4); draw!(sp, Rect(5.01f0, 5.01f0, 0.01f0, 0.01f0), Fill(rgba(0, 255, 0)))
+    tessellate!(mesh, sp, at, W, H, 2.0f0, 4.0f0)
+    @test near(_xy(mesh, 3)[1] - _xy(mesh, 1)[1], 0.5f0)
+    @test near(_xy(mesh, 3)[2] - _xy(mesh, 1)[2], 0.25f0)
+
+    # Stroke far edges snap too: bottom-right corner and right bar sit on the grid (s = 1.25).
+    st = DrawList(4); draw!(st, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 1.3f0))
+    tessellate!(mesh, st, at, W, H, 1.25f0, 1.25f0)
+    @test nearxy(_xy(mesh, 7), (50.4f0, 50.4f0))      # bottom bar, far corner
+    @test nearxy(_xy(mesh, 15), (50.4f0, 48.8f0))     # right bar, x + w and y + h - ty
+
+    # Anisotropic stroke (sx = 2, sy = 1): bar widths use their own axis.
+    sa = DrawList(4); draw!(sa, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, sa, at, W, H, 2.0f0, 1.0f0)
+    @test mesh.vcount == Int32(16)
+    @test nearxy(_xy(mesh, 1), (10.5f0, 21.0f0)) && nearxy(_xy(mesh, 3), (50.5f0, 22.0f0))   # top bar, ty = 1
+    @test nearxy(_xy(mesh, 7), (50.5f0, 51.0f0))                                              # bottom bar far corner
+    @test nearxy(_xy(mesh, 9), (10.5f0, 22.0f0)) && nearxy(_xy(mesh, 11), (11.0f0, 50.0f0))  # left bar, tx = 0.5
+    @test nearxy(_xy(mesh, 13), (50.0f0, 22.0f0)) && nearxy(_xy(mesh, 15), (50.5f0, 50.0f0)) # right bar
+    # Bar-presence thresholds use the snapped widths of their own axis.
+    nw = DrawList(4); draw!(nw, Rect(10.0f0, 20.0f0, 1.5f0, 30.0f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, nw, at, W, H, 2.0f0, 1.0f0)     # w = 1.5 > 2 * tx (1.0), but < 2 * ty (2.0)
+    @test mesh.vcount == Int32(16)
+    nh = DrawList(4); draw!(nh, Rect(10.0f0, 20.0f0, 10.0f0, 1.5f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, nh, at, W, H, 1.0f0, 1.0f0)     # snapped h = 2 is not > 2 * ty (2): top bar only
+    @test mesh.vcount == Int32(4)
+
+    # Anisotropic glyph origin: x snaps with sx, y with sy.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    if atlas.loaded
+        g = DrawList(8)
+        draw_sdf_text!(g, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        cmd = g.commands[1]
+        tessellate!(mesh, g, atlas, W, H); ua = _xy(mesh, 1)
+        for (sx, sy) in ((2.0f0, 1.0f0), (1.0f0, 4.0f0))
+            tessellate!(mesh, g, atlas, W, H, sx, sy); sa2 = _xy(mesh, 1)
+            @test near(sa2[1] - ua[1], round(cmd.p0 * sx) / sx - cmd.p0)
+            @test near(sa2[2] - ua[2], round(cmd.p1 * sy) / sy - cmd.p1)
+        end
+    end
+end

@@ -399,6 +399,58 @@ Tessellate an entire [`DrawList`](@ref) into indexed triangles and scissor batch
 used by the CPU software rasterizer.
 """
 function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32)::Nothing
+    return _tessellate_impl!(mesh, list, atlas, fb_w, fb_h, 0.0f0, 0.0f0)
+end
+
+"""
+    tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32, sx::Float32, sy::Float32)
+
+Same as the 5-argument method, but snap SDF glyph pen origins and fill/stroke rect edges to
+physical pixels, where `sx`/`sy` are the drawable-to-logical pixel ratios. A coordinate `v`
+becomes `round(v * s) / s`; positive stroke widths become `max(round(t * s), 1) / s`, and a
+non-empty rect never snaps to zero size. A non-finite or non-positive `sx`/`sy` disables
+snapping on that axis (`0 B/frame`).
+"""
+function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32,
+                     sx::Float32, sy::Float32)::Nothing
+    return _tessellate_impl!(mesh, list, atlas, fb_w, fb_h, _px_snap_scale(sx), _px_snap_scale(sy))
+end
+
+# Physical-pixel snapping. A scale of 0 means "do not snap", so the 5-arg
+# tessellate! (scale 0) keeps its exact fractional output.
+@inline _px_snap_scale(s::Float32)::Float32 = (isfinite(s) && s > 0.0f0) ? s : 0.0f0
+
+@inline function _px_snap(v::Float32, s::Float32)::Float32
+    s > 0.0f0 || return v
+    return round(v * s) / s
+end
+
+@inline function _px_snap_width(t::Float32, s::Float32)::Float32
+    (s > 0.0f0 && t > 0.0f0) || return t
+    return max(round(t * s), 1.0f0) / s
+end
+
+# Snap both edges of a span; a non-empty span keeps at least one physical pixel.
+@inline function _px_snap_span(a::Float32, b::Float32, s::Float32)::Tuple{Float32, Float32}
+    s > 0.0f0 || return (a, b)
+    a2 = _px_snap(a, s)
+    b2 = _px_snap(b, s)
+    if b > a && b2 <= a2
+        b2 = a2 + 1.0f0 / s
+    end
+    return (a2, b2)
+end
+
+# Origin and length of a rect axis after snapping both edges. Unsnapped input is
+# returned bit-for-bit, so the 5-arg path never re-derives the length.
+@inline function _px_snap_axis(a::Float32, len::Float32, s::Float32)::Tuple{Float32, Float32}
+    s > 0.0f0 || return (a, len)
+    a2, b2 = _px_snap_span(a, a + len, s)
+    return (a2, b2 - a2)
+end
+
+function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32,
+                           sx::Float32, sy::Float32)::Nothing
     reset_mesh!(mesh)
     n = Int(list.count)
     cmds = list.commands
@@ -434,18 +486,23 @@ function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w
         end
         if k == CMD_FILL_RECT
             color_a(cmd.color) == 0x00000000 && continue
-            _tess_quad!(mesh, cmd.p0, cmd.p1, cmd.p0 + cmd.p2, cmd.p1 + cmd.p3,
+            fx0, fx1 = _px_snap_span(cmd.p0, cmd.p0 + cmd.p2, sx)
+            fy0, fy1 = _px_snap_span(cmd.p1, cmd.p1 + cmd.p3, sy)
+            _tess_quad!(mesh, fx0, fy0, fx1, fy1,
                         0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
         elseif k == CMD_STROKE_RECT
             color_a(cmd.color) == 0x00000000 && continue
-            t = cmd.aux
-            x = cmd.p0; y = cmd.p1; w = cmd.p2; h = cmd.p3
-            _tess_quad!(mesh, x, y, x + w, y + min(t, h), 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
-            if h > 2.0f0 * t
-                _tess_quad!(mesh, x, y + h - t, x + w, y + h, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
-                _tess_quad!(mesh, x, y + t, x + min(t, w), y + h - t, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
-                if w > 2.0f0 * t
-                    _tess_quad!(mesh, x + w - t, y + t, x + w, y + h - t, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+            # tx is the width of the vertical bars (x axis), ty of the horizontal bars.
+            tx = _px_snap_width(cmd.aux, sx)
+            ty = _px_snap_width(cmd.aux, sy)
+            x, w = _px_snap_axis(cmd.p0, cmd.p2, sx)
+            y, h = _px_snap_axis(cmd.p1, cmd.p3, sy)
+            _tess_quad!(mesh, x, y, x + w, y + min(ty, h), 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+            if h > 2.0f0 * ty
+                _tess_quad!(mesh, x, y + h - ty, x + w, y + h, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                _tess_quad!(mesh, x, y + ty, x + min(tx, w), y + h - ty, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                if w > 2.0f0 * tx
+                    _tess_quad!(mesh, x + w - tx, y + ty, x + w, y + h - ty, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
                 end
             end
         elseif k == CMD_FILL_ROUNDED_RECT
@@ -484,8 +541,8 @@ function tessellate!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w
             gm = glyph_metric(atlas, cmd.extra, cmd._pad1)
             !gm.valid && continue
             sc = cmd.aux / atlas.base_px
-            x0 = cmd.p0 + gm.bearing_x * sc
-            y0 = cmd.p1 - gm.bearing_y * sc
+            x0 = _px_snap(cmd.p0, sx) + gm.bearing_x * sc
+            y0 = _px_snap(cmd.p1, sy) - gm.bearing_y * sc
             x1 = x0 + Float32(gm.pw) * sc
             y1 = y0 + Float32(gm.ph) * sc
             _tess_quad!(mesh, x0, y0, x1, y1, gm.u0, gm.v0, gm.u1, gm.v1, col, 1.0f0)
@@ -653,7 +710,9 @@ void main() {
         FragColor = texture(uImage, vUV) * vColor;
     } else if (vMode > 0.5) {
         float d = texture(uAtlas, vUV).r;
-        float w = max(fwidth(d), 0.02);
+        // Half the screen-space derivative gives a ~1 px AA ramp around the
+        // 0.5 iso-line (full fwidth was ~2 px wide and read as blur).
+        float w = max(0.5 * fwidth(d), 0.01);
         float alpha = smoothstep(0.5 - w, 0.5 + w, d);
         FragColor = vec4(vColor.rgb, vColor.a * alpha);
     } else {
@@ -728,10 +787,15 @@ end
 
 Create an SDL2 window with an OpenGL 3.3 Core context (4x MSAA), compile shaders,
 and upload `atlas` to the GPU. Pass `hidden = true` for headless GPU rendering.
+On Windows a visible window opts into per-monitor DPI scaling (`SDL_WINDOWS_DPI_SCALING=1`
+before `SDL_Init`): window size and mouse coordinates stay logical, while the drawable and
+`dpi_scale` follow the physical pixels. Set the `SDL_WINDOWS_DPI_SCALING` environment
+variable to `0` to opt out.
 """
 function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFontAtlas;
                            vsync::Bool = true, hidden::Bool = false)::GLBackend
     _sdl_phase_enable!()
+    _sdl_arm_dpi_scaling!(hidden)
     _sdl_phase!("before_sdl_init_video")
     rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     if rc != 0 && hidden && Sys.islinux()
@@ -943,7 +1007,9 @@ function _gl_sync_font_atlas!(gl::GLBackend)::Nothing
 end
 
 function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(11, 17, 32))::Nothing
-    tessellate!(gl.mesh, list, gl.atlas, gl.width, gl.height)
+    snap_x = Float32(gl.drawable_width) / Float32(max(gl.width, Int32(1)))
+    snap_y = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
+    tessellate!(gl.mesh, list, gl.atlas, gl.width, gl.height, snap_x, snap_y)
     _gl_sync_font_atlas!(gl)
     _gl_sync_textures!(gl, list)
 

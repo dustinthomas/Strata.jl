@@ -367,6 +367,11 @@ end
             @test mesh.icount > 0
             @test mesh.bcount >= 1
             @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360))) == 0
+            for s in (1.0f0, 1.25f0, 1.5f0)
+                tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)
+                @test mesh.vcount > 0
+                @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)) == 0
+            end
         end
 
         # Scene 1 uses scissor clipping -> must split into >= 3 batches (pre-clip, clipped, post-clip)
@@ -375,6 +380,7 @@ end
         tessellate!(mesh, list, atlas, Int32(640), Int32(360))
         @test mesh.bcount >= 3
         assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32))
+        assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32, Float32, Float32))
     end
 
     @testset "Zero heap allocations in steady-state render loop (all 4 scenes)" begin
