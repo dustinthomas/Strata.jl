@@ -249,10 +249,27 @@ end
     execute_tiled!(fb_t, mixed, atlas, work)
     @test fb_t.pixels == fb_a.pixels
 
-    # OpenGL tessellation: identical mesh and batches, no scissor side effects from the rounded clip.
+    # OpenGL tessellation: identical mesh and batches for still-unimplemented kinds (0x14-0x15),
+    # with no scissor side effects from the rounded clip.
+    mixed_gl = DrawList(8)
+    _glass_emit_gl_unimplemented!(list) = begin
+        draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
+        _G.set_rounded_clip!(list, 10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
+    end
+    _glass_emit_gl_unimplemented!(mixed_gl)
+    draw!(mixed_gl, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Fill(rgba(220, 60, 60)))
+    _glass_emit_gl_unimplemented!(mixed_gl)
+    draw!(mixed_gl, RoundedRect(30.0f0, 4.0f0, 28.0f0, 18.0f0, 5.0f0), Fill(rgba(40, 180, 110, 200)))
+    set_clip!(mixed_gl, 4.0f0, 24.0f0, 50.0f0, 20.0f0)
+    _glass_emit_gl_unimplemented!(mixed_gl)
+    draw!(mixed_gl, Circle(30.0f0, 34.0f0, 14.0f0), Fill(rgba(56, 189, 248)))
+    draw!(mixed_gl, RoundedRect(8.0f0, 26.0f0, 44.0f0, 16.0f0, 4.0f0), Stroke(rgba(250, 204, 21), 2.0f0))
+    reset_clip!(mixed_gl)
+    _glass_emit_gl_unimplemented!(mixed_gl)
+
     mesh_a = MeshBuffer(); mesh_b = MeshBuffer()
     tessellate!(mesh_a, base, atlas, Int32(w), Int32(h))
-    tessellate!(mesh_b, mixed, atlas, Int32(w), Int32(h))
+    tessellate!(mesh_b, mixed_gl, atlas, Int32(w), Int32(h))
     @test mesh_a.vcount == mesh_b.vcount
     @test mesh_a.icount == mesh_b.icount
     @test mesh_a.bcount == mesh_b.bcount
