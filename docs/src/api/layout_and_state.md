@@ -1,6 +1,6 @@
 # Layout & State
 
-Flat 2-pass layout engine ([`UIContext`](@ref), [`LayoutBuffer`](@ref)), retained [`WidgetStateStore`](@ref), [`Theme`](@ref), [`OverlayQueue`](@ref), containers (`HStack`, `VStack`, `Grid`, `Form`, `Scroll`, `Split`, `Modal`, `DockSpace`), and glassmorphism panels ([`GlassStyle`](@ref), [`begin_glass_panel!`](@ref), [`ui_glass_panel!`](@ref)).
+Flat 2-pass layout engine ([`UIContext`](@ref), [`LayoutBuffer`](@ref)), retained [`WidgetStateStore`](@ref), [`Theme`](@ref), [`OverlayQueue`](@ref), containers (`HStack`, `VStack`, `Grid`, `Form`, `Scroll`, `Split`, `Modal`, `DockSpace`), and glassmorphism panels ([`GlassStyle`](@ref), [`glass_style`](@ref), [`begin_glass_panel!`](@ref), [`ui_glass_panel!`](@ref), [`NODE_GLASS_PANEL`](@ref); see [Glassmorphism](@ref guide_glassmorphism)).
 
 ```@autodocs
 Modules = [Strata]

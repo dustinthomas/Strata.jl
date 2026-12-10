@@ -7,7 +7,7 @@ CurrentModule = Strata
 !!! warning "Pre-release"
     Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
-**Strata** is a Julia `1.12+` GUI & 2D graphics library (runtime binaries via `SDL2_jll` and `FreeType2_jll`; no other package dependencies) combining multiple dispatch over `isbits` primitives with **zero steady-state frame allocations (`0 B/frame`)** and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
+**Strata** is a Julia `1.12+` GUI & 2D graphics library (runtime binaries via `SDL2_jll` and `FreeType2_jll`; no other package dependencies) combining multiple dispatch over `isbits` primitives, real OpenGL 3.3 frosted-glass surfaces (with CPU/Tiled tint fallback), **zero steady-state frame allocations (`0 B/frame`)**, and whole-program static AOT compilation (`juliac --experimental --trim=safe`).
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
 
@@ -122,6 +122,7 @@ Run the test suite or regenerate every screenshot and video in this manual local
 - **[Getting Started](getting_started.md):** Build your first interactive app in 3 incremental steps, toggle themes, and verify `0 B/frame` headlessly.
 - **[Windows Setup](windows_setup.md):** JLL + `Preferences.jl` override for `Pkg` users, plus trim-only `STRATA_LIBFREETYPE` / `build\win-deps` for standalone `juliac --trim=safe` executables.
 - **[Layout & Widgets](guides/layout_and_widgets.md):** Master containers, retained widgets, scoped styling, overlays, and custom 2D canvases.
+- **[Glassmorphism](guides/glassmorphism.md):** Frosted-glass panels, Dual Kawase backdrop blur, analytic SDF shadows/glow, gradient rims, and rounded clips.
 - **[Plots, Heatmaps & Data](guides/plots_and_data.md):** Build Dual-Y plots, streaming `StripBuffer` charts, colormapped heatmaps, tables, and editors.
 - **[Docking & Multi-Window](guides/docking_and_multiwindow.md):** Split-tree `DockSpace` layouts, persistence, and `WindowManager`.
 - **[AOT & SHM Worker Bridge](guides/aot_and_shm_bridge.md):** Compile `~3–4 MiB` `--trim=safe` binaries and stream stock-Julia workers over shared memory.
