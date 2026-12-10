@@ -111,3 +111,99 @@ end
         gl_destroy!(gl)
     end
 end
+
+@testset "GL physical pixel snapping (7-arg tessellate!)" begin
+    W = Int32(200); H = Int32(120)
+    mesh = MeshBuffer(1024, 4096, 16)
+    empty_atlas = empty_sdf_atlas()
+    _xy(m, i) = (m.vertices[i].x, m.vertices[i].y)
+    _verts(m) = [_xy(m, i) for i in 1:Int(m.vcount)]
+    near(a, b) = isapprox(a, b; atol = 1.0f-4)
+
+    fill_list = DrawList(8)
+    draw!(fill_list, Rect(10.3f0, 20.6f0, 15.4f0, 3.3f0), Fill(rgba(255, 0, 0)))
+
+    # 5-arg path is unchanged: raw fractional corners.
+    tessellate!(mesh, fill_list, empty_atlas, W, H)
+    @test _xy(mesh, 1) == (10.3f0, 20.6f0)
+    @test _xy(mesh, 3) == (10.3f0 + 15.4f0, 20.6f0 + 3.3f0)
+    unsnapped = _verts(mesh)
+
+    # Fill rect edges land on physical pixels: (x0, y0) / (x1, y1).
+    for (s, x0, y0, x1, y1) in ((1.0f0, 10.0f0, 21.0f0, 26.0f0, 24.0f0),
+                                (1.25f0, 10.4f0, 20.8f0, 25.6f0, 24.0f0),
+                                (1.5f0, 10.0f0, 31.0f0 / 1.5f0, 26.0f0, 24.0f0))
+        tessellate!(mesh, fill_list, empty_atlas, W, H, s, s)
+        a = _xy(mesh, 1); c = _xy(mesh, 3)
+        @test near(a[1], x0) && near(a[2], y0)
+        @test near(c[1], x1) && near(c[2], y1)
+        for v in (a[1], a[2], c[1], c[2])
+            @test near(v * s, round(v * s))
+        end
+    end
+
+    # Degenerate scales disable snapping and match the 5-arg output exactly.
+    for (sx, sy) in ((0.0f0, 0.0f0), (-1.0f0, -2.0f0), (NaN32, NaN32), (Inf32, Inf32))
+        tessellate!(mesh, fill_list, empty_atlas, W, H, sx, sy)
+        @test _verts(mesh) == unsnapped
+    end
+    # Per-axis guard: x snaps, y stays raw.
+    tessellate!(mesh, fill_list, empty_atlas, W, H, 1.0f0, 0.0f0)
+    @test _xy(mesh, 1) == (10.0f0, 20.6f0)
+
+    # A non-empty sub-pixel rect keeps one physical pixel instead of vanishing.
+    thin = DrawList(4)
+    draw!(thin, Rect(5.2f0, 5.0f0, 0.2f0, 10.0f0), Fill(rgba(0, 255, 0)))
+    tessellate!(mesh, thin, empty_atlas, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 1)[1] == 5.0f0 && _xy(mesh, 3)[1] == 6.0f0
+    tessellate!(mesh, thin, empty_atlas, W, H, 2.0f0, 2.0f0)
+    @test near(_xy(mesh, 3)[1] - _xy(mesh, 1)[1], 0.5f0)
+
+    # Stroke rect: snapped frame and stroke width max(round(t * s), 1) / s.
+    stroke = DrawList(4)
+    draw!(stroke, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 1.3f0))
+    tessellate!(mesh, stroke, empty_atlas, W, H)
+    @test _xy(mesh, 1) == (10.3f0, 20.6f0)
+    @test _xy(mesh, 3) == (10.3f0 + 40.0f0, 20.6f0 + 1.3f0)
+    for (s, x0, y0, t) in ((1.0f0, 10.0f0, 21.0f0, 1.0f0),
+                           (1.25f0, 10.4f0, 20.8f0, 2.0f0 / 1.25f0),
+                           (1.5f0, 10.0f0, 31.0f0 / 1.5f0, 2.0f0 / 1.5f0))
+        tessellate!(mesh, stroke, empty_atlas, W, H, s, s)
+        @test mesh.vcount == Int32(16)
+        a = _xy(mesh, 1); c = _xy(mesh, 3)
+        @test near(a[1], x0) && near(a[2], y0)
+        @test near(c[2] - a[2], t)             # top bar height
+        l = _xy(mesh, 9); lc = _xy(mesh, 11)   # left bar
+        @test near(lc[1] - l[1], t)
+    end
+    hair = DrawList(4)
+    draw!(hair, Rect(10.0f0, 10.0f0, 20.0f0, 20.0f0), Stroke(rgba(0, 0, 255), 0.4f0))
+    tessellate!(mesh, hair, empty_atlas, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 3)[2] - _xy(mesh, 1)[2] == 1.0f0
+    tessellate!(mesh, hair, empty_atlas, W, H)
+    @test near(_xy(mesh, 3)[2] - _xy(mesh, 1)[2], 0.4f0)
+
+    # SDF glyph: the pen origin snaps, the quad size is unchanged.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    if atlas.loaded
+        glyphs = DrawList(8)
+        draw_sdf_text!(glyphs, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        cmd = glyphs.commands[1]
+        tessellate!(mesh, glyphs, atlas, W, H)
+        ua = _xy(mesh, 1); uc = _xy(mesh, 3)
+        for s in (1.0f0, 1.25f0, 1.5f0)
+            tessellate!(mesh, glyphs, atlas, W, H, s, s)
+            sa = _xy(mesh, 1); sc = _xy(mesh, 3)
+            px = round(cmd.p0 * s) / s; py = round(cmd.p1 * s) / s
+            @test near(sa[1] - ua[1], px - cmd.p0)
+            @test near(sa[2] - ua[2], py - cmd.p1)
+            @test near(sc[1] - sa[1], uc[1] - ua[1])
+            @test near(sc[2] - sa[2], uc[2] - ua[2])
+        end
+    end
+
+    for l in (fill_list, stroke, thin)
+        tessellate!(mesh, l, empty_atlas, W, H, 1.5f0, 1.25f0)
+        @test (@allocated tessellate!(mesh, l, empty_atlas, W, H, 1.5f0, 1.25f0)) == 0
+    end
+end
