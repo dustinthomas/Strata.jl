@@ -227,7 +227,7 @@ end
     @test ok_color
 end
 
-@testset "Glass commands: backends ignore unimplemented kind (0x14)" begin
+@testset "Glass commands: all 6 glass kinds implemented (including 0x14)" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     base = DrawList(64)
@@ -236,45 +236,26 @@ end
     _glass_emit_mixed!(mixed)
     @test mixed.count > base.count
 
-    # CPU
+    # CPU: 0x14 draws deterministic fallback tint (differs from base)
     fb_a = Framebuffer(w, h); clear!(fb_a, rgba(12, 18, 32))
     fb_b = Framebuffer(w, h); clear!(fb_b, rgba(12, 18, 32))
     execute!(fb_a, base, atlas)
     execute!(fb_b, mixed, atlas)
-    @test fb_a.pixels == fb_b.pixels
+    @test fb_a.pixels != fb_b.pixels
 
     # Tiled CPU (and parity with the single-thread rasterizer)
     fb_t = Framebuffer(w, h); clear!(fb_t, rgba(12, 18, 32))
     work = TileWork(fb_t; ntiles = 4)
     execute_tiled!(fb_t, mixed, atlas, work)
-    @test fb_t.pixels == fb_a.pixels
+    @test fb_t.pixels == fb_b.pixels
 
-    # OpenGL tessellation: identical mesh and batches for still-unimplemented kind (0x14).
-    mixed_gl = DrawList(8)
-    _glass_emit_gl_unimplemented!(list) = begin
-        draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
-    end
-    _glass_emit_gl_unimplemented!(mixed_gl)
-    draw!(mixed_gl, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Fill(rgba(220, 60, 60)))
-    _glass_emit_gl_unimplemented!(mixed_gl)
-    draw!(mixed_gl, RoundedRect(30.0f0, 4.0f0, 28.0f0, 18.0f0, 5.0f0), Fill(rgba(40, 180, 110, 200)))
-    set_clip!(mixed_gl, 4.0f0, 24.0f0, 50.0f0, 20.0f0)
-    _glass_emit_gl_unimplemented!(mixed_gl)
-    draw!(mixed_gl, Circle(30.0f0, 34.0f0, 14.0f0), Fill(rgba(56, 189, 248)))
-    draw!(mixed_gl, RoundedRect(8.0f0, 26.0f0, 44.0f0, 16.0f0, 4.0f0), Stroke(rgba(250, 204, 21), 2.0f0))
-    reset_clip!(mixed_gl)
-    _glass_emit_gl_unimplemented!(mixed_gl)
-
+    # OpenGL tessellation: base has zero blurs; mixed records backdrop blurs.
     mesh_a = MeshBuffer(); mesh_b = MeshBuffer()
     tessellate!(mesh_a, base, atlas, Int32(w), Int32(h))
-    tessellate!(mesh_b, mixed_gl, atlas, Int32(w), Int32(h))
-    @test mesh_a.vcount == mesh_b.vcount
-    @test mesh_a.icount == mesh_b.icount
-    @test mesh_a.bcount == mesh_b.bcount
-    n = Int(mesh_a.vcount)
-    @test mesh_a.vertices[1:n] == mesh_b.vertices[1:n]
-    @test mesh_a.indices[1:Int(mesh_a.icount)] == mesh_b.indices[1:Int(mesh_b.icount)]
-    @test mesh_a.batches[1:Int(mesh_a.bcount)] == mesh_b.batches[1:Int(mesh_b.bcount)]
+    tessellate!(mesh_b, mixed, atlas, Int32(w), Int32(h))
+    @test mesh_a.blur_count == Int32(0)
+    @test mesh_b.blur_count > Int32(0)
+    @test mesh_b.bcount > mesh_a.bcount
 end
 
 @testset "Glass commands: 0 B/frame and static dispatch" begin

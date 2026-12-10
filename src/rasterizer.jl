@@ -1078,6 +1078,115 @@ end
                               0.0f0, 0.0f0, s.color, g.knockout)
 end
 
+function _rasterize_backdrop_fallback!(fb::Framebuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                       radius::Float32, tint::ColorRGBA, fallback_alpha::UInt8)::Nothing
+    fallback_alpha == 0x00 && return nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+
+    a = UInt32(fallback_alpha)
+    src = (tint.argb & 0x00ffffff) | (a << 24)
+    rad = clamp(_glass_mag(radius), 0.0f0, min(w * 0.5f0, h * 0.5f0))
+    c = fb.clip
+    fb_w = Int(fb.width)
+    pixels = fb.pixels
+
+    if rad < 0.5f0
+        x0 = _clamp_i32_floor(x + 0.5f0, c.x0, c.x1)
+        y0 = _clamp_i32_floor(y + 0.5f0, c.y0, c.y1)
+        x1 = _clamp_i32_floor(x + w + 0.5f0, x0, c.x1)
+        y1 = _clamp_i32_floor(y + h + 0.5f0, y0, c.y1)
+        (x0 >= x1 || y0 >= y1) && return nothing
+        @inbounds for py_i in Int(y0):(Int(y1) - 1)
+            fill_span!(pixels, py_i * fb_w, x0, x1, src, a)
+        end
+        return nothing
+    end
+
+    x0 = _clamp_i32_floor(x - 1.0f0, c.x0, c.x1)
+    y0 = _clamp_i32_floor(y - 1.0f0, c.y0, c.y1)
+    x1 = _clamp_i32_ceil(x + w + 1.0f0, x0, c.x1)
+    y1 = _clamp_i32_ceil(y + h + 1.0f0, y0, c.y1)
+    (x0 >= x1 || y0 >= y1) && return nothing
+
+    cx = x + w * 0.5f0
+    cy = y + h * 0.5f0
+    bx = w * 0.5f0 - rad
+    by = h * 0.5f0 - rad
+
+    in_x0 = _clamp_i32_ceil(x + rad, x0, x1)
+    in_x1 = _clamp_i32_floor(x + w - rad, in_x0, x1)
+    in_y0 = _clamp_i32_ceil(y + rad, y0, y1)
+    in_y1 = _clamp_i32_floor(y + h - rad, in_y0, y1)
+    flat_x0 = _clamp_i32_ceil(x + 1.0f0, x0, x1)
+    flat_x1 = _clamp_i32_floor(x + w - 1.0f0, flat_x0, x1)
+
+    @inbounds for py_i in Int(y0):(Int(y1) - 1)
+        row_off = py_i * fb_w
+        py = Float32(py_i) + 0.5f0
+        dy = abs(py - cy) - by
+        if py_i >= Int(in_y0) && py_i < Int(in_y1)
+            for px_i in Int(x0):(Int(flat_x0) - 1)
+                px = Float32(px_i) + 0.5f0
+                dx = abs(px - cx) - bx
+                dist = max(dx, dy) - rad
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + px_i + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+            fill_span!(pixels, row_off, flat_x0, flat_x1, src, a)
+            for px_i in Int(flat_x1):(Int(x1) - 1)
+                px = Float32(px_i) + 0.5f0
+                dx = abs(px - cx) - bx
+                dist = max(dx, dy) - rad
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + px_i + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+        else
+            oy = max(dy, 0.0f0)
+            oy2 = oy * oy
+            for px_i in Int(x0):(Int(in_x0) - 1)
+                px = Float32(px_i) + 0.5f0
+                dx = abs(px - cx) - bx
+                ox = max(dx, 0.0f0)
+                dist = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + px_i + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+            if dy - rad <= -0.5f0
+                fill_span!(pixels, row_off, in_x0, in_x1, src, a)
+            elseif dy - rad < 0.5f0
+                eff_a = cov_alpha(a, 0.5f0 - (dy - rad))
+                fill_span!(pixels, row_off, in_x0, in_x1, src, eff_a)
+            end
+            for px_i in Int(in_x1):(Int(x1) - 1)
+                px = Float32(px_i) + 0.5f0
+                dx = abs(px - cx) - bx
+                ox = max(dx, 0.0f0)
+                dist = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + px_i + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function rasterize!(fb::Framebuffer, b::BackdropBlur, s::Fill)::Nothing
+    return _rasterize_backdrop_fallback!(fb, b.x, b.y, b.w, b.h, _glass_mag(b.radius), s.color, b.fallback_alpha)
+end
+
 const _EMPTY_TEXTURES = Texture2D[]
 
 @inline function _dispatch_cmd!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
@@ -1141,6 +1250,8 @@ const _EMPTY_TEXTURES = Texture2D[]
         _rasterize_shadow!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
                            0.0f0, 0.0f0,
                            cmd.color, (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00)
+    elseif k == CMD_BLUR_BACKDROP
+        _rasterize_backdrop_fallback!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.color, cmd._pad2)
     end
     return nothing
 end

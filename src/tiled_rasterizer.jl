@@ -76,6 +76,12 @@ end
         pad = 3.0f0 * sigma + 1.0f0
         return (_clamp_i32_floor_inf(scy - shy - pad, Int32(0), fb_h),
                 _clamp_i32_ceil_inf(scy + shy + pad, Int32(0), fb_h))
+    elseif k == CMD_BLUR_BACKDROP
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3) ||
+         cmd._pad2 == 0x00) && return (Int32(0), Int32(0))
+        return (_clamp_i32_floor(cmd.p1 - 1.0f0, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + 1.0f0, Int32(0), fb_h))
     elseif k == CMD_FILL_CIRCLE
         r = cmd.p2 + 1.5f0
         return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))
