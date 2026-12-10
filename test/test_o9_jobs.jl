@@ -1,4 +1,319 @@
-[... earlier output omitted: 316 lines, 12251 characters dropped from the start ...]
+using Test
+
+const _O9_ROOT = normpath(joinpath(@__DIR__, ".."))
+const _O9_RUNNER_JL = joinpath(_O9_ROOT, "test", "jobs_runner.jl")
+const _O9_RUNTESTS_JL = joinpath(_O9_ROOT, "test", "runtests.jl")
+
+function _o9_load_module(path::String, mod_sym::Symbol)
+    sb = Module(mod_sym)
+    Base.eval(sb, :(using Test))
+    Base.include(sb, path)
+    return sb
+end
+
+function _o9_rewrite_runtests_body(ex)
+    ex isa Expr || return ex
+    if ex.head === :macrocall && length(ex.args) >= 4 && ex.args[1] == Symbol("@testset")
+        ts_name = ex.args[3]
+        ts_body = ex.args[4]
+        if ts_name isa String && (
+            ts_name == "Runtime shard include count guard" ||
+            ts_name == "Runtime worker include count guard"
+        )
+            return quote
+                push!(_SB_GUARD_TS, $ts_name)
+                let _gts = Test.DefaultTestSet($ts_name)
+                    Test.push_testset(_gts)
+                    try
+                        $(ts_body)
+                    finally
+                        Test.pop_testset()
+                        Test.record(_SB_OUTER_TS, _gts)
+                    end
+                end
+            end
+        elseif ts_name isa String
+            return :(push!(_SB_INLINE_TS, $ts_name))
+        end
+    end
+    return Expr(ex.head, Any[_o9_rewrite_runtests_body(a) for a in ex.args]...)
+end
+
+function _o9_eval_runtests_gating(rt_path::String, env_map::Dict{String, String})
+    rt_src = read(rt_path, String)
+    m_help = match(
+        r"# --- BEGIN STRATA_TEST_SHARD HELPERS ---\r?\n(.*?)\r?\n# --- END STRATA_TEST_SHARD HELPERS ---"s,
+        rt_src,
+    )
+    m_help === nothing && error("Missing STRATA_TEST_SHARD helpers block in $rt_path")
+
+    ast = Meta.parseall(rt_src; filename = rt_path)
+    outer_body = nothing
+    for arg in ast.args
+        if arg isa Expr && arg.head === :macrocall && length(arg.args) >= 4 && arg.args[1] == Symbol("@testset")
+            outer_body = arg.args[4]
+            break
+        end
+    end
+    outer_body === nothing && error("Missing outer @testset in $rt_path")
+
+    sb = Module(gensym(:_O9RuntestsGatingSandbox))
+    Base.eval(sb, :(using Test))
+    Base.include_string(sb, String(m_help.captures[1]), "runtests_helpers.jl")
+
+    inc_ref = String[]
+    inline_ref = String[]
+    guard_ref = String[]
+    out_buf = IOBuffer()
+    outer_ts = Test.DefaultTestSet("SandboxOuter")
+
+    Base.eval(sb, :(const ENV = $(copy(env_map))))
+    Base.eval(sb, :(const _SB_INCLUDED = $inc_ref))
+    Base.eval(sb, :(const _SB_INLINE_TS = $inline_ref))
+    Base.eval(sb, :(const _SB_GUARD_TS = $guard_ref))
+    Base.eval(sb, :(const _SB_OUT = $out_buf))
+    Base.eval(sb, :(const _SB_OUTER_TS = $outer_ts))
+    Base.eval(sb, :(include(f::AbstractString) = push!(_SB_INCLUDED, String(f))))
+    Base.eval(sb, :(println(args...) = write(_SB_OUT, string(args..., '\n'))))
+    Base.eval(sb, :(flush(::IO) = nothing))
+
+    rewritten = _o9_rewrite_runtests_body(outer_body)
+    Test.push_testset(outer_ts)
+    try
+        redirect_stdout(devnull) do
+            redirect_stderr(devnull) do
+                Base.eval(sb, rewritten)
+            end
+        end
+    finally
+        Test.pop_testset()
+    end
+
+    tc = Test.get_test_counts(outer_ts)
+    return (
+        included = inc_ref,
+        inline_ts = inline_ref,
+        guard_ts = guard_ref,
+        out = String(take!(out_buf)),
+        passes = tc.passes + tc.cumulative_passes,
+        fails = tc.fails + tc.cumulative_fails,
+        errors = tc.errors + tc.cumulative_errors,
+    )
+end
+
+# Same mapping as the runner's worker rc: a signal-terminated process reports exitcode 0,
+# so fold termsignal into a shell-style 128 + signal code.
+_o9_exit_code(proc) = proc.exitcode != 0 ? proc.exitcode : (proc.termsignal != 0 ? 128 + proc.termsignal : 0)
+
+# True while `pid` is a live (non-zombie) process; used to prove a group kill reached a grandchild.
+function _o9_pid_alive(pid::Integer)
+    ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || return false
+    stat_path = "/proc/$(pid)/stat"
+    if isfile(stat_path)
+        m = match(r"^\d+ \(.*\) (\w)", read(stat_path, String))
+        m !== nothing && m.captures[1] == "Z" && return false
+    end
+    return true
+end
+
+# Run `cmd` with output sent to a file, wait at most `timeout_s`, then kill it (and its process
+# group when `group_kill`) and wait at most `reap_s` for it to exit. Never blocks past those bounds.
+function _o9_run_bounded(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
+    td = mktempdir()
+    out_path = joinpath(td, "out.txt")
+    err_path = joinpath(td, "err.txt")
+    cmd_run = (group_kill && Sys.isunix()) ? Cmd(cmd; detach = true) : cmd
+    proc = run(pipeline(ignorestatus(cmd_run); stdout = out_path, stderr = err_path); wait = false)
+    pid = try Int(getpid(proc)) catch; 0 end
+    pgid = (group_kill && Sys.isunix()) ? pid : 0
+    timed_out = timedwait(() -> !process_running(proc), Float64(timeout_s); pollint = 0.05) === :timed_out
+    if timed_out
+        if Sys.iswindows()
+            if pid > 0
+                try
+                    run(pipeline(ignorestatus(`taskkill /F /T /PID $pid`); stdout = devnull, stderr = devnull); wait = true)
+                catch
+                end
+            end
+        elseif Sys.isunix() && pgid > 1
+            try
+                ccall(:kill, Cint, (Cint, Cint), -pgid, 9)
+            catch
+            end
+        end
+        try
+            kill(proc, Base.SIGKILL)
+        catch
+        end
+    end
+    exited = timedwait(() -> !process_running(proc), Float64(reap_s); pollint = 0.05) !== :timed_out
+    out_txt = isfile(out_path) ? read(out_path, String) : ""
+    err_txt = isfile(err_path) ? read(err_path, String) : ""
+    txt = if isempty(out_txt)
+        err_txt
+    elseif isempty(err_txt)
+        out_txt
+    else
+        endswith(out_txt, '\n') ? (out_txt * err_txt) : (out_txt * "\n" * err_txt)
+    end
+    try
+        rm(td; recursive = true, force = true)
+    catch
+    end
+    return (
+        proc = proc,
+        pgid = pgid,
+        timed_out = timed_out,
+        exited = exited,
+        rc = exited ? _o9_exit_code(proc) : -1,
+        out = txt,
+        stdout = out_txt,
+        stderr = err_txt,
+    )
+end
+
+# The checks for the "worker mode with no files exits non-zero" real-subprocess test.
+function _o9_check_empty_worker(cmd::Cmd, timeout_s::Real; group_kill::Bool = false, reap_s::Real = 15.0)
+    r = _o9_run_bounded(cmd, timeout_s; group_kill = group_kill, reap_s = reap_s)
+    @test !r.timed_out
+    @test r.exited
+    @test r.rc != 0
+    @test occursin("Runtime worker include count guard", r.out)
+    @test occursin("files=0", r.out)
+    return r
+end
+
+# Run `f` in a scratch testset (output silenced) and return its raw pass/fail/error counts.
+function _o9_scratch_counts(f)
+    ts = Test.DefaultTestSet("o9 scratch")
+    local result
+    Test.push_testset(ts)
+    try
+        redirect_stdout(devnull) do
+            redirect_stderr(devnull) do
+                result = f()
+            end
+        end
+    finally
+        Test.pop_testset()
+    end
+    tc = Test.get_test_counts(ts)
+    return (
+        result = result,
+        passes = tc.passes + tc.cumulative_passes,
+        fails = tc.fails + tc.cumulative_fails,
+        errors = tc.errors + tc.cumulative_errors,
+    )
+end
+
+
+@testset "O9 Local Multi-Worker Runner" begin
+    runner = _o9_load_module(_O9_RUNNER_JL, :_O9RunnerMod)
+
+    @testset "partition_test_lanes & _parse_test_jobs" begin
+        parse_jobs = getfield(runner, :_parse_test_jobs)
+        partition_fn = getfield(runner, :partition_test_lanes)
+        load_meta = getfield(runner, :_load_runtests_shard_meta)
+        serial_set = getfield(runner, :SERIAL_LANE_FILES)
+
+        @test Base.invokelatest(parse_jobs, "") == 1
+        @test Base.invokelatest(parse_jobs, " 1 ") == 1
+        @test Base.invokelatest(parse_jobs, "4") == 4
+        for bad in ("0", "-1", "abc", "2/3")
+            @test_throws ErrorException Base.invokelatest(parse_jobs, bad)
+        end
+
+        meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
+        all_files = meta.all_files
+        @test length(all_files) == 60
+
+        # Independent expected serial-lane set (kills SERIAL_LANE_FILES = Set{String}())
+        expected_serial_set = Set{String}([
+            "test_m12_dnd_window.jl",
+            "test_shm_bridge.jl",
+            "test_m12_shm_v2.jl",
+            "test_shm_example.jl",
+            "test_dev_live_e2e.jl",
+            "test_io_poll.jl",
+            "test_app_shell.jl",
+            "test_sprites_audio.jl",
+            "test_live_edit.jl",
+            "test_png_cache.jl",
+            "test_typography.jl",
+            "test_m13_unicode_atlas.jl",
+        ])
+        @test serial_set == expected_serial_set
+        @test issubset(expected_serial_set, Set(all_files))
+        @test getfield(runner, :_RUNNER_DEFAULT_WEIGHTS) == meta.weights
+
+        # N=1 preserves exact sequential list
+        lanes1 = Base.invokelatest(partition_fn, all_files, 1; weights = meta.weights)
+        @test length(lanes1) == 1
+        @test lanes1[1] == all_files
+
+        @test_throws ErrorException Base.invokelatest(partition_fn, all_files, 0)
+
+        for n in (2, 3, 4)
+            lanes = Base.invokelatest(partition_fn, all_files, n; weights = meta.weights)
+            lanes_again = Base.invokelatest(partition_fn, all_files, n; weights = meta.weights)
+            @test length(lanes) == n
+            @test lanes == lanes_again # deterministic
+
+            combined = vcat(lanes...)
+            @test length(combined) == length(all_files)
+            @test length(unique(combined)) == length(all_files)
+            @test Set(combined) == Set(all_files)
+
+            # Serial-lane files must appear ONLY in lane 1, never in lanes 2..n
+            if length(lanes) == n
+                for k in 2:n
+                    @test !isempty(lanes[k])
+                    @test all(f -> !(f in expected_serial_set), lanes[k])
+                end
+            end
+            expected_serial = String[f for f in all_files if f in expected_serial_set]
+            @test lanes[1] == expected_serial
+            if n == 3
+                lane_limits = findfirst(l -> "test_png_limits.jl" in l, lanes)
+                lane_o10 = findfirst(l -> "test_o10_windows_gauntlet.jl" in l, lanes)
+                @test lane_limits in (2, 3)
+                @test lane_o10 in (2, 3)
+                @test lane_limits != lane_o10
+            end
+        end
+
+        # Composition with STRATA_TEST_SHARD: shard picks bucket, JOBS=2 partitions inside it
+        s_map = Base.invokelatest(meta.assign_shards, all_files, 3)
+        for k in 1:3
+            bucket = String[f for f in all_files if s_map[f] == k]
+            sh_lanes = Base.invokelatest(partition_fn, bucket, 2; weights = meta.weights)
+            @test length(sh_lanes) == 2
+            sh_comb = vcat(sh_lanes...)
+            @test length(sh_comb) == length(bucket)
+            @test Set(sh_comb) == Set(bucket)
+            if length(sh_lanes) == 2 && any(f -> f in expected_serial_set, bucket)
+                @test all(f -> !(f in expected_serial_set), sh_lanes[2])
+            end
+        end
+
+        # Shards with zero SERIAL_LANE_FILES (e.g. from 4/6/12-way sharding) must keep lane 1
+        # non-empty and pass real test/runtests.jl "Runtime worker include count guard" across all lanes.
+        zero_serial_specs = String[]
+        for n_sh in (4, 6, 12)
+            s_map_z = Base.invokelatest(meta.assign_shards, all_files, n_sh)
+            found_k = 0
+            for sh_k in 1:n_sh
+                bucket_z = String[f for f in all_files if s_map_z[f] == sh_k]
+                if !isempty(bucket_z) && !any(f -> f in expected_serial_set, bucket_z)
+                    found_k == 0 && (found_k = sh_k)
+                    push!(zero_serial_specs, "$(sh_k)/$(n_sh)")
+                    z_lanes = Base.invokelatest(partition_fn, bucket_z, 2; weights = meta.weights)
+                    @test !isempty(z_lanes[1])
+                    if length(bucket_z) >= 2
+                        @test !isempty(z_lanes[2])
+                    end
+                    @test Set(vcat(z_lanes...)) == Set(bucket_z)
+                    for (li, lf) in enumerate(z_lanes)
                         isempty(lf) && continue
                         res_z = _o9_eval_runtests_gating(
                             _O9_RUNTESTS_JL,
