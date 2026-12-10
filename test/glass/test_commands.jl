@@ -8,14 +8,19 @@ function _glass_last(list::DrawList)::DrawCommand
     return list.commands[Int(list.count)]
 end
 
-function _glass_emit_all!(list::DrawList)::Nothing
-    rr = RoundedRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
-    draw!(list, rr, _G.GradientFill(rgba(255, 0, 0, 200), rgba(0, 0, 255, 100), 1.5707964f0, true))
-    draw!(list, rr, _G.GradientStroke(rgba(255, 255, 255, 120), rgba(255, 255, 255, 10), 1.0f0, 0.7853982f0))
+function _glass_emit_unimplemented!(list::DrawList)::Nothing
     draw!(list, _G.DropShadow(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 12.0f0, 2.0f0, 0.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 90)))
     draw!(list, _G.GlowRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 8.0f0, 0.0f0, true), Fill(rgba(0, 188, 212, 120)))
     draw!(list, _G.BackdropBlur(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0, 16.0f0, 0.02f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(18, 22, 58, 90)))
     _G.set_rounded_clip!(list, 10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
+    return nothing
+end
+
+function _glass_emit_all!(list::DrawList)::Nothing
+    rr = RoundedRect(10.0f0, 12.0f0, 40.0f0, 24.0f0, 6.0f0)
+    draw!(list, rr, _G.GradientFill(rgba(255, 0, 0, 200), rgba(0, 0, 255, 100), 1.5707964f0, true))
+    draw!(list, rr, _G.GradientStroke(rgba(255, 255, 255, 120), rgba(255, 255, 255, 10), 1.0f0, 0.7853982f0))
+    _glass_emit_unimplemented!(list)
     return nothing
 end
 
@@ -29,19 +34,19 @@ function _glass_emit_base!(list::DrawList)::Nothing
     return nothing
 end
 
-# Same scene as _glass_emit_base!, with every glass command inserted between the real commands
-# (including while a scissor clip is active).
+# Same scene as _glass_emit_base!, with unimplemented glass commands (0x12-0x15) inserted
+# between the real commands (including while a scissor clip is active).
 function _glass_emit_mixed!(list::DrawList)::Nothing
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Fill(rgba(220, 60, 60)))
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, RoundedRect(30.0f0, 4.0f0, 28.0f0, 18.0f0, 5.0f0), Fill(rgba(40, 180, 110, 200)))
     set_clip!(list, 4.0f0, 24.0f0, 50.0f0, 20.0f0)
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     draw!(list, Circle(30.0f0, 34.0f0, 14.0f0), Fill(rgba(56, 189, 248)))
     draw!(list, RoundedRect(8.0f0, 26.0f0, 44.0f0, 16.0f0, 4.0f0), Stroke(rgba(250, 204, 21), 2.0f0))
     reset_clip!(list)
-    _glass_emit_all!(list)
+    _glass_emit_unimplemented!(list)
     return nothing
 end
 
@@ -222,7 +227,7 @@ end
     @test ok_color
 end
 
-@testset "Glass commands: backends ignore them until their layer lands" begin
+@testset "Glass commands: backends ignore unimplemented kinds (0x12-0x15)" begin
     atlas = empty_sdf_atlas()
     w, h = 64, 48
     base = DrawList(64)

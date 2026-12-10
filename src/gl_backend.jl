@@ -372,6 +372,128 @@ function _tess_stroke_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Fl
     return nothing
 end
 
+@inline function _grad_vertex_color(gp::_GradientParams, vx::Float32, vy::Float32)::UInt32
+    return first(_gradient_eval_argb(gp, _gradient_t(gp, vx, vy)))
+end
+
+function _tess_fill_gradient_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                   rad::Float32, c0::ColorRGBA, c1::ColorRGBA,
+                                   angle_q8::UInt8, sx::Float32, sy::Float32)::Nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+    (color_a(c0) == 0x00000000 && color_a(c1) == 0x00000000) && return nothing
+
+    x2, x2_end = sx > 0.0f0 ? _px_snap_span(x, x + w, sx) : (x, x + w)
+    y2, y2_end = sy > 0.0f0 ? _px_snap_span(y, y + h, sy) : (y, y + h)
+    w2 = x2_end - x2
+    h2 = y2_end - y2
+    (w2 <= 0.0f0 || h2 <= 0.0f0) && return nothing
+
+    gp = _gradient_params(x2, y2, w2, h2, c0, c1, angle_q8)
+    r = clamp(_glass_mag(rad), 0.0f0, min(w2 * 0.5f0, h2 * 0.5f0))
+    if r < 0.5f0
+        _ensure_verts!(m, 4)
+        _ensure_indices!(m, 6)
+        a = _push_v!(m, x2,     y2,     0.0f0, 0.0f0, _grad_vertex_color(gp, x2,     y2),     0.0f0)
+        b = _push_v!(m, x2_end, y2,     0.0f0, 0.0f0, _grad_vertex_color(gp, x2_end, y2),     0.0f0)
+        c = _push_v!(m, x2_end, y2_end, 0.0f0, 0.0f0, _grad_vertex_color(gp, x2_end, y2_end), 0.0f0)
+        d = _push_v!(m, x2,     y2_end, 0.0f0, 0.0f0, _grad_vertex_color(gp, x2,     y2_end), 0.0f0)
+        _push_tri!(m, a, b, c)
+        _push_tri!(m, a, c, d)
+        return nothing
+    end
+
+    arc = clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
+    n_ring = 4 * (arc + 1)
+    _ensure_verts!(m, n_ring + 1)
+    _ensure_indices!(m, n_ring * 3)
+    ccol = first(_gradient_eval_argb(gp, 0.5f0))
+    center = _push_v!(m, x2 + w2 * 0.5f0, y2 + h2 * 0.5f0, 0.0f0, 0.0f0, ccol, 0.0f0)
+    first_v = UInt32(m.vcount)
+    corners = (
+        (x2 + w2 - r, y2 + r,      -1.5707963f0),
+        (x2 + w2 - r, y2 + h2 - r,  0.0f0),
+        (x2 + r,      y2 + h2 - r,  1.5707963f0),
+        (x2 + r,      y2 + r,       3.1415927f0),
+    )
+    step = 1.5707963f0 / Float32(arc)
+    for c_idx in 1:4
+        cx, cy, a0 = corners[c_idx]
+        for k in 0:arc
+            ang = a0 + Float32(k) * step
+            vx = cx + cos(ang) * r
+            vy = cy + sin(ang) * r
+            _push_v!(m, vx, vy, 0.0f0, 0.0f0, _grad_vertex_color(gp, vx, vy), 0.0f0)
+        end
+    end
+    for i in 0:(n_ring - 1)
+        v0 = first_v + UInt32(i)
+        v1 = first_v + UInt32(i + 1 == n_ring ? 0 : i + 1)
+        _push_tri!(m, center, v0, v1)
+    end
+    return nothing
+end
+
+function _tess_stroke_gradient_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                             rad::Float32, width::Float32, c0::ColorRGBA, c1::ColorRGBA,
+                                             angle_q8::UInt8, sx::Float32, sy::Float32)::Nothing
+    sw = _glass_mag(width)
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h) || sw <= 0.0f0) && return nothing
+    (color_a(c0) == 0x00000000 && color_a(c1) == 0x00000000) && return nothing
+
+    x2, w2 = _px_snap_axis(x, w, sx)
+    y2, h2 = _px_snap_axis(y, h, sy)
+    (w2 <= 0.0f0 || h2 <= 0.0f0) && return nothing
+    s_stroke = (sx > 0.0f0 && sy > 0.0f0) ? min(sx, sy) : max(sx, sy)
+    sw2 = _px_snap_width(sw, s_stroke)
+
+    gp = _gradient_params(x2, y2, w2, h2, c0, c1, angle_q8)
+    r = clamp(_glass_mag(rad), 0.0f0, min(w2 * 0.5f0, h2 * 0.5f0))
+    hw = sw2 * 0.5f0
+    r_in = max(r - hw, 0.0f0)
+    r_out = r + hw
+    arc = clamp(unsafe_trunc(Int, floor(r_out * 0.45f0)) + 4, 4, 12)
+    n_ring = 4 * (arc + 1)
+    _ensure_verts!(m, n_ring * 2)
+    _ensure_indices!(m, n_ring * 6)
+    base = UInt32(m.vcount)
+
+    in_x0 = r >= hw ? (x2 + r)      : min(x2 + hw, x2 + w2 * 0.5f0)
+    in_x1 = r >= hw ? (x2 + w2 - r) : max(x2 + w2 - hw, x2 + w2 * 0.5f0)
+    in_y0 = r >= hw ? (y2 + r)      : min(y2 + hw, y2 + h2 * 0.5f0)
+    in_y1 = r >= hw ? (y2 + h2 - r) : max(y2 + h2 - hw, y2 + h2 * 0.5f0)
+
+    corners = (
+        (x2 + w2 - r, y2 + r,      in_x1, in_y0, -1.5707963f0),
+        (x2 + w2 - r, y2 + h2 - r, in_x1, in_y1,  0.0f0),
+        (x2 + r,      y2 + h2 - r, in_x0, in_y1,  1.5707963f0),
+        (x2 + r,      y2 + r,      in_x0, in_y0,  3.1415927f0),
+    )
+    step = 1.5707963f0 / Float32(arc)
+    for c_idx in 1:4
+        ocx, ocy, icx, icy, a0 = corners[c_idx]
+        for k in 0:arc
+            ang = a0 + Float32(k) * step
+            ca = cos(ang); sa = sin(ang)
+            vx_in = icx + ca * r_in; vy_in = icy + sa * r_in
+            vx_out = ocx + ca * r_out; vy_out = ocy + sa * r_out
+            _push_v!(m, vx_in,  vy_in,  0.0f0, 0.0f0, _grad_vertex_color(gp, vx_in,  vy_in),  0.0f0)
+            _push_v!(m, vx_out, vy_out, 0.0f0, 0.0f0, _grad_vertex_color(gp, vx_out, vy_out), 0.0f0)
+        end
+    end
+    for i in 0:(n_ring - 1)
+        j = (i + 1 == n_ring) ? 0 : (i + 1)
+        in0  = base + UInt32(2 * i)
+        out0 = base + UInt32(2 * i + 1)
+        in1  = base + UInt32(2 * j)
+        out1 = base + UInt32(2 * j + 1)
+        _push_tri!(m, in0, out0, out1)
+        _push_tri!(m, in0, out1, in1)
+    end
+    return nothing
+end
+
 function _tess_bitmap_glyph!(m::MeshBuffer, gx::Float32, gy::Float32, scale::Float32, code::UInt8, col::UInt32)::Nothing
     bits = glyph_bitmap(code)
     bits == UInt64(0) && return nothing
@@ -561,6 +683,12 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
         elseif k == CMD_RESET_CLIP
             _flush_batch!(mesh)
             mesh.cur_has_clip = false
+        elseif k == CMD_FILL_GRADIENT_RECT
+            _tess_fill_gradient_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4,
+                                       cmd.color, _f32_to_color(cmd.p5), cmd.extra, sx, sy)
+        elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+            _tess_stroke_gradient_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux,
+                                                 cmd.color, _f32_to_color(cmd.p5), cmd.extra, sx, sy)
         end
     end
     _flush_batch!(mesh)

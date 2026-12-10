@@ -802,6 +802,185 @@ function rasterize!(fb::Framebuffer, r::Rect, tex::Texture2D,
     return nothing
 end
 
+# ---------------------------------------------------------------------------
+# Glassmorphism gradients (ADR-0015; unexported until PR 08)
+# ---------------------------------------------------------------------------
+
+@inline function _blend_grad_px!(pixels::Vector{UInt32}, row_off::Int, x::Int, y::Int,
+                                 gp::_GradientParams, row_proj::Float32,
+                                 dither::Bool, dist::Float32)::Nothing
+    dist >= 0.5f0 && return nothing
+    px = Float32(x) + 0.5f0
+    t = clamp(((px - gp.cx) * gp.dx + row_proj) * gp.inv_span + 0.5f0, 0.0f0, 1.0f0)
+    d = dither ? _glass_dither(x, y) : 0.0f0
+    src, ga = _gradient_eval_argb(gp, t, d)
+    ga == 0x00000000 && return nothing
+    eff_a = dist <= -0.5f0 ? ga : cov_alpha(ga, 0.5f0 - dist)
+    if eff_a > 0x00000000
+        idx = row_off + x + 1
+        @inbounds pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+    end
+    return nothing
+end
+
+function _rasterize_gradient_fill!(fb::Framebuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                   radius::Float32, c0::ColorRGBA, c1::ColorRGBA,
+                                   angle_q8::UInt8, dither::Bool)::Nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+    (color_a(c0) == 0x00000000 && color_a(c1) == 0x00000000) && return nothing
+
+    rad = clamp(_glass_mag(radius), 0.0f0, min(w * 0.5f0, h * 0.5f0))
+    gp = _gradient_params(x, y, w, h, c0, c1, angle_q8)
+    c = fb.clip
+    fb_w = Int(fb.width)
+    pixels = fb.pixels
+
+    if rad < 0.5f0
+        x0 = _clamp_i32_floor(x + 0.5f0, c.x0, c.x1)
+        y0 = _clamp_i32_floor(y + 0.5f0, c.y0, c.y1)
+        x1 = _clamp_i32_floor(x + w + 0.5f0, x0, c.x1)
+        y1 = _clamp_i32_floor(y + h + 0.5f0, y0, c.y1)
+        (x0 >= x1 || y0 >= y1) && return nothing
+
+        @inbounds for py_i in Int(y0):(Int(y1) - 1)
+            row_off = py_i * fb_w
+            row_proj = (Float32(py_i) + 0.5f0 - gp.cy) * gp.dy
+            for px_i in Int(x0):(Int(x1) - 1)
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, -1.0f0)
+            end
+        end
+        return nothing
+    end
+
+    x0 = _clamp_i32_floor(x - 1.0f0, c.x0, c.x1)
+    y0 = _clamp_i32_floor(y - 1.0f0, c.y0, c.y1)
+    x1 = _clamp_i32_ceil(x + w + 1.0f0, x0, c.x1)
+    y1 = _clamp_i32_ceil(y + h + 1.0f0, y0, c.y1)
+    (x0 >= x1 || y0 >= y1) && return nothing
+
+    cx = x + w * 0.5f0
+    cy = y + h * 0.5f0
+    bx = w * 0.5f0 - rad
+    by = h * 0.5f0 - rad
+
+    in_x0 = _clamp_i32_ceil(x + rad, x0, x1)
+    in_x1 = _clamp_i32_floor(x + w - rad, in_x0, x1)
+    flat_x0 = _clamp_i32_ceil(x + 1.0f0, x0, x1)
+    flat_x1 = _clamp_i32_floor(x + w - 1.0f0, flat_x0, x1)
+
+    @inbounds for py_i in Int(y0):(Int(y1) - 1)
+        row_off = py_i * fb_w
+        py = Float32(py_i) + 0.5f0
+        dy = abs(py - cy) - by
+        oy = max(dy, 0.0f0)
+        oy2 = oy * oy
+        row_proj = (py - gp.cy) * gp.dy
+        if oy == 0.0f0
+            for px_i in Int(x0):(Int(flat_x0) - 1)
+                dx = abs(Float32(px_i) + 0.5f0 - cx) - bx
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, max(dx, dy) - rad)
+            end
+            for px_i in Int(flat_x0):(Int(flat_x1) - 1)
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, -1.0f0)
+            end
+            for px_i in Int(flat_x1):(Int(x1) - 1)
+                dx = abs(Float32(px_i) + 0.5f0 - cx) - bx
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, max(dx, dy) - rad)
+            end
+        else
+            for px_i in Int(x0):(Int(in_x0) - 1)
+                dx = abs(Float32(px_i) + 0.5f0 - cx) - bx
+                ox = max(dx, 0.0f0)
+                dist = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, dist)
+            end
+            d_mid = dy - rad
+            if d_mid < 0.5f0
+                for px_i in Int(in_x0):(Int(in_x1) - 1)
+                    _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, d_mid)
+                end
+            end
+            for px_i in Int(in_x1):(Int(x1) - 1)
+                dx = abs(Float32(px_i) + 0.5f0 - cx) - bx
+                ox = max(dx, 0.0f0)
+                dist = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, dist)
+            end
+        end
+    end
+    return nothing
+end
+
+function _rasterize_gradient_stroke!(fb::Framebuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                                     radius::Float32, width::Float32, c0::ColorRGBA, c1::ColorRGBA,
+                                     angle_q8::UInt8, dither::Bool)::Nothing
+    sw = _glass_mag(width)
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h) || sw <= 0.0f0) && return nothing
+    (color_a(c0) == 0x00000000 && color_a(c1) == 0x00000000) && return nothing
+
+    rad = clamp(_glass_mag(radius), 0.0f0, min(w * 0.5f0, h * 0.5f0))
+    half_w = sw * 0.5f0
+    pad = half_w + 1.0f0
+
+    c = fb.clip
+    x0 = _clamp_i32_floor(x - pad, c.x0, c.x1)
+    y0 = _clamp_i32_floor(y - pad, c.y0, c.y1)
+    x1 = _clamp_i32_ceil(x + w + pad, x0, c.x1)
+    y1 = _clamp_i32_ceil(y + h + pad, y0, c.y1)
+    (x0 >= x1 || y0 >= y1) && return nothing
+
+    gp = _gradient_params(x, y, w, h, c0, c1, angle_q8)
+    cx = x + w * 0.5f0
+    cy = y + h * 0.5f0
+    bx = w * 0.5f0 - rad
+    by = h * 0.5f0 - rad
+
+    hole_x0 = _clamp_i32_ceil(x + pad + rad * 0.35f0, x0, x1)
+    hole_x1 = _clamp_i32_floor(x + w - pad - rad * 0.35f0, hole_x0, x1)
+    hole_y0 = _clamp_i32_ceil(y + pad + rad * 0.35f0, y0, y1)
+    hole_y1 = _clamp_i32_floor(y + h - pad - rad * 0.35f0, hole_y0, y1)
+
+    fb_w = Int(fb.width)
+    pixels = fb.pixels
+
+    @inbounds for py_i in Int(y0):(Int(y1) - 1)
+        row_off = py_i * fb_w
+        py = Float32(py_i) + 0.5f0
+        dy = abs(py - cy) - by
+        oy = max(dy, 0.0f0)
+        oy2 = oy * oy
+        row_proj = (py - gp.cy) * gp.dy
+        in_hole_y = (py_i >= Int(hole_y0)) & (py_i < Int(hole_y1))
+        px_i = Int(x0)
+        x_end = Int(x1)
+        while px_i < x_end
+            if in_hole_y && px_i == Int(hole_x0) && hole_x0 < hole_x1
+                px_i = Int(hole_x1)
+                continue
+            end
+            dx = abs(Float32(px_i) + 0.5f0 - cx) - bx
+            ox = max(dx, 0.0f0)
+            sd = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+            dist = abs(sd) - half_w
+            _blend_grad_px!(pixels, row_off, px_i, py_i, gp, row_proj, dither, dist)
+            px_i += 1
+        end
+    end
+    return nothing
+end
+
+@inline function rasterize!(fb::Framebuffer, r::RoundedRect, s::GradientFill)::Nothing
+    return _rasterize_gradient_fill!(fb, r.x, r.y, r.w, r.h, r.radius, s.start, s.stop,
+                                     _pack_angle_q8(s.angle), s.dither)
+end
+
+@inline function rasterize!(fb::Framebuffer, r::RoundedRect, s::GradientStroke)::Nothing
+    return _rasterize_gradient_stroke!(fb, r.x, r.y, r.w, r.h, r.radius, s.width,
+                                       s.start, s.stop, _pack_angle_q8(s.angle), false)
+end
+
 const _EMPTY_TEXTURES = Texture2D[]
 
 @inline function _dispatch_cmd!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
@@ -847,6 +1026,14 @@ const _EMPTY_TEXTURES = Texture2D[]
         set_clip!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3)
     elseif k == CMD_RESET_CLIP
         reset_clip!(fb)
+    elseif k == CMD_FILL_GRADIENT_RECT
+        _rasterize_gradient_fill!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4,
+                                  cmd.color, _f32_to_color(cmd.p5), cmd.extra,
+                                  (cmd._pad1 & GLASS_FLAG_DITHER) != 0x00)
+    elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+        _rasterize_gradient_stroke!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux,
+                                    cmd.color, _f32_to_color(cmd.p5), cmd.extra,
+                                    (cmd._pad1 & GLASS_FLAG_DITHER) != 0x00)
     end
     return nothing
 end

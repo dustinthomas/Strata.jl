@@ -499,6 +499,90 @@ end
 end
 @inline _unpack_i8_px(q::UInt8)::Float32 = Float32(reinterpret(Int8, q))
 
+# Shared linear gradient & deterministic PCG dither helpers (ADR-0015 D2; unexported).
+struct _GradientParams
+    cx::Float32
+    cy::Float32
+    dx::Float32
+    dy::Float32
+    inv_span::Float32
+    r0::Float32
+    g0::Float32
+    b0::Float32
+    a0::Float32
+    dr::Float32
+    dg::Float32
+    db::Float32
+    da::Float32
+end
+
+@inline function _gradient_params(x::Float32, y::Float32, w::Float32, h::Float32,
+                                  c0::ColorRGBA, c1::ColorRGBA, angle_q8::UInt8)::_GradientParams
+    hw = w * 0.5f0
+    hh = h * 0.5f0
+    cx = x + hw
+    cy = y + hh
+    dx, dy = sincospi(Float32(angle_q8) * 0.0078125f0)
+    half_ext = abs(dx) * hw + abs(dy) * hh
+    inv_span = half_ext > 1.0f-6 ? (0.5f0 / half_ext) : 0.0f0
+    r0 = Float32(color_r(c0))
+    g0 = Float32(color_g(c0))
+    b0 = Float32(color_b(c0))
+    a0 = Float32(color_a(c0))
+    return _GradientParams(
+        cx, cy, dx, dy, inv_span,
+        r0, g0, b0, a0,
+        Float32(color_r(c1)) - r0,
+        Float32(color_g(c1)) - g0,
+        Float32(color_b(c1)) - b0,
+        Float32(color_a(c1)) - a0,
+    )
+end
+
+@inline function _gradient_t(gp::_GradientParams, px::Float32, py::Float32)::Float32
+    proj = (px - gp.cx) * gp.dx + (py - gp.cy) * gp.dy
+    t = proj * gp.inv_span + 0.5f0
+    return isfinite(t) ? clamp(t, 0.0f0, 1.0f0) : 0.0f0
+end
+
+@inline function _pcg_hash(v::UInt32)::UInt32
+    state = v * UInt32(747796405) + UInt32(2891336453)
+    word = ((state >> ((state >> UInt32(28)) + UInt32(4))) ⊻ state) * UInt32(277803737)
+    return (word >> UInt32(22)) ⊻ word
+end
+
+@inline function _glass_dither(px::UInt32, py::UInt32)::Float32
+    h = _pcg_hash(px + _pcg_hash(py))
+    return (Float32(h >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+end
+@inline _glass_dither(px::Int, py::Int)::Float32 = _glass_dither(px % UInt32, py % UInt32)
+
+@inline _quant_u8(v::Float32)::UInt32 = unsafe_trunc(UInt32, clamp(floor(v + 0.5f0), 0.0f0, 255.0f0))
+
+@inline function _gradient_eval_argb(gp::_GradientParams, t::Float32, dither::Float32 = 0.0f0)::Tuple{UInt32, UInt32}
+    r = _quant_u8(gp.r0 + gp.dr * t + dither)
+    g = _quant_u8(gp.g0 + gp.dg * t + dither)
+    b = _quant_u8(gp.b0 + gp.db * t + dither)
+    a = _quant_u8(gp.a0 + gp.da * t + dither)
+    return ((a << 24) | (r << 16) | (g << 8) | b, a)
+end
+
+@inline function _clamp_i32_floor(v::Float32, lo::Int32, hi::Int32)::Int32
+    isfinite(v) || return lo
+    fv = floor(v)
+    fv <= Float32(lo) && return lo
+    fv >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, fv)
+end
+
+@inline function _clamp_i32_ceil(v::Float32, lo::Int32, hi::Int32)::Int32
+    isfinite(v) || return lo
+    fv = ceil(v)
+    fv <= Float32(lo) && return lo
+    fv >= Float32(hi) && return hi
+    return unsafe_trunc(Int32, fv)
+end
+
 # ---------------------------------------------------------------------------
 # Flat Reusable Command Buffer (Dear ImGui / Skia style)
 # Eliminates heterogeneous Vector{AbstractPrimitive} boxing & dynamic dispatch.
