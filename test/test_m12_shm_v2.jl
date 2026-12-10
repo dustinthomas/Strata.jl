@@ -305,21 +305,27 @@ end
         @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1 << 20), c17_b)
 
         if !Sys.iswindows()
-            # Truncated POSIX shm backing: header declares good_lay.total_bytes, backing is only 320 bytes
-            name = "/strata_trunc_test_" * string(getpid())
-            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), name, Strata._SHM_O_CREAT | Strata._SHM_O_RDWR, UInt32(0o600))
+            # Truncated POSIX shm backing: header declares trunc_lay.total_bytes (> 196 KiB,
+            # exceeding even macOS ARM64's 16 KiB page-rounded ftruncate), backing is only 320 B
+            trunc_spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 128, tex_h = 128,
+                                 table_rows = 2, table_cols = 2, table_cell_bytes = 24, rpc_slots = 2)
+            trunc_lay = compute_shm_layout(trunc_spec)
+            @test trunc_lay.total_bytes > Int64(ccall(:getpagesize, Cint, ()))
+            name = Strata._shm_unique_name("v2trunc")
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
             @test fd >= Cint(0)
             try
-                ccall(:ftruncate, Cint, (Cint, Int64), fd, Strata.SHM_HEADER_BYTES)
+                @test ccall(:ftruncate, Cint, (Cint, Int64), fd, Strata.SHM_HEADER_BYTES) == Cint(0)
+                @test Strata._shm_posix_fd_size(fd) < trunc_lay.total_bytes
                 p = ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
                           C_NULL, Csize_t(Strata.SHM_HEADER_BYTES), Cint(3), Cint(1), fd, Int64(0))
                 @test p != Ptr{Cvoid}(-1)
                 if p != Ptr{Cvoid}(-1)  # never memset/store through MAP_FAILED
                     bp = Ptr{UInt8}(p)
                     ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), p, Cint(0), Csize_t(Strata.SHM_HEADER_BYTES))
-                    unsafe_store!(Ptr{ShmSpec}(bp + Strata.SHM_OFF_SPEC), good)
+                    unsafe_store!(Ptr{ShmSpec}(bp + Strata.SHM_OFF_SPEC), trunc_spec)
                     unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_VERSION), UInt64(SHM_VERSION))
-                    unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_TOTAL_BYTES), UInt64(good_lay.total_bytes))
+                    unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_TOTAL_BYTES), UInt64(trunc_lay.total_bytes))
                     Core.Intrinsics.atomic_pointerset(Ptr{UInt64}(bp + Strata.SHM_OFF_MAGIC), SHM_MAGIC, :release)
                     ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), p, Csize_t(Strata.SHM_HEADER_BYTES))
                     ccall(:close, Cint, (Cint,), fd)

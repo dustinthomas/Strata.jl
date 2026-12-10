@@ -198,14 +198,24 @@ end
         @test Strata._SHM_O_RDWR == Cint(0x0002)
         @test Strata._SHM_O_CREAT == (Sys.isapple() ? Cint(0x0200) : Cint(0x0040))
         @test Strata._SHM_O_EXCL == (Sys.isapple() ? Cint(0x0800) : Cint(0x0080))
-        @test Strata._SHM_POSIX_NAME_MAX == (Sys.isapple() ? 30 : 255)
-        for tag in ("a", "trunc", "wbpidlive", "x"^80)
+        @test Strata._SHM_POSIX_NAME_MAX == (Sys.isapple() ? 31 : 255)
+        for tag in ("a", "trunc", "wbpidlive", "x"^(Strata._SHM_POSIX_NAME_MAX + 50))
             nm = Strata._shm_unique_name(tag)
             @test startswith(nm, "/strata_")
-            @test ncodeunits(nm) <= 30
+            @test ncodeunits(nm) <= Strata._SHM_POSIX_NAME_MAX
         end
+        # UTF-8 multi-byte truncation never splits a codepoint
+        nm_u2 = Strata._shm_unique_name("é"^Strata._SHM_POSIX_NAME_MAX)
+        @test isvalid(nm_u2) && ncodeunits(nm_u2) <= Strata._SHM_POSIX_NAME_MAX && ncodeunits(nm_u2) >= Strata._SHM_POSIX_NAME_MAX - 1
+        nm_u4 = Strata._shm_unique_name("😀"^Strata._SHM_POSIX_NAME_MAX)
+        @test isvalid(nm_u4) && ncodeunits(nm_u4) <= Strata._SHM_POSIX_NAME_MAX && ncodeunits(nm_u4) >= Strata._SHM_POSIX_NAME_MAX - 3
         @test Strata._shm_unique_name("t") != Strata._shm_unique_name("t")
-        @test Strata._shm_check_posix_name_length("/" * "a"^(Strata._SHM_POSIX_NAME_MAX - 1)) === nothing
+        ok_lim = try
+            Strata._shm_check_posix_name_length("/" * "a"^(Strata._SHM_POSIX_NAME_MAX - 1)) === nothing
+        catch
+            false
+        end
+        @test ok_lim
         if !Sys.iswindows()
             err = try
                 Strata._shm_check_posix_name_length("/" * "a"^Strata._SHM_POSIX_NAME_MAX)
@@ -215,6 +225,59 @@ end
             end
             @test err isa ErrorException
             @test occursin("bytes", err.msg)
+        end
+    end
+
+    function _k_shm_open_fcs(f, types)
+        ci = code_lowered(f, types)[1]
+        out = Expr[]
+        for ex in ci.code
+            fc = if ex isa Expr && ex.head == :foreigncall
+                ex
+            elseif ex isa Expr && ex.head == :(=) && ex.args[2] isa Expr && ex.args[2].head == :foreigncall
+                ex.args[2]
+            else
+                nothing
+            end
+            fc !== nothing && fc.args[1] == QuoteNode(:shm_open) && push!(out, fc)
+        end
+        return out
+    end
+
+    @testset "PR58 killers" begin
+        if !Sys.iswindows()
+            @testset "shm_open is declared variadic (nreq == 2)" begin
+                raw = _k_shm_open_fcs(Strata._shm_posix_open_create_raw, (String,))
+                att = _k_shm_open_fcs(Strata._shm_os_open, (String, Bool, Int64, UInt32))
+                @test length(raw) == 2
+                @test length(att) == 1
+                @test all(fc -> fc.args[4] == 2, vcat(raw, att))
+            end
+            @testset "name-length guard reached from create and attach" begin
+                long = "/" * "a"^Strata._SHM_POSIX_NAME_MAX   # one byte over the limit
+                for create in (true, false)
+                    err = try
+                        Strata._shm_os_open(long, create, Int64(4096), UInt32(0)); nothing
+                    catch e
+                        e
+                    end
+                    @test err isa ErrorException
+                    @test err isa ErrorException && occursin("limit on this OS", err.msg)
+                end
+            end
+            @testset "boundary: exactly at limit is accepted (Test Failed, not Error)" begin
+                ok = try
+                    Strata._shm_check_posix_name_length("/" * "a"^(Strata._SHM_POSIX_NAME_MAX - 1)); true
+                catch
+                    false
+                end
+                @test ok
+            end
+        end
+        @testset "unique name: pid embedded, full-width truncation" begin
+            nm = Strata._shm_unique_name("x"^(Strata._SHM_POSIX_NAME_MAX + 50))
+            @test occursin("_" * string(getpid()) * "_", nm)
+            @test ncodeunits(nm) == Strata._SHM_POSIX_NAME_MAX
         end
     end
 
@@ -273,7 +336,17 @@ end
             p_raw = Ptr{UInt8}(0)
             try
                 @test ccall(:ftruncate, Cint, (Cint, Int64), fd, Int64(4096)) == Cint(0)
-                @test Strata._shm_posix_fd_size(fd) == Int64(4096)
+                fd_sz = Strata._shm_posix_fd_size(fd)
+                if Sys.isapple()
+                    # macOS xnu rounds POSIX shm ftruncate up to PAGE_SIZE (16 KiB on Apple Silicon)
+                    pg = Int64(ccall(:getpagesize, Cint, ()))
+                    @test pg > Int64(0)
+                    @test fd_sz >= Int64(4096)
+                    @test fd_sz % pg == Int64(0)
+                    @test fd_sz < lay_512.total_bytes
+                else
+                    @test fd_sz == Int64(4096)
+                end
                 p_raw = Ptr{UInt8}(ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
                                          C_NULL, Csize_t(4096), Strata._SHM_PROT_RW, Strata._SHM_MAP_SHARED, fd, Int64(0)))
                 @test Ptr{Cvoid}(p_raw) != Strata._SHM_MAP_FAILED && p_raw != C_NULL
@@ -374,6 +447,8 @@ end
             ir_create = string(code_lowered(Strata._shm_posix_open_create, (String,))[1])
             @test occursin("_shm_posix_open_create_raw", ir_create)
             @test occursin(":fchmod", ir_create)
+            @test occursin("_shm_posix_fstat", ir_create)
+            @test occursin("_shm_owner_ok", ir_create)
 
             src_txt = read(joinpath(@__DIR__, "..", "src", "shm_bridge.jl"), String)
             idx_attach_fn = findfirst("function shm_attach(", src_txt)
@@ -422,10 +497,14 @@ end
                         ok_s, uid_s, mode_s, sz_s = Strata._shm_posix_fstat(h.fd)
                         @assert ok_s
                         @assert uid_s == ccall(:geteuid, UInt32, ())
-                        @assert (mode_s & UInt32(0o777)) == UInt32(0o600) "Expected 0600 under umask=\$(string(um, base=8)), got \$(string(mode_s & 0o777, base=8))"
+                        expected_mode = Sys.isapple() ? (UInt32(0o600) & ~um) : UInt32(0o600)
+                        @assert (mode_s & UInt32(0o077)) == UInt32(0) "Group/other bits set under umask=\$(string(um, base=8)): \$(string(mode_s & 0o777, base=8))"
+                        @assert (mode_s & UInt32(0o777)) == expected_mode "Expected \$(string(expected_mode, base=8)) under umask=\$(string(um, base=8)), got \$(string(mode_s & 0o777, base=8))"
                         @assert sz_s >= Strata.compute_shm_layout(spec).total_bytes
-                        peer = shm_attach(nm)
-                        shm_close!(peer)
+                        if !Sys.isapple() || (expected_mode & UInt32(0o600)) == UInt32(0o600)
+                            peer = shm_attach(nm)
+                            shm_close!(peer)
+                        end
                     finally
                         shm_close!(h)
                     end
@@ -475,7 +554,12 @@ end
                     h_new = shm_create(excl_name, spec_p)
                     try
                         @test unsafe_load(Ptr{UInt64}(p_old)) == canary
-                        @test stat(Base.RawFD(h_new.fd)).inode != ino_old
+                        if Sys.isapple()
+                            # xnu pshm_stat leaves st_ino == 0; distinct magic vs intact canary proves separate backing
+                            @test Strata._shm_atomic_load(h_new.base_ptr, Strata.SHM_OFF_MAGIC) == SHM_MAGIC
+                        else
+                            @test stat(Base.RawFD(h_new.fd)).inode != ino_old
+                        end
                         peer_new = shm_attach(excl_name)
                         shm_close!(peer_new)
                     finally
@@ -513,15 +597,28 @@ end
 
                 # 4. Pre-created 0666 permissions => shm_attach rejects it
                 perm_name = Strata._shm_unique_name("perm0666")
-                fd_perm = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
-                                perm_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
+                fd_perm = if Sys.isapple()
+                    old_u = ccall(:umask, UInt32, (UInt32,), UInt32(0o000))
+                    try
+                        ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
+                              perm_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o666))
+                    finally
+                        ccall(:umask, UInt32, (UInt32,), old_u)
+                    end
+                else
+                    ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
+                          perm_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
+                end
                 @test fd_perm >= Cint(0)
                 try
                     @test ccall(:ftruncate, Cint, (Cint, Int64), fd_perm, lay_p.total_bytes) == Cint(0)
-                    rc_fc = Sys.isapple() ?
-                        ccall(:fchmod, Cint, (Cint, UInt16), fd_perm, UInt16(0o666)) :
-                        ccall(:fchmod, Cint, (Cint, UInt32), fd_perm, UInt32(0o666))
-                    @test rc_fc == Cint(0)
+                    if Sys.isapple()
+                        ok_p, _, mode_p, _ = Strata._shm_posix_fstat(fd_perm)
+                        @test ok_p && (mode_p & UInt32(0o077)) != UInt32(0)
+                    else
+                        rc_fc = ccall(:fchmod, Cint, (Cint, UInt32), fd_perm, UInt32(0o666))
+                        @test rc_fc == Cint(0)
+                    end
                     err_perm = try
                         shm_attach(perm_name)
                         nothing
@@ -806,7 +903,12 @@ end
                     # Stale segment left by SIGKILLed host is recovered cleanly on next shm_create with a fresh inode
                     rec = shm_create(host_kill_name, spec_rec)
                     try
-                        @test stat(Base.RawFD(rec.fd)).inode != ino_before_kill
+                        if Sys.isapple()
+                            # xnu pshm_stat leaves st_ino == 0; verify fresh valid header on recovered segment
+                            @test Strata._shm_atomic_load(rec.base_ptr, Strata.SHM_OFF_MAGIC) == SHM_MAGIC
+                        else
+                            @test stat(Base.RawFD(rec.fd)).inode != ino_before_kill
+                        end
                         peer = shm_attach(host_kill_name)
                         try
                             shm_writer_scalars(peer)[1] = 99.0

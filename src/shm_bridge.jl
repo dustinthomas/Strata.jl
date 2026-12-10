@@ -19,9 +19,10 @@ ShmRole, SHM_HOST, SHM_WORKER
 const _SHM_O_RDWR   = Cint(0x0002)
 const _SHM_O_CREAT  = Sys.isapple() ? Cint(0x0200) : Cint(0x0040)
 const _SHM_O_EXCL   = Sys.isapple() ? Cint(0x0800) : Cint(0x0080)
-# macOS PSHMNAMLEN = 31: POSIX shm names must be <= 30 bytes including the leading '/'
-# (longer names fail shm_open with ENAMETOOLONG). Linux allows NAME_MAX (255).
-const _SHM_POSIX_NAME_MAX = Sys.isapple() ? 30 : 255
+# macOS xnu posix_shm defines PSHMNAMLEN = 31 and copies PSHMNAMLEN + 1 bytes
+# (31 bytes including the leading '/', plus NUL; longer names fail with ENAMETOOLONG).
+# Linux allows NAME_MAX (255).
+const _SHM_POSIX_NAME_MAX = Sys.isapple() ? 31 : 255
 const _SHM_CREATE_MODE = UInt32(0o600)
 const _SHM_EPERM    = Cint(1)
 const _SHM_EACCES   = Cint(13)
@@ -129,15 +130,31 @@ const _SHM_NAME_SEQ = Threads.Atomic{Int}(0)
 """
     _shm_unique_name(tag::String) -> String
 
-Process-unique POSIX shared-memory name `"/strata_<tag>_<pid>_<seq>"` that always fits the
-macOS 30-byte limit (`tag` is truncated to fit). Used by tests.
+Process-unique POSIX shared-memory name `"/strata_<tag>_<pid>_<seq>"` that fits
+`_SHM_POSIX_NAME_MAX` (`tag` is truncated to fit without splitting a UTF-8 codepoint).
+Used by tests.
 """
 function _shm_unique_name(tag::String)::String
     seq = string(Threads.atomic_add!(_SHM_NAME_SEQ, 1) + 1)
     pid = string(getpid())
     fixed = ncodeunits("/strata_") + 1 + ncodeunits(pid) + 1 + ncodeunits(seq)
-    room = max(0, 30 - fixed)
-    t = String(codeunits(tag)[1:min(ncodeunits(tag), room)])
+    room = max(0, _SHM_POSIX_NAME_MAX - fixed)
+    n = ncodeunits(tag)
+    t = if room == 0
+        ""
+    elseif n <= room
+        tag
+    else
+        # Avoid splitting a multi-byte UTF-8 codepoint at byte boundary `room`
+        cut = room
+        if (codeunit(tag, cut + 1) & 0xc0) == 0x80
+            while cut > 0 && (codeunit(tag, cut) & 0xc0) == 0x80
+                cut -= 1
+            end
+            cut > 0 && (cut -= 1)
+        end
+        cut > 0 ? String(codeunits(tag)[1:cut]) : ""
+    end
     return "/strata_" * t * "_" * pid * "_" * seq
 end
 
@@ -286,13 +303,27 @@ end
 
 function _shm_posix_open_create(norm_name::String)::Cint
     fd = _shm_posix_open_create_raw(norm_name)
-    rc_chmod = Sys.isapple() ?
-        ccall(:fchmod, Cint, (Cint, UInt16), fd, UInt16(_SHM_CREATE_MODE)) :
-        ccall(:fchmod, Cint, (Cint, UInt32), fd, _SHM_CREATE_MODE)
-    if rc_chmod != Cint(0)
-        ccall(:close, Cint, (Cint,), fd)
-        ccall(:shm_unlink, Cint, (Cstring,), norm_name)
-        error("fchmod failed")
+    if Sys.isapple()
+        # On xnu, fchmod on a shm_open fd fails (EINVAL / unsupported). The 0600 mode
+        # passed to shm_open is masked by umask (never wider than 0600); verify owner
+        # and no group/other bits via fstat and fail closed otherwise.
+        ok, uid, mode, _ = _shm_posix_fstat(fd)
+        euid = _shm_current_euid()
+        if !ok || !_shm_owner_ok(uid, mode, euid)
+            ccall(:close, Cint, (Cint,), fd)
+            ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+            error(!ok ? "fstat failed on shared-memory descriptor" :
+                  (uid != euid ?
+                   "Shared-memory object is owned by another user" :
+                   "Shared-memory object has insecure permissions (expected 0600)"))
+        end
+    else
+        rc_chmod = ccall(:fchmod, Cint, (Cint, UInt32), fd, _SHM_CREATE_MODE)
+        if rc_chmod != Cint(0)
+            ccall(:close, Cint, (Cint,), fd)
+            ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+            error("fchmod failed")
+        end
     end
     return fd
 end
