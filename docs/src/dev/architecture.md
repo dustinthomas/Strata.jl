@@ -9,7 +9,7 @@ CurrentModule = Strata
 Strata enforces a strict 3-layer inward dependency boundary, verified mechanically by the `Clean Architecture Dependency Rule` testset in `test/runtests.jl`:
 
 1. **Core (zero I/O, zero `ccall`/`@ccall`, zero `Framebuffer`, zero `GLBackend`, zero `SDL_`):**
-   `types.jl`, `snapshot.jl`, `font.jl`, `drawlist.jl`, `font_atlas.jl`, `widgets.jl`, `ui_state.jl`, `ui_overlays.jl`, `ui_plots.jl`, `ui_heatmap.jl`, `ui_icons.jl`, `ui_dock.jl`, `dev_state.jl`, `layout_engine.jl`, `ui_containers.jl`, `ui_widgets.jl`, `ui_table.jl`, `ui_controls.jl`, `ui_chrome.jl`, `ui_desktop.jl`, `ui_code_editor.jl`, `ui_file_dialog.jl`, `ui_dev.jl`, `ui_designer.jl`, `sgui_format.jl`, `sgui_codegen.jl`, `dev_protocol.jl`, `shm_protocol.jl`, `live_edit.jl`.
+   `types.jl`, `snapshot.jl`, `font.jl`, `drawlist.jl`, `font_atlas.jl`, `widgets.jl`, `ui_state.jl`, `ui_overlays.jl`, `ui_plots.jl`, `ui_heatmap.jl`, `ui_icons.jl`, `ui_dock.jl`, `dev_state.jl`, `layout_engine.jl`, `ui_containers.jl`, `ui_glass.jl`, `ui_widgets.jl`, `ui_table.jl`, `ui_controls.jl`, `ui_chrome.jl`, `ui_desktop.jl`, `ui_code_editor.jl`, `ui_file_dialog.jl`, `ui_dev.jl`, `ui_designer.jl`, `sgui_format.jl`, `sgui_codegen.jl`, `dev_protocol.jl`, `shm_protocol.jl`, `live_edit.jl`.
 2. **Adapters (Font & Rendering Backends):**
    `platform.jl`, `ttf_atlas.jl` (FreeType SDF atlas + `SGF2` disk cache), `rasterizer.jl` (single-thread CPU), `tiled_rasterizer.jl` (tiled multi-thread CPU), `gl_backend.jl` (OpenGL 3.3 Core), `png_export.jl`.
 3. **Platform Shell & App:**

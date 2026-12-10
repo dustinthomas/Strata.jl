@@ -194,3 +194,30 @@ end_overlays!(ui, list)
 
 **Key Takeaways:**
 - [`begin_canvas!`](@ref) automatically pushes the widget's clip rectangle so shapes never bleed into adjacent panels.
+
+---
+
+## 6. Glass Panels
+
+**Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`).
+
+```julia
+style = glass_style(ui.theme)
+begin_glass_panel!(ui, style; padding = Edges(14.0f0), gap = 8.0f0, weight = 1.0f0)
+    ui_label!(ui, "Frosted Glass Container")
+end_container!(ui)
+
+# Leaf background in a ZStack:
+card_style = glass_style(ui.theme; reuse_backdrop = true)
+begin_zstack!(ui; weight = 1.0f0)
+    ui_glass_panel!(ui, card_style)
+    begin_vstack!(ui; padding = Edges(14.0f0))
+        ui_label!(ui, "Overlay Content")
+    end_container!(ui)
+end_container!(ui)
+```
+
+**Backend & Budget Semantics:**
+- **OpenGL 3.3 Core:** Captures and blurs the backdrop using Dual Kawase (with saturation, frost grain, and rounded SDF masking) before compositing the gradient tint and diagonal specular border.
+- **CPU & Tiled CPU:** Never blur (preserving tile independence and determinism); [`draw_glass!`](@ref) renders the analytic shadow/glow, flat tint fallback at `fallback_alpha`, gradient sheen, and specular border. Similarly, [`set_rounded_clip!`](@ref) masks corners on OpenGL and applies bounding-box scissor clipping on CPU/Tiled.
+- **Blur Budget & Snapshot Reuse:** OpenGL caps capturing backdrop blurs at `8` per frame; extra panels fall back to `fallback_alpha`. Set `reuse_backdrop = true` (e.g. `glass_style(ui.theme; reuse_backdrop = true)`) so sibling cards in the same layer reuse the previous blur snapshot.

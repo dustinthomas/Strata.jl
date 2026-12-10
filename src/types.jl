@@ -346,10 +346,9 @@ end
 end
 
 # ---------------------------------------------------------------------------
-# Glassmorphism primitives (ADR-0015, tracking issue #54)
+# Glassmorphism primitives & styles (ADR-0015, tracking issue #54)
 #
-# Unexported until the public API lands (PR 08 of the stack); reach them as Strata.X.
-# Every type is isbits. Each is encoded into the existing 36-byte DrawCommand:
+# Every type is isbits. Each primitive/style is encoded into the existing 36-byte DrawCommand:
 #
 #   CMD_FILL_GRADIENT_RECT            p0..p3 rect, p4 radius, p5 end color (ARGB bits),
 #                                     color = start color, extra = angle (q8), _pad1 bit0 = dither
@@ -373,7 +372,6 @@ const GLASS_BLUR_QUALITY_SHIFT = 0x01  # backdrop blur: extra bits 1-2 hold the 
 
 Two-stop linear gradient style for a [`RoundedRect`](@ref) (`isbits`). `angle` is in radians,
 measured so that `0` runs top to bottom and `pi/2` left to right; it is stored quantized to 256 steps.
-Unexported (ADR-0015).
 """
 struct GradientFill <: AbstractStyle
     start::ColorRGBA
@@ -387,7 +385,7 @@ end
     GradientStroke(start::ColorRGBA, stop::ColorRGBA, width::Float32, angle::Float32)
 
 Two-stop linear gradient stroke style for a [`RoundedRect`](@ref) (`isbits`), used for specular hairline
-borders. Angle convention as in `GradientFill`. Unexported (ADR-0015).
+borders. Angle convention as in `GradientFill`.
 """
 struct GradientStroke <: AbstractStyle
     start::ColorRGBA
@@ -401,7 +399,7 @@ end
 
 Analytic rounded-box drop shadow primitive (`isbits`) drawn with `Fill(color)`. The caster rect is
 `(x, y, w, h)`; `dx`/`dy` offset the shadow in whole pixels (clamped to -128..127). With `knockout`
-the caster interior is left clear so translucent glass is not darkened. Unexported (ADR-0015).
+the caster interior is left clear so translucent glass is not darkened.
 """
 struct DropShadow <: AbstractPrimitive
     x::Float32
@@ -420,7 +418,7 @@ end
     GlowRect(x, y, w, h, radius, blur, spread, knockout)
 
 Outer glow primitive (`isbits`) drawn with `Fill(color)`: the same shader as `DropShadow`
-with zero offset. Unexported (ADR-0015).
+with zero offset.
 """
 struct GlowRect <: AbstractPrimitive
     x::Float32
@@ -438,7 +436,7 @@ end
 
 Backdrop blur primitive (`isbits`) drawn with `Fill(tint)`. On OpenGL it blurs what was drawn behind
 the rounded rect; CPU backends draw the tint at `fallback_alpha` instead. `saturation` 1.0 is neutral,
-`quality` 0 means automatic, `reuse` re-uses the previous snapshot. Unexported (ADR-0015).
+`quality` 0 means automatic, `reuse` re-uses the previous snapshot.
 """
 struct BackdropBlur <: AbstractPrimitive
     x::Float32
@@ -457,7 +455,7 @@ end
 """
     RoundedClip(x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
 
-Rounded-rectangle clip primitive (`isbits`), emitted with `set_rounded_clip!`. Unexported (ADR-0015).
+Rounded-rectangle clip primitive (`isbits`), emitted with [`set_rounded_clip!`](@ref).
 """
 struct RoundedClip <: AbstractPrimitive
     x::Float32
@@ -469,6 +467,137 @@ end
 
 # Non-finite or negative magnitudes never reach a backend loop bound.
 @inline _glass_mag(v::Float32)::Float32 = (isfinite(v) && v > 0.0f0) ? v : 0.0f0
+
+"""
+    GlassStyle(; tint, blur_radius, saturation, grain, radius, border_hi, border_lo, border_width, shadow_color, shadow_blur, shadow_dx, shadow_dy, shadow_spread, glow_color, glow_blur, glow_spread, fallback_alpha, blur_quality, reuse_backdrop)
+
+Concrete `isbits` style descriptor for frosted-glass panels ([`draw_glass!`](@ref),
+[`begin_glass_panel!`](@ref), [`ui_glass_panel!`](@ref)). Derive theme-matched defaults via
+[`glass_style`](@ref).
+
+# Fields & Defaults
+- `tint::ColorRGBA = rgba(24, 34, 56, 115)`: translucent tint composited over the blurred backdrop (and used for the gradient sheen).
+- `blur_radius::Float32 = 16.0f0`: Dual-Kawase backdrop blur radius in logical px on OpenGL (`0` skips backdrop blur).
+- `saturation::Float32 = 1.25f0`: backdrop saturation multiplier (`0.0..2.0`, `1.0` neutral; `NaN` sanitizes to `1.0`).
+- `grain::Float32 = 0.015f0`: frost noise amplitude (`0.0..0.1`).
+- `radius::Float32 = 12.0f0`: corner radius in logical px.
+- `border_hi::ColorRGBA = rgba(255, 255, 255, 118)`: top-left specular hairline color.
+- `border_lo::ColorRGBA = rgba(255, 255, 255, 10)`: bottom-right specular hairline color.
+- `border_width::Float32 = 1.0f0`: specular border width in logical px (`0` skips stroke).
+- `shadow_color::ColorRGBA = rgba(0, 0, 0, 96)`: drop shadow color (`alpha == 0` skips shadow).
+- `shadow_blur::Float32 = 18.0f0`: shadow blur radius in logical px.
+- `shadow_dx::Float32 = 0.0f0`, `shadow_dy::Float32 = 6.0f0`: shadow offset in logical px (clamped to `-128..127`).
+- `shadow_spread::Float32 = 0.0f0`: signed shadow spread in logical px.
+- `glow_color::ColorRGBA = rgba(0, 0, 0, 0)`: outer glow color (`alpha == 0` skips glow).
+- `glow_blur::Float32 = 0.0f0`: outer glow blur radius in logical px.
+- `glow_spread::Float32 = 0.0f0`: signed outer glow spread in logical px.
+- `fallback_alpha::UInt8 = 0xd8`: tint alpha used on CPU / Tiled CPU and over-budget OpenGL paths.
+- `blur_quality::UInt8 = 0x00`: Dual-Kawase level cap (`0x00` auto, `0x01..0x03` capped).
+- `reuse_backdrop::Bool = false`: reuse the previous backdrop blur snapshot for sibling cards in a layer.
+
+Non-finite and out-of-range numeric inputs are sanitized on construction (`0 B` allocation).
+"""
+struct GlassStyle
+    tint::ColorRGBA
+    blur_radius::Float32
+    saturation::Float32
+    grain::Float32
+    radius::Float32
+    border_hi::ColorRGBA
+    border_lo::ColorRGBA
+    border_width::Float32
+    shadow_color::ColorRGBA
+    shadow_blur::Float32
+    shadow_dx::Float32
+    shadow_dy::Float32
+    shadow_spread::Float32
+    glow_color::ColorRGBA
+    glow_blur::Float32
+    glow_spread::Float32
+    fallback_alpha::UInt8
+    blur_quality::UInt8
+    reuse_backdrop::Bool
+
+    @inline function GlassStyle(
+        tint::ColorRGBA,
+        blur_radius::Float32,
+        saturation::Float32,
+        grain::Float32,
+        radius::Float32,
+        border_hi::ColorRGBA,
+        border_lo::ColorRGBA,
+        border_width::Float32,
+        shadow_color::ColorRGBA,
+        shadow_blur::Float32,
+        shadow_dx::Float32,
+        shadow_dy::Float32,
+        shadow_spread::Float32,
+        glow_color::ColorRGBA,
+        glow_blur::Float32,
+        glow_spread::Float32,
+        fallback_alpha::UInt8,
+        blur_quality::UInt8,
+        reuse_backdrop::Bool,
+    )
+        sat = isfinite(saturation) ? clamp(saturation, 0.0f0, 2.0f0) : 1.0f0
+        gr = clamp(_glass_mag(grain), 0.0f0, 0.1f0)
+        sdx = isfinite(shadow_dx) ? clamp(shadow_dx, -128.0f0, 127.0f0) : 0.0f0
+        sdy = isfinite(shadow_dy) ? clamp(shadow_dy, -128.0f0, 127.0f0) : 0.0f0
+        ssp = isfinite(shadow_spread) ? shadow_spread : 0.0f0
+        gsp = isfinite(glow_spread) ? glow_spread : 0.0f0
+        return new(
+            tint,
+            _glass_mag(blur_radius),
+            sat,
+            gr,
+            _glass_mag(radius),
+            border_hi,
+            border_lo,
+            _glass_mag(border_width),
+            shadow_color,
+            _glass_mag(shadow_blur),
+            sdx,
+            sdy,
+            ssp,
+            glow_color,
+            _glass_mag(glow_blur),
+            gsp,
+            fallback_alpha,
+            min(blur_quality, 0x03),
+            reuse_backdrop,
+        )
+    end
+end
+
+@inline function GlassStyle(;
+    tint::ColorRGBA = rgba(24, 34, 56, 115),
+    blur_radius::Float32 = 16.0f0,
+    saturation::Float32 = 1.25f0,
+    grain::Float32 = 0.015f0,
+    radius::Float32 = 12.0f0,
+    border_hi::ColorRGBA = rgba(255, 255, 255, 118),
+    border_lo::ColorRGBA = rgba(255, 255, 255, 10),
+    border_width::Float32 = 1.0f0,
+    shadow_color::ColorRGBA = rgba(0, 0, 0, 96),
+    shadow_blur::Float32 = 18.0f0,
+    shadow_dx::Float32 = 0.0f0,
+    shadow_dy::Float32 = 6.0f0,
+    shadow_spread::Float32 = 0.0f0,
+    glow_color::ColorRGBA = rgba(0, 0, 0, 0),
+    glow_blur::Float32 = 0.0f0,
+    glow_spread::Float32 = 0.0f0,
+    fallback_alpha::UInt8 = 0xd8,
+    blur_quality::UInt8 = 0x00,
+    reuse_backdrop::Bool = false,
+)
+    return GlassStyle(
+        tint, blur_radius, saturation, grain, radius,
+        border_hi, border_lo, border_width,
+        shadow_color, shadow_blur, shadow_dx, shadow_dy, shadow_spread,
+        glow_color, glow_blur, glow_spread,
+        fallback_alpha, blur_quality, reuse_backdrop,
+    )
+end
 
 # Bits-in-Float32 transport: the value is only ever copied/reinterpreted, never used in arithmetic.
 @inline _color_to_f32(c::ColorRGBA)::Float32 = reinterpret(Float32, c.argb)

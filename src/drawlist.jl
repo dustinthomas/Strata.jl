@@ -133,8 +133,7 @@ Push a `CMD_RESET_CLIP` command into `list` to restore full-viewport scissor cli
 end
 
 # ---------------------------------------------------------------------------
-# Glassmorphism draw commands (ADR-0015, tracking issue #54). Unexported until PR 08 of the stack:
-# CPU, Tiled and OpenGL backends ignore these kinds until their layer lands.
+# Glassmorphism draw commands (ADR-0015, tracking issue #54)
 # ---------------------------------------------------------------------------
 
 @inline function draw!(list::DrawList, r::RoundedRect, s::GradientFill)::Nothing
@@ -185,7 +184,7 @@ end
     set_rounded_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)
     set_rounded_clip!(list::DrawList, c::RoundedClip)
 
-Push a `CMD_SET_ROUNDED_CLIP` command into `list` (`0 B` allocation). Unexported (ADR-0015).
+Push a `CMD_SET_ROUNDED_CLIP` command into `list` (`0 B` allocation).
 """
 @inline function set_rounded_clip!(list::DrawList, x::Float32, y::Float32, w::Float32, h::Float32, radius::Float32)::Nothing
     push_cmd!(list, DrawCommand(
@@ -197,6 +196,85 @@ end
 
 @inline function set_rounded_clip!(list::DrawList, c::RoundedClip)::Nothing
     return set_rounded_clip!(list, c.x, c.y, c.w, c.h, c.radius)
+end
+
+const _GLASS_SPECULAR_ANGLE = Float32(pi / 4)
+
+@inline function _glass_tint_gradient(tint::ColorRGBA, has_blur::Bool)::Tuple{ColorRGBA, ColorRGBA}
+    r = Int(color_r(tint))
+    g = Int(color_g(tint))
+    b = Int(color_b(tint))
+    a = Int(color_a(tint))
+    r_hi = UInt8(min(255, r + ((255 - r) * 46) >> 8))
+    g_hi = UInt8(min(255, g + ((255 - g) * 46) >> 8))
+    b_hi = UInt8(min(255, b + ((255 - b) * 46) >> 8))
+    if has_blur
+        a_hi = UInt8(clamp((a + 3) >> 2, 1, 48))
+        return (rgba(r_hi, g_hi, b_hi, a_hi), rgba(UInt8(r), UInt8(g), UInt8(b), 0x00))
+    end
+    return (rgba(r_hi, g_hi, b_hi, UInt8(a)), tint)
+end
+
+@inline function _glass_has_shadow(style::GlassStyle)::Bool
+    color_a(style.shadow_color) > 0x00 || return false
+    return _glass_mag(style.shadow_blur) > 0.0f0 ||
+           (isfinite(style.shadow_spread) && style.shadow_spread > 0.0f0) ||
+           (isfinite(style.shadow_dx) && style.shadow_dx != 0.0f0) ||
+           (isfinite(style.shadow_dy) && style.shadow_dy != 0.0f0)
+end
+
+@inline function _glass_has_glow(style::GlassStyle)::Bool
+    color_a(style.glow_color) > 0x00 || return false
+    return _glass_mag(style.glow_blur) > 0.0f0 ||
+           (isfinite(style.glow_spread) && style.glow_spread > 0.0f0)
+end
+
+"""
+    draw_glass!(list::DrawList, rect::Rect, style::GlassStyle) -> Nothing
+
+Emit the frosted-glass primitive sequence for `rect` into `list` (`0 B` allocation):
+
+1. Analytic drop shadow ([`DropShadow`](@ref), when `shadow_color` and shadow extent are non-zero)
+2. Outer glow ([`GlowRect`](@ref), when `glow_color` and glow extent are non-zero)
+3. Backdrop blur ([`BackdropBlur`](@ref), when `blur_radius > 0`)
+4. Gradient tint sheen ([`GradientFill`](@ref), when `color_a(style.tint) > 0`)
+5. Diagonal specular hairline border ([`GradientStroke`](@ref), when `border_width > 0` and border alpha is non-zero)
+
+Zero-size or non-finite rects and zero-alpha/zero-size parts are skipped deterministically.
+"""
+function draw_glass!(list::DrawList, rect::Rect, style::GlassStyle)::Nothing
+    (!isfinite(rect.x) || !isfinite(rect.y) || !isfinite(rect.w) || !isfinite(rect.h) ||
+     rect.w <= 0.0f0 || rect.h <= 0.0f0) && return nothing
+    rad = _glass_mag(style.radius)
+
+    if _glass_has_shadow(style)
+        draw!(list, DropShadow(rect.x, rect.y, rect.w, rect.h, rad,
+                               style.shadow_blur, style.shadow_spread,
+                               style.shadow_dx, style.shadow_dy, true),
+              Fill(style.shadow_color))
+    end
+    if _glass_has_glow(style)
+        draw!(list, GlowRect(rect.x, rect.y, rect.w, rect.h, rad,
+                             style.glow_blur, style.glow_spread, true),
+              Fill(style.glow_color))
+    end
+    has_blur = _glass_mag(style.blur_radius) > 0.0f0
+    if has_blur
+        draw!(list, BackdropBlur(rect.x, rect.y, rect.w, rect.h, rad,
+                                 style.blur_radius, style.grain, style.saturation,
+                                 style.fallback_alpha, style.blur_quality, style.reuse_backdrop),
+              Fill(style.tint))
+    end
+    if color_a(style.tint) > 0x00
+        c0, c1 = _glass_tint_gradient(style.tint, has_blur)
+        draw!(list, RoundedRect(rect.x, rect.y, rect.w, rect.h, rad),
+              GradientFill(c0, c1, 0.0f0, true))
+    end
+    if _glass_mag(style.border_width) > 0.0f0 && (color_a(style.border_hi) > 0x00 || color_a(style.border_lo) > 0x00)
+        draw!(list, RoundedRect(rect.x, rect.y, rect.w, rect.h, rad),
+              GradientStroke(style.border_hi, style.border_lo, style.border_width, _GLASS_SPECULAR_ANGLE))
+    end
+    return nothing
 end
 
 # ---------------------------------------------------------------------------
