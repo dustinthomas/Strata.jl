@@ -594,9 +594,15 @@
             has_ver_call = any(cts[1][1].code) do stmt
                 stmt isa Expr && stmt.head === :foreigncall || return false
                 fc = stmt.args[1]
-                if fc isa QuoteNode
-                    v = fc.value
-                    return v === :FT_Library_Version || (v isa Tuple && length(v) >= 1 && v[1] === :FT_Library_Version)
+                fc = fc isa QuoteNode ? fc.value : fc
+                if fc === :FT_Library_Version
+                    return true
+                elseif fc isa Tuple && !isempty(fc)
+                    a1 = fc[1]
+                    return a1 === :FT_Library_Version || (a1 isa QuoteNode && a1.value === :FT_Library_Version)
+                elseif fc isa Expr && fc.head === :tuple && !isempty(fc.args)
+                    a1 = fc.args[1]
+                    return a1 === :FT_Library_Version || (a1 isa QuoteNode && a1.value === :FT_Library_Version)
                 elseif fc isa Expr && fc.head === :call && length(fc.args) >= 2
                     a2 = fc.args[2]
                     return a2 === :FT_Library_Version || (a2 isa QuoteNode && a2.value === :FT_Library_Version)

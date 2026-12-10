@@ -460,9 +460,24 @@ end
                     cts = code_typed(fn, atypes; optimize = true)
                     @test length(cts) == 1
                     ir, _ = cts[1]
+                    function _m12_fc_sym_pipe(st)
+                        st isa Expr && st.head === :foreigncall || return nothing
+                        s = st.args[1]
+                        s = s isa QuoteNode ? s.value : s
+                        if s isa Symbol
+                            return s
+                        elseif s isa Expr && s.head === :tuple && !isempty(s.args)
+                            a = s.args[1]
+                            return a isa QuoteNode ? a.value : a
+                        elseif s isa Tuple && !isempty(s)
+                            a = s[1]
+                            return a isa QuoteNode ? a.value : a
+                        end
+                        return nothing
+                    end
                     for stmt in ir.code
                         stmt isa Expr && stmt.head === :foreigncall || continue
-                        sym = stmt.args[1] isa QuoteNode ? stmt.args[1].value : stmt.args[1]
+                        sym = _m12_fc_sym_pipe(stmt)
                         if sym === :pipe
                             pipe_calls += 1
                         elseif sym === :pipe2
@@ -780,7 +795,10 @@ end
                         return ref
                     end
                     _is_kill_fc(st) = st isa Expr && st.head === :foreigncall &&
-                                      (let s = st.args[1]; (s isa QuoteNode ? s.value : s) === :kill end)
+                                      (let s = st.args[1]; s = s isa QuoteNode ? s.value : s;
+                                           s === :kill || (s isa Expr && s.head === :tuple && !isempty(s.args) &&
+                                               (s.args[1] === :kill || (s.args[1] isa QuoteNode && s.args[1].value === :kill))) ||
+                                           (s isa Tuple && !isempty(s) && (s[1] === :kill || (s[1] isa QuoteNode && s[1].value === :kill))) end)
                     _is_arg2(x) = x == Core.SlotNumber(2) || x == Core.Argument(2)
                     _is_pid_pred(c) = (c isa GlobalRef && c.mod === Strata && c.name === :_kill_tree_pid_ok) ||
                                       c === Strata._kill_tree_pid_ok
@@ -1335,10 +1353,24 @@ end
             cts = code_typed(Strata._platform_kill_tree_linux!, (Cint, Vector{UInt8}); optimize = true)
             @test length(cts) == 1
             ir, _ = cts[1]
+            function _m12_fc_sym_budget(st)
+                st isa Expr && st.head === :foreigncall || return nothing
+                s = st.args[1]
+                s = s isa QuoteNode ? s.value : s
+                if s isa Symbol
+                    return s
+                elseif s isa Expr && s.head === :tuple && !isempty(s.args)
+                    a = s.args[1]
+                    return a isa QuoteNode ? a.value : a
+                elseif s isa Tuple && !isempty(s)
+                    a = s[1]
+                    return a isa QuoteNode ? a.value : a
+                end
+                return nothing
+            end
             fc_indices(sym_name::Symbol) = [
                 i for (i, st) in enumerate(ir.code)
-                if st isa Expr && st.head === :foreigncall &&
-                   ((st.args[1] isa QuoteNode ? st.args[1].value : st.args[1]) === sym_name)
+                if _m12_fc_sym_budget(st) === sym_name
             ]
             hrtime_idxs = fc_indices(:jl_hrtime)
             opendir_idxs = fc_indices(:opendir)
