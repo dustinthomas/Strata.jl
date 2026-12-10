@@ -55,21 +55,7 @@ function save_png_compressed!(path::String, fb::Framebuffer)::Nothing
     return nothing
 end
 
-function record_mp4!(path::String, w::Int, h::Int, nframes::Int, render_frame_fn!::F; fps::Int = 24)::Nothing where {F}
-    @assert iseven(w) && iseven(h) "yuv420p requires even dimensions"
-    fb = Framebuffer(w, h)
-    list = DrawList(32768)
-    cmd = `ffmpeg -y -loglevel error -f rawvideo -pix_fmt bgra -s $(w)x$(h) -r $(fps) -i pipe:0 -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p -movflags +faststart $path`
-    open(cmd, "w") do io
-        for fi in 1:nframes
-            render_frame_fn!(fb, list, fi)
-            write(io, fb.pixels)
-        end
-    end
-    (isfile(path) && filesize(path) > 4000) || error("Invalid MP4 output: $path")
-    println("  [MP4] ", basename(path), " (", w, "x", h, ", ", nframes, " frames @ ", fps, "fps, ", round(filesize(path) / 1024; digits = 1), " KiB)")
-    return nothing
-end
+include(joinpath(@__DIR__, "media_encode.jl"))
 
 function render_ui_png!(path::String, w::Int, h::Int, atlas::SDFFontAtlas, ui::UIContext,
                         draw_ui_fn!::F; warmup::Int = 2, check_zero_alloc::Bool = false)::Nothing where {F}

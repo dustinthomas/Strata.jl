@@ -18,6 +18,7 @@ Subcommands:
   distro-test     Run Docker verification across Linux distros (all|rocky|debian|ubuntu|fedora|arch|opensuse)
   docs            Build and verify Documenter.jl HTML documentation in docs/build/
   docs-assets     Generate reproducible PNG screenshots and MP4 clips for the User Manual
+  gallery-assets  Generate scripted MP4 + WebP assets for the Showcase Gallery
   trim            Build juliac --trim=safe standalone binary and smoke-check it
   crap [args...]  Compute per-method CRAP scores (CC + LCOV coverage; Core <= 30)
   mutate [args..] Run scoped AST mutation testing on a pure-logic src/ file
@@ -39,6 +40,7 @@ Subcommands:
   plife-trim      Build juliac --trim=safe standalone ParticleLife binary and smoke-check it
   hmi [args...]   Launch the Vacuum & Thermal Process HMI (uses build/strata_hmi if built)
   hmi-trim        Build juliac --trim=safe standalone Process HMI binary and smoke-check it
+  element-viewer  Launch the Periodic Table Element Viewer
   studio [args..] Launch Strata Studio / Inspector (uses build/strata_studio if built)
   studio-trim     Build juliac --trim=safe standalone Studio binary and smoke-check it
   shm-lab [args]  Launch ShmWorkbench (trimmed UI + stock-Julia worker; uses build/strata_shm_workbench if built)
@@ -419,6 +421,10 @@ case "$cmd" in
             exec julia --startup-file=no --project=. examples/process_hmi.jl --backend=gl "$@"
         fi
         ;;
+    element-viewer)
+        shift
+        exec julia --startup-file=no --project=. examples/element_viewer.jl --backend=gl "$@"
+        ;;
     studio-trim)
         run_in_clean_tmp strata_trim_run julia --startup-file=no --project=. scripts/build_studio_trimmed.jl
         check_zero_alloc_headless "trimmed studio cpu" \
@@ -491,6 +497,10 @@ case "$cmd" in
     docs-assets)
         shift
         julia --startup-file=no --project=. docs/generate_assets.jl "$@"
+        ;;
+    gallery-assets)
+        shift
+        julia --startup-file=no --project=. docs/gallery/record.jl "$@"
         ;;
     package)
         shift
