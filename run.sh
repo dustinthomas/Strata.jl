@@ -38,6 +38,8 @@ Subcommands:
   vtools-trim     Build juliac --trim=safe standalone Vacuum Tools binary and smoke-check it
   plife [args..]  Launch the ParticleLife 2D Simulation (uses build/strata_plife if built)
   plife-trim      Build juliac --trim=safe standalone ParticleLife binary and smoke-check it
+  starship [args] Launch the Glassmorphism Starship Console (uses build/strata_starship if built)
+  starship-trim   Build juliac --trim=safe standalone Starship Console binary and smoke-check it
   hmi [args...]   Launch the Vacuum & Thermal Process HMI (uses build/strata_hmi if built)
   hmi-trim        Build juliac --trim=safe standalone Process HMI binary and smoke-check it
   element-viewer  Launch the Periodic Table Element Viewer
@@ -404,6 +406,21 @@ case "$cmd" in
             exec ./build/strata_plife --backend=gl "$@"
         else
             exec julia --startup-file=no --project=. examples/particle_life.jl --backend=gl "$@"
+        fi
+        ;;
+    starship-trim)
+        run_in_clean_tmp strata_trim_run julia --startup-file=no --project=. scripts/build_starship_trimmed.jl
+        check_live_headless "trimmed starship cpu" 20 0 \
+            ./build/strata_starship --headless --backend=cpu --frames=20
+        check_live_headless "trimmed starship gl" 20 0 \
+            ./build/strata_starship --headless --backend=gl --frames=20
+        ;;
+    starship)
+        shift
+        if [[ -x "./build/strata_starship" ]]; then
+            exec ./build/strata_starship --backend=gl "$@"
+        else
+            exec julia --startup-file=no --project=. examples/starship_console.jl --backend=gl "$@"
         fi
         ;;
     hmi-trim)
