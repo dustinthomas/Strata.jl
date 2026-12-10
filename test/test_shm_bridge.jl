@@ -330,6 +330,23 @@ end
             @test Strata._SHM_CREATE_MODE == UInt32(0o600)
             ci_raw = code_lowered(Strata._shm_posix_open_create_raw, (String,))[1]
             shm_open_modes = Any[]
+            # Julia 1.12 lowers ccall(:shm_open, ...) to QuoteNode(:shm_open);
+            # Julia 1.13 lowers it to Expr(:tuple, QuoteNode(:shm_open)).
+            _shm_foreigncall_sym(fc) = begin
+                t = fc.args[1]
+                t = t isa QuoteNode ? t.value : t
+                if t isa Symbol
+                    t
+                elseif t isa Expr && t.head === :tuple && !isempty(t.args)
+                    s = t.args[1]
+                    s isa QuoteNode ? s.value : (s isa Symbol ? s : nothing)
+                elseif t isa Tuple && !isempty(t)
+                    s = t[1]
+                    s isa QuoteNode ? s.value : (s isa Symbol ? s : nothing)
+                else
+                    nothing
+                end
+            end
             for ex in ci_raw.code
                 fc = if ex isa Expr && ex.head == :foreigncall
                     ex
@@ -338,7 +355,7 @@ end
                 else
                     nothing
                 end
-                if fc !== nothing && fc.args[1] == QuoteNode(:shm_open)
+                if fc !== nothing && _shm_foreigncall_sym(fc) === :shm_open
                     m_unsafe = resolve_slot(ci_raw.code, fc.args[8])
                     m_cconv = (m_unsafe isa Expr && m_unsafe.head == :call) ? resolve_slot(ci_raw.code, m_unsafe.args[3]) : nothing
                     m_val = (m_cconv isa Expr && m_cconv.head == :call) ? resolve_slot(ci_raw.code, m_cconv.args[3]) : nothing

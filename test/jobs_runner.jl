@@ -296,8 +296,12 @@ function run_test_jobs(;
 
     try
         if !fixture_mode
-            # Precompile Strata once before spawning parallel workers so workers hit warm caches.
-            pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e "using Pkg; Pkg.precompile()"`; dir = root_abs)
+            # Precompile the active project package and its direct non-sysimage dependencies
+            # explicitly. In Julia 1.13, bare `Pkg.precompile()` (strict=false) exits 0 even
+            # when the active project fails to precompile, whereas `strict=true` would fail on
+            # unrelated unused transitive dependencies in Manifest.toml.
+            pre_script = "using Pkg; ctx = Pkg.Types.Context(); pkgs = String[n for (n, u) in ctx.env.project.deps if !Base.in_sysimage(Base.PkgId(u, n))]; (ctx.env.pkg !== nothing && !Base.in_sysimage(Base.PkgId(ctx.env.pkg.uuid, ctx.env.pkg.name))) && push!(pkgs, ctx.env.pkg.name); isempty(pkgs) ? Pkg.precompile() : Pkg.precompile(pkgs)"
+            pre_cmd = Cmd(`$julia_exe --startup-file=no --project=$root_abs -e $pre_script`; dir = root_abs)
             pre_lp = _load_path_with_stdlib()
             if pre_lp !== nothing
                 pre_cmd = addenv(pre_cmd, "JULIA_LOAD_PATH" => pre_lp)
