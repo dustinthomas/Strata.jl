@@ -60,6 +60,28 @@ end
     @test !occursin("\"unaware\"", body)
     @test !occursin("SDL_SetHint,", body)
 
+    # Behavioral check of the default priority: SDL_HINT_DEFAULT lets the
+    # SDL_WINDOWS_DPI_SCALING environment variable win, so "0" is a real opt-out.
+    # Hints do not need SDL_Init. The hint is reset (not SDL_ClearHints) so other
+    # hints set earlier in this process survive.
+    gethint(n) = (p = Strata.@_sdl_ccall(:SDL_GetHint, Cstring, (Cstring,), n);
+                  p == C_NULL ? nothing : unsafe_string(p))
+    resethint() = Strata.@_sdl_ccall(:SDL_ResetHint, Cint, (Cstring,), "SDL_WINDOWS_DPI_SCALING")
+    old_env = get(ENV, "SDL_WINDOWS_DPI_SCALING", nothing)
+    try
+        delete!(ENV, "SDL_WINDOWS_DPI_SCALING")
+        resethint()
+        Strata._sdl_win_arm_dpi_scaling!()
+        @test gethint("SDL_WINDOWS_DPI_SCALING") == "1"    # armed by default
+        resethint()
+        ENV["SDL_WINDOWS_DPI_SCALING"] = "0"
+        Strata._sdl_win_arm_dpi_scaling!()
+        @test gethint("SDL_WINDOWS_DPI_SCALING") == "0"    # env opt-out wins at DEFAULT priority
+    finally
+        old_env === nothing ? delete!(ENV, "SDL_WINDOWS_DPI_SCALING") : (ENV["SDL_WINDOWS_DPI_SCALING"] = old_env)
+        resethint()
+    end
+
     # The OpenGL window arms the hint before the first SDL_Init, and passes
     # its hidden flag. The CPU window path stays out until its framebuffer is
     # drawable-sized (RenderCopy would otherwise nearest-neighbor stretch it).
@@ -74,6 +96,9 @@ end
     arm_at = findfirst("_sdl_arm_dpi_scaling!", gl_body)
     init_at = findfirst("SDL_Init", gl_body)
     @test arm_at !== nothing && init_at !== nothing && last(arm_at) < first(init_at)
+    # The call site forwards its own `hidden` argument (not a literal true/false),
+    # so a hidden GL window never opts into DPI scaling. Lowered IR shows "(%N)(hidden)".
+    @test occursin(r"_sdl_arm_dpi_scaling!\n[^\n]*\(%\d+\)\(hidden\)", gl_body)
     cpu_body = ""
     for n in names(Strata; all = true)
         startswith(string(n), "#sdl_create_window#") || continue
