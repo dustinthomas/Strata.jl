@@ -23,7 +23,7 @@ using TOML
 const CODE_WS_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".toml", ".py", ".ps1"])
 const UNIX_LF_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".md", ".toml", ".py"])
 const TEXT_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".md", ".toml", ".py", ".ps1"])
-const KEEP_A_CHANGELOG_CATS = Set(["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"])
+const KEEP_A_CHANGELOG_CATS = Set(["Breaking", "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"])
 const PLACEHOLDER_DOMAINS = Set(["example.com", "example.org", "example.net", "localhost", "invalid"])
 const BUILTIN_ROOTS = Set(["Base", "Core", "Main"])
 const GIT_TIMEOUT_SEC = 30.0
