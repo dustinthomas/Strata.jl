@@ -1,6 +1,11 @@
 using Documenter
 using Strata
 
+include(joinpath(@__DIR__, "gallery", "generate_pages.jl"))
+
+const PRETTY_URLS = get(ENV, "CI", "false") == "true"
+const GALLERY_PAGES = generate_gallery_pages!(; prettyurls = PRETTY_URLS)
+
 DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata); recursive = true)
 
 makedocs(
@@ -12,7 +17,7 @@ makedocs(
     doctest = true,
     warnonly = false,
     format = Documenter.HTML(
-        prettyurls = get(ENV, "CI", "false") == "true",
+        prettyurls = PRETTY_URLS,
         canonical = "https://dustinthomas.github.io/Strata.jl/stable",
         edit_link = "master",
         assets = ["assets/custom.css", "assets/custom.js"],
@@ -21,6 +26,10 @@ makedocs(
     ),
     pages = [
         "Home" => "index.md",
+        "Gallery" => [
+            "Showcase Gallery" => "gallery/index.md",
+            GALLERY_PAGES...,
+        ],
         "User Manual" => [
             "Getting Started" => "getting_started.md",
             "Live Editing from the REPL" => "guides/live_editing.md",
@@ -60,4 +69,5 @@ deploydocs(
     # stable -> newest release, v#.# -> latest patch per minor (0.x), dev -> master
     versions = ["stable" => "v^", "v#.#", "dev" => "dev"],
     push_preview = false,
+    forcepush = true,
 )
