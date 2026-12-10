@@ -1,4 +1,122 @@
-[... earlier output omitted: 119 lines, 7678 characters dropped from the start ...]
+using Test
+using Strata
+
+# Pkg.test sets JULIA_LOAD_PATH to the test env and drops stdlib. The stock
+# worker imports LinearAlgebra, which stays out of the root project.
+_shm_test_stdlib_env(body::Function) = withenv("JULIA_LOAD_PATH" => nothing) do
+    return body()
+end
+
+@testset "M9-S1..S3: Zero-Copy Shared-Memory Worker Bridge (ShmBridge)" begin
+    @testset "M9-S1: Pure-Core ShmSpec, ShmLayout & ShmCommand" begin
+        @test isbitstype(ShmCommand)
+        @test sizeof(ShmCommand) == 64
+        @test isbitstype(ShmSpec)
+        @test isbitstype(ShmSlotMeta)
+        @test isbitstype(ShmLayout)
+
+        spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 32, tex_h = 32, log_cap_bytes = 500, cmd_ring_cap = 12)
+        @test spec.log_cap_bytes == Int32(512)
+        @test spec.cmd_ring_cap == Int32(16)
+        lay = compute_shm_layout(spec)
+        @test lay.cmd_ring_offset >= Strata.SHM_HEADER_BYTES
+        @test lay.log_ring_offset >= lay.cmd_ring_offset + lay.cmd_ring_bytes
+        @test lay.slot_offsets[1] >= lay.log_ring_offset + lay.log_ring_bytes
+        @test lay.slot_offsets[2] == lay.slot_offsets[1] + lay.slot_stride
+        @test lay.slot_offsets[3] == lay.slot_offsets[2] + lay.slot_stride
+        @test lay.total_bytes >= lay.slot_offsets[3] + lay.slot_stride
+
+        @test shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(lay.total_bytes), spec)
+        @test !shm_validate_header(UInt64(0x1234), UInt64(SHM_VERSION), UInt64(lay.total_bytes), spec)
+        @test !shm_validate_header(SHM_MAGIC, UInt64(99), UInt64(lay.total_bytes), spec)
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(64), spec)
+        bad_neg_series = ShmSpec(Int32(8), Int32(-1), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0))
+        bad_cmd_pow2   = ShmSpec(Int32(8), Int32(2),  Int32(64), Int32(32), Int32(32), Int32(512), Int32(12), Int32(0))
+        bad_log_pow2   = ShmSpec(Int32(8), Int32(2),  Int32(64), Int32(32), Int32(32), Int32(300), Int32(16), Int32(0))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_neg_series)
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_cmd_pow2)
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_log_pow2)
+
+        # Upper-bound & checked-arithmetic validation (no InexactError on typemax)
+        bad_typemax_tex = ShmSpec(Int32(8), Int32(2), Int32(64), typemax(Int32), typemax(Int32), Int32(512), Int32(16), Int32(0))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64), bad_typemax_tex)
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Strata.SHM_MAX_SCALARS + Int32(1), Int32(2), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Strata.SHM_MAX_SERIES + Int32(1), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Int32(2), Strata.SHM_MAX_SERIES_LEN + Int32(1), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Int32(2), Int32(64), Strata.SHM_MAX_TEX_DIM + Int32(1), Int32(32), Int32(512), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Strata.SHM_MAX_TEX_DIM + Int32(1), Int32(512), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Int32(32), Strata.SHM_MAX_LOG_CAP_BYTES * Int32(2), Int32(16), Int32(0)))
+        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
+                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Int32(32), Int32(512), Strata.SHM_MAX_CMD_RING_CAP * Int32(2), Int32(0)))
+        max_spec = ShmSpec(Strata.SHM_MAX_SCALARS, Strata.SHM_MAX_SERIES, Strata.SHM_MAX_SERIES_LEN,
+                           Strata.SHM_MAX_TEX_DIM, Strata.SHM_MAX_TEX_DIM, Strata.SHM_MAX_LOG_CAP_BYTES, Strata.SHM_MAX_CMD_RING_CAP, Int32(0))
+        max_lay = compute_shm_layout(max_spec)
+        @test shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(max_lay.total_bytes), max_spec)
+
+        @test Strata._shm_checked_align64(Int64(-1)) == (false, Int64(0))
+        @test Strata._shm_checked_align64(typemax(Int64)) == (false, Int64(0))
+        @test Strata._shm_checked_mul_add_align64(Int64(0), typemax(Int64), Int64(2)) == (false, Int64(0))
+        @test Strata._shm_checked_mul_add_align64(typemax(Int64), Int64(1), Int64(1)) == (false, Int64(0))
+        @test Strata._shm_checked_slot_stride(bad_typemax_tex)[1] == false
+        @test Strata._shm_checked_total_bytes(bad_typemax_tex)[1] == false
+
+        @test !shm_is_alive(UInt64(0), UInt64(1000), UInt64(500))
+        @test shm_is_alive(UInt64(900), UInt64(1000), UInt64(500))
+        @test !shm_is_alive(UInt64(400), UInt64(1000), UInt64(500))
+    end
+
+    @testset "M9-S2: In-Memory Triple-Buffer Slabs, CmdRing & LogRing (0 B/frame)" begin
+        spec = ShmSpec(; n_scalars = 6, n_series = 2, series_len = 32, tex_w = 16, tex_h = 16, log_cap_bytes = 256, cmd_ring_cap = 8)
+        host, worker = shm_create_inmemory(spec; series_labels = ["Wave 1", "Wave 2"])
+
+        @test shm_worker_status(host) == SHM_STATUS_BOOTING
+        shm_worker_heartbeat!(worker, SHM_STATUS_READY)
+        @test shm_worker_status(host) == SHM_STATUS_READY
+        @test shm_worker_pid(host) == Int64(getpid())
+        @test shm_worker_alive(host)
+        shm_host_heartbeat!(host)
+
+        # Publish 2 frames from worker -> acquire on host
+        @test !shm_acquire!(host)
+        for frame in 1:3
+            sc = shm_writer_scalars(worker)
+            xs = shm_writer_xs(worker)
+            y1 = shm_writer_ys(worker, 1)
+            y2 = shm_writer_ys(worker, 2)
+            tex = shm_writer_texture(worker)
+            sc[1] = Float64(frame) * 1.5
+            xs[1] = -1.0; xs[end] = 1.0
+            y1[1] = Float64(frame) * 0.25
+            y2[1] = Float64(frame) * -0.5
+            tex.pixels[1] = rgba(UInt8(frame * 40), 0x80, 0xff).argb
+            shm_writer_set_meta!(worker, Float64(frame) * 0.1, Int64(frame), Int32(32), Int32(1))
+            shm_publish!(worker)
+        end
+        @test shm_acquire!(host)
+        m = shm_reader_meta(host)
+        @test m.step_count == Int64(3)
+        @test m.sim_time ≈ 0.3
+        @test shm_reader_scalars(host)[1] ≈ 4.5
+        @test shm_reader_ys(host, 1)[1] ≈ 0.75
+        @test shm_reader_ys(host, 2)[1] ≈ -1.5
+        @test shm_reader_texture(host).pixels[1] == rgba(UInt8(120), 0x80, 0xff).argb
+        views = shm_reader_plot_views(host)
+        @test length(views) == 2 && views[1].label == "Wave 1"
+        @test !shm_acquire!(host)
+
+        # Steady-state 0 allocations on UI read, cmd send, and empty log drain
+        lb = LogBuffer(64)
+        @test (@allocated shm_acquire!(host)) == 0
+        @test (@allocated shm_drain_logs!(host, lb)) == 0
+        @test (@allocated shm_reader_meta(host)) == 0
+        @test (@allocated shm_reader_plot_views(host)) == 0
+        @test (@allocated shm_reader_texture(host)) == 0
 
         # ShmCmdRing FIFO + full-ring backpressure
         for k in 1:8

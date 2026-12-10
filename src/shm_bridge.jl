@@ -1,4 +1,696 @@
-[... earlier output omitted: 693 lines, 30606 characters dropped from the start ...]
+# Cross-Process Zero-Copy Shared-Memory Worker Bridge (`M9-S2` & `M9-S3`, Platform Shell).
+# POSIX shm_open/mmap/shm_unlink & Windows CreateFileMappingA/MapViewOfFile
+# with wait-free triple-buffered slabs, SPSC ShmCmdRing & UTF-8 LogRing (0 B/frame).
+
+@enum ShmRole::UInt8 begin
+    SHM_HOST   = 0x00
+    SHM_WORKER = 0x01
+end
+"""
+    ShmRole
+    SHM_HOST
+    SHM_WORKER
+
+Process role (`UInt8` enum) for [`ShmBridge`](@ref) (`SHM_HOST` creates/reads; `SHM_WORKER` attaches/writes).
+"""
+ShmRole, SHM_HOST, SHM_WORKER
+
+# `open(2)` flag values differ per OS: Linux O_CREAT=0x0040/O_EXCL=0x0080, macOS 0x0200/0x0800.
+const _SHM_O_RDWR   = Cint(0x0002)
+const _SHM_O_CREAT  = Sys.isapple() ? Cint(0x0200) : Cint(0x0040)
+const _SHM_O_EXCL   = Sys.isapple() ? Cint(0x0800) : Cint(0x0080)
+# macOS PSHMNAMLEN = 31: POSIX shm names must be <= 30 bytes including the leading '/'
+# (longer names fail shm_open with ENAMETOOLONG). Linux allows NAME_MAX (255).
+const _SHM_POSIX_NAME_MAX = Sys.isapple() ? 30 : 255
+const _SHM_CREATE_MODE = UInt32(0o600)
+const _SHM_EPERM    = Cint(1)
+const _SHM_EACCES   = Cint(13)
+const _SHM_EEXIST   = Cint(17)
+const _SHM_PROT_RW  = Cint(3)  # PROT_READ | PROT_WRITE
+const _SHM_MAP_SHARED = Cint(1)
+const _SHM_MAP_FAILED = Ptr{Cvoid}(-1)
+
+const _SHM_SEQ_MASK  = UInt64(0x1fffffffffffffff)
+const _SHM_DIRTY_BIT = UInt64(1) << 63
+const _SHM_IDX_MASK  = UInt64(3)
+
+const _WIN_INVALID_HANDLE                  = Ptr{Cvoid}(-1)
+const _WIN_ERROR_ALREADY_EXISTS            = UInt32(183)
+const _WIN_STARTF_USESTDHANDLES            = UInt32(0x00000100)
+const _WIN_CREATE_SUSPENDED                = UInt32(0x00000004)
+const _WIN_EXTENDED_STARTUPINFO_PRESENT    = UInt32(0x00080000)
+const _WIN_CREATE_NO_WINDOW                = UInt32(0x08000000)
+const _WIN_PROC_THREAD_ATTRIBUTE_HANDLE_LIST = Csize_t(0x00020002)
+const _WIN_JOB_OBJECT_EXTENDED_LIMIT_INFO  = Cint(9)
+const _WIN_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = UInt32(0x00002000)
+const _WIN_WAIT_OBJECT_0                   = UInt32(0x00000000)
+const _WIN_WAIT_TIMEOUT                    = UInt32(0x00000102)
+const _WIN_SYNCHRONIZE                     = UInt32(0x00100000)
+const _WIN_PROCESS_QUERY_LIMITED_INFORMATION = UInt32(0x1000)
+
+@inline function _shm_atomic_load(base::Ptr{UInt8}, off::Int64)::UInt64
+    return Core.Intrinsics.atomic_pointerref(Ptr{UInt64}(base + off), :acquire)
+end
+
+@inline function _shm_atomic_store!(base::Ptr{UInt8}, off::Int64, val::UInt64)::Nothing
+    Core.Intrinsics.atomic_pointerset(Ptr{UInt64}(base + off), val, :release)
+    return nothing
+end
+
+@inline function _shm_atomic_swap!(base::Ptr{UInt8}, off::Int64, val::UInt64)::UInt64
+    return Core.Intrinsics.atomic_pointerswap(Ptr{UInt64}(base + off), val, :sequentially_consistent)
+end
+
+@inline function _shm_atomic_load32(base::Ptr{UInt8}, off::Int64)::UInt32
+    return Core.Intrinsics.atomic_pointerref(Ptr{UInt32}(base + off), :acquire)
+end
+
+@inline function _shm_atomic_store32!(base::Ptr{UInt8}, off::Int64, val::UInt32)::Nothing
+    Core.Intrinsics.atomic_pointerset(Ptr{UInt32}(base + off), val, :release)
+    return nothing
+end
+
+@inline function _shm_atomic_load32_sc(base::Ptr{UInt8}, off::Int64)::UInt32
+    return Core.Intrinsics.atomic_pointerref(Ptr{UInt32}(base + off), :sequentially_consistent)
+end
+
+@inline function _shm_atomic_store32_sc!(base::Ptr{UInt8}, off::Int64, val::UInt32)::Nothing
+    Core.Intrinsics.atomic_pointerset(Ptr{UInt32}(base + off), val, :sequentially_consistent)
+    return nothing
+end
+
+"""
+    ShmBridge
+
+Zero-copy OS shared-memory triple-buffered IPC bridge (`shm_open` + `mmap` on POSIX, or in-memory
+for tests) connecting a `--trim=safe` UI host with a stock-Julia worker process (`0 B/frame`).
+"""
+mutable struct ShmBridge
+    name::String
+    role::ShmRole
+    spec::ShmSpec
+    layout::ShmLayout
+    fd::Cint
+    win_handle::Ptr{Cvoid}
+    win_job_handle::Ptr{Cvoid}
+    win_worker_handle::Ptr{Cvoid}
+    win_worker_pid::UInt32
+    base_ptr::Ptr{UInt8}
+    mapped_bytes::Int64
+    backing::Vector{UInt8}
+    is_open::Bool
+    owns_backing::Bool
+    write_idx::Int32
+    read_idx::Int32
+    prod_seq::UInt64
+    cons_seq::UInt64
+    cmd_seq::UInt64
+    rpc_seq::UInt64
+    rpc_lock::ReentrantLock
+    rpc_slot_consumed::Vector{UInt32}
+    slot_scalars::NTuple{3, Vector{Float64}}
+    slot_xs::NTuple{3, Vector{Float64}}
+    slot_ys::NTuple{3, Vector{Vector{Float64}}}
+    slot_tex::NTuple{3, Texture2D}
+    slot_plot_views::NTuple{3, Vector{PlotSeriesView}}
+    log_line_buf::Vector{UInt8}
+end
+
+function _shm_check_posix_name_length(norm_name::String)::Nothing
+    n = ncodeunits(norm_name)
+    n <= _SHM_POSIX_NAME_MAX || error(
+        "POSIX shared-memory name '$(norm_name)' is $(n) bytes; the limit on this OS is " *
+        "$(_SHM_POSIX_NAME_MAX) bytes including the leading '/'")
+    return nothing
+end
+
+const _SHM_NAME_SEQ = Threads.Atomic{Int}(0)
+
+"""
+    _shm_unique_name(tag::String) -> String
+
+Process-unique POSIX shared-memory name `"/strata_<tag>_<pid>_<seq>"` that always fits the
+macOS 30-byte limit (`tag` is truncated to fit). Used by tests.
+"""
+function _shm_unique_name(tag::String)::String
+    seq = string(Threads.atomic_add!(_SHM_NAME_SEQ, 1) + 1)
+    pid = string(getpid())
+    fixed = ncodeunits("/strata_") + 1 + ncodeunits(pid) + 1 + ncodeunits(seq)
+    room = max(0, 30 - fixed)
+    t = String(codeunits(tag)[1:min(ncodeunits(tag), room)])
+    return "/strata_" * t * "_" * pid * "_" * seq
+end
+
+function _shm_normalize_name(name::String)::String
+    if Sys.iswindows()
+        isempty(name) && return "Local\\strata_shm"
+        (startswith(name, "Local\\") || startswith(name, "Global\\")) && return name
+        startswith(name, "/") && return "Local\\" * String(codeunits(name)[2:end])
+        return "Local\\" * name
+    else
+        isempty(name) && return "/strata_shm"
+        startswith(name, "/") && return name
+        return "/" * name
+    end
+end
+
+function _shm_default_series_color(idx::Int)::ColorRGBA
+    idx == 1 && return rgba(56, 189, 248)
+    idx == 2 && return rgba(251, 146, 60)
+    idx == 3 && return rgba(52, 211, 153)
+    idx == 4 && return rgba(244, 114, 182)
+    return rgba(167, 139, 250)
+end
+
+function _shm_bind_slot(base::Ptr{UInt8}, lay::ShmLayout, spec::ShmSpec, slot_i::Int,
+                        labels::Vector{String}, colors::Vector{ColorRGBA})
+    s_off = lay.slot_offsets[slot_i]
+    sc_vec = unsafe_wrap(Array, Ptr{Float64}(base + s_off + lay.scalars_rel), Int(spec.n_scalars); own = false)
+    xs_vec = unsafe_wrap(Array, Ptr{Float64}(base + s_off + lay.xs_rel), Int(spec.series_len); own = false)
+    nr = Int(spec.n_series)
+    ys_vecs = Vector{Vector{Float64}}(undef, nr)
+    pviews = Vector{PlotSeriesView}(undef, nr)
+    @inbounds for s in 1:nr
+        y_ptr = Ptr{Float64}(base + s_off + lay.ys_rel + Int64(s - 1) * lay.ys_stride)
+        yv = unsafe_wrap(Array, y_ptr, Int(spec.series_len); own = false)
+        ys_vecs[s] = yv
+        lbl = s <= length(labels) ? labels[s] : ("Series " * string(s))
+        col = s <= length(colors) ? colors[s] : _shm_default_series_color(s)
+        pviews[s] = PlotSeriesView(xs_vec, yv, col, 0.0, 2.0f0, 3.0f0, lbl, _EMPTY_PLOT_COLORS, 0x00, Int32(1), Int32(-1))
+    end
+    tex_ptr = Ptr{UInt32}(base + s_off + lay.tex_rel)
+    tpix = unsafe_wrap(Array, tex_ptr, Int(spec.tex_w) * Int(spec.tex_h); own = false)
+    tex = Texture2D(tpix, spec.tex_w, spec.tex_h, UInt64(1))
+    return (sc_vec, xs_vec, ys_vecs, tex, pviews)
+end
+
+function _shm_build_bridge(name::String, role::ShmRole, spec::ShmSpec, lay::ShmLayout,
+                           fd::Cint, win_handle::Ptr{Cvoid}, base::Ptr{UInt8},
+                           backing::Vector{UInt8}, owns_backing::Bool,
+                           labels::Vector{String}, colors::Vector{ColorRGBA})::ShmBridge
+    b1 = _shm_bind_slot(base, lay, spec, 1, labels, colors)
+    b2 = _shm_bind_slot(base, lay, spec, 2, labels, colors)
+    b3 = _shm_bind_slot(base, lay, spec, 3, labels, colors)
+    return ShmBridge(
+        name, role, spec, lay, fd, win_handle, C_NULL, C_NULL, UInt32(0), base, lay.total_bytes,
+        backing, true, owns_backing,
+        Int32(1), Int32(3), UInt64(0), UInt64(0), UInt64(0), UInt64(0), ReentrantLock(), zeros(UInt32, Int(spec.rpc_slots)),
+        (b1[1], b2[1], b3[1]),
+        (b1[2], b2[2], b3[2]),
+        (b1[3], b2[3], b3[3]),
+        (b1[4], b2[4], b3[4]),
+        (b1[5], b2[5], b3[5]),
+        zeros(UInt8, 512)
+    )
+end
+
+function _shm_init_header!(base::Ptr{UInt8}, spec::ShmSpec, lay::ShmLayout)::Nothing
+    ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), Ptr{Cvoid}(base), Cint(0), Csize_t(lay.total_bytes))
+    unsafe_store!(Ptr{ShmSpec}(base + SHM_OFF_SPEC), spec)
+    unsafe_store!(Ptr{UInt64}(base + SHM_OFF_VERSION), UInt64(SHM_VERSION))
+    unsafe_store!(Ptr{UInt64}(base + SHM_OFF_TOTAL_BYTES), UInt64(lay.total_bytes))
+    _shm_atomic_store!(base, SHM_OFF_TRIPLE_STATE, UInt64(1)) # slot 2 middle, slot 1 write, slot 3 read
+    _shm_atomic_store!(base, SHM_OFF_WORKER_STATUS, UInt64(SHM_STATUS_BOOTING))
+    _shm_atomic_store!(base, SHM_OFF_MAGIC, SHM_MAGIC)
+    return nothing
+end
+
+function _shm_posix_fstat(fd::Cint)::Tuple{Bool, UInt32, UInt32, Int64}
+    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
+    sz <= 0 && return (false, UInt32(0), UInt32(0), Int64(-1))
+    statbuf = Vector{UInt8}(undef, sz)
+    rc = GC.@preserve statbuf ccall(:jl_fstat, Cint, (Cint, Ptr{UInt8}), fd, pointer(statbuf))
+    rc == Cint(0) || return (false, UInt32(0), UInt32(0), Int64(-1))
+    uid = GC.@preserve statbuf ccall(:jl_stat_uid, UInt32, (Ptr{UInt8},), pointer(statbuf))
+    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
+    st_sz = GC.@preserve statbuf ccall(:jl_stat_size, UInt64, (Ptr{UInt8},), pointer(statbuf))
+    st_sz > UInt64(typemax(Int64)) && return (false, UInt32(0), UInt32(0), Int64(-1))
+    return (true, uid, mode, Int64(st_sz))
+end
+
+function _shm_posix_fd_size(fd::Cint)::Int64
+    ok, _, _, st_sz = _shm_posix_fstat(fd)
+    return ok ? st_sz : Int64(-1)
+end
+
+@inline function _shm_owner_ok(st_uid::UInt32, st_mode::UInt32, euid::UInt32)::Bool
+    return st_uid == euid && (st_mode & UInt32(0o077)) == UInt32(0)
+end
+
+@inline _shm_current_euid()::UInt32 = Sys.iswindows() ? UInt32(0) : ccall(:geteuid, UInt32, ())
+
+function _shm_posix_verify_fd!(fd::Cint, min_bytes::Int64, hdr_ptr::Ptr{UInt8} = Ptr{UInt8}(0),
+                               expected_uid::UInt32 = _shm_current_euid())::Nothing
+    ok, uid, mode, st_sz = _shm_posix_fstat(fd)
+    if !ok
+        hdr_ptr != C_NULL && ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(hdr_ptr), Csize_t(SHM_HEADER_BYTES))
+        ccall(:close, Cint, (Cint,), fd)
+        error("fstat failed on shared-memory descriptor")
+    end
+    if !_shm_owner_ok(uid, mode, expected_uid)
+        hdr_ptr != C_NULL && ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(hdr_ptr), Csize_t(SHM_HEADER_BYTES))
+        ccall(:close, Cint, (Cint,), fd)
+        error(uid != expected_uid ?
+              "Shared-memory object is owned by another user" :
+              "Shared-memory object has insecure permissions (expected 0600)")
+    end
+    if st_sz < min_bytes
+        hdr_ptr != C_NULL && ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(hdr_ptr), Csize_t(SHM_HEADER_BYTES))
+        ccall(:close, Cint, (Cint,), fd)
+        error("Shared-memory backing size is smaller than header layout")
+    end
+    return nothing
+end
+
+function _shm_posix_open_create_raw(norm_name::String)::Cint
+    flags = _SHM_O_CREAT | _SHM_O_EXCL | _SHM_O_RDWR
+    fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, flags, _SHM_CREATE_MODE)
+    if fd < Cint(0)
+        err = Libc.errno()
+        if err == _SHM_EEXIST
+            if ccall(:shm_unlink, Cint, (Cstring,), norm_name) != Cint(0)
+                uerr = Libc.errno()
+                if uerr == _SHM_EACCES || uerr == _SHM_EPERM
+                    error("shm_create refused: shared-memory object '$(norm_name)' is owned by another user")
+                end
+                error("shm_unlink failed for shared-memory object '$(norm_name)'")
+            end
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, flags, _SHM_CREATE_MODE)
+            fd < Cint(0) && error("shm_open exclusive retry failed for '$(norm_name)'")
+        else
+            error("shm_open failed")
+        end
+    end
+    return fd
+end
+
+function _shm_posix_open_create(norm_name::String)::Cint
+    fd = _shm_posix_open_create_raw(norm_name)
+    rc_chmod = Sys.isapple() ?
+        ccall(:fchmod, Cint, (Cint, UInt16), fd, UInt16(_SHM_CREATE_MODE)) :
+        ccall(:fchmod, Cint, (Cint, UInt32), fd, _SHM_CREATE_MODE)
+    if rc_chmod != Cint(0)
+        ccall(:close, Cint, (Cint,), fd)
+        ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+        error("fchmod failed")
+    end
+    return fd
+end
+
+function _shm_win_owner_sid()::String
+    h_proc = ccall((:GetCurrentProcess, "kernel32.dll"), Ptr{Cvoid}, ())
+    h_tok = Ref{Ptr{Cvoid}}(C_NULL)
+    ccall((:OpenProcessToken, "advapi32.dll"), Cint,
+          (Ptr{Cvoid}, UInt32, Ptr{Ptr{Cvoid}}), h_proc, UInt32(0x0008), h_tok) == Cint(0) && return ""
+    try
+        needed = Ref{UInt32}(UInt32(0))
+        ccall((:GetTokenInformation, "advapi32.dll"), Cint,
+              (Ptr{Cvoid}, Cint, Ptr{Cvoid}, UInt32, Ptr{UInt32}),
+              h_tok[], Cint(1), C_NULL, UInt32(0), needed)
+        needed[] == UInt32(0) && return ""
+        buf = zeros(UInt8, Int(needed[]))
+        ok = GC.@preserve buf ccall(
+            (:GetTokenInformation, "advapi32.dll"), Cint,
+            (Ptr{Cvoid}, Cint, Ptr{UInt8}, UInt32, Ptr{UInt32}),
+            h_tok[], Cint(1), pointer(buf), needed[], needed
+        )
+        ok == Cint(0) && return ""
+        p_sid = GC.@preserve buf unsafe_load(Ptr{Ptr{Cvoid}}(pointer(buf)))
+        sid_cstr = Ref{Ptr{UInt8}}(C_NULL)
+        ccall((:ConvertSidToStringSidA, "advapi32.dll"), Cint,
+              (Ptr{Cvoid}, Ptr{Ptr{UInt8}}), p_sid, sid_cstr) == Cint(0) && return ""
+        sid_str = unsafe_string(sid_cstr[])
+        ccall((:LocalFree, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid},), Ptr{Cvoid}(sid_cstr[]))
+        return sid_str
+    finally
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h_tok[])
+    end
+end
+
+function _shm_win_owner_sd()::Ptr{Cvoid}
+    sid = _shm_win_owner_sid()
+    isempty(sid) && return C_NULL
+    sddl = "D:P(A;;GA;;;" * sid * ")"
+    p_sd = Ref{Ptr{Cvoid}}(C_NULL)
+    ok = ccall((:ConvertStringSecurityDescriptorToSecurityDescriptorA, "advapi32.dll"), Cint,
+               (Cstring, UInt32, Ptr{Ptr{Cvoid}}, Ptr{Cvoid}), sddl, UInt32(1), p_sd, C_NULL)
+    return ok == Cint(0) ? C_NULL : p_sd[]
+end
+
+function _shm_win_section_size(wh::Ptr{Cvoid})::Int64
+    info = zeros(UInt64, 3) # sizeof(SECTION_BASIC_INFORMATION) == 24
+    retlen = Ref{Csize_t}(Csize_t(0))
+    st = GC.@preserve info retlen ccall(
+        (:NtQuerySection, "ntdll.dll"), Int32,
+        (Ptr{Cvoid}, UInt32, Ptr{Cvoid}, Csize_t, Ptr{Csize_t}),
+        wh, UInt32(0), pointer(info), Csize_t(24), retlen
+    )
+    st == Int32(0) || return Int64(-1)
+    return Int64(@inbounds info[3])
+end
+
+function _shm_win_view_size(p::Ptr{Cvoid})::UInt64
+    mbi = zeros(UInt64, 6) # sizeof(MEMORY_BASIC_INFORMATION) == 48 on x64
+    ret = GC.@preserve mbi ccall(
+        (:VirtualQuery, "kernel32.dll"), Csize_t,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Csize_t),
+        p, pointer(mbi), Csize_t(48)
+    )
+    ret >= Csize_t(32) || return UInt64(0)
+    return @inbounds mbi[4] # RegionSize at byte offset 24
+end
+
+function _shm_os_open(norm_name::String, create::Bool, nbytes::Int64,
+                      expected_uid::UInt32 = _shm_current_euid())::Tuple{Cint, Ptr{Cvoid}, Ptr{UInt8}}
+    if Sys.iswindows()
+        if create
+            hi = UInt32((UInt64(nbytes) >> 32) & UInt64(0xffffffff))
+            lo = UInt32(UInt64(nbytes) & UInt64(0xffffffff))
+            p_sd = _shm_win_owner_sd()
+            p_sd == C_NULL && error("Failed to build owner-only security descriptor")
+            sa = zeros(UInt64, 3) # sizeof(SECURITY_ATTRIBUTES) == 24
+            GC.@preserve sa begin
+                psa = Ptr{UInt8}(pointer(sa))
+                unsafe_store!(Ptr{UInt32}(psa), UInt32(24))
+                unsafe_store!(Ptr{Ptr{Cvoid}}(psa + 8), p_sd)
+                unsafe_store!(Ptr{Cint}(psa + 16), Cint(0))
+            end
+            h, err = try
+                GC.@preserve sa begin
+                    ccall((:SetLastError, "kernel32.dll"), Cvoid, (UInt32,), UInt32(0))
+                    h_map = ccall((:CreateFileMappingA, "kernel32.dll"), Ptr{Cvoid},
+                                  (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, UInt32, UInt32, Cstring),
+                                  Ptr{Cvoid}(-1), pointer(sa), UInt32(0x04), hi, lo, norm_name)
+                    (h_map, ccall((:GetLastError, "kernel32.dll"), UInt32, ()))
+                end
+            finally
+                ccall((:LocalFree, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid},), p_sd)
+            end
+            h == C_NULL && error("CreateFileMappingA failed")
+            if err == _WIN_ERROR_ALREADY_EXISTS
+                ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+                error("CreateFileMappingA failed: shared memory region already exists")
+            end
+            p = ccall((:MapViewOfFile, "kernel32.dll"), Ptr{Cvoid},
+                      (Ptr{Cvoid}, UInt32, UInt32, UInt32, Csize_t),
+                      h, UInt32(0x000f001f), UInt32(0), UInt32(0), Csize_t(nbytes))
+            p == C_NULL && (ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h); error("MapViewOfFile failed"))
+            return (Cint(-1), h, Ptr{UInt8}(p))
+        else
+            h = ccall((:OpenFileMappingA, "kernel32.dll"), Ptr{Cvoid},
+                      (UInt32, Cint, Cstring), UInt32(0x000f001f), Cint(0), norm_name)
+            h == C_NULL && error("OpenFileMappingA failed")
+            p = ccall((:MapViewOfFile, "kernel32.dll"), Ptr{Cvoid},
+                      (Ptr{Cvoid}, UInt32, UInt32, UInt32, Csize_t),
+                      h, UInt32(0x000f001f), UInt32(0), UInt32(0), Csize_t(nbytes))
+            p == C_NULL && (ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h); error("MapViewOfFile failed"))
+            return (Cint(-1), h, Ptr{UInt8}(p))
+        end
+    else
+        _shm_check_posix_name_length(norm_name)
+        fd = Cint(-1)
+        if create
+            fd = _shm_posix_open_create(norm_name)
+            rc = ccall(:ftruncate, Cint, (Cint, Int64), fd, nbytes)
+            if rc != Cint(0)
+                ccall(:close, Cint, (Cint,), fd)
+                ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+                error("ftruncate failed")
+            end
+        else
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, _SHM_O_RDWR, UInt32(0o600))
+            fd < Cint(0) && error("shm_open failed")
+            _shm_posix_verify_fd!(fd, nbytes, Ptr{UInt8}(0), expected_uid)
+        end
+        p = ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
+                  C_NULL, Csize_t(nbytes), _SHM_PROT_RW, _SHM_MAP_SHARED, fd, Int64(0))
+        if p == _SHM_MAP_FAILED || p == C_NULL
+            ccall(:close, Cint, (Cint,), fd)
+            create && ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+            error("mmap failed")
+        end
+        return (fd, C_NULL, Ptr{UInt8}(p))
+    end
+end
+
+const _SHM_WIN_HOSTS = ShmBridge[]
+const _SHM_WIN_ORPHAN_JOBS = Ptr{Cvoid}[]
+
+function _shm_register_win_host!(b::ShmBridge)::Nothing
+    push!(_SHM_WIN_HOSTS, b)
+    return nothing
+end
+
+function _shm_unregister_win_host!(b::ShmBridge)::Nothing
+    for i in length(_SHM_WIN_HOSTS):-1:1
+        if @inbounds(_SHM_WIN_HOSTS[i]) === b
+            deleteat!(_SHM_WIN_HOSTS, i)
+        end
+    end
+    return nothing
+end
+
+function _shm_find_win_host(norm_name::String)::Union{Nothing, ShmBridge}
+    for i in length(_SHM_WIN_HOSTS):-1:1
+        b = @inbounds _SHM_WIN_HOSTS[i]
+        if b.is_open && b.role == SHM_HOST && b.name == norm_name
+            return b
+        end
+    end
+    return nothing
+end
+
+"""
+    shm_create(name::String, spec::ShmSpec; series_colors = ColorRGBA[]) -> ShmBridge
+
+Create and map a new POSIX shared-memory [`ShmBridge`](@ref) region as [`SHM_HOST`](@ref).
+"""
+function shm_create(name::String, spec::ShmSpec;
+                    series_labels::Vector{String} = String[],
+                    series_colors::Vector{ColorRGBA} = ColorRGBA[])::ShmBridge
+    norm = _shm_normalize_name(name)
+    lay = compute_shm_layout(spec)
+    fd, wh, base = _shm_os_open(norm, true, lay.total_bytes)
+    _shm_init_header!(base, spec, lay)
+    b = _shm_build_bridge(norm, SHM_HOST, spec, lay, fd, wh, base, UInt8[], true, series_labels, series_colors)
+    Sys.iswindows() && _shm_register_win_host!(b)
+    return b
+end
+
+"""
+    shm_attach(name::String; role = SHM_WORKER, series_colors = ColorRGBA[]) -> ShmBridge
+
+Attach to an existing shared-memory [`ShmBridge`](@ref) region created by [`shm_create`](@ref).
+"""
+function shm_attach(name::String;
+                    series_labels::Vector{String} = String[],
+                    series_colors::Vector{ColorRGBA} = ColorRGBA[])::ShmBridge
+    norm = _shm_normalize_name(name)
+    fd, wh, hdr_ptr = _shm_os_open(norm, false, SHM_HEADER_BYTES)
+    if Sys.iswindows() && _shm_win_view_size(Ptr{Cvoid}(hdr_ptr)) < UInt64(SHM_HEADER_BYTES)
+        ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(hdr_ptr))
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), wh)
+        error("Shared-memory backing size is smaller than header")
+    end
+    magic = _shm_atomic_load(hdr_ptr, SHM_OFF_MAGIC)
+    ver = unsafe_load(Ptr{UInt64}(hdr_ptr + SHM_OFF_VERSION))
+    tot = unsafe_load(Ptr{UInt64}(hdr_ptr + SHM_OFF_TOTAL_BYTES))
+    spec = unsafe_load(Ptr{ShmSpec}(hdr_ptr + SHM_OFF_SPEC))
+    if !shm_validate_header(magic, ver, tot, spec)
+        if Sys.iswindows()
+            ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(hdr_ptr))
+            ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), wh)
+        else
+            ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(hdr_ptr), Csize_t(SHM_HEADER_BYTES))
+            ccall(:close, Cint, (Cint,), fd)
+        end
+        error("Invalid Strata shared-memory header")
+    end
+    lay = compute_shm_layout(spec)
+    if Sys.iswindows()
+        sec_sz = _shm_win_section_size(wh)
+        if sec_sz >= Int64(0) && sec_sz < lay.total_bytes
+            ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(hdr_ptr))
+            ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), wh)
+            error("Shared-memory backing size is smaller than header layout")
+        end
+        ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(hdr_ptr))
+        p = ccall((:MapViewOfFile, "kernel32.dll"), Ptr{Cvoid},
+                  (Ptr{Cvoid}, UInt32, UInt32, UInt32, Csize_t),
+                  wh, UInt32(0x000f001f), UInt32(0), UInt32(0), Csize_t(lay.total_bytes))
+        p == C_NULL && (ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), wh); error("MapViewOfFile full failed"))
+        if _shm_win_view_size(p) < UInt64(lay.total_bytes)
+            ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), p)
+            ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), wh)
+            error("Shared-memory backing size is smaller than header layout")
+        end
+        base = Ptr{UInt8}(p)
+    else
+        _shm_posix_verify_fd!(fd, lay.total_bytes, Ptr{UInt8}(hdr_ptr))
+        ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(hdr_ptr), Csize_t(SHM_HEADER_BYTES))
+        p = ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
+                  C_NULL, Csize_t(lay.total_bytes), _SHM_PROT_RW, _SHM_MAP_SHARED, fd, Int64(0))
+        (p == _SHM_MAP_FAILED || p == C_NULL) && (ccall(:close, Cint, (Cint,), fd); error("mmap full failed"))
+        base = Ptr{UInt8}(p)
+    end
+    b = _shm_build_bridge(norm, SHM_WORKER, spec, lay, fd, wh, base, UInt8[], false, series_labels, series_colors)
+    _shm_heal_rpc_resp_seq!(b)
+    return b
+end
+
+"""
+    shm_create_inmemory(spec::ShmSpec; role = SHM_HOST, series_colors = ColorRGBA[]) -> ShmBridge
+
+Create an in-process heap-backed [`ShmBridge`](@ref) for unit tests without OS `/dev/shm`.
+"""
+function shm_create_inmemory(spec::ShmSpec;
+                             series_labels::Vector{String} = String[],
+                             series_colors::Vector{ColorRGBA} = ColorRGBA[])::Tuple{ShmBridge, ShmBridge}
+    lay = compute_shm_layout(spec)
+    backing = zeros(UInt8, Int(lay.total_bytes))
+    base = pointer(backing)
+    _shm_init_header!(base, spec, lay)
+    host = _shm_build_bridge(":inmemory:", SHM_HOST, spec, lay, Cint(-1), C_NULL, base, backing, false, series_labels, series_colors)
+    worker = _shm_build_bridge(":inmemory:", SHM_WORKER, spec, lay, Cint(-1), C_NULL, base, backing, false, series_labels, series_colors)
+    return (host, worker)
+end
+
+"""
+    shm_close!(b::ShmBridge)
+
+Unmap and close the shared-memory region owned by `b` (host unlinks the POSIX shm name).
+"""
+function shm_close!(b::ShmBridge)::Nothing
+    b.is_open || return nothing
+    b.is_open = false
+    if Sys.iswindows()
+        _shm_unregister_win_host!(b)
+        if b.win_job_handle != C_NULL
+            ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), b.win_job_handle)
+            b.win_job_handle = C_NULL
+        end
+        if b.win_worker_handle != C_NULL
+            ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), b.win_worker_handle, UInt32(5000))
+            ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), b.win_worker_handle)
+            b.win_worker_handle = C_NULL
+        end
+        b.win_worker_pid = UInt32(0)
+    end
+    if b.base_ptr != C_NULL && isempty(b.backing)
+        if Sys.iswindows()
+            ccall((:UnmapViewOfFile, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(b.base_ptr))
+            b.win_handle != C_NULL && ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), b.win_handle)
+        else
+            ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), Ptr{Cvoid}(b.base_ptr), Csize_t(b.mapped_bytes))
+            b.fd >= Cint(0) && ccall(:close, Cint, (Cint,), b.fd)
+            if b.role == SHM_HOST && b.owns_backing
+                ccall(:shm_unlink, Cint, (Cstring,), b.name)
+            end
+        end
+    end
+    b.base_ptr = C_NULL
+    b.win_handle = C_NULL
+    b.fd = Cint(-1)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
+# Zero-Copy Wait-Free Triple-Buffer Slot Accessors (0 B/frame)
+# ---------------------------------------------------------------------------
+
+"""
+    shm_writer_scalars(b::ShmBridge) -> Vector{Float64}
+
+Return the zero-copy `Float64` scalar vector for the worker's current write slot (`0 B` allocation).
+"""
+@inline shm_writer_scalars(b::ShmBridge)::Vector{Float64} = @inbounds b.slot_scalars[b.write_idx]
+
+"""
+    shm_writer_xs(b::ShmBridge) -> Vector{Float64}
+
+Return the zero-copy shared X-axis vector for the worker's current write slot (`0 B` allocation).
+"""
+@inline shm_writer_xs(b::ShmBridge)::Vector{Float64} = @inbounds b.slot_xs[b.write_idx]
+
+"""
+    shm_writer_ys(b::ShmBridge, series_idx::Int) -> Vector{Float64}
+
+Return the zero-copy Y-axis vector for `series_idx` in the worker's current write slot (`0 B` allocation).
+"""
+@inline shm_writer_ys(b::ShmBridge, series_idx::Int)::Vector{Float64} = @inbounds b.slot_ys[b.write_idx][series_idx]
+
+"""
+    shm_writer_texture(b::ShmBridge) -> Texture2D
+
+Return the zero-copy [`Texture2D`](@ref) backed by the worker's current write slot (`0 B` allocation).
+"""
+@inline shm_writer_texture(b::ShmBridge)::Texture2D = @inbounds b.slot_tex[b.write_idx]
+
+"""
+    shm_writer_set_meta!(b::ShmBridge, sim_time::Float64, step_count::Int64, series_valid_len::Int32, tex_valid::Int32 = Int32(1); flags = UInt64(0))
+
+Write [`ShmSlotMeta`](@ref) for the worker's current write slot before calling [`shm_publish!`](@ref).
+"""
+@inline function shm_writer_set_meta!(b::ShmBridge, sim_time::Float64, step_count::Int64,
+                                      series_valid_len::Int32, tex_valid::Int32 = Int32(1);
+                                      flags::UInt64 = UInt64(0))::Nothing
+    s_off = @inbounds b.layout.slot_offsets[b.write_idx]
+    mptr = Ptr{ShmSlotMeta}(b.base_ptr + s_off + b.layout.meta_rel)
+    unsafe_store!(mptr, ShmSlotMeta(sim_time, step_count, series_valid_len, tex_valid, flags))
+    return nothing
+end
+
+"""
+    shm_publish!(b::ShmBridge) -> UInt64
+
+Atomically publish the worker's write slot and acquire a free write slot (`0 B` allocation).
+"""
+function shm_publish!(b::ShmBridge)::UInt64
+    b.is_open || return b.prod_seq
+    next_seq = (b.prod_seq + UInt64(1)) & _SHM_SEQ_MASK
+    b.prod_seq = next_seq
+    new_val = _SHM_DIRTY_BIT | (next_seq << 2) | UInt64(b.write_idx - Int32(1))
+    old_val = _shm_atomic_swap!(b.base_ptr, SHM_OFF_TRIPLE_STATE, new_val)
+    b.write_idx = Int32((old_val & _SHM_IDX_MASK) + UInt64(1))
+    return next_seq
+end
+
+"""
+    shm_acquire!(b::ShmBridge) -> Bool
+
+Atomically acquire the latest published slot on the host if dirty, returning `true` if updated (`0 B` allocation).
+"""
+function shm_acquire!(b::ShmBridge)::Bool
+    b.is_open || return false
+    cur = _shm_atomic_load(b.base_ptr, SHM_OFF_TRIPLE_STATE)
+    (cur & _SHM_DIRTY_BIT) == UInt64(0) && return false
+    new_val = (b.cons_seq << 2) | UInt64(b.read_idx - Int32(1))
+    old_val = _shm_atomic_swap!(b.base_ptr, SHM_OFF_TRIPLE_STATE, new_val)
+    b.read_idx = Int32((old_val & _SHM_IDX_MASK) + UInt64(1))
+    b.cons_seq = (old_val >> 2) & _SHM_SEQ_MASK
+    texture_mark_dirty!(@inbounds b.slot_tex[b.read_idx])
+    return true
+end
+
+"""
+    shm_reader_meta(b::ShmBridge) -> ShmSlotMeta
+
+Read [`ShmSlotMeta`](@ref) from the host's current read slot (`0 B` allocation).
+"""
+@inline function shm_reader_meta(b::ShmBridge)::ShmSlotMeta
+    s_off = @inbounds b.layout.slot_offsets[b.read_idx]
+    return unsafe_load(Ptr{ShmSlotMeta}(b.base_ptr + s_off + b.layout.meta_rel))
+end
+
+"""
+    shm_reader_scalars(b::ShmBridge) -> Vector{Float64}
+
+Return the zero-copy `Float64` scalar vector for the host's current read slot (`0 B` allocation).
+"""
+@inline shm_reader_scalars(b::ShmBridge)::Vector{Float64} = @inbounds b.slot_scalars[b.read_idx]
+
+"""
+    shm_reader_xs(b::ShmBridge) -> Vector{Float64}
 
 Return the zero-copy shared X-axis vector for the host's current read slot (`0 B` allocation).
 """
