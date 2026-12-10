@@ -744,8 +744,9 @@ function record_particle_life!(atlas::SDFFontAtlas)::Nothing
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 32,
-        crf = 30,
+        crf = 29,
     )
     return nothing
 end
@@ -786,8 +787,8 @@ function record_starship_console!(atlas::SDFFontAtlas)::Nothing
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 120,
-        crf = 23,
     )
     return nothing
 end
