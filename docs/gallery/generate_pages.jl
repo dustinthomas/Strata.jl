@@ -1,9 +1,31 @@
 # Zero-drift Showcase Gallery Markdown generator for Documenter.jl.
-# Reads docs/gallery.toml and extracts exact source ranges from examples/*.
+# Reads docs/gallery.toml and resolves exact function definitions via Julia's parser.
 
-using TOML
+include(joinpath(@__DIR__, "manifest_utils.jl"))
 
 const GITHUB_BLOB_BASE = "https://github.com/dustinthomas/Strata.jl/blob/master"
+
+function _html_escape(s::AbstractString)::String
+    out = replace(String(s), "&" => "&amp;")
+    out = replace(out, "<" => "&lt;")
+    out = replace(out, ">" => "&gt;")
+    out = replace(out, "\"" => "&quot;")
+    return out
+end
+
+function _markdown_fence(code::AbstractString)::String
+    max_run = 0
+    cur_run = 0
+    for c in code
+        if c == '`'
+            cur_run += 1
+            cur_run > max_run && (max_run = cur_run)
+        else
+            cur_run = 0
+        end
+    end
+    return "`"^max(3, max_run + 1)
+end
 
 function _asset_rel(path_from_docs_src::AbstractString, prefix::AbstractString)::String
     s = replace(String(path_from_docs_src), "\\" => "/")
@@ -17,21 +39,17 @@ function _scene_href(id::AbstractString, prettyurls::Bool)::String
     return prettyurls ? "$(id)/" : "$(id).html"
 end
 
-function _extract_source_slice(repo_root::String, source_rel::String, lines_spec)::Tuple{String, String}
-    src_path = joinpath(repo_root, source_rel)
-    isfile(src_path) || error("Gallery source file not found: $source_rel")
-    all_lines = readlines(src_path)
-    n = length(all_lines)
-    if lines_spec === nothing
-        gh_url = "$(GITHUB_BLOB_BASE)/$(source_rel)"
-        return (join(all_lines, "\n"), gh_url)
+function _select_hero_index(scenes::AbstractVector)::Int
+    featured_idxs = Int[]
+    for (i, entry) in enumerate(scenes)
+        if haskey(entry, "featured")
+            fv = entry["featured"]
+            fv isa Bool || error("Gallery manifest entry #$(i): 'featured' must be a Bool")
+            fv && push!(featured_idxs, i)
+        end
     end
-    length(lines_spec) == 2 || error("Invalid lines range for $source_rel: expected [a, b]")
-    a = Int(lines_spec[1])
-    b = Int(lines_spec[2])
-    (1 <= a <= b <= n) || error("Line range [$a, $b] out of bounds for $source_rel (1..$n)")
-    gh_url = "$(GITHUB_BLOB_BASE)/$(source_rel)#L$(a)-L$(b)"
-    return (join(all_lines[a:b], "\n"), gh_url)
+    length(featured_idxs) <= 1 || error("Gallery manifest must have at most one featured = true entry (found $(length(featured_idxs)))")
+    return isempty(featured_idxs) ? 1 : featured_idxs[1]
 end
 
 function generate_gallery_pages!(;
@@ -45,6 +63,8 @@ function generate_gallery_pages!(;
     scenes = get(manifest, "scenes", Any[])
     !isempty(scenes) || error("Gallery manifest contains no [[scenes]] entries")
 
+    hero_idx = _select_hero_index(scenes)
+
     mkpath(out_dir)
     for existing in readdir(out_dir)
         if endswith(existing, ".md")
@@ -52,9 +72,7 @@ function generate_gallery_pages!(;
         end
     end
 
-    # Relative path from docs/src/gallery/index.html to docs/src/assets/...
     idx_asset_prefix = "../"
-    # Relative path from docs/src/gallery/<id>.html (or <id>/index.html) to docs/src/assets/...
     page_asset_prefix = prettyurls ? "../../" : "../"
 
     # 1. Generate docs/src/gallery/index.md
@@ -68,32 +86,35 @@ function generate_gallery_pages!(;
     println(idx_io, "Interactive video recordings of Strata applications paired with the exact zero-allocation Julia source code that drives each frame. Regenerate all clips locally with `./run.sh gallery-assets`.")
     println(idx_io)
 
-    first_entry = scenes[1]
-    f_id = String(first_entry["id"])
-    f_title = String(first_entry["title"])
-    f_desc = String(first_entry["description"])
-    f_poster = _asset_rel(String(first_entry["poster"]), idx_asset_prefix)
-    f_href = _scene_href(f_id, prettyurls)
+    hero_entry = scenes[hero_idx]
+    h_id = String(hero_entry["id"])
+    occursin(GALLERY_ID_RE, h_id) || error("Invalid gallery scene id: $(repr(h_id))")
+    h_title = _html_escape(String(hero_entry["title"]))
+    h_desc = _html_escape(String(hero_entry["description"]))
+    h_poster = _html_escape(_asset_rel(String(hero_entry["poster"]), idx_asset_prefix))
+    h_href = _html_escape(_scene_href(h_id, prettyurls))
 
     println(idx_io, "```@raw html")
     println(idx_io, "<div class=\"sg-gallery-hero\">")
-    println(idx_io, "  <a href=\"$(f_href)\" class=\"sg-gallery-hero-media\">")
-    println(idx_io, "    <img src=\"$(f_poster)\" alt=\"$(f_title)\" loading=\"eager\" />")
+    println(idx_io, "  <a href=\"$(h_href)\" class=\"sg-gallery-hero-media\">")
+    println(idx_io, "    <img src=\"$(h_poster)\" alt=\"$(h_title)\" loading=\"eager\" />")
     println(idx_io, "  </a>")
     println(idx_io, "  <div class=\"sg-gallery-card-body\">")
     println(idx_io, "    <span class=\"sg-gallery-badge\">Featured</span>")
-    println(idx_io, "    <h3><a href=\"$(f_href)\">$(f_title)</a></h3>")
-    println(idx_io, "    <p>$(f_desc)</p>")
-    println(idx_io, "    <a class=\"sg-gallery-cta\" href=\"$(f_href)\">Watch video &amp; view source &rarr;</a>")
+    println(idx_io, "    <h3><a href=\"$(h_href)\">$(h_title)</a></h3>")
+    println(idx_io, "    <p>$(h_desc)</p>")
+    println(idx_io, "    <a class=\"sg-gallery-cta\" href=\"$(h_href)\">Watch video &amp; view source &rarr;</a>")
     println(idx_io, "  </div>")
     println(idx_io, "</div>")
     println(idx_io, "<div class=\"sg-grid-2\">")
-    for entry in scenes[2:end]
+    for (i, entry) in enumerate(scenes)
+        i == hero_idx && continue
         id = String(entry["id"])
-        title = String(entry["title"])
-        desc = String(entry["description"])
-        poster = _asset_rel(String(entry["poster"]), idx_asset_prefix)
-        href = _scene_href(id, prettyurls)
+        occursin(GALLERY_ID_RE, id) || error("Invalid gallery scene id: $(repr(id))")
+        title = _html_escape(String(entry["title"]))
+        desc = _html_escape(String(entry["description"]))
+        poster = _html_escape(_asset_rel(String(entry["poster"]), idx_asset_prefix))
+        href = _html_escape(_scene_href(id, prettyurls))
         println(idx_io, "  <div class=\"sg-gallery-card\">")
         println(idx_io, "    <a href=\"$(href)\"><img src=\"$(poster)\" alt=\"$(title)\" loading=\"lazy\" /></a>")
         println(idx_io, "    <div class=\"sg-gallery-card-body\">")
@@ -111,15 +132,20 @@ function generate_gallery_pages!(;
     nav_pages = Pair{String, String}[]
     for entry in scenes
         id = String(entry["id"])
+        occursin(GALLERY_ID_RE, id) || error("Invalid gallery scene id: $(repr(id))")
         title = String(entry["title"])
         desc = String(entry["description"])
         source_rel = String(entry["source"])
-        lines_spec = get(entry, "lines", nothing)
-        video_rel = _asset_rel(String(entry["video"]), page_asset_prefix)
-        poster_rel = _asset_rel(String(entry["poster"]), page_asset_prefix)
+        fns_raw = get(entry, "functions", nothing)
+        (fns_raw isa AbstractVector && !isempty(fns_raw)) || error("Scene $(id) must specify non-empty functions = [...]")
+        fn_list = String[String(x) for x in fns_raw]
 
-        code_slice, gh_url = _extract_source_slice(repo_root, source_rel, lines_spec)
-        line_label = lines_spec === nothing ? source_rel : "$(source_rel) (lines $(lines_spec[1])–$(lines_spec[2]))"
+        src_path = joinpath(repo_root, source_rel)
+        blocks = resolve_function_blocks(src_path, fn_list)
+        all_lines = readlines(src_path)
+
+        video_rel = _html_escape(_asset_rel(String(entry["video"]), page_asset_prefix))
+        poster_rel = _html_escape(_asset_rel(String(entry["poster"]), page_asset_prefix))
 
         p_io = IOBuffer()
         println(p_io, "```@meta")
@@ -138,13 +164,28 @@ function generate_gallery_pages!(;
         println(p_io, "</video>")
         println(p_io, "```")
         println(p_io)
-        println(p_io, "## Synced Source: `$(line_label)`")
+        println(p_io, "## Synced Source: `$(source_rel)`")
         println(p_io)
-        println(p_io, "[View on GitHub]($(gh_url))")
-        println(p_io)
-        println(p_io, "```julia")
-        println(p_io, code_slice)
-        println(p_io, "```")
+
+        for (bi, blk) in enumerate(blocks)
+            if bi > 1
+                prev_end = blocks[bi - 1].end_line
+                if blk.start_line > prev_end + 1
+                    println(p_io, "... *(lines $(prev_end + 1)–$(blk.start_line - 1) omitted)*")
+                    println(p_io)
+                end
+            end
+            a, b = blk.start_line, blk.end_line
+            gh_url = "$(GITHUB_BLOB_BASE)/$(source_rel)#L$(a)-L$(b)"
+            slice = join(all_lines[a:b], "\n")
+            fence = _markdown_fence(slice)
+            println(p_io, "[View lines $(a)–$(b) on GitHub]($(gh_url))")
+            println(p_io)
+            println(p_io, "$(fence)julia")
+            println(p_io, slice)
+            println(p_io, fence)
+            println(p_io)
+        end
 
         write(joinpath(out_dir, "$(id).md"), String(take!(p_io)))
         push!(nav_pages, title => "gallery/$(id).md")

@@ -4,9 +4,9 @@ CurrentModule = Strata
 
 # Examples Gallery
 
-Strata includes **11 complete reference applications** under `examples/`, each running at `0 B/frame` steady-state allocations.
+Strata includes **10 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations, plus the `0 B/frame` **Periodic Table Element Viewer** (`./run.sh element-viewer`).
 
-> **Video + Synced Code:** Explore interactive recordings paired with their exact source slices in the **[Showcase Gallery](@ref showcase_gallery)**, starting with the featured **Periodic Table Element Viewer** (`./run.sh element-viewer`).
+> **Video + Synced Code:** Explore interactive recordings paired with their exact source functions in the **[Showcase Gallery](@ref showcase_gallery)**, starting with the featured **Periodic Table Element Viewer**.
 
 ---
 

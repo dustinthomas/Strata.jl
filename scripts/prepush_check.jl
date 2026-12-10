@@ -579,80 +579,18 @@ function check_gallery_manifest!(failures::Vector{CheckFailure}, root::String)::
     manifest_path = joinpath(root, "docs", "gallery.toml")
     isfile(manifest_path) || return 0
 
-    manifest = try
-        TOML.parsefile(manifest_path)
-    catch err
-        push!(failures, CheckFailure("gallery", "docs/gallery.toml: failed to parse TOML ($(sprint(showerror, err)))"))
+    utils_path = joinpath(@__DIR__, "..", "docs", "gallery", "manifest_utils.jl")
+    isfile(utils_path) || begin
+        push!(failures, CheckFailure("gallery", "docs/gallery/manifest_utils.jl not found"))
         return 0
     end
-
-    scenes = get(manifest, "scenes", nothing)
-    if !(scenes isa AbstractVector) || isempty(scenes)
-        push!(failures, CheckFailure("gallery", "docs/gallery.toml: missing or empty [[scenes]] array"))
-        return 0
+    Base.include(@__MODULE__, utils_path)
+    validate_fn = Base.invokelatest(getfield, @__MODULE__, :validate_gallery_manifest)
+    n_scenes, errs = Base.invokelatest(validate_fn, root)
+    for msg in errs
+        push!(failures, CheckFailure("gallery", msg))
     end
-
-    seen_ids = Set{String}()
-    for (idx, entry) in enumerate(scenes)
-        if !(entry isa AbstractDict)
-            push!(failures, CheckFailure("gallery", "docs/gallery.toml: scene #$idx is not a table"))
-            continue
-        end
-        id = String(get(entry, "id", ""))
-        if isempty(strip(id))
-            push!(failures, CheckFailure("gallery", "docs/gallery.toml: scene #$idx missing non-empty id"))
-            continue
-        end
-        if id in seen_ids
-            push!(failures, CheckFailure("gallery", "docs/gallery.toml: duplicate scene id $(repr(id))"))
-        else
-            push!(seen_ids, id)
-        end
-
-        for req_key in ("title", "description", "source", "video", "poster")
-            v = get(entry, req_key, "")
-            if !(v isa AbstractString) || isempty(strip(v))
-                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing non-empty '$req_key'"))
-            end
-        end
-
-        source_rel = String(get(entry, "source", ""))
-        video_rel  = String(get(entry, "video", ""))
-        poster_rel = String(get(entry, "poster", ""))
-
-        if !isempty(source_rel)
-            src_path = joinpath(root, source_rel)
-            if !isfile(src_path)
-                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing source file $source_rel"))
-            elseif haskey(entry, "lines")
-                ls = entry["lines"]
-                if !(ls isa AbstractVector) || length(ls) != 2 || !(ls[1] isa Integer) || !(ls[2] isa Integer)
-                    push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: invalid lines range (expected [a, b])"))
-                else
-                    a = Int(ls[1]); b = Int(ls[2])
-                    nlines = length(readlines(src_path))
-                    if !(1 <= a <= b <= nlines)
-                        push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: lines [$a, $b] out of bounds for $source_rel (1..$nlines)"))
-                    end
-                end
-            end
-        end
-
-        if !isempty(video_rel)
-            vp = joinpath(root, video_rel)
-            if !isfile(vp) || filesize(vp) == 0
-                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing or empty video $video_rel"))
-            end
-        end
-
-        if !isempty(poster_rel)
-            pp = joinpath(root, poster_rel)
-            if !isfile(pp) || filesize(pp) == 0
-                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing or empty poster $poster_rel"))
-            end
-        end
-    end
-    return length(scenes)
+    return n_scenes
 end
 
 function print_usage()

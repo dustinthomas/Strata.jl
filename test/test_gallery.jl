@@ -26,8 +26,9 @@ end
         @test st.phases[26] == _TestElementViewer.PHASE_SOLID
         @test st.phases[7]  == _TestElementViewer.PHASE_GAS
 
-        # 77.36 K: N2 at boiling point -> Gas/Liquid boundary, Ar (18) is Solid
+        # 77.36 K: N2 is at its boiling point (kelvin >= boil_k -> Gas), Ar (18) is Solid
         _TestElementViewer.ev_set_temperature!(st, 77.36)
+        @test st.phases[7]  == _TestElementViewer.PHASE_GAS
         @test st.phases[18] == _TestElementViewer.PHASE_SOLID
 
         # 1811 K: Iron melts -> Liquid, Carbon (6) -> Solid
@@ -84,11 +85,14 @@ end
         @test allocs == 0
     end
 
-    @testset "Gallery manifest & assets" begin
+    @testset "Gallery manifest, AST resolution & recorder drift guard" begin
         root = normpath(joinpath(@__DIR__, ".."))
+        n_scenes, errs = _TestGalleryPages.validate_gallery_manifest(root)
+        @test n_scenes >= 5
+        @test isempty(errs)
+
         manifest = TOML.parsefile(joinpath(root, "docs", "gallery.toml"))
         scenes = manifest["scenes"]
-        @test length(scenes) >= 5
         @test scenes[1]["id"] == "element-viewer"
         @test get(scenes[1], "featured", false) == true
 
@@ -100,13 +104,13 @@ end
             @test isfile(vid_path) && filesize(vid_path) > 4000
             @test filesize(vid_path) < 1_572_864 # < 1.5 MiB
             @test isfile(pos_path) && filesize(pos_path) > 500
-            a, b = Int(s["lines"][1]), Int(s["lines"][2])
-            lines = readlines(src_path)
-            @test 1 <= a <= b <= length(lines)
+            @test !haskey(s, "lines")
+            blocks = _TestGalleryPages.resolve_function_blocks(src_path, String[String(f) for f in s["functions"]])
+            @test !isempty(blocks)
         end
     end
 
-    @testset "Zero-drift page generator (prettyurls false & true)" begin
+    @testset "Zero-drift page generator (prettyurls, featured, escaping, multi-block)" begin
         root = normpath(joinpath(@__DIR__, ".."))
         manifest = TOML.parsefile(joinpath(root, "docs", "gallery.toml"))
         scenes = manifest["scenes"]
@@ -130,15 +134,108 @@ end
                     md = read(joinpath(tmp_out, "$(id).md"), String)
                     @test occursin("<video autoplay loop muted playsinline", md)
                     @test occursin("poster=\"$(expected_prefix)assets/gallery/", md)
-                    @test occursin("https://github.com/dustinthomas/Strata.jl/blob/master/$(s["source"])#L$(s["lines"][1])-L$(s["lines"][2])", md)
-                    src_lines = readlines(joinpath(root, s["source"]))[Int(s["lines"][1]):Int(s["lines"][2])]
-                    @test occursin(join(src_lines, "\n"), md)
+                    src_path = joinpath(root, s["source"])
+                    all_lines = readlines(src_path)
+                    blocks = _TestGalleryPages.resolve_function_blocks(src_path, String[String(f) for f in s["functions"]])
+                    for blk in blocks
+                        a, b = blk.start_line, blk.end_line
+                        @test occursin("https://github.com/dustinthomas/Strata.jl/blob/master/$(s["source"])#L$(a)-L$(b)", md)
+                        @test occursin(join(all_lines[a:b], "\n"), md)
+                    end
+                    if length(blocks) > 1
+                        @test occursin("omitted)*", md)
+                    end
                 end
             end
         end
+
+        # Synthetic negative/edge-case tests: missing fn, featured selection, HTML escaping, backtick fence
+        mktempdir() do td
+            src_jl = joinpath(td, "sample.jl")
+            write(src_jl, """
+            function first_fn(x)
+                return x + 1
+            end
+
+            const UNRELATED_BETWEEN = 42
+
+            function second_fn(x)
+                # contains triple backticks: ```
+                return x * 2
+            end
+            """)
+
+            @test_throws ErrorException _TestGalleryPages.resolve_function_blocks(src_jl, ["missing_fn"])
+            blks = _TestGalleryPages.resolve_function_blocks(src_jl, ["first_fn", "second_fn"])
+            @test length(blks) == 2
+
+            # Two featured entries must fail loudly
+            man_dup = joinpath(td, "dup.toml")
+            write(man_dup, """
+            [[scenes]]
+            id = "a"
+            featured = true
+            title = "A"
+            description = "D"
+            source = "sample.jl"
+            functions = ["first_fn"]
+            video = "v.mp4"
+            poster = "p.webp"
+
+            [[scenes]]
+            id = "b"
+            featured = true
+            title = "B"
+            description = "D"
+            source = "sample.jl"
+            functions = ["second_fn"]
+            video = "v.mp4"
+            poster = "p.webp"
+            """)
+            @test_throws ErrorException _TestGalleryPages.generate_gallery_pages!(
+                repo_root = td, manifest_path = man_dup, out_dir = joinpath(td, "out_dup"),
+            )
+
+            # Featured = true on second entry + HTML escaping + 4-backtick fence
+            man_esc = joinpath(td, "esc.toml")
+            write(man_esc, """
+            [[scenes]]
+            id = "first-card"
+            title = "First <Normal>"
+            description = "Desc & 1"
+            source = "sample.jl"
+            functions = ["first_fn"]
+            video = "v.mp4"
+            poster = "p.webp"
+
+            [[scenes]]
+            id = "second-hero"
+            featured = true
+            title = "Hero \\"Quoted\\" & <Tag>"
+            description = "Hero <desc> & \\"more\\""
+            source = "sample.jl"
+            functions = ["first_fn", "second_fn"]
+            video = "v.mp4"
+            poster = "p.webp"
+            """)
+            out_esc = joinpath(td, "out_esc")
+            _TestGalleryPages.generate_gallery_pages!(repo_root = td, manifest_path = man_esc, out_dir = out_esc)
+            idx_esc = read(joinpath(out_esc, "index.md"), String)
+            @test occursin("Hero &quot;Quoted&quot; &amp; &lt;Tag&gt;", idx_esc)
+            @test occursin("Hero &lt;desc&gt; &amp; &quot;more&quot;", idx_esc)
+            # Hero section appears before .sg-grid-2 and contains second-hero
+            hero_pos = findfirst("sg-gallery-hero", idx_esc)
+            grid_pos = findfirst("sg-grid-2", idx_esc)
+            @test hero_pos !== nothing && grid_pos !== nothing
+            @test occursin("second-hero", idx_esc[first(hero_pos):first(grid_pos)])
+
+            hero_md = read(joinpath(out_esc, "second-hero.md"), String)
+            @test occursin("````julia", hero_md)
+            @test occursin("omitted)*", hero_md)
+        end
     end
 
-    @testset "Scripted recorder Timeline & cursor overlay" begin
+    @testset "Scripted recorder Timeline, _tab_center & cursor overlay" begin
         tl = _TestGalleryRecorder.Timeline(; x = 100.0f0, y = 100.0f0)
         _TestGalleryRecorder.tl_move!(tl, 1, 5, 200.0f0, 300.0f0)
         _TestGalleryRecorder.tl_click!(tl, 6; x = 200.0f0, y = 300.0f0)
@@ -167,5 +264,19 @@ end
         reset!(list)
         _TestGalleryRecorder.draw_cursor_overlay!(list, tl)
         @test Int(list.count) >= 4
+
+        # Verify _tab_center matches ui_tab_bar! geometry (origin r.x, pad 24, gap 6)
+        labels = ["One", "Two", "Three"]
+        tbar_id = widget_id("tg_tab_geom")
+        reset!(list)
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 640.0f0, 200.0f0), 0.016f0)
+        ui_tab_bar!(ui, tbar_id, Int32(1), labels; height = 32.0f0)
+        end_frame!(ui, list)
+        r = widget_rect(ui, tbar_id)
+        w1 = measure_text_width(ui.atlas, labels[1], ui.theme.font_sm) + 24.0f0
+        w2 = measure_text_width(ui.atlas, labels[2], ui.theme.font_sm) + 24.0f0
+        cx2, cy2 = _TestGalleryRecorder._tab_center(ui, tbar_id, labels, 2)
+        @test cx2 ≈ (r.x + w1 + 6.0f0 + w2 * 0.5f0)
+        @test cy2 ≈ (r.y + r.h * 0.5f0)
     end
 end

@@ -1,4 +1,4 @@
-# Thin trim-safe @main entrypoint for the Strata Periodic Table Element Viewer.
+# Entrypoint for the Strata Periodic Table Element Viewer.
 
 using Strata
 

@@ -1,5 +1,6 @@
 # Showcase Gallery manifest (single source of truth for docs/make.jl & prepush checks).
-# Every entry points at the exact example source lines executed by docs/gallery/record.jl.
+# Every entry names the exact example functions executed by docs/gallery/record.jl;
+# docs/gallery/generate_pages.jl resolves their AST line spans at build time.
 
 [[scenes]]
 id = "element-viewer"
@@ -7,7 +8,7 @@ featured = true
 title = "Periodic Table Element Viewer"
 description = "Interactive 36-element phase explorer with real-time solid lattice, flowing liquid, gas, and Saha plasma particle animations controlled by temperature slider, presets, and keyboard shortcuts."
 source = "examples/element_viewer/element_viewer_app.jl"
-lines = [636, 655]
+functions = ["step_element_viewer!", "build_element_viewer_frame!"]
 video = "docs/src/assets/gallery/element_viewer.mp4"
 poster = "docs/src/assets/gallery/element_viewer.webp"
 
@@ -16,7 +17,7 @@ id = "interactive-widgets"
 title = "Interactive Widgets & Controls"
 description = "Immediate-mode buttons, dwell tooltips, checkboxes, toggles, radio groups, sliders, rotary knobs, and floating popovers running at 0 B/frame."
 source = "examples/gallery/gallery_app.jl"
-lines = [225, 301]
+functions = ["_gallery_tab_controls!", "build_gallery_frame!"]
 video = "docs/src/assets/gallery/interactive_widgets.mp4"
 poster = "docs/src/assets/gallery/interactive_widgets.webp"
 
@@ -25,7 +26,7 @@ id = "live-streaming-plot"
 title = "Live Streaming Plot & Telemetry"
 description = "Wait-free SnapshotBridge telemetry driving real-time Log10/Linear multi-series plots, gas burst injection, hover crosshairs, and alarm thresholds."
 source = "examples/vacuum/vacuum_app.jl"
-lines = [229, 336]
+functions = ["step_vacuum_sample!", "step_vacuum_interactive!", "build_vacuum_frame!"]
 video = "docs/src/assets/gallery/live_streaming_plot.mp4"
 poster = "docs/src/assets/gallery/live_streaming_plot.webp"
 
@@ -34,7 +35,7 @@ id = "docking-tabs"
 title = "DockSpace & Tab Switching"
 description = "Interactive split-pane DockSpace resizing paired with reorderable top-level tabs, live canvases, and platform telemetry."
 source = "examples/showcase/showcase_app.jl"
-lines = [638, 667]
+functions = ["step_showcase!", "_sc_tab6_dock!", "build_showcase_frame!"]
 video = "docs/src/assets/gallery/docking_tabs.mp4"
 poster = "docs/src/assets/gallery/docking_tabs.webp"
 
@@ -43,7 +44,7 @@ id = "sortable-table"
 title = "Sortable Table & Regime Plots"
 description = "Multi-column sortable tables with pressure presets, tabbed views, and synchronized logarithmic operating-range scatter plots."
 source = "examples/vacuum_tools/vtools_app.jl"
-lines = [330, 377]
+functions = ["build_vtools_frame!"]
 video = "docs/src/assets/gallery/sortable_table.mp4"
 poster = "docs/src/assets/gallery/sortable_table.webp"
 
@@ -52,7 +53,7 @@ id = "theme-toggle"
 title = "Live Themes & UI Scaling"
 description = "Instant switching across Dark, Light, Compact (Dense), and High-Contrast AAA themes with live UI zoom scaling and disabled scopes."
 source = "examples/gallery/gallery_app.jl"
-lines = [153, 223]
+functions = ["_gallery_base_theme", "_gallery_menu_bar!", "_gallery_header!", "build_gallery_frame!"]
 video = "docs/src/assets/gallery/theme_toggle.mp4"
 poster = "docs/src/assets/gallery/theme_toggle.webp"
 
@@ -61,6 +62,6 @@ id = "process-hmi"
 title = "Vacuum & Thermal Process HMI"
 description = "Industrial P&ID schematic with interactive valves, rotary gauges, collapsible control sections, and dual-Y linked strip charts with C1/C2 cursors."
 source = "examples/process_hmi/hmi_app.jl"
-lines = [586, 709]
+functions = ["step_hmi!", "build_hmi_frame!"]
 video = "docs/src/assets/gallery/process_hmi.mp4"
 poster = "docs/src/assets/gallery/process_hmi.webp"

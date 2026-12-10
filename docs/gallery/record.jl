@@ -295,13 +295,13 @@ end
 
 function _tab_center(ui::UIContext, id::WidgetID, labels::Vector{String}, idx::Int)::Tuple{Float32, Float32}
     r = widget_rect(ui, id)
-    cx = r.x + 2.0f0
+    cx = r.x
     for i in 1:idx
         tw = measure_text_width(ui.atlas, labels[i], ui.theme.font_sm) + 24.0f0
         if i == idx
             return (cx + tw * 0.5f0, r.y + r.h * 0.5f0)
         end
-        cx += tw + 2.0f0
+        cx += tw + 6.0f0
     end
     return (r.x + 30.0f0, r.y + r.h * 0.5f0)
 end

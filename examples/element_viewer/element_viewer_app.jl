@@ -1,4 +1,4 @@
-# Self-contained Periodic Table Element Viewer (0 B/frame, --trim=safe).
+# Self-contained Periodic Table Element Viewer (0 B/frame steady-state).
 # Physical constants (melting/boiling/sublimation points in K, first ionization
 # energy in kJ/mol) are standard public IUPAC/NIST reference data.
 
