@@ -575,6 +575,86 @@ function check_forbidden_artifacts!(failures::Vector{CheckFailure}, root::String
     end
 end
 
+function check_gallery_manifest!(failures::Vector{CheckFailure}, root::String)::Int
+    manifest_path = joinpath(root, "docs", "gallery.toml")
+    isfile(manifest_path) || return 0
+
+    manifest = try
+        TOML.parsefile(manifest_path)
+    catch err
+        push!(failures, CheckFailure("gallery", "docs/gallery.toml: failed to parse TOML ($(sprint(showerror, err)))"))
+        return 0
+    end
+
+    scenes = get(manifest, "scenes", nothing)
+    if !(scenes isa AbstractVector) || isempty(scenes)
+        push!(failures, CheckFailure("gallery", "docs/gallery.toml: missing or empty [[scenes]] array"))
+        return 0
+    end
+
+    seen_ids = Set{String}()
+    for (idx, entry) in enumerate(scenes)
+        if !(entry isa AbstractDict)
+            push!(failures, CheckFailure("gallery", "docs/gallery.toml: scene #$idx is not a table"))
+            continue
+        end
+        id = String(get(entry, "id", ""))
+        if isempty(strip(id))
+            push!(failures, CheckFailure("gallery", "docs/gallery.toml: scene #$idx missing non-empty id"))
+            continue
+        end
+        if id in seen_ids
+            push!(failures, CheckFailure("gallery", "docs/gallery.toml: duplicate scene id $(repr(id))"))
+        else
+            push!(seen_ids, id)
+        end
+
+        for req_key in ("title", "description", "source", "video", "poster")
+            v = get(entry, req_key, "")
+            if !(v isa AbstractString) || isempty(strip(v))
+                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing non-empty '$req_key'"))
+            end
+        end
+
+        source_rel = String(get(entry, "source", ""))
+        video_rel  = String(get(entry, "video", ""))
+        poster_rel = String(get(entry, "poster", ""))
+
+        if !isempty(source_rel)
+            src_path = joinpath(root, source_rel)
+            if !isfile(src_path)
+                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing source file $source_rel"))
+            elseif haskey(entry, "lines")
+                ls = entry["lines"]
+                if !(ls isa AbstractVector) || length(ls) != 2 || !(ls[1] isa Integer) || !(ls[2] isa Integer)
+                    push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: invalid lines range (expected [a, b])"))
+                else
+                    a = Int(ls[1]); b = Int(ls[2])
+                    nlines = length(readlines(src_path))
+                    if !(1 <= a <= b <= nlines)
+                        push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: lines [$a, $b] out of bounds for $source_rel (1..$nlines)"))
+                    end
+                end
+            end
+        end
+
+        if !isempty(video_rel)
+            vp = joinpath(root, video_rel)
+            if !isfile(vp) || filesize(vp) == 0
+                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing or empty video $video_rel"))
+            end
+        end
+
+        if !isempty(poster_rel)
+            pp = joinpath(root, poster_rel)
+            if !isfile(pp) || filesize(pp) == 0
+                push!(failures, CheckFailure("gallery", "docs/gallery.toml[$id]: missing or empty poster $poster_rel"))
+            end
+        end
+    end
+    return length(scenes)
+end
+
 function print_usage()
     println("""
     Usage: julia --startup-file=no --project=. scripts/prepush_check.jl [options]
@@ -660,8 +740,9 @@ function main()
     n_commits = check_identity!(failures, root, merge_base, expected_email, allow_mixed_committer)
     n_sec = check_secrets!(failures, root, files)
     check_forbidden_artifacts!(failures, root)
+    n_gal = check_gallery_manifest!(failures, root)
 
-    println("Checked: julia-parse=$n_parse, project-deps=$n_deps, whitespace=$n_ws, changelog=$cl_ok, commits=$n_commits, secrets=$n_sec, artifacts=ok")
+    println("Checked: julia-parse=$n_parse, project-deps=$n_deps, whitespace=$n_ws, changelog=$cl_ok, commits=$n_commits, secrets=$n_sec, gallery=$n_gal, artifacts=ok")
     if isempty(failures)
         println("[PASS] All additive pre-push checks passed.")
         return 0

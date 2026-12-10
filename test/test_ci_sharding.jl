@@ -90,6 +90,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
     "test_glass.jl",
+    "test_gallery.jl",
 ]
 
 function _o7_has_parse_error(ex)::Bool
