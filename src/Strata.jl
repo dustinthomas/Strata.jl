@@ -43,7 +43,8 @@ export Vec2, dot2, len2,
        measure_int_width, measure_fixed2_width, measure_sci_width, measure_log10_tick_width,
        draw_sdf_text!, draw_sdf_text_ellipsis!, draw_sdf_bytes!, draw_sdf_bytes_range!, measure_bytes_range_width, draw_sdf_int!, draw_sdf_fixed2!,
        draw_sdf_sci!, draw_sdf_log10_tick!, draw_sdf_hex64!,
-       draw!, set_clip!, reset_clip!, draw_text!, draw_int!, draw_fixed2!, hit_test,
+       draw!, set_clip!, set_rounded_clip!, reset_clip!, draw_text!, draw_int!, draw_fixed2!, draw_glass!, hit_test,
+       GradientFill, GradientStroke, DropShadow, GlowRect, BackdropBlur, RoundedClip, GlassStyle, glass_style,
        PanelStyle, Panel, ButtonStyle, Button, ProgressBarStyle, ProgressBar, Crosshair,
        KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
        KEY_PLUS, KEY_MINUS, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_A, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_K, KEY_M, KEY_O, KEY_P, KEY_R, KEY_S, KEY_T, KEY_V, KEY_X, KEY_Y, KEY_Z,
@@ -91,7 +92,7 @@ export Vec2, dot2, len2,
        NODE_LABEL, NODE_BUTTON, NODE_PROGRESS, NODE_RECT, NODE_SPACER, NODE_METRIC, NODE_TEXT_INPUT,
        NODE_SCROLL, NODE_SPLIT, NODE_CHECKBOX, NODE_TOGGLE, NODE_SLIDER, NODE_DROPDOWN, NODE_TAB_BAR,
        NODE_PLOT, NODE_MODAL, NODE_IMAGE, NODE_HEATMAP, NODE_DOCK_SPACE, NODE_DOCK_PANE,
-       NODE_FREE_CANVAS, NODE_FREE_ITEM,
+       NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL,
        LayoutNode, LayoutBuffer, reset_layout_buffer!, push_str!, push_node!, push_root_node!, push_text_buffer!, push_plot_req!, push_image_tex!, push_heatmap_req!, push_dock_space!,
        DockZone, DOCK_NONE, DOCK_CENTER, DOCK_LEFT, DOCK_RIGHT, DOCK_TOP, DOCK_BOTTOM,
        DockNodeKind, DOCK_NODE_EMPTY, DOCK_NODE_LEAF, DOCK_NODE_SPLIT_H, DOCK_NODE_SPLIT_V,
@@ -106,7 +107,7 @@ export Vec2, dot2, len2,
        begin_frame!, end_base!, end_overlays!, end_frame!,
        ui_cursor, ui_set_cursor!, ui_needs_redraw, begin_disabled!, end_disabled!, ui_is_disabled,
        ui_canvas!, begin_canvas!, end_canvas!,
-       begin_hstack!, begin_vstack!, begin_zstack!, begin_wrap!, end_wrap!, begin_free_canvas!, begin_free_item!, begin_panel!, end_container!,
+       begin_hstack!, begin_vstack!, begin_zstack!, begin_wrap!, end_wrap!, begin_free_canvas!, begin_free_item!, begin_panel!, begin_glass_panel!, ui_glass_panel!, end_container!,
        begin_scroll!, end_scroll!, scroll_visible_range, begin_drag_source!, begin_drop_target!, begin_split!, split_second!, end_split!,
        begin_modal!, end_modal!,
        ui_label!, ui_button!, ui_spacer!, ui_progress!, ui_rect!, ui_metric!,
@@ -236,6 +237,7 @@ include("ui_dock.jl")
 include("dev_state.jl")
 include("layout_engine.jl")
 include("ui_containers.jl")
+include("ui_glass.jl")
 include("ui_widgets.jl")
 include("ui_table.jl")
 include("ui_controls.jl")
@@ -294,6 +296,7 @@ let
     draw!(list, Rect(2.0f0, 2.0f0, 20.0f0, 20.0f0), Stroke(rgba(255, 255, 255), 2.0f0))
     draw!(list, Circle(16.0f0, 16.0f0, 10.0f0), Stroke(rgba(255, 255, 255), 2.0f0))
     draw!(list, Triangle(Vec2(1.0f0, 1.0f0), Vec2(20.0f0, 2.0f0), Vec2(10.0f0, 20.0f0)), Stroke(rgba(255, 255, 255), 1.5f0))
+    draw_glass!(list, Rect(4.0f0, 4.0f0, 32.0f0, 24.0f0), glass_style(ui.theme))
     execute!(fb, list, atlas)
     tessellate!(mesh, list, atlas, Int32(64), Int32(64))
 end

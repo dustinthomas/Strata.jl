@@ -17,8 +17,8 @@ CurrentModule = Strata
 | :--- | :--- |
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
-| `./run.sh app` | 13/13 Golden Visual Regression + headless CPU `0 B/frame` |
-| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (`--cpu-only` for headless CI) |
+| `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
+| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
 | `./run.sh mutate <src/file.jl>` | Scoped AST mutation testing |
@@ -49,6 +49,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/gl_backend.jl`, `examples/demo.jl` (GL changes) | `julia --startup-file=no --project=. examples/demo.jl --headless --backend=gl --scene=4 --frames=10` |
 | `src/tiled_rasterizer.jl` | `julia -t auto --startup-file=no --project=. examples/demo.jl --headless --backend=tiled --scene=4 --frames=10` |
 | `scripts/**`, `run.sh`, `.github/workflows/**` | Touched `./run.sh` subcommand(s) and `./run.sh test` |
+| `docs/**`, docstrings in `src/**` | `./run.sh docs` |
 | `scripts/crap_score.jl`, `tools/mutate/mutate.jl` | `./run.sh crap` and `./run.sh mutate src/drawlist.jl --func=hit_test` |
 | `docs/specs/milestone-*.md` | `./run.sh test` (Milestone Spec & Slice Plan Gate) |
 | New Core subsystem or public seam | Update [`docs/ONTOLOGY.md`](https://github.com/dustinthomas/Strata.jl/blob/master/docs/ONTOLOGY.md) |
@@ -67,6 +68,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/drawlist.jl` | `test/runtests.jl` (clipping, `hit_test`, `code_typed`) |
 | `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
 | `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/runtests.jl` |
+| `src/ui_glass.jl` | `test/test_glass.jl` (`test/glass/test_glass_api.jl`) |
 | `src/ui_overlays.jl`, `src/ui_widgets.jl` | `test/test_input_focus.jl`, `test/overlay_widgets_tests.jl`, `test/test_modal_textarea.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_plots.jl` | `test/test_plots.jl`, `test/test_plots_v3.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_chrome.jl`, `src/settings.jl` | `test/test_chrome_settings.jl` |

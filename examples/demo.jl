@@ -286,6 +286,21 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     return Cint(0)
 end
 
+function _trim_probe_glass_frame!(fb::Framebuffer, list::DrawList, ui::UIContext, vp::Rect, style::GlassStyle)::Nothing
+    reset!(list)
+    clear!(fb, rgba(12, 18, 32))
+    begin_frame!(ui, vp, 0.016f0)
+    begin_zstack!(ui; weight = 1.0f0)
+        ui_glass_panel!(ui, style)
+        begin_glass_panel!(ui, style; padding = Edges(8.0f0))
+            ui_label!(ui, "Glass")
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    execute!(fb, list, ui.atlas)
+    return nothing
+end
+
 function run_trim_probe(probe_wav::String = "")::Cint
     _k = KEY_H
     _k == Int32(0) && return Cint(1)
@@ -416,6 +431,23 @@ function run_trim_probe(probe_wav::String = "")::Cint
     _kd1 = sdl_key_down(SDL_SCANCODE_A)
     _kd2 = sdl_key_down(Int32(9999))
     (_kd1 && _kd2) && return Cint(27)
+
+    # Glassmorphism public API --trim=safe probe: GlassStyle, glass_style, draw_glass!, ui_glass_panel!, begin_glass_panel!
+    gs_dark = glass_style(dark_theme())
+    gs_light = glass_style(light_theme())
+    gs_dark != gs_light || return Cint(32)
+    reset!(t_list)
+    draw_glass!(t_list, Rect(10.0f0, 10.0f0, 100.0f0, 60.0f0), gs_dark)
+    t_list.count == Int32(4) || return Cint(33)
+    g_fb = Framebuffer(160, 120)
+    g_vp = Rect(0.0f0, 0.0f0, 160.0f0, 120.0f0)
+    _trim_probe_glass_frame!(g_fb, t_list, t_ui, g_vp, gs_dark)
+    alloc_g = @allocated _trim_probe_glass_frame!(g_fb, t_list, t_ui, g_vp, gs_dark)
+    alloc_g == 0 || return Cint(34)
+    t_list.count >= Int32(8) || return Cint(35)
+    bg_px = rgba(12, 18, 32).argb
+    any(p -> p != bg_px, g_fb.pixels) || return Cint(36)
+
     _cputs("trim_probe=ok")
     return Cint(0)
 end
