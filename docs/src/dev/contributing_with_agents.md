@@ -47,7 +47,7 @@ UI changes also follow [UI & Layout Guardrails](@ref dev_ui_guardrails): disable
 - One concern per pull request.
 - The body contains `Fixes #N` when the pull request closes an issue.
 - Add or update tests.
-- A changelog bullet is only for a user-facing change.
+- Don't edit `CHANGELOG.md` in feature or fix PRs; add a one-line `Release note:` in the PR description for user-facing changes, and use the `changelog:changed` label for behavior changes.
 - Review follows [`REVIEW.md`](https://github.com/dustinthomas/Strata.jl/blob/master/REVIEW.md): the verdict is `APPROVE` or `CHANGES REQUESTED`.
 
 ## Where to read more
