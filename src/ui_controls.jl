@@ -46,6 +46,7 @@ function _format_f64_into_buf!(tb::TextBuffer, val::Float64, scientific::Bool)::
     tb.len = Int32(0)
     tb.cursor = Int32(0)
     tb.sel_anchor = Int32(-1)
+    edit_history_clear!(tb.history)
     if !isfinite(val)
         _buf_push!(tb, UInt8('0'))
         return nothing
