@@ -497,14 +497,14 @@ end
                         ok_s, uid_s, mode_s, sz_s = Strata._shm_posix_fstat(h.fd)
                         @assert ok_s
                         @assert uid_s == ccall(:geteuid, UInt32, ())
-                        expected_mode = Sys.isapple() ? (UInt32(0o600) & ~um) : UInt32(0o600)
+                        # Linux enforces 0600 via fchmod; xnu (bsd/kern/posix_shm.c) does not
+                        # apply the process umask to shm_open, so the stored mode is 0600 under
+                        # both umasks on Apple as well.
                         @assert (mode_s & UInt32(0o077)) == UInt32(0) "Group/other bits set under umask=\$(string(um, base=8)): \$(string(mode_s & 0o777, base=8))"
-                        @assert (mode_s & UInt32(0o777)) == expected_mode "Expected \$(string(expected_mode, base=8)) under umask=\$(string(um, base=8)), got \$(string(mode_s & 0o777, base=8))"
+                        @assert (mode_s & UInt32(0o777)) == UInt32(0o600) "Expected 0600 under umask=\$(string(um, base=8)), got \$(string(mode_s & 0o777, base=8))"
                         @assert sz_s >= Strata.compute_shm_layout(spec).total_bytes
-                        if !Sys.isapple() || (expected_mode & UInt32(0o600)) == UInt32(0o600)
-                            peer = shm_attach(nm)
-                            shm_close!(peer)
-                        end
+                        peer = shm_attach(nm)
+                        shm_close!(peer)
                     finally
                         shm_close!(h)
                     end

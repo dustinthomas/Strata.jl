@@ -304,8 +304,9 @@ end
 function _shm_posix_open_create(norm_name::String)::Cint
     fd = _shm_posix_open_create_raw(norm_name)
     if Sys.isapple()
-        # On xnu, fchmod on a shm_open fd fails (EINVAL / unsupported). The 0600 mode
-        # passed to shm_open is masked by umask (never wider than 0600); verify owner
+        # On xnu, fchmod on a shm_open fd fails (EINVAL / unsupported). xnu
+        # (bsd/kern/posix_shm.c) does not apply the process umask to shm_open, so
+        # the stored mode is exactly the 0600 passed (never wider); verify owner
         # and no group/other bits via fstat and fail closed otherwise.
         ok, uid, mode, _ = _shm_posix_fstat(fd)
         euid = _shm_current_euid()
