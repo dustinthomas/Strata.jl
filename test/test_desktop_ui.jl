@@ -205,6 +205,143 @@ end
         @test !st.pal_st.is_open
     end
 
+    @testset "Issue #14: ComboBox & Command Palette programmatic resets clear undo/redo history" begin
+        inp14 = InputState()
+        ui14 = UIContext(empty_sdf_atlas(), inp14)
+        list14 = DrawList(16384)
+        st14 = DesktopTestState(
+            Int32(1),
+            ComboBoxState(), Int32(1), ["Cobalt Dark", "Slate Light", "Amber Controls", "Oceanic"],
+            ColorPickerState(rgba(59, 130, 246)), rgba(59, 130, 246),
+            CommandPaletteState(),
+            [CommandItem(Int32(101), "Toggle Theme", "View", "Ctrl+T"),
+             CommandItem(Int32(102), "Save Settings", "File", "Ctrl+S"),
+             CommandItem(Int32(103), "Reset Accent", "Style", "")],
+            Int32(0),
+            TextBuffer("Strata")
+        )
+        _render_desktop_test!(list14, ui14, st14)
+        cr14 = widget_rect(ui14, widget_id("f_combo"))
+
+        # 1) ComboBox KEY_RETURN filter reset (_combobox_handle_keys!)
+        reset_frame_input!(inp14)
+        inp14.mouse_x = cr14.x + 10.0f0; inp14.mouse_y = cr14.y + 10.0f0
+        inp14.mouse_clicked = true
+        _render_desktop_test!(list14, ui14, st14)
+        @test st14.combo_st.is_open
+
+        reset_frame_input!(inp14)
+        input_push_text!(inp14, "amb")
+        _render_desktop_test!(list14, ui14, st14)
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_BACKSPACE
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.combo_st.filter) == "am"
+        @test Strata.edit_history_can_undo(st14.combo_st.filter.history)
+
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_RETURN
+        _render_desktop_test!(list14, ui14, st14)
+        @test !st14.combo_st.is_open
+        @test st14.combo_sel == Int32(3)
+        @test text_buffer_string(st14.combo_st.filter) == ""
+        @test st14.combo_st.filter.sel_anchor == Int32(-1)
+        @test !Strata.edit_history_can_undo(st14.combo_st.filter.history)
+        @test !Strata.edit_history_can_redo(st14.combo_st.filter.history)
+        @test st14.combo_st.filter.history.count == Int32(0)
+        @test st14.combo_st.filter.history.cursor == Int32(0)
+        @test st14.combo_st.filter.history.slab_used == Int32(0)
+        @test !text_buffer_undo!(st14.combo_st.filter)
+        @test !text_buffer_redo!(st14.combo_st.filter)
+        inp_cz = InputState(); inp_cz.last_key = KEY_Z; inp_cz.key_mod = MOD_CTRL
+        @test !text_buffer_handle_input!(st14.combo_st.filter, inp_cz)
+        @test text_buffer_string(st14.combo_st.filter) == ""
+
+        # 2) ComboBox popup click filter reset (_combobox_popup!)
+        reset_frame_input!(inp14)
+        inp14.mouse_x = cr14.x + 10.0f0; inp14.mouse_y = cr14.y + 10.0f0
+        inp14.mouse_clicked = true
+        _render_desktop_test!(list14, ui14, st14)
+        @test st14.combo_st.is_open
+
+        reset_frame_input!(inp14)
+        input_push_text!(inp14, "sl")
+        _render_desktop_test!(list14, ui14, st14)
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_BACKSPACE
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.combo_st.filter) == "s"
+        @test Strata.edit_history_can_undo(st14.combo_st.filter.history)
+
+        reset_frame_input!(inp14)
+        inp14.mouse_x = cr14.x + 10.0f0
+        inp14.mouse_y = cr14.y + cr14.h + 4.0f0 + 4.0f0 + 14.0f0
+        inp14.mouse_clicked = true
+        _render_desktop_test!(list14, ui14, st14)
+        @test !st14.combo_st.is_open
+        @test st14.combo_sel == Int32(2)
+        @test text_buffer_string(st14.combo_st.filter) == ""
+        @test st14.combo_st.filter.sel_anchor == Int32(-1)
+        @test !Strata.edit_history_can_undo(st14.combo_st.filter.history)
+        @test !Strata.edit_history_can_redo(st14.combo_st.filter.history)
+        @test st14.combo_st.filter.history.count == Int32(0)
+        @test st14.combo_st.filter.history.cursor == Int32(0)
+        @test st14.combo_st.filter.history.slab_used == Int32(0)
+        @test !text_buffer_handle_input!(st14.combo_st.filter, inp_cz)
+        @test text_buffer_string(st14.combo_st.filter) == ""
+
+        # Subsequent typing into combo filter still undoes cleanly
+        @test text_buffer_insert_bytes!(st14.combo_st.filter, collect(codeunits("o")), Int32(1))
+        @test text_buffer_string(st14.combo_st.filter) == "o"
+        @test text_buffer_undo!(st14.combo_st.filter)
+        @test text_buffer_string(st14.combo_st.filter) == ""
+
+        # 3) CommandPalette open_command_palette! query reset
+        open_command_palette!(st14.pal_st)
+        reset_frame_input!(inp14)
+        _render_desktop_test!(list14, ui14, st14)
+        reset_frame_input!(inp14)
+        input_push_text!(inp14, "save")
+        _render_desktop_test!(list14, ui14, st14)
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_BACKSPACE
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.pal_st.query) == "sav"
+        @test Strata.edit_history_can_undo(st14.pal_st.query.history)
+
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_RETURN
+        _render_desktop_test!(list14, ui14, st14)
+        @test !st14.pal_st.is_open
+
+        open_command_palette!(st14.pal_st)
+        @test text_buffer_string(st14.pal_st.query) == ""
+        @test !Strata.edit_history_can_undo(st14.pal_st.query.history)
+        @test !Strata.edit_history_can_redo(st14.pal_st.query.history)
+        @test st14.pal_st.query.history.count == Int32(0)
+        @test st14.pal_st.query.history.cursor == Int32(0)
+        @test st14.pal_st.query.history.slab_used == Int32(0)
+
+        reset_frame_input!(inp14)
+        _render_desktop_test!(list14, ui14, st14)
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_Z; inp14.key_mod = MOD_CTRL
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.pal_st.query) == ""
+        @test !text_buffer_redo!(st14.pal_st.query)
+
+        # New edit in reopened palette still undoes cleanly back to ""
+        reset_frame_input!(inp14)
+        inp14.key_mod = MOD_NONE
+        input_push_text!(inp14, "t")
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.pal_st.query) == "t"
+        reset_frame_input!(inp14)
+        inp14.last_key = KEY_Z; inp14.key_mod = MOD_CTRL
+        _render_desktop_test!(list14, ui14, st14)
+        @test text_buffer_string(st14.pal_st.query) == ""
+    end
+
     if @isdefined(assert_zero_dynamic_dispatch)
         @testset "Zero dynamic dispatch (code_typed)" begin
             assert_zero_dynamic_dispatch(begin_grid!, (UIContext, Int))
@@ -219,6 +356,7 @@ end
             assert_zero_dynamic_dispatch(rgba_to_hsv, (ColorRGBA,))
             assert_zero_dynamic_dispatch(ui_color_picker!, (UIContext, WidgetID, ColorPickerState))
             assert_zero_dynamic_dispatch(ui_command_palette!, (UIContext, WidgetID, CommandPaletteState, Vector{CommandItem}))
+            assert_zero_dynamic_dispatch(open_command_palette!, (CommandPaletteState,))
         end
     end
 end
