@@ -524,13 +524,15 @@ Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`
     _bool_widget!(ui, NODE_TOGGLE, id, label, on, height, weight)
 
 """
-    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 0.0f0, height = 28.0f0, weight = 0.0f0) -> Float32
+    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 0.0f0, height = 28.0f0, weight = 0.0f0, is_int = false) -> Float32
 
 Emit a horizontal slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
+Set `is_int = true` to display the readout rounded as an integer instead of two decimals.
 """
 function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
                     min_v::Float32, max_v::Float32; width::Float32 = 180.0f0,
-                    height::Float32 = 40.0f0, weight::Float32 = 0.0f0)::Float32
+                    height::Float32 = 40.0f0, weight::Float32 = 0.0f0,
+                    is_int::Bool = false)::Float32
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -568,7 +570,9 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+            (foc ? NODE_FLAG_FOCUSED : 0x00) |
+            (is_int ? NODE_FLAG_IS_INT : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     push_node!(ui.layout, _make_node(

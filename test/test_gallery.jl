@@ -381,6 +381,23 @@ end
         c1.active_n[] = Int32(2000)
         _TestParticleLife.step_plife!(b1, c1, 0.016)
         @test (@allocated _TestParticleLife.step_plife!(b1, c1, 0.016)) == 0
+
+        # Integer slider readout & Trails toggle settling
+        inp_pl = InputState()
+        ui_pl = UIContext(empty_sdf_atlas(), inp_pl)
+        list_pl = DrawList(16384)
+        app_pl = _TestParticleLife.PLifeAppState()
+        for _ in 1:25
+            _TestParticleLife.build_plife_frame!(list_pl, app_pl, ui_pl, 1280.0f0, 800.0f0)
+        end
+        @test (@allocated _TestParticleLife.build_plife_frame!(list_pl, app_pl, ui_pl, 1280.0f0, 800.0f0)) == 0
+        sld_idx = findfirst(k -> k == Strata.NODE_SLIDER, [ui_pl.layout.nodes[i].kind for i in 1:Int(ui_pl.layout.count)])
+        @test sld_idx !== nothing
+        @test (ui_pl.layout.nodes[sld_idx].flags & Strata.NODE_FLAG_IS_INT) != 0x00
+        trails_slot = Strata.state_find_slot(ui_pl.store, Strata._scoped_id(ui_pl, widget_id("pl_trails_tog")))
+        map_slot = Strata.state_find_slot(ui_pl.store, Strata._scoped_id(ui_pl, widget_id("pl_hm_tog")))
+        @test trails_slot > 0 && ui_pl.store.entries[trails_slot].active_t > 0.9f0
+        @test map_slot > 0 && ui_pl.store.entries[map_slot].active_t < 0.1f0
     end
 
     @testset "Starship Console (power budget, alert state, telemetry & 0 B/frame)" begin

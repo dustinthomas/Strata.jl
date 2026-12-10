@@ -1561,7 +1561,13 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     raw_frac = clamp(n.value, 0.0f0, 1.0f0)
     frac = isnan(raw_frac) ? 0.0f0 : raw_frac
     draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, n.font_size - 1.0f0, _dim_disabled(theme.text_muted, dis))
-    draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        iv = unsafe_trunc(Int32, round(Int, n.aux))
+        iv_w = measure_int_width(atlas, iv, n.font_size - 1.0f0)
+        draw_sdf_int!(list, atlas, r.x + max(r.w - iv_w, 0.0f0), r.y + 1.0f0, iv, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    else
+        draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    end
     track_y = r.y + r.h - 13.0f0
     track = RoundedRect(r.x, track_y, r.w, 6.0f0, 3.0f0)
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))

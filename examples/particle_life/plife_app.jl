@@ -771,7 +771,7 @@ function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w
     end_container!(ui)
 
     # Sliders
-    new_n = ui_slider!(ui, widget_id("pl_count"), "Particles", app.count_s, Float32(PLIFE_MIN_N), Float32(PLIFE_MAX_N); width = 200.0f0, height = 34.0f0)
+    new_n = ui_slider!(ui, widget_id("pl_count"), "Particles", app.count_s, Float32(PLIFE_MIN_N), Float32(PLIFE_MAX_N); width = 200.0f0, height = 34.0f0, is_int = true)
     if new_n != app.count_s
         app.count_s = new_n
         app.ctrl.active_n[] = Int32(clamp(round(Int, new_n), PLIFE_MIN_N, PLIFE_MAX_N))

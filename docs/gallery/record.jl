@@ -734,6 +734,11 @@ function record_particle_life!(atlas::SDFFontAtlas)::Nothing
         joinpath(GALLERY_ASSET_DIR, "particle_life.mp4"),
         GAL_HD_W, GAL_HD_H, GAL_FPS, 120,
         (list, ui, fi, dt) -> begin
+            if fi == 1
+                for _ in 1:25
+                    _GalParticleLife.build_plife_frame!(list, app, ui, GAL_HD_WF, GAL_HD_HF, metrics)
+                end
+            end
             _GalParticleLife.step_plife!(app.bridge, app.ctrl, Float64(dt))
             _GalParticleLife.build_plife_frame!(list, app, ui, GAL_HD_WF, GAL_HD_HF, metrics)
         end,
@@ -764,11 +769,11 @@ function record_starship_console!(atlas::SDFFontAtlas)::Nothing
     tl_drag!(tl, 60, 78,
              ui -> _wpoint(ui, widget_id("sc_pwr_weapons"), 0.22f0, 0.72f0),
              ui -> _wpoint(ui, widget_id("sc_pwr_weapons"), 0.56f0, 0.72f0))
-    # Switch Alert to YELLOW then RED
-    tl_move_click!(tl, 84, 94, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.50f0, 0.50f0))
-    tl_move_click!(tl, 106, 116, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.84f0, 0.50f0))
-    # Click Combat power preset
-    tl_move_click!(tl, 124, 134, ui -> _wcenter(ui, widget_id("sc_pwr_cbt")))
+    # Switch Alert to YELLOW then RED (hold RED through Combat preset)
+    tl_move_click!(tl, 80, 90, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.50f0, 0.50f0))
+    tl_move_click!(tl, 98, 108, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.84f0, 0.50f0))
+    # Click Combat power preset while in RED alert
+    tl_move_click!(tl, 120, 130, ui -> _wcenter(ui, widget_id("sc_pwr_cbt")))
     # Return to GREEN alert
     tl_move_click!(tl, 146, 156, ui -> _wpoint(ui, widget_id("sc_alert_seg"), 0.16f0, 0.50f0))
 

@@ -5,7 +5,7 @@
 
 using Strata
 
-const STARSHIP_STARS        = 180
+const STARSHIP_STARS        = 260
 const STARSHIP_CONTACTS     = 7
 const STARSHIP_WAVE_LEN     = 128
 const STARSHIP_POWER_BUDGET = 100.0f0
@@ -183,28 +183,31 @@ function _starship_glass_style(alert_level::Int32, sim_time::Float32;
                                reuse_backdrop::Bool = false,
                                glow_scale::Float32 = 1.0f0)::GlassStyle
     acc = _alert_accent(alert_level)
-    pulse = alert_level == STARSHIP_ALERT_RED ? (0.65f0 + 0.35f0 * sin(sim_time * 5.0f0)) : 0.70f0
-    glow_a = unsafe_trunc(UInt8, clamp(round(Int, 56.0f0 * pulse * glow_scale), 0, 255))
-    tint_col = alert_level == STARSHIP_ALERT_RED ? rgba(28, 14, 24, 128) :
-               (alert_level == STARSHIP_ALERT_YELLOW ? rgba(24, 22, 16, 124) : rgba(12, 22, 42, 122))
+    pulse = alert_level == STARSHIP_ALERT_RED ? (0.72f0 + 0.28f0 * sin(sim_time * 5.0f0)) : 0.78f0
+    base_glow = alert_level == STARSHIP_ALERT_RED ? 118.0f0 : (alert_level == STARSHIP_ALERT_YELLOW ? 92.0f0 : 68.0f0)
+    glow_a = unsafe_trunc(UInt8, clamp(round(Int, base_glow * pulse * glow_scale), 0, 255))
+    tint_col = alert_level == STARSHIP_ALERT_RED ? rgba(58, 12, 20, 94) :
+               (alert_level == STARSHIP_ALERT_YELLOW ? rgba(46, 32, 10, 86) : rgba(10, 22, 44, 74))
+    fb_alpha = alert_level == STARSHIP_ALERT_RED ? 0x9a :
+               (alert_level == STARSHIP_ALERT_YELLOW ? 0x94 : 0x8c)
     return GlassStyle(
         tint = tint_col,
-        blur_radius = 18.0f0,
-        saturation = 1.32f0,
-        grain = 0.015f0,
+        blur_radius = 22.0f0,
+        saturation = 1.40f0,
+        grain = 0.025f0,
         radius = 12.0f0,
-        border_hi = with_alpha(acc, 0xb8),
-        border_lo = rgba(255, 255, 255, 22),
-        border_width = 1.25f0,
-        shadow_color = rgba(0, 0, 0, 120),
+        border_hi = with_alpha(acc, 0xe0),
+        border_lo = with_alpha(acc, 0x3c),
+        border_width = 1.5f0,
+        shadow_color = rgba(0, 0, 0, 128),
         shadow_blur = 18.0f0,
         shadow_dx = 0.0f0,
         shadow_dy = 6.0f0,
         shadow_spread = 0.0f0,
         glow_color = with_alpha(acc, glow_a),
-        glow_blur = glow_scale > 0.0f0 ? 12.0f0 : 0.0f0,
+        glow_blur = glow_scale > 0.0f0 ? 18.0f0 : 0.0f0,
         glow_spread = 0.0f0,
-        fallback_alpha = 0xb8,
+        fallback_alpha = fb_alpha,
         blur_quality = 0x00,
         reuse_backdrop = reuse_backdrop,
     )
@@ -282,81 +285,166 @@ function step_starship_console!(app::StarshipConsoleState, input::InputState, dt
 end
 
 function _draw_space_backdrop!(list::DrawList, app::StarshipConsoleState, w::Float32, h::Float32)::Nothing
-    # Deep-space base gradient
-    top_col = app.alert_level == STARSHIP_ALERT_RED ? rgba(14, 6, 16) : rgba(4, 8, 22)
-    bot_col = app.alert_level == STARSHIP_ALERT_RED ? rgba(22, 10, 26) : rgba(10, 18, 42)
+    is_red = app.alert_level == STARSHIP_ALERT_RED
+    is_yel = app.alert_level == STARSHIP_ALERT_YELLOW
+
+    # Deep-space base gradient (alert-reactive)
+    top_col = is_red ? rgba(26, 6, 18) : (is_yel ? rgba(16, 14, 24) : rgba(5, 10, 28))
+    bot_col = is_red ? rgba(42, 10, 26) : (is_yel ? rgba(28, 22, 34) : rgba(12, 22, 54))
     draw!(list, RoundedRect(0.0f0, 0.0f0, w, h, 0.0f0), GradientFill(top_col, bot_col, 135.0f0, true))
 
-    # Drifting nebula wisps
     t = app.sim_time
-    neb1_x = w * (0.28f0 + 0.02f0 * sin(t * 0.18f0))
-    neb1_y = h * (0.30f0 + 0.02f0 * cos(t * 0.14f0))
-    draw!(list, Circle(neb1_x, neb1_y, 240.0f0), Fill(rgba(20, 110, 160, 22)))
-    draw!(list, Circle(neb1_x + 70.0f0, neb1_y + 40.0f0, 170.0f0), Fill(rgba(56, 189, 248, 16)))
 
-    neb2_x = w * (0.76f0 + 0.02f0 * cos(t * 0.15f0))
-    neb2_y = h * (0.64f0 + 0.02f0 * sin(t * 0.19f0))
-    wisp2 = app.alert_level == STARSHIP_ALERT_RED ? rgba(220, 50, 90, 24) : rgba(139, 92, 246, 22)
-    draw!(list, Circle(neb2_x, neb2_y, 260.0f0), Fill(wisp2))
-    draw!(list, Circle(neb2_x - 80.0f0, neb2_y - 30.0f0, 160.0f0), Fill(rgba(236, 72, 153, 14)))
+    # 1. Left-side vivid teal/cyan nebula ribbon (passes behind PROPULSION & HELM glass panel)
+    lx = w * (0.16f0 + 0.015f0 * sin(t * 0.18f0))
+    ly = h * (0.44f0 + 0.020f0 * cos(t * 0.14f0))
+    neb_l1 = is_red ? rgba(220, 38, 82, 64) : (is_yel ? rgba(217, 119, 6, 62) : rgba(14, 165, 233, 66))
+    neb_l2 = is_red ? rgba(244, 63, 94, 52) : (is_yel ? rgba(245, 158, 11, 52) : rgba(45, 212, 191, 60))
+    neb_l3 = is_red ? rgba(251, 113, 133, 42) : (is_yel ? rgba(56, 189, 248, 42) : rgba(103, 232, 249, 46))
+    draw!(list, Circle(lx, ly, 235.0f0), Fill(neb_l1))
+    draw!(list, Circle(lx + 45.0f0, ly - 90.0f0, 175.0f0), Fill(neb_l2))
+    draw!(list, Circle(lx - 30.0f0, ly + 110.0f0, 155.0f0), Fill(neb_l3))
 
-    # Parallax starfield + warp streaks
-    streak = app.warp_factor * 2.6f0
+    # 2. Right-side vivid magenta/violet nebula plume (passes behind POWER ALLOCATION MATRIX glass panel)
+    rx = w * (0.82f0 + 0.015f0 * cos(t * 0.15f0))
+    ry = h * (0.50f0 + 0.020f0 * sin(t * 0.19f0))
+    neb_r1 = is_red ? rgba(239, 68, 68, 76) : (is_yel ? rgba(234, 179, 8, 64) : rgba(168, 85, 247, 72))
+    neb_r2 = is_red ? rgba(244, 63, 94, 62) : (is_yel ? rgba(249, 115, 22, 56) : rgba(236, 72, 153, 66))
+    neb_r3 = is_red ? rgba(251, 146, 60, 44) : (is_yel ? rgba(168, 85, 247, 46) : rgba(99, 102, 241, 56))
+    draw!(list, Circle(rx, ry, 255.0f0), Fill(neb_r1))
+    draw!(list, Circle(rx - 55.0f0, ry - 95.0f0, 185.0f0), Fill(neb_r2))
+    draw!(list, Circle(rx + 25.0f0, ry + 115.0f0, 165.0f0), Fill(neb_r3))
+
+    # 3. Center-lower bridge nebula (passes behind Tactical Radar & Waveforms glass panels)
+    cx_n = w * (0.50f0 + 0.012f0 * sin(t * 0.12f0))
+    cy_n = h * 0.68f0
+    neb_c1 = is_red ? rgba(190, 24, 93, 56) : (is_yel ? rgba(180, 83, 9, 48) : rgba(56, 189, 248, 48))
+    neb_c2 = is_red ? rgba(225, 29, 72, 42) : (is_yel ? rgba(217, 119, 6, 40) : rgba(139, 92, 246, 46))
+    draw!(list, Circle(cx_n - 70.0f0, cy_n, 200.0f0), Fill(neb_c1))
+    draw!(list, Circle(cx_n + 85.0f0, cy_n + 40.0f0, 180.0f0), Fill(neb_c2))
+
+    # 4. Parallax starfield + bright twinkling hero stars + warp streaks
+    streak = app.warp_factor * 2.8f0
     sx = app.star_x; sy = app.star_y; sz = app.star_z; sp = app.star_phase
     @inbounds for i in 1:STARSHIP_STARS
         px = sx[i] * w
         py = sy[i] * h
         depth = sz[i]
-        twinkle = 0.65f0 + 0.35f0 * sin(t * 2.4f0 + sp[i])
-        alpha = clamp(round(Int, (90.0f0 + 155.0f0 * depth) * twinkle), 20, 255)
-        col = (i % 7 == 0) ? rgba(147, 224, 255, alpha) :
-              ((i % 11 == 0) ? rgba(253, 224, 171, alpha) : rgba(240, 248, 255, alpha))
-        if streak > 3.0f0 && depth > 0.55f0
+        twinkle = 0.65f0 + 0.35f0 * sin(t * 2.8f0 + sp[i])
+        alpha = clamp(round(Int, (125.0f0 + 130.0f0 * depth) * twinkle), 40, 255)
+        col = (i % 5 == 0) ? rgba(147, 224, 255, alpha) :
+              ((i % 9 == 0) ? rgba(253, 224, 171, alpha) :
+              ((i % 13 == 0) ? rgba(244, 180, 255, alpha) : rgba(244, 248, 255, alpha)))
+        if streak > 3.0f0 && depth > 0.50f0
             len = streak * depth
-            draw!(list, Line(Vec2(px, py), Vec2(px + len, py)), Stroke(with_alpha(col, UInt8(div(alpha, 2))), 1.2f0))
+            draw!(list, Line(Vec2(px, py), Vec2(px + len, py)), Stroke(with_alpha(col, UInt8(div(alpha, 2))), 1.3f0))
         end
-        draw!(list, Circle(px, py, 0.8f0 + 1.4f0 * depth), Fill(col))
+        if i % 21 == 0
+            # Twinkling bright hero star with soft halo & 4-point flare
+            flare = 5.0f0 + 4.5f0 * twinkle
+            draw!(list, Circle(px, py, 6.5f0), Fill(with_alpha(col, UInt8(div(alpha, 4)))))
+            draw!(list, Line(Vec2(px - flare, py), Vec2(px + flare, py)), Stroke(with_alpha(col, UInt8(div(alpha * 3, 4))), 1.2f0))
+            draw!(list, Line(Vec2(px, py - flare), Vec2(px, py + flare)), Stroke(with_alpha(col, UInt8(div(alpha * 3, 4))), 1.2f0))
+            draw!(list, Circle(px, py, 2.5f0), Fill(rgba(255, 255, 255, alpha)))
+        else
+            draw!(list, Circle(px, py, 0.9f0 + 1.5f0 * depth), Fill(col))
+        end
     end
 
-    # Orbiting ringed planet in upper-center panoramic viewport
-    pcx = w * 0.52f0
-    pcy = h * 0.21f0
-    pr = 52.0f0
+    # 5. Large ringed planet positioned so its lower limb & rings pass behind the Radar & Right panels
+    pcx = w * 0.56f0
+    pcy = h * 0.30f0
+    pr = 112.0f0
 
     # Atmospheric outer glow
-    draw!(list, Circle(pcx, pcy, pr + 22.0f0), Fill(rgba(56, 189, 248, 16)))
-    draw!(list, Circle(pcx, pcy, pr + 10.0f0), Fill(rgba(99, 179, 237, 28)))
+    atmo_col = is_red ? rgba(244, 63, 94, 34) : (is_yel ? rgba(251, 191, 36, 30) : rgba(56, 189, 248, 36))
+    draw!(list, Circle(pcx, pcy, pr + 30.0f0), Fill(with_alpha(atmo_col, 0x18)))
+    draw!(list, Circle(pcx, pcy, pr + 14.0f0), Fill(atmo_col))
 
-    # Back ring arc (tilted ellipse segments)
-    @inbounds for k in 0:23
-        a0 = Float32(pi) + Float32(k) * (Float32(pi) / 24.0f0)
-        a1 = Float32(pi) + Float32(k + 1) * (Float32(pi) / 24.0f0)
-        x0 = pcx + cos(a0) * 102.0f0; y0 = pcy + sin(a0) * 22.0f0 - cos(a0) * 14.0f0
-        x1 = pcx + cos(a1) * 102.0f0; y1 = pcy + sin(a1) * 22.0f0 - cos(a1) * 14.0f0
-        draw!(list, Line(Vec2(x0, y0), Vec2(x1, y1)), Stroke(rgba(125, 211, 252, 85), 3.0f0))
+    # Back ring arcs (multi-band tilted ellipse)
+    @inbounds for k in 0:35
+        a0 = Float32(pi) + Float32(k) * (Float32(pi) / 36.0f0)
+        a1 = Float32(pi) + Float32(k + 1) * (Float32(pi) / 36.0f0)
+        ca0, sa0 = cos(a0), sin(a0)
+        ca1, sa1 = cos(a1), sin(a1)
+        x0 = pcx + ca0 * 214.0f0; y0 = pcy + sa0 * 44.0f0 - ca0 * 28.0f0
+        x1 = pcx + ca1 * 214.0f0; y1 = pcy + sa1 * 44.0f0 - ca1 * 28.0f0
+        draw!(list, Line(Vec2(x0, y0), Vec2(x1, y1)), Stroke(rgba(125, 211, 252, 95), 5.0f0))
+        ix0 = pcx + ca0 * 176.0f0; iy0 = pcy + sa0 * 35.0f0 - ca0 * 23.0f0
+        ix1 = pcx + ca1 * 176.0f0; iy1 = pcy + sa1 * 35.0f0 - ca1 * 23.0f0
+        draw!(list, Line(Vec2(ix0, iy0), Vec2(ix1, iy1)), Stroke(rgba(224, 242, 254, 70), 3.0f0))
     end
 
-    # Planetary disc + terminator shadow + equatorial cloud band
-    draw!(list, Circle(pcx, pcy, pr), Fill(rgba(28, 92, 158)))
-    draw!(list, Circle(pcx - 10.0f0, pcy - 10.0f0, pr * 0.86f0), Fill(rgba(56, 152, 224, 150)))
-    draw!(list, Circle(pcx + 15.0f0, pcy + 12.0f0, pr * 0.88f0), Fill(rgba(8, 18, 42, 150)))
-    draw!(list, Circle(pcx, pcy, pr), Stroke(rgba(147, 224, 255, 110), 1.5f0))
+    # Planet night-side sphere base
+    night_col = is_red ? rgba(24, 10, 26) : rgba(9, 18, 44)
+    draw!(list, Circle(pcx, pcy, pr), Fill(night_col))
 
-    # Front ring arc
-    @inbounds for k in 0:23
-        a0 = Float32(k) * (Float32(pi) / 24.0f0)
-        a1 = Float32(k + 1) * (Float32(pi) / 24.0f0)
-        x0 = pcx + cos(a0) * 102.0f0; y0 = pcy + sin(a0) * 22.0f0 - cos(a0) * 14.0f0
-        x1 = pcx + cos(a1) * 102.0f0; y1 = pcy + sin(a1) * 22.0f0 - cos(a1) * 14.0f0
-        draw!(list, Line(Vec2(x0, y0), Vec2(x1, y1)), Stroke(rgba(186, 230, 253, 175), 3.4f0))
+    # Inscribed horizontal scan-chords for smooth spherical day/night terminator + latitude bands
+    n_bands = 46
+    chord_step = (2.0f0 * (pr - 1.5f0)) / Float32(n_bands)
+    @inbounds for b in 0:n_bands
+        dy = -(pr - 1.5f0) + Float32(b) * chord_step
+        r_sq = (pr - 1.0f0)^2 - dy * dy
+        r_sq <= 4.0f0 && continue
+        hw = sqrt(r_sq)
+        lat = dy / pr
+        # Curved terminator shifted toward upper-left illumination
+        x_term = hw * (0.28f0 - 0.24f0 * lat)
+        x_left = pcx - hw
+        x_right = pcx + x_term
+        x_right <= x_left + 2.0f0 && continue
+        band_wave = 0.5f0 + 0.5f0 * sin(lat * 11.0f0)
+        if is_red
+            day_col = rgba(
+                round(Int, 180.0f0 + 45.0f0 * band_wave),
+                round(Int, 70.0f0 + 35.0f0 * band_wave),
+                round(Int, 105.0f0 + 35.0f0 * band_wave),
+            )
+            mid_col = rgba(115, 38, 72)
+        elseif is_yel
+            day_col = rgba(
+                round(Int, 175.0f0 + 50.0f0 * band_wave),
+                round(Int, 145.0f0 + 45.0f0 * band_wave),
+                round(Int, 85.0f0 + 30.0f0 * band_wave),
+            )
+            mid_col = rgba(96, 78, 56)
+        else
+            day_col = rgba(
+                round(Int, 42.0f0 + 46.0f0 * band_wave),
+                round(Int, 148.0f0 + 62.0f0 * band_wave),
+                round(Int, 212.0f0 + 36.0f0 * band_wave),
+            )
+            mid_col = rgba(28, 78, 146)
+        end
+        x_mid = x_left + (x_right - x_left) * 0.62f0
+        draw!(list, Line(Vec2(x_left, pcy + dy), Vec2(x_mid, pcy + dy)), Stroke(day_col, chord_step + 1.2f0))
+        draw!(list, Line(Vec2(x_mid, pcy + dy), Vec2(x_right, pcy + dy)), Stroke(mid_col, chord_step + 1.2f0))
+    end
+
+    # Crisp sunlit atmospheric rim
+    rim_col = is_red ? rgba(251, 113, 133, 140) : (is_yel ? rgba(253, 224, 71, 130) : rgba(125, 211, 252, 150))
+    draw!(list, Circle(pcx, pcy, pr), Stroke(rim_col, 1.8f0))
+
+    # Front ring arcs
+    @inbounds for k in 0:35
+        a0 = Float32(k) * (Float32(pi) / 36.0f0)
+        a1 = Float32(k + 1) * (Float32(pi) / 36.0f0)
+        ca0, sa0 = cos(a0), sin(a0)
+        ca1, sa1 = cos(a1), sin(a1)
+        x0 = pcx + ca0 * 214.0f0; y0 = pcy + sa0 * 44.0f0 - ca0 * 28.0f0
+        x1 = pcx + ca1 * 214.0f0; y1 = pcy + sa1 * 44.0f0 - ca1 * 28.0f0
+        draw!(list, Line(Vec2(x0, y0), Vec2(x1, y1)), Stroke(rgba(186, 230, 253, 185), 5.5f0))
+        ix0 = pcx + ca0 * 176.0f0; iy0 = pcy + sa0 * 35.0f0 - ca0 * 23.0f0
+        ix1 = pcx + ca1 * 176.0f0; iy1 = pcy + sa1 * 35.0f0 - ca1 * 23.0f0
+        draw!(list, Line(Vec2(ix0, iy0), Vec2(ix1, iy1)), Stroke(rgba(240, 249, 255, 135), 3.2f0))
     end
 
     # Orbiting moon
     moon_ang = t * 0.55f0
-    mx = pcx + cos(moon_ang) * 132.0f0
-    my = pcy + sin(moon_ang) * 32.0f0
-    draw!(list, Circle(mx, my, 10.0f0), Fill(rgba(167, 139, 250, 34)))
-    draw!(list, Circle(mx, my, 5.2f0), Fill(rgba(226, 232, 240)))
+    mx = pcx + cos(moon_ang) * 242.0f0
+    my = pcy + sin(moon_ang) * 52.0f0 - cos(moon_ang) * 28.0f0
+    draw!(list, Circle(mx, my, 14.0f0), Fill(rgba(167, 139, 250, 44)))
+    draw!(list, Circle(mx, my, 7.2f0), Fill(rgba(226, 232, 240)))
     return nothing
 end
 
@@ -396,23 +484,95 @@ end
 
 function _draw_helm_gauges!(list::DrawList, atlas::SDFFontAtlas, app::StarshipConsoleState, r::Rect)::Nothing
     (r.w <= 40.0f0 || r.h <= 40.0f0) && return nothing
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(8, 14, 28, 120)))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(rgba(255, 255, 255, 28), 1.0f0))
-
     acc = _alert_accent(app.alert_level)
     sec = _alert_secondary(app.alert_level)
-    rad = clamp(min(r.w * 0.19f0, r.h * 0.36f0), 24.0f0, 46.0f0)
-    cy = r.y + r.h * 0.48f0
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 36)))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x48), 1.0f0))
+
+    rad = clamp(min(r.w * 0.18f0, r.h * 0.37f0), 22.0f0, 42.0f0)
+    cy = r.y + r.h * 0.49f0
     _draw_arc_gauge!(list, atlas, r.x + r.w * 0.27f0, cy, rad, app.reactor_mw / 900.0f0, acc, "CORE MW", app.reactor_mw)
     _draw_arc_gauge!(list, atlas, r.x + r.w * 0.73f0, cy, rad, (app.core_temp_k - 350.0f0) / 900.0f0, sec, "TEMP K", app.core_temp_k)
+    return nothing
+end
+
+function _draw_propulsion_telemetry!(list::DrawList, atlas::SDFFontAtlas, app::StarshipConsoleState, r::Rect)::Nothing
+    (r.w <= 40.0f0 || r.h <= 60.0f0) && return nothing
+    acc = _alert_accent(app.alert_level)
+    sec = _alert_secondary(app.alert_level)
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 36)))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x48), 1.0f0))
+
+    bx = r.x + 10.0f0; bw = r.w - 20.0f0
+    draw_sdf_text!(list, atlas, bx, r.y + 6.0f0, "NACELLE & THRUSTER LOAD", 11.0f0, rgba(203, 213, 225))
+
+    w_norm = clamp(app.warp_factor / 9.9f0, 0.0f0, 1.0f0)
+    t_norm = clamp(app.thruster_pct / 100.0f0, 0.0f0, 1.0f0)
+    e_norm = clamp(app.power_engines / 100.0f0, 0.0f0, 1.0f0)
+    osc = 0.03f0 * sin(app.sim_time * 3.8f0)
+
+    bars = (
+        clamp(0.18f0 + 0.62f0 * w_norm + 0.22f0 * e_norm + osc, 0.05f0, 1.0f0),
+        clamp(0.18f0 + 0.62f0 * w_norm + 0.22f0 * e_norm - osc, 0.05f0, 1.0f0),
+        clamp(0.10f0 + 0.85f0 * t_norm, 0.05f0, 1.0f0),
+        clamp(0.22f0 + 0.45f0 * w_norm + 0.35f0 * e_norm, 0.05f0, 1.0f0),
+    )
+    bnames = ("PORT NAC", "STBD NAC", "IMPULSE", "INJECTOR")
+    bcols = (acc, acc, sec, rgba(167, 139, 250))
+
+    bar_x = bx + 68.0f0
+    bar_w = max(bw - 102.0f0, 40.0f0)
+    row_y0 = r.y + 26.0f0
+    row_h = min(22.0f0, max((r.h - 86.0f0) / 4.0f0, 16.0f0))
+    @inbounds for i in 1:4
+        ry = row_y0 + Float32(i - 1) * row_h
+        draw_sdf_text!(list, atlas, bx, ry + 1.0f0, bnames[i], 10.5f0, rgba(148, 163, 184))
+        draw!(list, RoundedRect(bar_x, ry + 3.0f0, bar_w, 8.0f0, 3.0f0), Fill(rgba(15, 23, 42, 165)))
+        fw = bar_w * bars[i]
+        draw!(list, RoundedRect(bar_x, ry + 3.0f0, fw, 8.0f0, 3.0f0), Fill(bcols[i]))
+        pct = unsafe_trunc(Int32, round(Int, bars[i] * 100.0f0))
+        draw_sdf_int!(list, atlas, bar_x + bar_w + 6.0f0, ry + 1.0f0, pct, 10.5f0, bcols[i])
+    end
+
+    # 2x2 Mini Readout Grid
+    gy0 = row_y0 + 4.0f0 * row_h + 6.0f0
+    if r.y + r.h - gy0 >= 44.0f0
+        col_w = bw * 0.5f0 - 4.0f0
+        vel_c = max(1.0f0, app.warp_factor * app.warp_factor * 1.4f0)
+        fld_eff = clamp(72.0f0 + app.power_engines * 0.55f0 - app.warp_factor * 1.1f0, 40.0f0, 99.9f0)
+        inj_mw = round(Int32, app.reactor_mw * 0.64f0)
+        fuel_pct = clamp(96.4f0 - 0.02f0 * mod(app.sim_time, 60.0f0), 50.0f0, 99.9f0)
+
+        # Cell (1,1): VEL (c)
+        draw!(list, RoundedRect(bx, gy0, col_w, 22.0f0, 4.0f0), Fill(rgba(15, 23, 42, 110)))
+        draw_sdf_text!(list, atlas, bx + 6.0f0, gy0 + 4.0f0, "VEL c", 10.5f0, rgba(148, 163, 184))
+        draw_sdf_fixed2!(list, atlas, bx + col_w - 46.0f0, gy0 + 4.0f0, vel_c, 11.0f0, acc)
+
+        # Cell (1,2): INJ MW
+        cx2 = bx + col_w + 8.0f0
+        draw!(list, RoundedRect(cx2, gy0, col_w, 22.0f0, 4.0f0), Fill(rgba(15, 23, 42, 110)))
+        draw_sdf_text!(list, atlas, cx2 + 6.0f0, gy0 + 4.0f0, "INJ MW", 10.5f0, rgba(148, 163, 184))
+        draw_sdf_int!(list, atlas, cx2 + col_w - 34.0f0, gy0 + 4.0f0, inj_mw, 11.0f0, sec)
+
+        # Cell (2,1): FLD EFF
+        gy1 = gy0 + 26.0f0
+        draw!(list, RoundedRect(bx, gy1, col_w, 22.0f0, 4.0f0), Fill(rgba(15, 23, 42, 110)))
+        draw_sdf_text!(list, atlas, bx + 6.0f0, gy1 + 4.0f0, "FLD %", 10.5f0, rgba(148, 163, 184))
+        draw_sdf_fixed2!(list, atlas, bx + col_w - 44.0f0, gy1 + 4.0f0, fld_eff, 11.0f0, rgba(52, 211, 153))
+
+        # Cell (2,2): FUEL %
+        draw!(list, RoundedRect(cx2, gy1, col_w, 22.0f0, 4.0f0), Fill(rgba(15, 23, 42, 110)))
+        draw_sdf_text!(list, atlas, cx2 + 6.0f0, gy1 + 4.0f0, "DEUT %", 10.5f0, rgba(148, 163, 184))
+        draw_sdf_fixed2!(list, atlas, cx2 + col_w - 44.0f0, gy1 + 4.0f0, fuel_pct, 11.0f0, rgba(250, 204, 21))
+    end
     return nothing
 end
 
 function _draw_tactical_radar!(list::DrawList, atlas::SDFFontAtlas, app::StarshipConsoleState, r::Rect)::Nothing
     (r.w <= 40.0f0 || r.h <= 40.0f0) && return nothing
     acc = _alert_accent(app.alert_level)
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 128)))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x50), 1.0f0))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 36)))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x55), 1.0f0))
 
     cx = r.x + r.w * 0.5f0
     cy = r.y + r.h * 0.52f0
@@ -464,8 +624,8 @@ function _draw_telemetry_waves!(list::DrawList, atlas::SDFFontAtlas, app::Starsh
     (r.w <= 40.0f0 || r.h <= 30.0f0) && return nothing
     acc = _alert_accent(app.alert_level)
     sec = _alert_secondary(app.alert_level)
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 128)))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(rgba(255, 255, 255, 28), 1.0f0))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 36)))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x48), 1.0f0))
 
     gx = r.x + 10.0f0; gy = r.y + 24.0f0
     gw = r.w - 20.0f0; gh = r.h - 32.0f0
@@ -501,8 +661,9 @@ end
 
 function _draw_power_bars!(list::DrawList, atlas::SDFFontAtlas, app::StarshipConsoleState, r::Rect)::Nothing
     (r.w <= 40.0f0 || r.h <= 24.0f0) && return nothing
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(8, 14, 28, 125)))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(rgba(255, 255, 255, 28), 1.0f0))
+    acc = _alert_accent(app.alert_level)
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Fill(rgba(6, 12, 26, 36)))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 8.0f0), Stroke(with_alpha(acc, 0x48), 1.0f0))
 
     bx = r.x + 10.0f0; bw = r.w - 20.0f0
     by = r.y + 24.0f0; bh = 16.0f0
@@ -559,6 +720,7 @@ function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UI
     glass_sub = _starship_glass_style(app.alert_level, app.sim_time; reuse_backdrop = true, glow_scale = 0.8f0)
 
     gauges_id = widget_id("sc_gauges_cvs")
+    prop_id = widget_id("sc_prop_cvs")
     radar_id = widget_id("sc_radar_cvs")
     wave_id = widget_id("sc_wave_cvs")
     pbars_id = widget_id("sc_pwr_bars_cvs")
@@ -591,7 +753,8 @@ function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UI
     ui_label!(ui, "PROPULSION & HELM"; size_px = 14.0f0, color = acc, bold = true)
     app.warp_factor = ui_slider!(ui, widget_id("sc_warp_sld"), "Warp Factor", app.warp_factor, 0.0f0, 9.9f0; width = 260.0f0, height = 38.0f0)
     app.thruster_pct = ui_slider!(ui, widget_id("sc_thrust_sld"), "Impulse Thrusters (%)", app.thruster_pct, 0.0f0, 100.0f0; width = 260.0f0, height = 38.0f0)
-    ui_canvas!(ui, gauges_id; width = 260.0f0, height = 148.0f0, weight = 1.0f0)
+    ui_canvas!(ui, gauges_id; width = 260.0f0, height = 136.0f0)
+    ui_canvas!(ui, prop_id; width = 260.0f0, height = 176.0f0, weight = 1.0f0)
 
     begin_hstack!(ui; gap = 10.0f0)
     ui_metric!(ui, "SHIELD %", app.shield_integrity; is_int = false, size_px = 13.0f0, label_color = rgba(148, 163, 184), value_color = rgba(56, 189, 248), weight = 1.0f0)
@@ -608,7 +771,12 @@ function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UI
     begin_vstack!(ui; gap = 10.0f0, weight = 1.0f0)
     # Open space viewport (no glass panel here so planet & stars shine cleanly)
     begin_vstack!(ui; padding = Edges(8.0f0), height = 172.0f0)
-    ui_label!(ui, "SECTOR 047  //  KEPLER-186 ORBITAL APPROACH"; size_px = 12.0f0, color = rgba(186, 230, 253, 190))
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+    ui_label!(ui, "SECTOR 047  //  KEPLER-186 ORBITAL APPROACH"; size_px = 12.0f0, color = rgba(186, 230, 253, 210), weight = 1.0f0)
+    alert_str = app.alert_level == STARSHIP_ALERT_RED ? "RED ALERT" :
+                (app.alert_level == STARSHIP_ALERT_YELLOW ? "YELLOW ALERT" : "CONDITION GREEN")
+    ui_badge!(ui, alert_str; color = acc, text_color = rgba(10, 14, 24))
+    end_container!(ui)
     ui_spacer!(ui; weight = 1.0f0)
     end_container!(ui)
 
@@ -667,6 +835,10 @@ function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UI
 
     gr, _ = begin_canvas!(ui, list, gauges_id)
     _draw_helm_gauges!(list, ui.atlas, app, gr)
+    end_canvas!(ui, list)
+
+    ppr, _ = begin_canvas!(ui, list, prop_id)
+    _draw_propulsion_telemetry!(list, ui.atlas, app, ppr)
     end_canvas!(ui, list)
 
     rr, _ = begin_canvas!(ui, list, radar_id)
