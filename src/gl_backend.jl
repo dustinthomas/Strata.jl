@@ -39,9 +39,12 @@ const GL_COLOR_BUFFER_BIT    = UInt32(0x4000)
 const GL_TEXTURE_2D          = UInt32(0x0de1)
 const GL_TEXTURE0            = UInt32(0x84c0)
 const GL_TEXTURE1            = UInt32(0x84c1)
+const GL_TEXTURE2            = UInt32(0x84c2)
 const GL_RED                 = UInt32(0x1903)
+const GL_RGBA                = UInt32(0x1908)
 const GL_R8                  = UInt32(0x8229)
 const GL_RGBA8               = UInt32(0x8058)
+const GL_RGBA32F             = UInt32(0x8814)
 const GL_BGRA                = UInt32(0x80e1)
 const GL_UNSIGNED_INT_8_8_8_8_REV = UInt32(0x8367)
 const GL_TEXTURE_MIN_FILTER  = UInt32(0x2801)
@@ -90,8 +93,69 @@ struct BatchCmd
     _p1::UInt8
 end
 
+# ---------------------------------------------------------------------------
+# Per-Primitive SDF Parameter Table (ADR-0015 D4, 48-byte `isbits` / 3 RGBA32F texels)
+# ---------------------------------------------------------------------------
+
+const SDF_PARAM_CAPACITY = Int32(4096)
+const SDF_PARAM_TEX_COLS = Int32(64)
+const SDF_PARAM_TEX_ROWS = Int32(64)
+const SDF_PARAM_TEX_W    = Int32(3) * SDF_PARAM_TEX_COLS # 192 texels (<= 1024 GL 3.3 min)
+const SDF_PARAM_TEX_H    = SDF_PARAM_TEX_ROWS              # 64 rows -> 4096 params
+const SDF_MODE_BASE      = 8.0f0
+const SDF_FLAG_KNOCKOUT  = 1.0f0
+
 """
-    MeshBuffer(vcap = 65536, icap = 196608, bcap = 128)
+    SdfParams
+
+48-byte `isbits` per-primitive SDF parameter record (3 `RGBA32F` texels) uploaded to
+`uSdfParams` when `sdf_count > 0`. Unexported (ADR-0015 D4).
+"""
+struct SdfParams
+    cx::Float32
+    cy::Float32
+    hx::Float32
+    hy::Float32
+    radius::Float32
+    sigma::Float32
+    spread::Float32
+    flags::Float32
+    dx::Float32
+    dy::Float32
+    aux0::Float32
+    aux1::Float32
+end
+
+const _ZERO_SDF_PARAMS = SdfParams(
+    0.0f0, 0.0f0, 0.0f0, 0.0f0,
+    0.0f0, 1.0f-3, 0.0f0, 0.0f0,
+    0.0f0, 0.0f0, 0.0f0, 0.0f0
+)
+
+@inline _sdf_mode_encode(param_idx::Int32)::Float32 = SDF_MODE_BASE + Float32(param_idx)
+@inline _sdf_mode_decode(mode::Float32)::Int32 = unsafe_trunc(Int32, floor(mode - SDF_MODE_BASE + 0.5f0))
+@inline function _sdf_texel_coords(param_idx::Int32)::Tuple{Int32, Int32}
+    return ((param_idx & Int32(63)) * Int32(3), param_idx >> Int32(6))
+end
+
+@inline function _pack_shadow_sdf_params(x::Float32, y::Float32, w::Float32, h::Float32,
+                                         rad::Float32, blur::Float32, spread::Float32,
+                                         dx::Float32, dy::Float32, knockout::Bool)::SdfParams
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    cx = x + hx
+    cy = y + hy
+    r = clamp(_glass_mag(rad), 0.0f0, max(min(hx, hy), 0.0f0))
+    sigma = max(_glass_mag(blur) * 0.5f0, 1.0f-3)
+    sp = isfinite(spread) ? spread : 0.0f0
+    flags = knockout ? SDF_FLAG_KNOCKOUT : 0.0f0
+    dx2 = isfinite(dx) ? dx : 0.0f0
+    dy2 = isfinite(dy) ? dy : 0.0f0
+    return SdfParams(cx, cy, hx, hy, r, sigma, sp, flags, dx2, dy2, 0.0f0, 0.0f0)
+end
+
+"""
+    MeshBuffer(vcap = 65536, icap = 196608, bcap = 128, sdf_cap = 4096)
 
 Reusable flat vertex/index/batch buffer for zero-allocation OpenGL tessellation via [`tessellate!`](@ref).
 """
@@ -102,6 +166,9 @@ mutable struct MeshBuffer
     icount::Int32
     batches::Vector{BatchCmd}
     bcount::Int32
+    sdf_params::Vector{SdfParams}
+    sdf_count::Int32
+    sdf_overflow_count::Int32
     cur_clip_x::Int32
     cur_clip_y::Int32
     cur_clip_w::Int32
@@ -111,11 +178,12 @@ mutable struct MeshBuffer
     batch_start_idx::Int32
 end
 
-function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128)
+function MeshBuffer(vcap::Int = 65536, icap::Int = 196608, bcap::Int = 128, sdf_cap::Int = Int(SDF_PARAM_CAPACITY))
     MeshBuffer(
         Vector{Vertex}(undef, vcap), Int32(0),
         Vector{UInt32}(undef, icap), Int32(0),
         Vector{BatchCmd}(undef, bcap), Int32(0),
+        fill(_ZERO_SDF_PARAMS, clamp(sdf_cap, 0, Int(SDF_PARAM_CAPACITY))), Int32(0), Int32(0),
         Int32(0), Int32(0), Int32(0), Int32(0), false, UInt16(0), Int32(0)
     )
 end
@@ -123,16 +191,29 @@ end
 """
     reset_mesh!(m::MeshBuffer)
 
-Reset vertex, index, and batch counts in `m` to zero without freeing capacity (`0 B` allocation).
+Reset vertex, index, batch, and SDF param counts in `m` to zero without freeing capacity (`0 B` allocation).
 """
 @inline function reset_mesh!(m::MeshBuffer)::Nothing
     m.vcount = Int32(0)
     m.icount = Int32(0)
     m.bcount = Int32(0)
+    m.sdf_count = Int32(0)
+    m.sdf_overflow_count = Int32(0)
     m.cur_has_clip = false
     m.cur_tex_slot = UInt16(0)
     m.batch_start_idx = Int32(0)
     return nothing
+end
+
+@inline function _push_sdf_param!(m::MeshBuffer, p::SdfParams)::Int32
+    idx = m.sdf_count
+    if Int(idx) >= length(m.sdf_params)
+        m.sdf_overflow_count += Int32(1)
+        return Int32(-1)
+    end
+    @inbounds m.sdf_params[Int(idx) + 1] = p
+    m.sdf_count = idx + Int32(1)
+    return idx
 end
 
 @inline function _ensure_verts!(m::MeshBuffer, extra::Int)::Nothing
@@ -494,6 +575,62 @@ function _tess_stroke_gradient_rounded_rect!(m::MeshBuffer, x::Float32, y::Float
     return nothing
 end
 
+function _tess_sdf_shadow!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
+                           rad::Float32, blur::Float32, spread::Float32,
+                           dx::Float32, dy::Float32, knockout::Bool, col::UInt32,
+                           fb_w::Int32, fb_h::Int32)::Nothing
+    color_a(ColorRGBA(col)) == 0x00000000 && return nothing
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0 || !isfinite(x + w) || !isfinite(y + h)) && return nothing
+    (!isfinite(dx) || !isfinite(dy)) && return nothing
+    (fb_w <= Int32(0) || fb_h <= Int32(0)) && return nothing
+
+    sp = isfinite(spread) ? spread : 0.0f0
+    hx = w * 0.5f0
+    hy = h * 0.5f0
+    shx = hx + sp
+    shy = hy + sp
+    (!isfinite(shx) || !isfinite(shy) || shx <= 0.0f0 || shy <= 0.0f0) && return nothing
+
+    cx = x + hx
+    cy = y + hy
+    scx = cx + dx
+    scy = cy + dy
+    (!isfinite(scx) || !isfinite(scy)) && return nothing
+
+    sigma = max(_glass_mag(blur) * 0.5f0, 1.0f-3)
+    pad = 3.0f0 * sigma + 1.0f0
+    qx0 = scx - shx - pad
+    qy0 = scy - shy - pad
+    qx1 = scx + shx + pad
+    qy1 = scy + shy + pad
+
+    if m.cur_has_clip
+        clip_x0 = Float32(m.cur_clip_x)
+        clip_x1 = Float32(m.cur_clip_x + m.cur_clip_w)
+        clip_y0 = Float32(fb_h - (m.cur_clip_y + m.cur_clip_h))
+        clip_y1 = Float32(fb_h - m.cur_clip_y)
+    else
+        clip_x0 = 0.0f0
+        clip_y0 = 0.0f0
+        clip_x1 = Float32(fb_w)
+        clip_y1 = Float32(fb_h)
+    end
+    qx0 = isfinite(qx0) ? max(qx0, clip_x0) : clip_x0
+    qy0 = isfinite(qy0) ? max(qy0, clip_y0) : clip_y0
+    qx1 = isfinite(qx1) ? min(qx1, clip_x1) : clip_x1
+    qy1 = isfinite(qy1) ? min(qy1, clip_y1) : clip_y1
+    (qx0 >= qx1 || qy0 >= qy1) && return nothing
+
+    r = clamp(_glass_mag(rad), 0.0f0, min(hx, hy))
+    flags = knockout ? SDF_FLAG_KNOCKOUT : 0.0f0
+    pidx = _push_sdf_param!(m, SdfParams(cx, cy, hx, hy, r, sigma, sp, flags, dx, dy, 0.0f0, 0.0f0))
+    pidx < Int32(0) && return nothing
+
+    _tess_quad!(m, qx0, qy0, qx1, qy1, 0.0f0, 0.0f0, 1.0f0, 1.0f0, col, _sdf_mode_encode(pidx))
+    return nothing
+end
+
 function _tess_bitmap_glyph!(m::MeshBuffer, gx::Float32, gy::Float32, scale::Float32, code::UInt8, col::UInt32)::Nothing
     bits = glyph_bitmap(code)
     bits == UInt64(0) && return nothing
@@ -689,6 +826,14 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
         elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
             _tess_stroke_gradient_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux,
                                                  cmd.color, _f32_to_color(cmd.p5), cmd.extra, sx, sy)
+        elseif k == CMD_DROP_SHADOW
+            _tess_sdf_shadow!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
+                              _unpack_i8_px(cmd._pad1), _unpack_i8_px(cmd._pad2),
+                              (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00, col, fb_w, fb_h)
+        elseif k == CMD_GLOW_RECT
+            _tess_sdf_shadow!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, cmd.p4, cmd.p5,
+                              0.0f0, 0.0f0,
+                              (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00, col, fb_w, fb_h)
         end
     end
     _flush_batch!(mesh)
@@ -810,14 +955,16 @@ layout (location = 3) in float aMode;
 uniform vec2 uViewport;
 
 out vec2 vUV;
+out vec2 vPos;
 out vec4 vColor;
-out float vMode;
+flat out float vMode;
 
 void main() {
     vec2 ndc = vec2((aPos.x / uViewport.x) * 2.0 - 1.0,
                     1.0 - (aPos.y / uViewport.y) * 2.0);
     gl_Position = vec4(ndc, 0.0, 1.0);
     vUV = aUV;
+    vPos = aPos;
     vColor = aColor.bgra;
     vMode = aMode;
 }
@@ -826,15 +973,74 @@ void main() {
 const _GL_FRAG_SRC = """
 #version 330 core
 in vec2 vUV;
+in vec2 vPos;
 in vec4 vColor;
-in float vMode;
+flat in float vMode;
 
 uniform sampler2D uAtlas;
 uniform sampler2D uImage;
+uniform sampler2D uSdfParams;
 out vec4 FragColor;
 
+uint pcgHash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float glassDither(uvec2 p) {
+    uint h = pcgHash(p.x + pcgHash(p.y));
+    return ((float(h >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5) * (1.0 / 255.0);
+}
+
+float erfcApprox(float x) {
+    float t = min(abs(x), 64.0);
+    float p = 1.0 + t * (0.278393 + t * (0.230389 + t * (0.000972 + t * 0.078108)));
+    float p2 = p * p;
+    float inv_p4 = 1.0 / (p2 * p2);
+    return x >= 0.0 ? inv_p4 : (2.0 - inv_p4);
+}
+
 void main() {
-    if (vMode > 1.5) {
+    if (vMode > 7.5) {
+        int pidx = clamp(int(floor(vMode - 8.0 + 0.5)), 0, 4095);
+        int tx = (pidx & 63) * 3;
+        int ty = pidx >> 6;
+        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);
+        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);
+        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);
+
+        vec2 caster_c = p0.xy;
+        vec2 caster_h = p0.zw;
+        float r = p1.x;
+        float sigma = max(p1.y, 1e-3);
+        float spread = p1.z;
+        int flags = int(floor(p1.w + 0.5));
+        vec2 offset = p2.xy;
+
+        vec2 sh_c = caster_c + offset;
+        vec2 sh_h = caster_h + vec2(spread);
+        float rs = clamp(r + spread, 0.0, max(min(sh_h.x, sh_h.y), 0.0));
+        vec2 q = abs(vPos - sh_c) - sh_h + rs;
+        float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rs;
+        float coverage = 0.5 * erfcApprox(d / (sigma * 1.41421356));
+
+        float knock = 1.0;
+        if ((flags & 1) != 0) {
+            vec2 q_c = abs(vPos - caster_c) - caster_h + r;
+            float d_caster = length(max(q_c, vec2(0.0))) + min(max(q_c.x, q_c.y), 0.0) - r;
+            float cov_caster = clamp(0.5 - d_caster, 0.0, 1.0);
+            knock = 1.0 - cov_caster;
+        }
+
+        float base_alpha = vColor.a * coverage * knock;
+        if (base_alpha <= 0.0) {
+            discard;
+        }
+        uvec2 px = uvec2(floor(max(vPos, vec2(0.0))));
+        float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);
+        FragColor = vec4(vColor.rgb, alpha);
+    } else if (vMode > 1.5) {
         FragColor = texture(uImage, vUV) * vColor;
     } else if (vMode > 0.5) {
         float d = texture(uAtlas, vUV).r;
@@ -865,9 +1071,11 @@ mutable struct GLBackend
     vbo::UInt32
     ebo::UInt32
     atlas_tex::UInt32
+    sdf_tex::UInt32
     u_viewport::Cint
     u_atlas::Cint
     u_image::Cint
+    u_sdf_params::Cint
     img_gl_ids::Vector{UInt32}
     img_w::Vector{Int32}
     img_h::Vector{Int32}
@@ -982,6 +1190,7 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     u_vp = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uViewport")
     u_at = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uAtlas")
     u_im = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uImage")
+    u_sdf = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uSdfParams")
 
     vao_ref = Ref{UInt32}(0); ccall(procs.glGenVertexArrays, Cvoid, (Cint, Ref{UInt32}), Cint(1), vao_ref)
     vbo_ref = Ref{UInt32}(0); ccall(procs.glGenBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), vbo_ref)
@@ -1023,6 +1232,21 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
               Cint(0), GL_RED, GL_UNSIGNED_BYTE, pointer(apix))
     end
 
+    # Preallocate RGBA32F SDF param table texture (192x64 = 4096 params * 3 texels)
+    sdf_ref = Ref{UInt32}(0); ccall(procs.glGenTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), sdf_ref)
+    sdf_tex = sdf_ref[]
+    ccall(procs.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE2)
+    ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, sdf_tex)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    ccall(procs.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{Cvoid}),
+          GL_TEXTURE_2D, Cint(0), Cint(GL_RGBA32F), Cint(SDF_PARAM_TEX_W), Cint(SDF_PARAM_TEX_H),
+          Cint(0), GL_RGBA, GL_FLOAT, C_NULL)
+    ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
+    ccall(procs.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+
     ccall(procs.glEnable, Cvoid, (UInt32,), GL_BLEND)
     ccall(procs.glBlendFunc, Cvoid, (UInt32, UInt32), GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
     ccall(procs.glEnable, Cvoid, (UInt32,), GL_MULTISAMPLE)
@@ -1031,7 +1255,7 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     sdl_start_text_input!()
 
     return GLBackend(
-        win, ctx, procs, prog, vao, vbo, ebo, tex, u_vp, u_at, u_im,
+        win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex, u_vp, u_at, u_im, u_sdf,
         UInt32[], Int32[], Int32[], UInt64[], UInt[],
         Int32(width), Int32(height), dw, dh, dpi, MeshBuffer(), atlas,
         atlas.cache.dirty_version, zeros(UInt8, 64)
@@ -1134,6 +1358,26 @@ function _gl_sync_font_atlas!(gl::GLBackend)::Nothing
     return nothing
 end
 
+function _gl_sync_sdf_params!(gl::GLBackend)::Bool
+    cnt = Int(gl.mesh.sdf_count)
+    cnt <= 0 && return false
+    p = gl.procs
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE2)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.sdf_tex)
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(4))
+    params = gl.mesh.sdf_params
+    cols = Int(SDF_PARAM_TEX_COLS)
+    rows = min(cld(cnt, cols), Int(SDF_PARAM_TEX_H))
+    w_tex = cnt <= cols ? (cnt * 3) : Int(SDF_PARAM_TEX_W)
+    GC.@preserve params begin
+        ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{SdfParams}),
+              GL_TEXTURE_2D, Cint(0), Cint(0), Cint(0), Cint(w_tex), Cint(rows),
+              GL_RGBA, GL_FLOAT, pointer(params))
+    end
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    return true
+end
+
 function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(11, 17, 32))::Nothing
     snap_x = Float32(gl.drawable_width) / Float32(max(gl.width, Int32(1)))
     snap_y = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
@@ -1152,10 +1396,13 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     m = gl.mesh
     m.bcount == Int32(0) && return nothing
 
+    sdf_bound = _gl_sync_sdf_params!(gl)
+
     ccall(p.glUseProgram, Cvoid, (UInt32,), gl.program)
     ccall(p.glUniform2f, Cvoid, (Cint, Float32, Float32), gl.u_viewport, Float32(gl.width), Float32(gl.height))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_atlas, Cint(0))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_image, Cint(1))
+    ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_sdf_params, Cint(2))
     ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
     ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, gl.atlas_tex)
     ccall(p.glBindVertexArray, Cvoid, (UInt32,), gl.vao)
@@ -1199,6 +1446,11 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
               GL_TRIANGLES, Cint(bc.index_count), GL_UNSIGNED_INT, byte_off)
     end
     ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+    if sdf_bound
+        ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE2)
+        ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
+        ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    end
     return nothing
 end
 
@@ -1333,6 +1585,10 @@ function gl_destroy!(gl::GLBackend)::Nothing
     if gl.atlas_tex != UInt32(0)
         t = Ref(gl.atlas_tex); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
         gl.atlas_tex = UInt32(0)
+    end
+    if gl.sdf_tex != UInt32(0)
+        t = Ref(gl.sdf_tex); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
+        gl.sdf_tex = UInt32(0)
     end
     if gl.ebo != UInt32(0)
         b = Ref(gl.ebo); ccall(p.glDeleteBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), b)
