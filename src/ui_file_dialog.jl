@@ -72,6 +72,7 @@ function _fd_set_text!(tb::TextBuffer, s::String)::Nothing
     tb.len = Int32(n)
     tb.cursor = Int32(n)
     tb.sel_anchor = Int32(-1)
+    edit_history_clear!(tb.history)
     return nothing
 end
 
