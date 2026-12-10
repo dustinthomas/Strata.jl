@@ -54,6 +54,26 @@ end
     return nothing
 end
 
+@inline function _intersect_clip(a::ClipRect, b::ClipRect)::ClipRect
+    x0 = max(a.x0, b.x0)
+    y0 = max(a.y0, b.y0)
+    x1 = max(min(a.x1, b.x1), x0)
+    y1 = max(min(a.y1, b.y1), y0)
+    return ClipRect(x0, y0, x1, y1)
+end
+
+@inline function _rounded_clip_bbox(x::Float32, y::Float32, w::Float32, h::Float32,
+                                    fb_w::Int32, fb_h::Int32)::ClipRect
+    (fb_w <= Int32(0) || fb_h <= Int32(0)) && return ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
+    (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
+     w <= 0.0f0 || h <= 0.0f0) && return ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
+    x0 = _clamp_i32_floor_inf(x, Int32(0), fb_w)
+    y0 = _clamp_i32_floor_inf(y, Int32(0), fb_h)
+    x1 = _clamp_i32_ceil_inf(x + w, x0, fb_w)
+    y1 = _clamp_i32_ceil_inf(y + h, y0, fb_h)
+    return ClipRect(x0, y0, x1, y1)
+end
+
 """
     clear!(fb::Framebuffer, color::ColorRGBA)
 
@@ -1101,6 +1121,8 @@ const _EMPTY_TEXTURES = Texture2D[]
         end
     elseif k == CMD_SET_CLIP
         set_clip!(fb, cmd.p0, cmd.p1, cmd.p2, cmd.p3)
+    elseif k == CMD_SET_ROUNDED_CLIP
+        fb.clip = _intersect_clip(fb.clip, _rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, fb.width, fb.height))
     elseif k == CMD_RESET_CLIP
         reset_clip!(fb)
     elseif k == CMD_FILL_GRADIENT_RECT
@@ -1130,14 +1152,43 @@ end
 
 Execute all commands in `list` on the CPU [`Framebuffer`](@ref) or OpenGL 3.3 [`GLBackend`](@ref)
 (`0 B/frame` steady-state allocation). See also [`execute_tiled!`](@ref).
+
+On CPU and Tiled CPU, `CMD_SET_ROUNDED_CLIP` applies bounding-box scissor clipping only
+(corners are not masked, deliberately deterministic per ADR-0015 D5/D7). Nesting: the
+innermost rounded clip wins and is intersected with the active rect scissor (`CMD_SET_CLIP`),
+not with an outer rounded clip; `CMD_RESET_CLIP` clears both clips.
 """
 function execute!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas)::Nothing
     n = Int(list.count)
     cmds = list.commands
     texs = list.textures
     tc = list.tex_count
+    full_clip = ClipRect(Int32(0), Int32(0), fb.width, fb.height)
+    rect_clip = fb.clip
+    rclip = full_clip
+    has_rclip = false
     @inbounds for i in 1:n
-        _dispatch_cmd!(fb, cmds[i], atlas, texs, tc)
+        cmd = cmds[i]
+        k = cmd.kind
+        if k == CMD_SET_CLIP
+            x0 = clamp(unsafe_trunc(Int32, floor(cmd.p0)), Int32(0), fb.width)
+            y0 = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), fb.height)
+            x1 = clamp(unsafe_trunc(Int32, ceil(cmd.p0 + cmd.p2)), x0, fb.width)
+            y1 = clamp(unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3)), y0, fb.height)
+            rect_clip = ClipRect(x0, y0, x1, y1)
+            fb.clip = has_rclip ? _intersect_clip(rect_clip, rclip) : rect_clip
+        elseif k == CMD_SET_ROUNDED_CLIP
+            rclip = _rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, fb.width, fb.height)
+            has_rclip = true
+            fb.clip = _intersect_clip(rect_clip, rclip)
+        elseif k == CMD_RESET_CLIP
+            rect_clip = full_clip
+            rclip = full_clip
+            has_rclip = false
+            fb.clip = full_clip
+        else
+            _dispatch_cmd!(fb, cmd, atlas, texs, tc)
+        end
     end
     return nothing
 end

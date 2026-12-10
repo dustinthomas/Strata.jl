@@ -111,20 +111,15 @@ end
     end
 end
 
-@inline function _intersect_clip(a::ClipRect, b::ClipRect)::ClipRect
-    x0 = max(a.x0, b.x0)
-    y0 = max(a.y0, b.y0)
-    x1 = max(min(a.x1, b.x1), x0)
-    y1 = max(min(a.y1, b.y1), y0)
-    return ClipRect(x0, y0, x1, y1)
-end
-
 function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
                           cmd_y0::Vector{Int32}, cmd_y1::Vector{Int32},
                           n::Int, ty0::Int32, ty1::Int32, atlas::SDFFontAtlas,
                           textures::Vector{Texture2D}, tex_count::Int32)::Nothing
     tile_clip = ClipRect(Int32(0), ty0, vfb.width, ty1)
-    user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    full_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    rect_clip = full_clip
+    rclip = full_clip
+    has_rclip = false
     vfb.clip = tile_clip
 
     @inbounds for i in 1:n
@@ -135,17 +130,24 @@ function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
             y0 = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), vfb.height)
             x1 = clamp(unsafe_trunc(Int32, ceil(cmd.p0 + cmd.p2)), x0, vfb.width)
             y1 = clamp(unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3)), y0, vfb.height)
-            user_clip = ClipRect(x0, y0, x1, y1)
-            vfb.clip = _intersect_clip(user_clip, tile_clip)
+            rect_clip = ClipRect(x0, y0, x1, y1)
+            eff = has_rclip ? _intersect_clip(rect_clip, rclip) : rect_clip
+            vfb.clip = _intersect_clip(eff, tile_clip)
+        elseif k == CMD_SET_ROUNDED_CLIP
+            rclip = _rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, vfb.width, vfb.height)
+            has_rclip = true
+            vfb.clip = _intersect_clip(_intersect_clip(rect_clip, rclip), tile_clip)
         elseif k == CMD_RESET_CLIP
-            user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+            rect_clip = full_clip
+            rclip = full_clip
+            has_rclip = false
             vfb.clip = tile_clip
         else
             # Fast vertical tile-cull! Skips commands that don't touch this tile.
             if cmd_y1[i] <= ty0 || cmd_y0[i] >= ty1
                 continue
             end
-            vfb.clip.y0 >= vfb.clip.y1 && continue
+            (vfb.clip.y0 >= vfb.clip.y1 || vfb.clip.x0 >= vfb.clip.x1) && continue
             _dispatch_cmd!(vfb, cmd, atlas, textures, tex_count)
         end
     end
