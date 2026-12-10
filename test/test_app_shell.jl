@@ -51,7 +51,6 @@
     @test app_sample_rss_mib!(sbuf) > 0.0f0
     @test (@allocated app_sample_rss_mib!(sbuf)) == 0
 
-
     # macOS mach_task_basic_info layout (48 B / 12 words, resident_size @ 8) is
     # platform-independent; verify it against an equivalent tuple layout and decode.
     TBI = Tuple{UInt64, UInt64, UInt64, Tuple{Int32, Int32}, Tuple{Int32, Int32}, Int32, Int32}
@@ -64,6 +63,9 @@
     GC.@preserve mbuf unsafe_store!(Ptr{UInt64}(pointer(mbuf)) + 8, UInt64(64) * UInt64(1048576))
     @test Strata._app_mach_rss_mib(mbuf) == 64.0f0
     @test (@allocated Strata._app_mach_rss_mib(mbuf)) == 0
+    # RSS >= 4 GiB must not be truncated to the low 32-bit word
+    GC.@preserve mbuf unsafe_store!(Ptr{UInt64}(pointer(mbuf)) + 8, UInt64(5) << 30)
+    @test Strata._app_mach_rss_mib(mbuf) == 5120.0f0
 
     # End-to-end headless CPU & Tiled run_app! at 0 B/frame steady state
     mutable struct SampleShellState
