@@ -22,5 +22,5 @@ Rather than storing heterogeneous `Vector{AbstractPrimitive}` objects (which wou
 ## Architecture Decision Records & Ontology
 
 - Domain Ontology & Ubiquitous Language: [`docs/ONTOLOGY.md`](https://github.com/dustinthomas/Strata.jl/blob/master/docs/ONTOLOGY.md)
-- ADRs 0001–0011: [`docs/adr/`](https://github.com/dustinthomas/Strata.jl/tree/master/docs/adr)
+- ADRs 0001–0015: [`docs/adr/`](https://github.com/dustinthomas/Strata.jl/tree/master/docs/adr)
 - Milestone Specs & Slice Plans: [`docs/specs/`](https://github.com/dustinthomas/Strata.jl/tree/master/docs/specs)
