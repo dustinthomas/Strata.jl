@@ -170,6 +170,7 @@
         end
 
         assert_zero_dynamic_dispatch(begin_frame!, (UIContext, Rect, Float32))
+        assert_zero_dynamic_dispatch(Strata._sanitize_dt, (Float32,))
         assert_zero_dynamic_dispatch(end_frame!, (UIContext, DrawList))
         assert_zero_dynamic_dispatch(resolve_layout!, (LayoutBuffer, Rect, SDFFontAtlas, Theme))
         assert_zero_dynamic_dispatch(emit_layout!, (DrawList, UIContext))
@@ -270,5 +271,136 @@
         @test (@allocated _call_contrast(dark_theme().danger, dark_theme().text)) == 0
         assert_zero_dynamic_dispatch(Strata._contrast_on, (ColorRGBA, ColorRGBA))
         assert_zero_dynamic_dispatch(Strata._srgb_relative_luminance, (ColorRGBA,))
+    end
+
+    @testset "begin_frame! dt sanitization (#15)" begin
+        atlas = empty_sdf_atlas()
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        list = DrawList(512)
+        vp = Rect(0.0f0, 0.0f0, 400.0f0, 240.0f0)
+        tb = TextBuffer("abc")
+        tid = widget_id("dt15_ti")
+        bid = widget_id("dt15_btn")
+
+        function _step_dt_frame!(dl::DrawList, u::UIContext, tbuf::TextBuffer,
+                                 t_id::WidgetID, b_id::WidgetID, dt::Float32)::Nothing
+            reset!(dl)
+            begin_frame!(u, vp, dt)
+            begin_vstack!(u; gap = 6.0f0)
+            ui_text_input!(u, t_id, tbuf)
+            ui_button!(u, b_id, "Hover"; min_w = 100.0f0, height = 32.0f0)
+            ui_tooltip!(u, b_id, "Tip"; delay_s = 0.5f0)
+            ui_spinner!(u; size = 22.0f0)
+            end_container!(u)
+            end_frame!(u, dl)
+            return nothing
+        end
+
+        function _first_spinner_endpoint(dl::DrawList)::Tuple{Float32, Float32}
+            for i in 1:Int(dl.count)
+                c = dl.commands[i]
+                if c.kind == Strata.CMD_STROKE_LINE
+                    return (c.p2, c.p3)
+                end
+            end
+            return (NaN32, NaN32)
+        end
+
+        function _all_spinner_lines_finite(dl::DrawList)::Bool
+            n = 0
+            for i in 1:Int(dl.count)
+                c = dl.commands[i]
+                if c.kind == Strata.CMD_STROKE_LINE
+                    n += 1
+                    (isfinite(c.p0) && isfinite(c.p1) && isfinite(c.p2) && isfinite(c.p3)) || return false
+                end
+            end
+            return n == 12
+        end
+
+        # 1. Ordinary finite dt values pass through unchanged
+        for d in (0.0f0, nextfloat(0.0f0), 0.016f0, 0.1f0, 0.2f0, 0.4f0, 1.0f0)
+            reset!(list)
+            begin_frame!(ui, vp, d)
+            @test ui.dt === d
+            end_frame!(ui, list)
+        end
+
+        # Warmup to populate widget rects, focus, tooltip hover, and hover animation
+        ui.time_s = 0.0
+        request_focus!(ui, tid)
+        _step_dt_frame!(list, ui, tb, tid, bid, 0.016f0)
+        br = widget_rect(ui, bid)
+        inp.mouse_x = br.x + br.w * 0.5f0
+        inp.mouse_y = br.y + br.h * 0.5f0
+        inp.mouse_clicked = false
+        inp.mouse_down = false
+        _step_dt_frame!(list, ui, tb, tid, bid, 0.016f0)
+        _step_dt_frame!(list, ui, tb, tid, bid, 0.016f0)
+
+        # 2. Non-finite and negative dt sanitized to +0.0f0 without poisoning timers
+        for bad_dt in (NaN32, Inf32, -Inf32, -0.5f0, -1.0f20, -0.0f0)
+            prev_t = ui.time_s
+            prev_blink = tb.blink_t
+            prev_tip = ui.tooltip_hover_s
+
+            _step_dt_frame!(list, ui, tb, tid, bid, bad_dt)
+
+            @test isfinite(ui.dt) && ui.dt == 0.0f0 && !signbit(ui.dt)
+            @test isfinite(ui.time_s) && ui.time_s == prev_t
+            @test isfinite(tb.blink_t) && tb.blink_t == prev_blink
+            @test isfinite(ui.tooltip_hover_s) && ui.tooltip_hover_s == prev_tip
+
+            slot = state_find_slot(ui.store, bid)
+            @test slot > Int32(0)
+            e = ui.store.entries[slot]
+            @test isfinite(e.hover_t) && 0.0f0 <= e.hover_t <= 1.0f0
+            @test isfinite(e.active_t) && 0.0f0 <= e.active_t <= 1.0f0
+            @test _all_spinner_lines_finite(list)
+
+            # Subsequent valid frame recovers cleanly
+            _step_dt_frame!(list, ui, tb, tid, bid, 0.016f0)
+            @test isfinite(ui.time_s) && isapprox(ui.time_s, prev_t + Float64(0.016f0); atol = 1e-6)
+            @test isfinite(tb.blink_t) && isapprox(tb.blink_t, prev_blink + 0.016f0; atol = 1.0f-5)
+            @test isfinite(ui.tooltip_hover_s) && isapprox(ui.tooltip_hover_s, prev_tip + 0.016f0; atol = 1.0f-5)
+        end
+
+        # 3. Huge finite dt (1e20, floatmax(Float32)) is clamped and does not freeze spinner or blink
+        t_before = ui.time_s
+        blink_before = tb.blink_t
+        _step_dt_frame!(list, ui, tb, tid, bid, 1.0f20)
+        @test isfinite(ui.dt) && 0.0f0 < ui.dt <= 1.0f0
+        @test isfinite(ui.time_s) && ui.time_s - t_before <= 1.0 + 1e-6
+        @test isfinite(tb.blink_t) && tb.blink_t - blink_before <= 1.0f0 + 1.0f-5
+        @test isfinite(ui.tooltip_hover_s) && ui.tooltip_hover_s >= 0.0f0
+        @test _all_spinner_lines_finite(list)
+
+        p2_a, p3_a = _first_spinner_endpoint(list)
+        t_after = ui.time_s
+        blink_after = tb.blink_t
+        _step_dt_frame!(list, ui, tb, tid, bid, 0.016f0)
+        @test ui.time_s > t_after && isapprox(ui.time_s - t_after, Float64(0.016f0); atol = 1e-5)
+        @test tb.blink_t > blink_after && isapprox(tb.blink_t - blink_after, 0.016f0; atol = 1.0f-4)
+        p2_b, p3_b = _first_spinner_endpoint(list)
+        @test p2_b != p2_a || p3_b != p3_a
+
+        _step_dt_frame!(list, ui, tb, tid, bid, floatmax(Float32))
+        @test isfinite(ui.dt) && 0.0f0 < ui.dt <= 1.0f0
+
+        # 4. Zero steady-state allocations & zero dynamic dispatch
+        function _alloc_begin_end!(u::UIContext, dl::DrawList, v::Rect, d::Float32)::Nothing
+            reset!(dl)
+            begin_frame!(u, v, d)
+            end_frame!(u, dl)
+            return nothing
+        end
+        for d in (0.016f0, NaN32, Inf32, -Inf32, -0.5f0, 1.0f20)
+            _alloc_begin_end!(ui, list, vp, d)
+            @test (@allocated _alloc_begin_end!(ui, list, vp, d)) == 0
+        end
+
+        assert_zero_dynamic_dispatch(begin_frame!, (UIContext, Rect, Float32))
+        assert_zero_dynamic_dispatch(Strata._sanitize_dt, (Float32,))
     end
 end
