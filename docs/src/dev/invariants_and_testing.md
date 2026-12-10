@@ -17,8 +17,8 @@ CurrentModule = Strata
 | :--- | :--- |
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
-| `./run.sh app` | 13/13 Golden Visual Regression + headless CPU `0 B/frame` |
-| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (`--cpu-only` for headless CI) |
+| `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
+| `./run.sh visual-check` | Render 14 CPU & OpenGL 3.3 Core PNG snapshots (10 CPU + 4 GL; `--cpu-only` for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
 | `./run.sh mutate <src/file.jl>` | Scoped AST mutation testing |
@@ -49,6 +49,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/gl_backend.jl`, `examples/demo.jl` (GL changes) | `julia --startup-file=no --project=. examples/demo.jl --headless --backend=gl --scene=4 --frames=10` |
 | `src/tiled_rasterizer.jl` | `julia -t auto --startup-file=no --project=. examples/demo.jl --headless --backend=tiled --scene=4 --frames=10` |
 | `scripts/**`, `run.sh`, `.github/workflows/**` | Touched `./run.sh` subcommand(s) and `./run.sh test` |
+| `docs/**`, docstrings in `src/**` | `./run.sh docs` |
 | `scripts/crap_score.jl`, `tools/mutate/mutate.jl` | `./run.sh crap` and `./run.sh mutate src/drawlist.jl --func=hit_test` |
 | `docs/specs/milestone-*.md` | `./run.sh test` (Milestone Spec & Slice Plan Gate) |
 | New Core subsystem or public seam | Update [`docs/ONTOLOGY.md`](https://github.com/dustinthomas/Strata.jl/blob/master/docs/ONTOLOGY.md) |

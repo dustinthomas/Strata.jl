@@ -3,6 +3,8 @@
 # Strata
 
 [![CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml)
+[![Windows CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/windows.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/windows.yml)
+[![macOS CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/macos.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/macos.yml)
 [![Coverage](https://codecov.io/gh/dustinthomas/Strata.jl/graph/badge.svg)](https://codecov.io/gh/dustinthomas/Strata.jl)
 [![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://dustinthomas.github.io/Strata.jl/stable/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -169,5 +171,5 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 - [User manual](https://dustinthomas.github.io/Strata.jl/stable/) (build a local copy with `./run.sh docs`)
 - [Getting Started](docs/src/getting_started.md), [Glassmorphism](docs/src/guides/glassmorphism.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
+- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). `v0.2.0` is registered in General; `master` adds glassmorphism primitives and panels, UI sharpness fixes (Windows DPI scaling, GL pixel snapping, ~1 px SDF text smoothing), and informational Windows/macOS CI workflows while remaining Milestone 13 cross-platform CI/packaging items are still in progress.
 - Internals: [docs/ONTOLOGY.md](docs/ONTOLOGY.md), [docs/adr/](docs/adr/), [docs/specs/](docs/specs/)
