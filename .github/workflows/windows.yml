@@ -1,0 +1,124 @@
+name: Windows CI
+
+# Informational-only Windows x64 CI, mirroring macos.yml. Jobs use
+# continue-on-error until Windows CI is verified green, so it is not a merge gate.
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Log Windows runner environment
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          $env:PROCESSOR_ARCHITECTURE
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Cache Julia depot
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/registries
+          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-1.12-
+
+      - name: Precompile Strata
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run Pkg.test
+        run: |
+          julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()' 2>&1 | Tee-Object -FilePath windows-tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows test log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-tests-log
+          path: windows-tests.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  windows-app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.12'
+
+      - name: Cache Julia depot
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/registries
+          key: ${{ runner.os }}-julia-1.12-${{ hashFiles('Project.toml', 'test/Project.toml', 'docs/Project.toml', 'Manifest.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-1.12-
+
+      - name: Precompile Strata
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      # Direct julia invocations (not run.ps1) so no juliaup +1.12 shim is required
+      # on hosted windows-latest runners. CPU backend only; no OpenGL needed.
+      - name: Run golden visual regression and headless CPU zero-alloc smoke
+        run: |
+          $ErrorActionPreference = 'Continue'
+          julia --startup-file=no --project=. test/visual_regression.jl 2>&1 | Tee-Object -FilePath windows-app.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $checks = @(
+            @{ Label = 'scene=1 cpu'; Args = @('--scene=1', '--frames=30') },
+            @{ Label = 'scene=4 cpu'; Args = @('--scene=4', '--frames=20') }
+          )
+          foreach ($c in $checks) {
+            $demoArgs = $c.Args
+            $out = julia --startup-file=no --project=. examples/demo.jl --headless --backend=cpu @demoArgs 2>&1 | ForEach-Object { "$_" }
+            $rc = $LASTEXITCODE
+            $out | Tee-Object -FilePath windows-app.log -Append
+            if ($rc -ne 0) { Write-Error "ERROR: $($c.Label) exited with $rc"; exit $rc }
+            if (-not ($out -match '^max_frame_alloc_bytes=0$')) {
+              Write-Error "ERROR: $($c.Label) failed zero-allocation gate (expected max_frame_alloc_bytes=0)"
+              exit 1
+            }
+          }
+
+      - name: Upload Windows app log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-app-log
+          path: windows-app.log
+          retention-days: 7
+          if-no-files-found: warn
