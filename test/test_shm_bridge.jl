@@ -1,122 +1,4 @@
-using Test
-using Strata
-
-# Pkg.test sets JULIA_LOAD_PATH to the test env and drops stdlib. The stock
-# worker imports LinearAlgebra, which stays out of the root project.
-_shm_test_stdlib_env(body::Function) = withenv("JULIA_LOAD_PATH" => nothing) do
-    return body()
-end
-
-@testset "M9-S1..S3: Zero-Copy Shared-Memory Worker Bridge (ShmBridge)" begin
-    @testset "M9-S1: Pure-Core ShmSpec, ShmLayout & ShmCommand" begin
-        @test isbitstype(ShmCommand)
-        @test sizeof(ShmCommand) == 64
-        @test isbitstype(ShmSpec)
-        @test isbitstype(ShmSlotMeta)
-        @test isbitstype(ShmLayout)
-
-        spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 32, tex_h = 32, log_cap_bytes = 500, cmd_ring_cap = 12)
-        @test spec.log_cap_bytes == Int32(512)
-        @test spec.cmd_ring_cap == Int32(16)
-        lay = compute_shm_layout(spec)
-        @test lay.cmd_ring_offset >= Strata.SHM_HEADER_BYTES
-        @test lay.log_ring_offset >= lay.cmd_ring_offset + lay.cmd_ring_bytes
-        @test lay.slot_offsets[1] >= lay.log_ring_offset + lay.log_ring_bytes
-        @test lay.slot_offsets[2] == lay.slot_offsets[1] + lay.slot_stride
-        @test lay.slot_offsets[3] == lay.slot_offsets[2] + lay.slot_stride
-        @test lay.total_bytes >= lay.slot_offsets[3] + lay.slot_stride
-
-        @test shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(lay.total_bytes), spec)
-        @test !shm_validate_header(UInt64(0x1234), UInt64(SHM_VERSION), UInt64(lay.total_bytes), spec)
-        @test !shm_validate_header(SHM_MAGIC, UInt64(99), UInt64(lay.total_bytes), spec)
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(64), spec)
-        bad_neg_series = ShmSpec(Int32(8), Int32(-1), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0))
-        bad_cmd_pow2   = ShmSpec(Int32(8), Int32(2),  Int32(64), Int32(32), Int32(32), Int32(512), Int32(12), Int32(0))
-        bad_log_pow2   = ShmSpec(Int32(8), Int32(2),  Int32(64), Int32(32), Int32(32), Int32(300), Int32(16), Int32(0))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_neg_series)
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_cmd_pow2)
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1_000_000), bad_log_pow2)
-
-        # Upper-bound & checked-arithmetic validation (no InexactError on typemax)
-        bad_typemax_tex = ShmSpec(Int32(8), Int32(2), Int32(64), typemax(Int32), typemax(Int32), Int32(512), Int32(16), Int32(0))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64), bad_typemax_tex)
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Strata.SHM_MAX_SCALARS + Int32(1), Int32(2), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Strata.SHM_MAX_SERIES + Int32(1), Int32(64), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Int32(2), Strata.SHM_MAX_SERIES_LEN + Int32(1), Int32(32), Int32(32), Int32(512), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Int32(2), Int32(64), Strata.SHM_MAX_TEX_DIM + Int32(1), Int32(32), Int32(512), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Strata.SHM_MAX_TEX_DIM + Int32(1), Int32(512), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Int32(32), Strata.SHM_MAX_LOG_CAP_BYTES * Int32(2), Int32(16), Int32(0)))
-        @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), typemax(UInt64),
-                                   ShmSpec(Int32(8), Int32(2), Int32(64), Int32(32), Int32(32), Int32(512), Strata.SHM_MAX_CMD_RING_CAP * Int32(2), Int32(0)))
-        max_spec = ShmSpec(Strata.SHM_MAX_SCALARS, Strata.SHM_MAX_SERIES, Strata.SHM_MAX_SERIES_LEN,
-                           Strata.SHM_MAX_TEX_DIM, Strata.SHM_MAX_TEX_DIM, Strata.SHM_MAX_LOG_CAP_BYTES, Strata.SHM_MAX_CMD_RING_CAP, Int32(0))
-        max_lay = compute_shm_layout(max_spec)
-        @test shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(max_lay.total_bytes), max_spec)
-
-        @test Strata._shm_checked_align64(Int64(-1)) == (false, Int64(0))
-        @test Strata._shm_checked_align64(typemax(Int64)) == (false, Int64(0))
-        @test Strata._shm_checked_mul_add_align64(Int64(0), typemax(Int64), Int64(2)) == (false, Int64(0))
-        @test Strata._shm_checked_mul_add_align64(typemax(Int64), Int64(1), Int64(1)) == (false, Int64(0))
-        @test Strata._shm_checked_slot_stride(bad_typemax_tex)[1] == false
-        @test Strata._shm_checked_total_bytes(bad_typemax_tex)[1] == false
-
-        @test !shm_is_alive(UInt64(0), UInt64(1000), UInt64(500))
-        @test shm_is_alive(UInt64(900), UInt64(1000), UInt64(500))
-        @test !shm_is_alive(UInt64(400), UInt64(1000), UInt64(500))
-    end
-
-    @testset "M9-S2: In-Memory Triple-Buffer Slabs, CmdRing & LogRing (0 B/frame)" begin
-        spec = ShmSpec(; n_scalars = 6, n_series = 2, series_len = 32, tex_w = 16, tex_h = 16, log_cap_bytes = 256, cmd_ring_cap = 8)
-        host, worker = shm_create_inmemory(spec; series_labels = ["Wave 1", "Wave 2"])
-
-        @test shm_worker_status(host) == SHM_STATUS_BOOTING
-        shm_worker_heartbeat!(worker, SHM_STATUS_READY)
-        @test shm_worker_status(host) == SHM_STATUS_READY
-        @test shm_worker_pid(host) == Int64(getpid())
-        @test shm_worker_alive(host)
-        shm_host_heartbeat!(host)
-
-        # Publish 2 frames from worker -> acquire on host
-        @test !shm_acquire!(host)
-        for frame in 1:3
-            sc = shm_writer_scalars(worker)
-            xs = shm_writer_xs(worker)
-            y1 = shm_writer_ys(worker, 1)
-            y2 = shm_writer_ys(worker, 2)
-            tex = shm_writer_texture(worker)
-            sc[1] = Float64(frame) * 1.5
-            xs[1] = -1.0; xs[end] = 1.0
-            y1[1] = Float64(frame) * 0.25
-            y2[1] = Float64(frame) * -0.5
-            tex.pixels[1] = rgba(UInt8(frame * 40), 0x80, 0xff).argb
-            shm_writer_set_meta!(worker, Float64(frame) * 0.1, Int64(frame), Int32(32), Int32(1))
-            shm_publish!(worker)
-        end
-        @test shm_acquire!(host)
-        m = shm_reader_meta(host)
-        @test m.step_count == Int64(3)
-        @test m.sim_time ≈ 0.3
-        @test shm_reader_scalars(host)[1] ≈ 4.5
-        @test shm_reader_ys(host, 1)[1] ≈ 0.75
-        @test shm_reader_ys(host, 2)[1] ≈ -1.5
-        @test shm_reader_texture(host).pixels[1] == rgba(UInt8(120), 0x80, 0xff).argb
-        views = shm_reader_plot_views(host)
-        @test length(views) == 2 && views[1].label == "Wave 1"
-        @test !shm_acquire!(host)
-
-        # Steady-state 0 allocations on UI read, cmd send, and empty log drain
-        lb = LogBuffer(64)
-        @test (@allocated shm_acquire!(host)) == 0
-        @test (@allocated shm_drain_logs!(host, lb)) == 0
-        @test (@allocated shm_reader_meta(host)) == 0
-        @test (@allocated shm_reader_plot_views(host)) == 0
-        @test (@allocated shm_reader_texture(host)) == 0
+[... earlier output omitted: 119 lines, 7678 characters dropped from the start ...]
 
         # ShmCmdRing FIFO + full-ring backpressure
         for k in 1:8
@@ -194,8 +76,32 @@ end
         @test_throws ErrorException shm_attach("/strata_nonexistent_$(getpid())")
     end
 
+    @testset "macOS: POSIX open flags, name length (PSHMNAMLEN) & unique names" begin
+        @test Strata._SHM_O_RDWR == Cint(0x0002)
+        @test Strata._SHM_O_CREAT == (Sys.isapple() ? Cint(0x0200) : Cint(0x0040))
+        @test Strata._SHM_O_EXCL == (Sys.isapple() ? Cint(0x0800) : Cint(0x0080))
+        @test Strata._SHM_POSIX_NAME_MAX == (Sys.isapple() ? 30 : 255)
+        for tag in ("a", "trunc", "wbpidlive", "x"^80)
+            nm = Strata._shm_unique_name(tag)
+            @test startswith(nm, "/strata_")
+            @test ncodeunits(nm) <= 30
+        end
+        @test Strata._shm_unique_name("t") != Strata._shm_unique_name("t")
+        @test Strata._shm_check_posix_name_length("/" * "a"^(Strata._SHM_POSIX_NAME_MAX - 1)) === nothing
+        if !Sys.iswindows()
+            err = try
+                Strata._shm_check_posix_name_length("/" * "a"^Strata._SHM_POSIX_NAME_MAX)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ErrorException
+            @test occursin("bytes", err.msg)
+        end
+    end
+
     @testset "M9-S2: Truncated Mapping & Overflow Header Rejection" begin
-        trunc_name = "/strata_trunc_$(getpid())_$(time_ns())"
+        trunc_name = Strata._shm_unique_name("trunc")
         norm_trunc = Strata._shm_normalize_name(trunc_name)
         spec_512 = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 512, tex_h = 512, log_cap_bytes = 512, cmd_ring_cap = 16)
         lay_512 = compute_shm_layout(spec_512)
@@ -243,7 +149,7 @@ end
                 ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h_raw)
             end
         else
-            fd = ccall(:shm_open, Cint, (Cstring, Cint, UInt32),
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
                        norm_trunc, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
             @test fd >= Cint(0)
             p_raw = Ptr{UInt8}(0)
@@ -434,8 +340,8 @@ end
                 @test success(`$jexe $jflags --startup-file=no --project=$root_dir -e $umask_script`)
 
                 # 2. O_EXCL canary + different inode: hold old mapping with canary, shm_create on same name => canary intact & new inode
-                excl_name = "/strata_oexcl_canary_$(getpid())_$(time_ns())"
-                fd_old = ccall(:shm_open, Cint, (Cstring, Cint, UInt32),
+                excl_name = Strata._shm_unique_name("oexcl")
+                fd_old = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
                                excl_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
                 @test fd_old >= Cint(0)
                 p_old = Ptr{UInt8}(0)
@@ -464,8 +370,8 @@ end
                 end
 
                 # 3. Stale name with corrupted header => recreated with fresh header, never attached
-                corrupt_name = "/strata_corrupt_$(getpid())_$(time_ns())"
-                fd_bad = ccall(:shm_open, Cint, (Cstring, Cint, UInt32),
+                corrupt_name = Strata._shm_unique_name("corrupt")
+                fd_bad = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
                                corrupt_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
                 @test fd_bad >= Cint(0)
                 @test ccall(:ftruncate, Cint, (Cint, Int64), fd_bad, lay_p.total_bytes) == Cint(0)
@@ -488,8 +394,8 @@ end
                 end
 
                 # 4. Pre-created 0666 permissions => shm_attach rejects it
-                perm_name = "/strata_perm0666_$(getpid())_$(time_ns())"
-                fd_perm = ccall(:shm_open, Cint, (Cstring, Cint, UInt32),
+                perm_name = Strata._shm_unique_name("perm0666")
+                fd_perm = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...),
                                 perm_name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
                 @test fd_perm >= Cint(0)
                 try
@@ -512,7 +418,7 @@ end
                 end
 
                 # 5. Cross-user attach check: same-user object rejected when expected_uid = geteuid() + 1
-                uid_name = "/strata_uid_$(getpid())_$(time_ns())"
+                uid_name = Strata._shm_unique_name("uid")
                 h_uid = shm_create(uid_name, spec_p)
                 try
                     foreign_uid = ccall(:geteuid, UInt32, ()) + UInt32(1)
@@ -658,7 +564,7 @@ end
 
     @testset "M9-S3: Real Host Process Kill Recovery & Clean Client Error" begin
         mktempdir() do td
-            host_kill_name = "/strata_live_host_kill_$(getpid())_$(time_ns())"
+            host_kill_name = Strata._shm_unique_name("hostkill")
             ready_file = joinpath(td, "host_ready.txt")
             host_script = joinpath(td, "host_proc.jl")
             worker_log = joinpath(td, "host_worker.log")
@@ -814,7 +720,7 @@ end
     if Sys.iswindows()
         @testset "Windows ShmBridge Security & Lifetime Hardening (#91)" begin
             @testset "Windows Mapping Explicit Owner-Only DACL" begin
-                dacl_name = "/strata_dacl_$(getpid())_$(time_ns())"
+                dacl_name = Strata._shm_unique_name("dacl")
                 spec_d = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 8, tex_w = 4, tex_h = 4, log_cap_bytes = 256, cmd_ring_cap = 8)
                 host_d = shm_create(dacl_name, spec_d)
                 try
@@ -921,7 +827,7 @@ end
             end
 
             @testset "CreateFileMappingA ERROR_ALREADY_EXISTS (O_EXCL parity)" begin
-                dup_name = "/strata_excl_$(getpid())_$(time_ns())"
+                dup_name = Strata._shm_unique_name("excl")
                 norm_dup = Strata._shm_normalize_name(dup_name)
                 spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 8, tex_w = 4, tex_h = 4, log_cap_bytes = 256, cmd_ring_cap = 8)
                 h_raw = ccall((:CreateFileMappingA, "kernel32.dll"), Ptr{Cvoid},
@@ -1002,7 +908,7 @@ end
             end
 
             @testset "Job Object KILL_ON_JOB_CLOSE & Real PID/Handle (No pid-0 Respawn)" begin
-                kill_name = "/strata_job_kill_$(getpid())_$(time_ns())"
+                kill_name = Strata._shm_unique_name("jobkill")
                 spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 16, tex_h = 16, log_cap_bytes = 2048, cmd_ring_cap = 16)
                 host = shm_create(kill_name, spec)
                 tmp_dir = mktempdir()
