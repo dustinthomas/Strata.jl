@@ -226,7 +226,7 @@ end
             m_ro = match(r"(?m)^    runs-on:\s*([^\s#]+)\s*$", jtxt)
             @test m_ro !== nothing
             if m_ro !== nothing
-                @test String(m_ro.captures[1]) == "ubuntu-latest"
+                @test String(m_ro.captures[1]) == "ubuntu-24.04"
             end
 
             m_tmo = match(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jtxt)

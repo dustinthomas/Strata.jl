@@ -38,8 +38,8 @@ Releases are cut only when the maintainer asks, from a green `master`.
    - The GitHub Release body matches the `CHANGELOG.md` section for `X.Y.Z`; edit it if it still shows TagBot's raw PR list.
 
 ## Automation already in the repo
-- `.github/workflows/TagBot.yml` runs JuliaRegistries TagBot on `ubuntu-latest`. After registration it creates the tag and the GitHub release. It does not register the package. It uses `GITHUB_TOKEN` and `DOCUMENTER_KEY` (a write-enabled SSH deploy key, needed to tag commits that touch workflow files and to trigger the docs and release bundle workflows).
-- `.github/workflows/CompatHelper.yml` runs CompatHelper weekly on `ubuntu-latest`. It opens compatibility-bound pull requests. It does not register the package. It uses `GITHUB_TOKEN` and optionally `DOCUMENTER_KEY` (`COMPATHELPER_PRIV`).
+- `.github/workflows/TagBot.yml` runs JuliaRegistries TagBot on `ubuntu-24.04`. After registration it creates the tag and the GitHub release. It does not register the package. It uses `GITHUB_TOKEN` and `DOCUMENTER_KEY` (a write-enabled SSH deploy key, needed to tag commits that touch workflow files and to trigger the docs and release bundle workflows).
+- `.github/workflows/CompatHelper.yml` runs CompatHelper weekly on `ubuntu-24.04`. It opens compatibility-bound pull requests. It does not register the package. It uses `GITHUB_TOKEN` and optionally `DOCUMENTER_KEY` (`COMPATHELPER_PRIV`).
 - `.github/workflows/docs.yml` builds the docs and deploys `dev`, versioned, and `stable` docs to `gh-pages` on pushes to `master` and `v*` tags.
 - `.github/workflows/release.yml` (Release Bundles) packages and uploads the release bundles when a GitHub release is published, or on `workflow_dispatch` with a tag.
 
