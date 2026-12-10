@@ -3,6 +3,8 @@
 # Strata
 
 [![CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/ci.yml)
+[![Windows CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/windows.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/windows.yml)
+[![macOS CI](https://github.com/dustinthomas/Strata.jl/actions/workflows/macos.yml/badge.svg)](https://github.com/dustinthomas/Strata.jl/actions/workflows/macos.yml)
 [![Coverage](https://codecov.io/gh/dustinthomas/Strata.jl/graph/badge.svg)](https://codecov.io/gh/dustinthomas/Strata.jl)
 [![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://dustinthomas.github.io/Strata.jl/stable/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -11,20 +13,53 @@
 > [!WARNING]
 > **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
-Strata is a Julia 1.12+ library for immediate-mode windows and 2D drawing. You describe widgets and shapes each frame; Strata lays them out, keeps widget state, and draws the same command list with a software rasterizer or with OpenGL 3.3. SDL2 and FreeType 2 binaries are provided automatically via `SDL2_jll` and `FreeType2_jll` (with no other package dependencies). A program can also be compiled to a native executable with `juliac --experimental --trim=safe`.
+Strata is a Julia 1.12+ library for immediate-mode windows and 2D drawing. You describe widgets and shapes each frame; Strata lays them out, keeps widget state, and draws the same command list with a software rasterizer or with OpenGL 3.3. It includes real OpenGL 3.3 frosted glass (Dual Kawase backdrop blur, analytic SDF drop shadow/glow, gradient fills and specular rims, and rounded clipping) with deterministic CPU/Tiled tint fallback, `0 B/frame` steady-state rendering, and `juliac --experimental --trim=safe` native compilation. SDL2 and FreeType 2 binaries are provided automatically via `SDL2_jll` and `FreeType2_jll` (with no other package dependencies).
 
 <p align="center"><img src="docs/src/assets/manual/app_demo.png" alt="Interactive demo: controls, a live plot, and a layout workspace" width="720"></p>
 
 ## Install
 
-Julia 1.12 or newer is required (`Project.toml` sets `julia = "1.12"`; CI runs Julia 1.12 as required and Julia 1.13 as allowed-to-fail). Install from the General registry:
+Julia 1.12 or newer is required (`Project.toml` sets `julia = "1.12"`; required Linux CI runs Julia 1.12, while Julia 1.13 runs as allowed-to-fail).
+
+**Registered install (General registry):**
 
 ```julia
 using Pkg
 Pkg.add("Strata")
 ```
 
-`SDL2_jll` and `FreeType2_jll` are installed automatically. To use a custom local build of SDL2 or FreeType instead of the JLL artifacts, install `Preferences` and set the `libfreetype_path` / `libsdl2_path` preferences on `FreeType2_jll` and `SDL2_jll`, then **restart Julia** for the change to take effect:
+**Track the development branch (`master`):**
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/dustinthomas/Strata.jl")
+# or: Pkg.add(name = "Strata", rev = "master")
+```
+
+**From a local clone:**
+
+```bash
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+(`--project=.` uses the checkout directly; no `Pkg.add` is needed.)
+
+### Linux
+
+`SDL2_jll`, `FreeType2_jll`, and bundled fallback fonts ([`assets/fonts/`](assets/fonts/), DejaVu Sans / DejaVu Sans Mono; Regular and Mono only, with bold falling back to Regular) work out of the box for `Pkg.add("Strata")` — system SDL2/FreeType packages are not required for `Pkg` installs. System TrueType fonts (such as DejaVu Sans or Noto Sans) are used when installed. Windowed OpenGL 3.3 (`BACKEND_GL`, the default) requires `libGL` + a GPU or Mesa driver and a display server; `BACKEND_CPU` runs without OpenGL and headlessly (`--headless --backend=cpu`).
+
+Standalone `juliac --trim=safe` builds (`lib_source = "system"`) and contributor test suites (`./run.sh test`, `Pkg.test()`) require system SDL2, FreeType, fonts, and a C compiler (`gcc`). See the [Linux package list](docs/src/reference.md#linux-packages) for Ubuntu/Debian, Fedora, Rocky Linux, Arch, and openSUSE commands.
+
+**Native Wayland on Linux:** Julia's `SDL2_jll` artifact is built without a Wayland video driver, so windows fall back to XWayland on Wayland compositors (Hyprland, Sway, GNOME), where tiled or fractional-scaled windows can look stretched or blurry. Install system `libSDL2-2.0.so.0` (SDL2 ≥ 2.0.22 or `sdl2-compat`, built with Wayland) and `libfreetype.so.6`. For plain `Pkg` runs, create a project-level `LocalPreferences.toml` next to the active environment's `Project.toml`:
+
+```toml
+[Strata]
+lib_source = "system"
+```
+
+and **restart Julia** (compile-time preference). Standalone `--trim=safe` builds (`scripts/trim_build_helper.jl`) already write the same `lib_source = "system"` key into their temporary build project automatically, so native Wayland works in both modes once system SDL2 is installed. Depending on your distro's SDL2 build, Wayland is selected automatically when `WAYLAND_DISPLAY` is set or enabled by setting `SDL_VIDEODRIVER=wayland`.
+
+**Custom SDL2/FreeType overrides (`Preferences.jl`):** In the default `lib_source = "jll"` mode, you can point `FreeType2_jll` and `SDL2_jll` at custom local builds, then **restart Julia**:
 
 ```julia
 using Pkg
@@ -35,11 +70,15 @@ set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0";
 # Restart Julia after setting these compile-time preferences.
 ```
 
-System TrueType fonts (such as DejaVu Sans or Noto Sans on Linux) are used for text when installed, falling back to the bundled DejaVu Sans / DejaVu Sans Mono fonts in [`assets/fonts/`](assets/fonts/) (`assets/fonts/LICENSE`; Regular and Mono only, with bold falling back to Regular). This bundled fallback works out of the box for `Pkg` installs, `scripts/package_app.jl` bundles, and binaries run in-place from `build/`; standalone `--trim=safe` binaries distributed on their own require system fonts or `assets/fonts/` staged beside or one directory above the executable. The OpenGL backend needs OpenGL 3.3. Building a native executable also needs a C compiler (`gcc`).
+(In `lib_source = "system"` mode, `SDL2_jll` and `FreeType2_jll` are not loaded.)
 
-Fedora, Rocky Linux, Arch, and openSUSE package names are in the [reference catalog](docs/src/reference.md). The CPU rasterizer can run with `--headless` and no display. Windows FreeType setup is in [docs/src/windows_setup.md](docs/src/windows_setup.md).
+### Windows
 
-From a clone of this repository, `--project=.` uses the checkout. You do not need `Pkg.add` for that.
+`Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` — no manual DLL staging or `STRATA_LIBFREETYPE` is needed. OpenGL enables per-monitor-v2 Windows DPI scaling (`SDL_WINDOWS_DPI_SCALING`) for visible windows. See [Windows Setup](docs/src/windows_setup.md) for custom `Preferences.jl` overrides and trim-only `.\run.ps1 setup-deps` / `build\win-deps` / `STRATA_LIBFREETYPE`. An informational Windows x64 CI workflow ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `windows-latest`, `continue-on-error: true`) runs `Pkg.test()`, golden visual regression, and headless CPU zero-allocation checks.
+
+### macOS
+
+macOS is **not yet fully supported**. A non-blocking macOS CI workflow ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `macos-15`, `continue-on-error: true`) runs `Pkg.test()` and `./run.sh trim` + `./run.sh gallery-trim`. `Pkg` installs load `SDL2_jll` and `FreeType2_jll`; `--trim=safe` builds look for `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`; native file dialogs use `osascript`.
 
 ## Quick start
 
@@ -115,20 +154,22 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 | `./run.sh showcase-trim` | Build `build/strata_showcase` with `juliac --trim=safe` and smoke-check headless CPU and OpenGL. |
 | `./run.sh package <app>` | Package a `--trim=safe` app and its Julia runtime libraries into `build/dist/` (`scripts/package_app.jl`). |
 
-## Platforms
+## Standalone Binaries & Release Bundles
 
-**Linux.** Test and docs workflows run on `ubuntu-latest` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/docs.yml`](.github/workflows/docs.yml)). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml): Ubuntu 24.04, Debian 12, Fedora 41, Rocky Linux 9, Arch, and openSUSE Tumbleweed) runs only on `workflow_dispatch` or a `v*` tag push. Day to day, `./run.sh` is the launcher. `Pkg` users load libraries from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (overridable via `Preferences.jl`); `--trim=safe` standalone builds (`./run.sh trim`, `scripts/package_app.jl`) compile in a temporary project with `LocalPreferences.toml` setting `[Strata] lib_source = "system"` (a compile-time preference) and load system `libSDL2-2.0.so.0` and `libfreetype.so.6` directly.
+**Linux & macOS (POSIX):** `./run.sh package <app>` ([`scripts/package_app.jl`](scripts/package_app.jl)) stages a `--trim=safe` binary, its Julia runtime libraries (`lib/` and `lib/julia/`), bundled `assets/fonts/`, and a top-level launcher script setting `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS) into `build/dist/<bin>-<os>-<arch>.tar.gz` (host OS/driver libraries such as `libSDL2`, `libfreetype`, `libGL`, `libX11`, and `libwayland` are excluded so host drivers are used). [`.github/workflows/release.yml`](.github/workflows/release.yml) builds on `ubuntu-latest` and attaches four `linux-x86_64` archives to GitHub Releases: `strata_demo-linux-x86_64.tar.gz`, `strata_gallery-linux-x86_64.tar.gz`, `strata_studio-linux-x86_64.tar.gz`, and `strata_hmi-linux-x86_64.tar.gz`. To run one on another Linux machine, extract it and run `./<bin_name>` (needs host `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 for `BACKEND_GL` or `--backend=cpu`, and compatible `glibc`; `JULIA_CPU_TARGET` is not overridden by the build scripts).
 
-**Windows.** Use `.\run.ps1` from the clone. `Pkg` users load `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` (overridable via `Preferences.set_preferences!` on `Strata.SDL2_jll` / `Strata.FreeType2_jll` in `LocalPreferences.toml`, followed by a Julia restart). For standalone `--trim=safe` `.exe` builds (which compile with `lib_source = "system"` and no JLLs), `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` under `build\win-deps` and sets `STRATA_LIBFREETYPE` (or place `freetype.dll` / `libfreetype-6.dll` next to the `.exe`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
+**Windows:** `scripts/package_app.jl` and `release.yml` do not build Windows bundles yet. To run a locally built `build\*.exe` on another Windows machine, ship `SDL2.dll`, `freetype.dll` (next to the `.exe` or via `STRATA_LIBFREETYPE`), Julia 1.12's runtime DLLs from `Sys.BINDIR` (on `PATH` or beside the `.exe`), and system fonts or `assets/fonts/` beside or one directory above the `.exe`.
 
-A `juliac --trim=safe` executable still needs the Julia 1.12 runtime DLLs. `run.ps1` looks up that Julia's `bin` directory (`Sys.BINDIR`) and puts it first on `PATH` before it starts `build\*.exe`, ahead of any older MinGW directory already on `PATH`. Those DLLs have to be on `PATH` or in the same folder as the executable. `STRATA_LIBFREETYPE` is a trim-only FreeType setting; it is not used by `Pkg.add` installs or the Julia runtime.
+## Platforms & CI
 
-**macOS.** macOS is untested. The source still has macOS paths: `platform_os_symbol()` returns `:macos` on Apple systems, `Pkg` users load from `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` (trim builds use `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`), and file dialogs are `osascript` commands. Automated workflows run on Linux.
+- **Linux:** Required CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on `ubuntu-latest` with Julia 1.12 (`unit-tests`, `examples-and-app`, `trim-matrix`, `crap`, aggregated by `gauntlet`), plus allowed-to-fail `julia-1-13` and `coverage` jobs. Docs deploy via [`.github/workflows/docs.yml`](.github/workflows/docs.yml). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml)) runs on `workflow_dispatch` or `v*` tags.
+- **Windows:** Use `.\run.ps1` from a clone (`.\run.ps1 setup-deps` stages `build\win-deps` and sets `STRATA_LIBFREETYPE` for trim builds; `run.ps1` prepends Julia 1.12's `Sys.BINDIR` to `PATH` when launching `build\*.exe`). Informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `continue-on-error: true`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
+- **macOS:** Not yet fully supported. Non-blocking CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `continue-on-error: true`).
 
 ## More to read
 
 - [User manual](https://dustinthomas.github.io/Strata.jl/stable/) (build a local copy with `./run.sh docs`)
-- [Getting Started](docs/src/getting_started.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
+- [Getting Started](docs/src/getting_started.md), [Glassmorphism](docs/src/guides/glassmorphism.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
+- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). See [CHANGELOG.md](CHANGELOG.md) for what shipped in each registered release; the development branch (`master`) includes the newest unreleased features while remaining Milestone 13 cross-platform CI/packaging items are still in progress.
 - Internals: [docs/ONTOLOGY.md](docs/ONTOLOGY.md), [docs/adr/](docs/adr/), [docs/specs/](docs/specs/)

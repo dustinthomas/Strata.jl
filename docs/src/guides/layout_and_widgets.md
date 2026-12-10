@@ -199,7 +199,7 @@ end_overlays!(ui, list)
 
 ## 6. Glass Panels
 
-**Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`).
+**Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`). See the [Glassmorphism](@ref guide_glassmorphism) guide for the full backend support matrix and low-level primitives.
 
 ```julia
 style = glass_style(ui.theme)

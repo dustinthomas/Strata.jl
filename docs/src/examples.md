@@ -100,4 +100,4 @@ Four-tab interactive showcase of all Milestone 11 desktop widgets (`ui_knob!`, `
 
 ## 10. Complete Platform Showcase (`./run.sh showcase`)
 
-Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots and heatmaps, tables and trees, a canvas with sprites, and the desktop shell. The launcher adds `--backend=gl --idle-wait`. `./run.sh showcase-trim` builds `build/strata_showcase`. `./run.sh package showcase` writes a portable bundle under `build/dist/`.
+Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots and heatmaps, tables and trees, a canvas with sprites, and the desktop shell. The `./run.sh showcase` launcher adds `--backend=gl --idle-wait`, `./run.sh showcase-trim` builds `build/strata_showcase`, and `./run.sh package showcase` writes a portable bundle under `build/dist/` (`showcase`, `showcase-trim`, and `package` are `./run.sh`/POSIX-only; on Windows, run `examples/showcase.jl` or `scripts/build_showcase_trimmed.jl` directly via `julia`).

@@ -1,6 +1,6 @@
 # Primitives & DrawList
 
-Core `isbits` geometry, colors, styles, [`DrawList`](@ref), [`SnapshotBridge`](@ref), and composite [`draw!`](@ref) widgets.
+Core `isbits` geometry, colors, styles, [`DrawList`](@ref), [`SnapshotBridge`](@ref), composite [`draw!`](@ref) widgets, and glassmorphism primitives ([`GlassStyle`](@ref), [`draw_glass!`](@ref), [`GradientFill`](@ref), [`GradientStroke`](@ref), [`DropShadow`](@ref), [`GlowRect`](@ref), [`BackdropBlur`](@ref), [`RoundedClip`](@ref), [`set_rounded_clip!`](@ref); see [Glassmorphism](@ref guide_glassmorphism)).
 
 ```@autodocs
 Modules = [Strata]
