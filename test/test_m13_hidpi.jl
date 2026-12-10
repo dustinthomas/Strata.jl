@@ -232,3 +232,69 @@ end
         @test (@allocated tessellate!(mesh, l, empty_atlas, W, H, 1.5f0, 1.25f0)) == 0
     end
 end
+
+@testset "GL physical pixel snapping: guards, far edges, per-axis (7-arg tessellate!)" begin
+    W = Int32(200); H = Int32(120)
+    mesh = MeshBuffer(1024, 4096, 16)
+    at = empty_sdf_atlas()
+    _xy(m, i) = (m.vertices[i].x, m.vertices[i].y)
+    near(a, b) = isapprox(a, b; atol = 1.0f-4)
+    nearxy(p, q) = near(p[1], q[1]) && near(p[2], q[2])
+
+    # An empty rect stays empty (only a non-empty rect keeps one physical pixel).
+    zw = DrawList(4); draw!(zw, Rect(5.2f0, 5.0f0, 0.0f0, 10.0f0), Fill(rgba(0, 255, 0)))
+    zh = DrawList(4); draw!(zh, Rect(5.0f0, 5.2f0, 10.0f0, 0.0f0), Fill(rgba(0, 255, 0)))
+    for s in (1.0f0, 2.0f0)
+        tessellate!(mesh, zw, at, W, H, s, s)
+        @test _xy(mesh, 3)[1] == _xy(mesh, 1)[1]
+        tessellate!(mesh, zh, at, W, H, s, s)
+        @test _xy(mesh, 3)[2] == _xy(mesh, 1)[2]
+    end
+    # A zero stroke width is not widened to one physical pixel.
+    z0 = DrawList(4); draw!(z0, Rect(10.0f0, 10.0f0, 20.0f0, 20.0f0), Stroke(rgba(0, 0, 255), 0.0f0))
+    tessellate!(mesh, z0, at, W, H, 1.0f0, 1.0f0)
+    @test _xy(mesh, 3)[2] == _xy(mesh, 1)[2]
+    @test _xy(mesh, 11)[1] == _xy(mesh, 9)[1]
+
+    # A sub-pixel rect that snaps to one edge grows by 1/s on that axis (fractional scale, each axis).
+    sp = DrawList(4); draw!(sp, Rect(5.01f0, 5.01f0, 0.01f0, 0.01f0), Fill(rgba(0, 255, 0)))
+    tessellate!(mesh, sp, at, W, H, 2.0f0, 4.0f0)
+    @test near(_xy(mesh, 3)[1] - _xy(mesh, 1)[1], 0.5f0)
+    @test near(_xy(mesh, 3)[2] - _xy(mesh, 1)[2], 0.25f0)
+
+    # Stroke far edges snap too: bottom-right corner and right bar sit on the grid (s = 1.25).
+    st = DrawList(4); draw!(st, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 1.3f0))
+    tessellate!(mesh, st, at, W, H, 1.25f0, 1.25f0)
+    @test nearxy(_xy(mesh, 7), (50.4f0, 50.4f0))      # bottom bar, far corner
+    @test nearxy(_xy(mesh, 15), (50.4f0, 48.8f0))     # right bar, x + w and y + h - ty
+
+    # Anisotropic stroke (sx = 2, sy = 1): bar widths use their own axis.
+    sa = DrawList(4); draw!(sa, Rect(10.3f0, 20.6f0, 40.0f0, 30.0f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, sa, at, W, H, 2.0f0, 1.0f0)
+    @test mesh.vcount == Int32(16)
+    @test nearxy(_xy(mesh, 1), (10.5f0, 21.0f0)) && nearxy(_xy(mesh, 3), (50.5f0, 22.0f0))   # top bar, ty = 1
+    @test nearxy(_xy(mesh, 7), (50.5f0, 51.0f0))                                              # bottom bar far corner
+    @test nearxy(_xy(mesh, 9), (10.5f0, 22.0f0)) && nearxy(_xy(mesh, 11), (11.0f0, 50.0f0))  # left bar, tx = 0.5
+    @test nearxy(_xy(mesh, 13), (50.0f0, 22.0f0)) && nearxy(_xy(mesh, 15), (50.5f0, 50.0f0)) # right bar
+    # Bar-presence thresholds use the snapped widths of their own axis.
+    nw = DrawList(4); draw!(nw, Rect(10.0f0, 20.0f0, 1.5f0, 30.0f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, nw, at, W, H, 2.0f0, 1.0f0)     # w = 1.5 > 2 * tx (1.0), but < 2 * ty (2.0)
+    @test mesh.vcount == Int32(16)
+    nh = DrawList(4); draw!(nh, Rect(10.0f0, 20.0f0, 10.0f0, 1.5f0), Stroke(rgba(0, 0, 255), 0.6f0))
+    tessellate!(mesh, nh, at, W, H, 1.0f0, 1.0f0)     # snapped h = 2 is not > 2 * ty (2): top bar only
+    @test mesh.vcount == Int32(4)
+
+    # Anisotropic glyph origin: x snaps with sx, y with sy.
+    atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    if atlas.loaded
+        g = DrawList(8)
+        draw_sdf_text!(g, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        cmd = g.commands[1]
+        tessellate!(mesh, g, atlas, W, H); ua = _xy(mesh, 1)
+        for (sx, sy) in ((2.0f0, 1.0f0), (1.0f0, 4.0f0))
+            tessellate!(mesh, g, atlas, W, H, sx, sy); sa2 = _xy(mesh, 1)
+            @test near(sa2[1] - ua[1], round(cmd.p0 * sx) / sx - cmd.p0)
+            @test near(sa2[2] - ua[2], round(cmd.p1 * sy) / sy - cmd.p1)
+        end
+    end
+end
