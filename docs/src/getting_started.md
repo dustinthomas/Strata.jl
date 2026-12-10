@@ -14,22 +14,22 @@ Julia `1.12+` is required:
 
 ```julia
 using Pkg
-Pkg.add("Strata")                                               # registered release (v0.2.0)
+Pkg.add("Strata")                                               # registered release (General registry)
 # Pkg.add(url = "https://github.com/dustinthomas/Strata.jl")    # or track master
 # Pkg.add(name = "Strata", rev = "master")
 ```
 
 From a local clone, run `julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'` and pass `--project=.` when launching Julia.
 
-- **Linux:** `SDL2_jll`, `FreeType2_jll`, and bundled fallback DejaVu fonts (`assets/fonts/`) work out of the box for `Pkg.add("Strata")`. Windowed [`BACKEND_GL`](@ref) (the default in [`AppConfig`](@ref)) needs OpenGL 3.3 (`libGL` + GPU/Mesa driver); [`BACKEND_CPU`](@ref) and [`BACKEND_TILED`](@ref) run without OpenGL. Standalone `--trim=safe` builds require system SDL2, FreeType, fonts, and `gcc` (see [Feature Catalog](reference.md#linux-packages)).
-  - **Native Wayland:** `SDL2_jll` is built without a Wayland driver, so windows fall back to XWayland on Wayland compositors (Hyprland, Sway, GNOME), where tiled/scaled windows can look stretched or blurry. To use native Wayland (both `Pkg` and `--trim=safe` runs), install system `libSDL2-2.0.so.0` (SDL2 ≥ 2.0.22 or `sdl2-compat`, built with Wayland) and `libfreetype.so.6`, add a project-level `LocalPreferences.toml` next to the environment's `Project.toml`:
+- **Linux:** `SDL2_jll`, `FreeType2_jll`, and bundled fallback DejaVu fonts (`assets/fonts/`) work out of the box for `Pkg.add("Strata")`. Windowed [`BACKEND_GL`](@ref) (the default in [`AppConfig`](@ref)) needs OpenGL 3.3 (`libGL` + GPU/Mesa driver); [`BACKEND_CPU`](@ref) and [`BACKEND_TILED`](@ref) run without OpenGL. Standalone `--trim=safe` builds require system SDL2, FreeType, fonts, and `gcc` (see [Feature Catalog](reference.md#Linux-Packages)).
+  - **Native Wayland:** `SDL2_jll` is built without a Wayland driver, so windows fall back to XWayland on Wayland compositors (Hyprland, Sway, GNOME), where tiled/scaled windows can look stretched or blurry. Install system `libSDL2-2.0.so.0` (SDL2 ≥ 2.0.22 or `sdl2-compat`, built with Wayland) and `libfreetype.so.6`. For plain `Pkg` runs, add a project-level `LocalPreferences.toml` next to the environment's `Project.toml`:
 
     ```toml
     [Strata]
     lib_source = "system"
     ```
 
-    and **restart Julia** (compile-time preference). Depending on your distro's SDL2 build, Wayland is auto-detected when `WAYLAND_DISPLAY` is set or enabled via `SDL_VIDEODRIVER=wayland`.
+    and **restart Julia** (compile-time preference). Standalone `--trim=safe` builds (`scripts/trim_build_helper.jl`) already write the same `lib_source = "system"` key into their temporary build project automatically. Depending on your distro's SDL2 build, Wayland is auto-detected when `WAYLAND_DISPLAY` is set or enabled via `SDL_VIDEODRIVER=wayland`.
   - **Custom JLL overrides:** In the default `lib_source = "jll"` mode, use `Preferences.set_preferences!` on `Strata.FreeType2_jll` (`libfreetype_path`) and `Strata.SDL2_jll` (`libsdl2_path`) and **restart Julia** (not used when `lib_source = "system"`).
 - **Windows:** `Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` via JLLs automatically, and OpenGL enables per-monitor-v2 DPI scaling (`SDL_WINDOWS_DPI_SCALING`). Informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml)). See [Windows Setup](windows_setup.md).
 - **macOS:** Not yet fully supported. Non-blocking CI runs on `macos-15` ([`.github/workflows/macos.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/macos.yml)) running `Pkg.test()`, `./run.sh trim`, and `./run.sh gallery-trim`.

@@ -21,7 +21,7 @@ Strata is a Julia 1.12+ library for immediate-mode windows and 2D drawing. You d
 
 Julia 1.12 or newer is required (`Project.toml` sets `julia = "1.12"`; required Linux CI runs Julia 1.12, while Julia 1.13 runs as allowed-to-fail).
 
-**Registered install (General registry, `v0.2.0`):**
+**Registered install (General registry):**
 
 ```julia
 using Pkg
@@ -50,14 +50,14 @@ julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 
 Standalone `juliac --trim=safe` builds (`lib_source = "system"`) and contributor test suites (`./run.sh test`, `Pkg.test()`) require system SDL2, FreeType, fonts, and a C compiler (`gcc`). See the [Linux package list](docs/src/reference.md#linux-packages) for Ubuntu/Debian, Fedora, Rocky Linux, Arch, and openSUSE commands.
 
-**Native Wayland on Linux:** Julia's `SDL2_jll` artifact is built without a Wayland video driver, so windows fall back to XWayland on Wayland compositors (Hyprland, Sway, GNOME), where tiled or fractional-scaled windows can look stretched or blurry. To use native Wayland (works for both `Pkg` runs and `--trim=safe` builds), install system `libSDL2-2.0.so.0` (SDL2 ≥ 2.0.22 or `sdl2-compat`, built with Wayland) and `libfreetype.so.6`, create a project-level `LocalPreferences.toml` next to the active environment's `Project.toml`:
+**Native Wayland on Linux:** Julia's `SDL2_jll` artifact is built without a Wayland video driver, so windows fall back to XWayland on Wayland compositors (Hyprland, Sway, GNOME), where tiled or fractional-scaled windows can look stretched or blurry. Install system `libSDL2-2.0.so.0` (SDL2 ≥ 2.0.22 or `sdl2-compat`, built with Wayland) and `libfreetype.so.6`. For plain `Pkg` runs, create a project-level `LocalPreferences.toml` next to the active environment's `Project.toml`:
 
 ```toml
 [Strata]
 lib_source = "system"
 ```
 
-and **restart Julia** (compile-time preference). Depending on your distro's SDL2 build, Wayland is selected automatically when `WAYLAND_DISPLAY` is set or enabled by setting `SDL_VIDEODRIVER=wayland`.
+and **restart Julia** (compile-time preference). Standalone `--trim=safe` builds (`scripts/trim_build_helper.jl`) already write the same `lib_source = "system"` key into their temporary build project automatically, so native Wayland works in both modes once system SDL2 is installed. Depending on your distro's SDL2 build, Wayland is selected automatically when `WAYLAND_DISPLAY` is set or enabled by setting `SDL_VIDEODRIVER=wayland`.
 
 **Custom SDL2/FreeType overrides (`Preferences.jl`):** In the default `lib_source = "jll"` mode, you can point `FreeType2_jll` and `SDL2_jll` at custom local builds, then **restart Julia**:
 
@@ -171,5 +171,5 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 - [User manual](https://dustinthomas.github.io/Strata.jl/stable/) (build a local copy with `./run.sh docs`)
 - [Getting Started](docs/src/getting_started.md), [Glassmorphism](docs/src/guides/glassmorphism.md), [examples](docs/src/examples.md), [Windows setup](docs/src/windows_setup.md)
 - [Feature catalog and command list](docs/src/reference.md) (the longer material that used to live in this file)
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). `v0.2.0` is registered in General; `master` adds glassmorphism primitives and panels, UI sharpness fixes (Windows DPI scaling, GL pixel snapping, ~1 px SDF text smoothing), and informational Windows/macOS CI workflows while remaining Milestone 13 cross-platform CI/packaging items are still in progress.
+- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [Apache-2.0 license](LICENSE), [bundled DejaVu fonts license](assets/fonts/LICENSE). See [CHANGELOG.md](CHANGELOG.md) for what shipped in each registered release; the development branch (`master`) includes the newest unreleased features while remaining Milestone 13 cross-platform CI/packaging items are still in progress.
 - Internals: [docs/ONTOLOGY.md](docs/ONTOLOGY.md), [docs/adr/](docs/adr/), [docs/specs/](docs/specs/)

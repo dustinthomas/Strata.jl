@@ -18,7 +18,7 @@ CurrentModule = Strata
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
 | `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
-| `./run.sh visual-check` | Render 14 CPU & OpenGL 3.3 Core PNG snapshots (10 CPU + 4 GL; `--cpu-only` for headless CI) |
+| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
 | `./run.sh mutate <src/file.jl>` | Scoped AST mutation testing |
