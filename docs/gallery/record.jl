@@ -204,6 +204,78 @@ function draw_cursor_overlay!(list::DrawList, tl::Timeline)::Nothing
     return nothing
 end
 
+function _gallery_atlas()::SDFFontAtlas
+    fpath = default_system_font_path()
+    return ncodeunits(fpath) > 0 ? load_sdf_font(fpath; base_px = 48, atlas_size = 2048) : empty_sdf_atlas()
+end
+
+@inline function _snap_rect_edge(v::Float32, s::Float32)::Float32
+    return isfinite(v) ? round(v * s) : v
+end
+
+function scale_draw_list!(list::DrawList, s::Float32)::Nothing
+    (s == 1.0f0 || !isfinite(s) || s <= 0.0f0) && return nothing
+    n = Int(list.count)
+    cmds = list.commands
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        k = cmd.kind
+        if k == Strata.CMD_FILL_RECT || k == Strata.CMD_STROKE_RECT
+            x0 = _snap_rect_edge(cmd.p0, s)
+            y0 = _snap_rect_edge(cmd.p1, s)
+            x1 = _snap_rect_edge(cmd.p0 + cmd.p2, s)
+            y1 = _snap_rect_edge(cmd.p1 + cmd.p3, s)
+            w = cmd.p2 > 0.0f0 ? max(x1 - x0, 1.0f0) : 0.0f0
+            h = cmd.p3 > 0.0f0 ? max(y1 - y0, 1.0f0) : 0.0f0
+            aux = k == Strata.CMD_STROKE_RECT ? (cmd.aux > 0.0f0 ? max(round(cmd.aux * s), 1.0f0) : 0.0f0) : cmd.aux
+            cmds[i] = DrawCommand(x0, y0, w, h, cmd.p4, cmd.p5, aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_SDF_GLYPH
+            cmds[i] = DrawCommand(round(cmd.p0 * s), round(cmd.p1 * s), cmd.p2, cmd.p3, cmd.p4, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_FILL_ROUNDED_RECT || k == Strata.CMD_STROKE_ROUNDED_RECT
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_FILL_CIRCLE || k == Strata.CMD_STROKE_CIRCLE
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3, cmd.p4, cmd.p5,
+                                  k == Strata.CMD_STROKE_CIRCLE ? cmd.aux * s : cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_STROKE_LINE
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_FILL_TRIANGLE || k == Strata.CMD_STROKE_TRIANGLE
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5 * s,
+                                  k == Strata.CMD_STROKE_TRIANGLE ? cmd.aux * s : cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_GLYPH
+            cmds[i] = DrawCommand(round(cmd.p0 * s), round(cmd.p1 * s), cmd.p2, cmd.p3, cmd.p4, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_SET_CLIP || k == CMD_IMAGE_QUAD || k == CMD_SPRITE_QUAD
+            # For CMD_SPRITE_QUAD, p4/p5 hold packed UVs and aux holds rotation angle — leave untouched.
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4, cmd.p5,
+                                  cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_FILL_GRADIENT_RECT || k == Strata.CMD_STROKE_GRADIENT_ROUNDED_RECT
+            # p5 holds packed end color bits — leave untouched.
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5,
+                                  k == Strata.CMD_STROKE_GRADIENT_ROUNDED_RECT ? cmd.aux * s : cmd.aux,
+                                  cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_DROP_SHADOW
+            dx_b = Strata._pack_i8_px(Strata._unpack_i8_px(cmd._pad1) * s)
+            dy_b = Strata._pack_i8_px(Strata._unpack_i8_px(cmd._pad2) * s)
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5 * s,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, dx_b, dy_b)
+        elseif k == Strata.CMD_GLOW_RECT
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5 * s,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_BLUR_BACKDROP
+            # p5 holds grain amount, _pad1/_pad2 hold packed saturation & fallback alpha — leave untouched.
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4 * s, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        elseif k == Strata.CMD_SET_ROUNDED_CLIP
+            cmds[i] = DrawCommand(cmd.p0 * s, cmd.p1 * s, cmd.p2 * s, cmd.p3 * s, cmd.p4, cmd.p5,
+                                  cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+        end
+    end
+    return nothing
+end
+
 function record_scene(
     path::String,
     w::Int,
@@ -213,34 +285,56 @@ function record_scene(
     build!,
     script::Timeline;
     atlas = nothing,
+    scale::Float32 = 1.5f0,
     poster_path::Union{Nothing, String} = nothing,
     poster_frame::Int = max(1, div(frames, 2)),
-    crf::Int = 24,
+    crf::Int = 18,
+    preset::String = "slow",
+    poster_quality::Int = 90,
     bg_fn = nothing,
 )::Nothing
-    resolved_atlas = atlas === nothing ? Strata._load_app_atlas() : atlas
+    pw = round(Int, Float32(w) * scale)
+    ph = round(Int, Float32(h) * scale)
+    @assert iseven(pw) && iseven(ph) "Scaled gallery dimensions $(pw)x$(ph) must be even for yuv420p"
+
+    resolved_atlas = atlas === nothing ? _gallery_atlas() : atlas
     resolved_poster = poster_path === nothing ? (splitext(path)[1] * ".webp") : poster_path
     inp = InputState()
+    inp.dpi_scale = scale
     ui = UIContext(resolved_atlas, inp)
     dt = Float32(1.0 / fps)
+    tile_work_ref = Ref{Union{Nothing, TileWork}}(nothing)
 
     record_mp4!(
         path,
-        w,
-        h,
+        pw,
+        ph,
         frames,
         (fb, list, fi) -> begin
+            inp.dpi_scale = scale
             apply_timeline!(script, inp, ui, fi)
             build!(list, ui, fi, dt)
             draw_cursor_overlay!(list, script)
+            scale_draw_list!(list, scale)
             bg = bg_fn !== nothing ? bg_fn(ui) : ui.theme.bg
             clear!(fb, bg)
-            execute!(fb, list, resolved_atlas)
+            if Threads.nthreads() > 1
+                tw = tile_work_ref[]
+                if tw === nothing
+                    tw = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
+                    tile_work_ref[] = tw
+                end
+                execute_tiled!(fb, list, resolved_atlas, tw)
+            else
+                execute!(fb, list, resolved_atlas)
+            end
         end;
         fps = fps,
         crf = crf,
+        preset = preset,
         poster_path = resolved_poster,
         poster_frame = poster_frame,
+        poster_quality = poster_quality,
     )
     return nothing
 end
@@ -311,56 +405,58 @@ end
 # ---------------------------------------------------------------------------
 
 const GALLERY_ASSET_DIR = joinpath(@__DIR__, "..", "src", "assets", "gallery")
-const GAL_W = 960
-const GAL_H = 540
-const GAL_WF = Float32(GAL_W)
-const GAL_HF = Float32(GAL_H)
 const GAL_FPS = 24
+const GAL_HIDPI_SCALE = 1.5f0
 
 function record_element_viewer!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1280, 720
+    wf, hf = Float32(w), Float32(h)
     ev = _GalElementViewer.ElementViewerState()
-    tl = Timeline(; x = 480.0f0, y = 270.0f0)
+    tl = Timeline(; x = 640.0f0, y = 360.0f0)
 
     # Click Bromine (Z=35, liquid at room temp)
-    tl_move_click!(tl, 6, 16, _GalElementViewer.ev_tile_center(GAL_WF, GAL_HF, 35))
+    tl_move_click!(tl, 6, 16, _GalElementViewer.ev_tile_center(wf, hf, 35))
     # Click 77 K Liquid N2 preset
-    tl_move_click!(tl, 26, 36, _GalElementViewer.ev_preset_center(GAL_WF, GAL_HF, 1))
+    tl_move_click!(tl, 26, 36, _GalElementViewer.ev_preset_center(wf, hf, 1))
     # Drag temperature slider from 77 K to 1811 K (Iron melts)
-    p_lo = _GalElementViewer.ev_slider_point(GAL_WF, GAL_HF, 77.36)
-    p_hi = _GalElementViewer.ev_slider_point(GAL_WF, GAL_HF, 1811.0)
+    p_lo = _GalElementViewer.ev_slider_point(wf, hf, 77.36)
+    p_hi = _GalElementViewer.ev_slider_point(wf, hf, 1811.0)
     tl_move!(tl, 46, 56, p_lo)
     tl_drag!(tl, 58, 80, p_lo, p_hi)
     # Click Iron tile (Z=26)
-    tl_move_click!(tl, 82, 92, _GalElementViewer.ev_tile_center(GAL_WF, GAL_HF, 26))
+    tl_move_click!(tl, 82, 92, _GalElementViewer.ev_tile_center(wf, hf, 26))
     # Tap KEY_RIGHT twice to step temperature
     tl_key!(tl, 98, KEY_RIGHT)
     tl_key!(tl, 102, KEY_RIGHT)
     # Click 25000 K Plasma preset
-    tl_move_click!(tl, 108, 118, _GalElementViewer.ev_preset_center(GAL_WF, GAL_HF, 5))
+    tl_move_click!(tl, 108, 118, _GalElementViewer.ev_preset_center(wf, hf, 5))
     # Pause and resume via Space
     tl_key!(tl, 134, KEY_SPACE)
     tl_key!(tl, 146, KEY_SPACE)
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "element_viewer.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 156,
+        w, h, GAL_FPS, 156,
         (list, ui, fi, dt) -> begin
-            _GalElementViewer.step_element_viewer!(ev, ui.input, dt, GAL_WF, GAL_HF)
-            _GalElementViewer.build_element_viewer_frame!(list, ev, ui, GAL_WF, GAL_HF)
+            _GalElementViewer.step_element_viewer!(ev, ui.input, dt, wf, hf)
+            _GalElementViewer.build_element_viewer_frame!(list, ev, ui, wf, hf)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 88,
-        crf = 24,
         bg_fn = _ -> _GalElementViewer.EV_BG,
     )
     return nothing
 end
 
 function record_interactive_widgets!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1280, 800
+    wf, hf = Float32(w), Float32(h)
     app = _GalWidgetGallery.GalleryAppState()
     metrics = AppMetrics()
-    tl = Timeline(; x = 220.0f0, y = 160.0f0)
+    metrics.dpi_scale = GAL_HIDPI_SCALE
+    tl = Timeline(; x = 280.0f0, y = 200.0f0)
 
     # Hover dwell tooltip button
     tl_move!(tl, 4, 14, ui -> _wcenter(ui, widget_id("gal_tip_btn")))
@@ -385,25 +481,27 @@ function record_interactive_widgets!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "interactive_widgets.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 132,
+        w, h, GAL_FPS, 132,
         (list, ui, fi, dt) -> begin
-            _GalWidgetGallery.build_gallery_frame!(list, app, ui, GAL_WF, GAL_HF, metrics)
+            _GalWidgetGallery.build_gallery_frame!(list, app, ui, wf, hf, metrics)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 122,
-        crf = 24,
     )
     return nothing
 end
 
 function record_live_streaming_plot!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1400, 860
+    wf, hf = Float32(w), Float32(h)
     vac = _GalVacuum.VacuumAppState()
     for _ in 1:40
         _GalVacuum.step_vacuum_sample!(vac.bridge, vac.ctrl, 0.05)
         _GalVacuum.step_vacuum_interactive!(vac, 0.016f0)
     end
-    tl = Timeline(; x = 480.0f0, y = 240.0f0)
+    tl = Timeline(; x = 700.0f0, y = 360.0f0)
 
     # Inject gas burst
     tl_move_click!(tl, 10, 22, ui -> _wcenter(ui, widget_id("vac_burst_btn")))
@@ -417,25 +515,28 @@ function record_live_streaming_plot!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "live_streaming_plot.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 132,
+        w, h, GAL_FPS, 132,
         (list, ui, fi, dt) -> begin
             _GalVacuum.step_vacuum_sample!(vac.bridge, vac.ctrl, 0.05)
             _GalVacuum.step_vacuum_interactive!(vac, dt)
-            _GalVacuum.build_vacuum_frame!(list, vac, ui, GAL_WF, GAL_HF)
+            _GalVacuum.build_vacuum_frame!(list, vac, ui, wf, hf)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 52,
-        crf = 24,
     )
     return nothing
 end
 
 function record_docking_tabs!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1280, 800
+    wf, hf = Float32(w), Float32(h)
     sc = _GalShowcase.ShowcaseAppState()
     sc.active_tab = Int32(6) # Start on Tab 6: Dock & Logs
     metrics = AppMetrics()
-    tl = Timeline(; x = 480.0f0, y = 300.0f0)
+    metrics.dpi_scale = GAL_HIDPI_SCALE
+    tl = Timeline(; x = 640.0f0, y = 400.0f0)
 
     # Drag DockSpace vertical split divider left then right
     tl_move!(tl, 6, 16, ui -> _wpoint(ui, widget_id("sc_dock"), 0.45f0, 0.50f0))
@@ -450,22 +551,24 @@ function record_docking_tabs!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "docking_tabs.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 132,
+        w, h, GAL_FPS, 132,
         (list, ui, fi, dt) -> begin
-            _GalShowcase.step_showcase!(sc, ui.input, dt, GAL_WF, GAL_HF)
-            _GalShowcase.build_showcase_frame!(list, sc, ui, GAL_WF, GAL_HF, metrics)
+            _GalShowcase.step_showcase!(sc, ui.input, dt, wf, hf)
+            _GalShowcase.build_showcase_frame!(list, sc, ui, wf, hf, metrics)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 36,
-        crf = 24,
     )
     return nothing
 end
 
 function record_sortable_table!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1280, 800
+    wf, hf = Float32(w), Float32(h)
     vt = _GalVTools.VToolsAppState()
-    tl = Timeline(; x = 360.0f0, y = 160.0f0)
+    tl = Timeline(; x = 480.0f0, y = 200.0f0)
 
     # Click pressure presets
     tl_move_click!(tl, 6, 14, ui -> _wcenter(ui, widget_id("vt_pre_uhv")))
@@ -493,22 +596,25 @@ function record_sortable_table!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "sortable_table.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 120,
+        w, h, GAL_FPS, 120,
         (list, ui, fi, dt) -> begin
-            _GalVTools.build_vtools_frame!(list, vt, ui, GAL_WF, GAL_HF)
+            _GalVTools.build_vtools_frame!(list, vt, ui, wf, hf)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 96,
-        crf = 24,
     )
     return nothing
 end
 
 function record_theme_toggle!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1280, 800
+    wf, hf = Float32(w), Float32(h)
     app = _GalWidgetGallery.GalleryAppState()
     metrics = AppMetrics()
-    tl = Timeline(; x = 600.0f0, y = 80.0f0)
+    metrics.dpi_scale = GAL_HIDPI_SCALE
+    tl = Timeline(; x = 720.0f0, y = 90.0f0)
 
     # Cycle Dark -> Light -> Dense -> AAA -> Dark
     tl_move_click!(tl, 8, 18, ui -> _wpoint(ui, widget_id("gal_th_seg"), 0.375f0, 0.50f0))  # Light
@@ -523,24 +629,26 @@ function record_theme_toggle!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "theme_toggle.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 120,
+        w, h, GAL_FPS, 120,
         (list, ui, fi, dt) -> begin
-            _GalWidgetGallery.build_gallery_frame!(list, app, ui, GAL_WF, GAL_HF, metrics)
+            _GalWidgetGallery.build_gallery_frame!(list, app, ui, wf, hf, metrics)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 26,
-        crf = 24,
     )
     return nothing
 end
 
 function record_process_hmi!(atlas::SDFFontAtlas)::Nothing
+    w, h = 1380, 880
+    wf, hf = Float32(w), Float32(h)
     hmi = _GalHMI.ProcessHMIAppState()
     for _ in 1:30
         _GalHMI.step_hmi!(hmi.bridge, hmi.ctrl, 0.05)
     end
-    tl = Timeline(; x = 180.0f0, y = 120.0f0)
+    tl = Timeline(; x = 220.0f0, y = 160.0f0)
 
     # Switch mode to MANUAL
     tl_move_click!(tl, 8, 18, ui -> _wpoint(ui, widget_id("hmi_mode"), 0.167f0, 0.50f0))
@@ -567,22 +675,22 @@ function record_process_hmi!(atlas::SDFFontAtlas)::Nothing
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "process_hmi.mp4"),
-        GAL_W, GAL_H, GAL_FPS, 144,
+        w, h, GAL_FPS, 144,
         (list, ui, fi, dt) -> begin
             _GalHMI.step_hmi!(hmi.bridge, hmi.ctrl, 0.05)
-            _GalHMI.build_hmi_frame!(list, hmi, ui, GAL_WF, GAL_HF)
+            _GalHMI.build_hmi_frame!(list, hmi, ui, wf, hf)
         end,
         tl;
         atlas = atlas,
+        scale = GAL_HIDPI_SCALE,
         poster_frame = 134,
-        crf = 24,
     )
     return nothing
 end
 
 function main()::Cint
     mkpath(GALLERY_ASSET_DIR)
-    atlas = Strata._load_app_atlas()
+    atlas = _gallery_atlas()
     println("Generating Strata Showcase Gallery assets into: ", GALLERY_ASSET_DIR)
     record_element_viewer!(atlas)
     record_interactive_widgets!(atlas)
