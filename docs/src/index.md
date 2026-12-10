@@ -58,11 +58,35 @@ run_app!(HelloState(Int32(3)), render_hello!; config = cfg)
 
 ## Prerequisites & Installation
 
-- **Julia:** `1.12+` (with `juliac` support for `--trim=safe` AOT binaries).
-- **Runtime Libraries (`Pkg.add("Strata")`):** `SDL2_jll` and `FreeType2_jll` are installed automatically by Pkg (overridable via `Preferences.jl`); `DejaVuSans.ttf` and `DejaVuSansMono.ttf` are bundled in `assets/fonts/` (Regular and Mono faces; bold falls back to Regular) as fallbacks for `Pkg` installs, `scripts/package_app.jl` bundles, and in-place `build/` binaries (standalone distributed `--trim=safe` binaries require system fonts or `assets/fonts/` staged beside or one directory above the executable).
-- **OpenGL 3.3 (`BACKEND_GL`):** Windowed OpenGL rendering (the default in `Hello Strata` above) requires OpenGL 3.3 (`libGL` + a GPU or Mesa driver and display server) in both `Pkg` and trimmed runs; `BACKEND_CPU` runs without OpenGL and headlessly (`--headless --backend=cpu`).
-- **Trim / Direct-Load System Libraries (`lib_source = "system"`):** Standalone `juliac --trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) load system `libSDL2-2.0.so.0` and `libfreetype.so.6` at runtime, and require `gcc` plus `-dev`/`-devel` packages at build time.
-- **Windows:** `Pkg` users load SDL2/FreeType from JLLs; `STRATA_LIBFREETYPE` and `build\win-deps` are **trim-only** (see [Windows Setup](windows_setup.md)).
+Julia `1.12+` is required (`Project.toml` sets `julia = "1.12"`; required Linux CI runs Julia 1.12, while Julia 1.13 runs as allowed-to-fail).
+
+**Registered install (General registry, `v0.2.0`):**
+
+```julia
+using Pkg
+Pkg.add("Strata")
+```
+
+**Track the development branch (`master`):**
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/dustinthomas/Strata.jl")
+# or: Pkg.add(name = "Strata", rev = "master")
+```
+
+**From a local clone:**
+
+```bash
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+### Per-OS Prerequisites
+
+- **Linux:** `SDL2_jll`, `FreeType2_jll`, and bundled fallback DejaVu fonts (`assets/fonts/`, Regular and Mono; bold falls back to Regular) work out of the box for `Pkg.add("Strata")`. Windowed OpenGL 3.3 ([`BACKEND_GL`](@ref), the default in [`AppConfig`](@ref) / [`run_app!`](@ref)) requires `libGL` + a GPU or Mesa driver and a display server; [`BACKEND_CPU`](@ref) runs without OpenGL and headlessly (`--headless --backend=cpu`). On Wayland compositors (Hyprland, Sway, GNOME), `SDL2_jll` falls back to XWayland; see [Getting Started](getting_started.md#installation-prerequisites) for the native Wayland `lib_source = "system"` setup. Standalone `--trim=safe` builds (`lib_source = "system"`) and contributor tests require system SDL2, FreeType, fonts, and `gcc` (package commands below and in [Feature Catalog](reference.md#linux-packages)).
+- **Windows:** `Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` automatically via JLLs, and OpenGL enables per-monitor-v2 DPI scaling (`SDL_WINDOWS_DPI_SCALING`). `STRATA_LIBFREETYPE` and `build\win-deps` are **trim-only**; informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml)). See [Windows Setup](windows_setup.md).
+- **macOS:** Not yet fully supported. Non-blocking CI runs on `macos-15` ([`.github/workflows/macos.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/macos.yml)) executing `Pkg.test()`, `./run.sh trim`, and `./run.sh gallery-trim`.
+- **Standalone `--trim=safe` & Release Bundles:** `./run.sh package <app>` (`scripts/package_app.jl`, POSIX-only) packages a trimmed binary with Julia runtime libraries and `assets/fonts/`. GitHub Releases ([`.github/workflows/release.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/release.yml)) attach `linux-x86_64` `.tar.gz` bundles for `strata_demo`, `strata_gallery`, `strata_studio`, and `strata_hmi` (host `libSDL2-2.0.so.0`, `libfreetype.so.6`, and OpenGL 3.3 are still required on the target machine). See [AOT & SHM Worker Bridge](guides/aot_and_shm_bridge.md).
 
 For standalone `--trim=safe` builds (and contributor test runs), install the system development packages:
 
@@ -82,13 +106,6 @@ sudo pacman -S sdl2 freetype2 ttf-dejavu gcc
 
 # openSUSE Tumbleweed
 sudo zypper install -y SDL2-devel freetype2-devel dejavu-fonts gcc
-```
-
-```julia
-using Pkg
-Pkg.add("Strata")
-# or for local development:
-Pkg.develop(path = "/path/to/Strata.jl")
 ```
 
 Run the test suite or regenerate every screenshot and video in this manual locally:
