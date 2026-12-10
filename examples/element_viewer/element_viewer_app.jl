@@ -123,8 +123,8 @@ const EV_VIEW_H      = 720.0f0
 const EV_MAX_TEMP    = 30_000.0
 const EV_TRACK_SPLIT = 0.62
 const EV_SPLIT_TEMP  = 6500.0
-const EV_TRACK       = Rect(250.0f0, 128.0f0, 984.0f0, 8.0f0)
-const EV_PAUSE_BTN   = Rect(1104.0f0, 26.0f0, 152.0f0, 34.0f0)
+const EV_TRACK       = Rect(244.0f0, 148.0f0, 988.0f0, 6.0f0)
+const EV_PAUSE_BTN   = Rect(1108.0f0, 36.0f0, 148.0f0, 34.0f0)
 
 const EV_PRESETS = (
     ("77 K Liquid N2",   77.36),
@@ -134,8 +134,14 @@ const EV_PRESETS = (
     ("25000 K Plasma",   25_000.0),
 )
 const EV_PRESET_BTNS = ntuple(
-    i -> Rect(250.0f0 + 154.0f0 * Float32(i - 1), 162.0f0, 146.0f0, 26.0f0),
+    i -> Rect(244.0f0 + 154.0f0 * Float32(i - 1), 184.0f0, 146.0f0, 26.0f0),
     length(EV_PRESETS),
+)
+const EV_PHASE_DESCS = (
+    "Ordered vibrating lattice",
+    "Flowing mobile surface",
+    "Free / diatomic motion",
+    "Saha ionization >= 10%",
 )
 const EV_GROUP_LABELS  = ntuple(i -> string(i), 18)
 const EV_PERIOD_LABELS = ntuple(i -> string(i), 4)
@@ -180,11 +186,11 @@ function ev_slider_temp(pos::Float64)::Float64
     return EV_SPLIT_TEMP + (EV_MAX_TEMP - EV_SPLIT_TEMP) * ((f - EV_TRACK_SPLIT) / (1.0 - EV_TRACK_SPLIT))
 end
 
-@inline ev_col_x(col::Int32)::Float32 = 46.0f0 + Float32(col - 1) * 51.6f0
+@inline ev_col_x(col::Int32)::Float32 = 48.0f0 + Float32(col - 1) * 51.4f0
 
 function ev_tile_bounds(col::Int32, row::Int32)::Rect
-    y = 266.0f0 + Float32(row - 1) * 100.0f0
-    return Rect(ev_col_x(col), y, 47.6f0, 92.0f0)
+    y = 306.0f0 + Float32(row - 1) * 58.0f0
+    return Rect(ev_col_x(col), y, 47.4f0, 50.0f0)
 end
 
 mutable struct ElementViewerState
@@ -432,15 +438,15 @@ end
 function _ev_lattice!(c::_EVCanvas, r::Rect, t::Float32, seed::Float32, col::ColorRGBA, large::Bool)::Nothing
     cols = large ? 6 : 3
     rows = large ? 4 : 3
-    start_x = large ? 0.18f0 : 0.24f0
-    span_x  = large ? 0.64f0 : 0.52f0
-    start_y = large ? 0.24f0 : 0.52f0
-    span_y  = large ? 0.50f0 : 0.30f0
-    rad = large ? 3.8f0 : 1.8f0
+    start_x = large ? 0.18f0 : 0.56f0
+    span_x  = large ? 0.64f0 : 0.30f0
+    start_y = large ? 0.24f0 : 0.22f0
+    span_y  = large ? 0.50f0 : 0.44f0
+    rad = large ? 3.6f0 : 1.55f0
     for row in 0:(rows - 1), col_i in 0:(cols - 1)
         beat = t * 5.0f0 + seed + Float32(row) * 0.8f0 + Float32(col_i) * 0.55f0
-        px = r.x + r.w * (start_x + Float32(col_i) * span_x / Float32(cols - 1)) + 0.8f0 * cos(beat)
-        py = r.y + r.h * (start_y + Float32(row) * span_y / Float32(rows - 1)) + 0.8f0 * sin(beat)
+        px = r.x + r.w * (start_x + Float32(col_i) * span_x / Float32(cols - 1)) + 0.7f0 * cos(beat)
+        py = r.y + r.h * (start_y + Float32(row) * span_y / Float32(rows - 1)) + 0.7f0 * sin(beat)
         if col_i < cols - 1
             _ev_line!(c, px, py, px + r.w * span_x / Float32(cols - 1), py, with_alpha(col, UInt8(82)))
         end
@@ -454,10 +460,10 @@ function _ev_lattice!(c::_EVCanvas, r::Rect, t::Float32, seed::Float32, col::Col
 end
 
 function _ev_liquid!(c::_EVCanvas, r::Rect, t::Float32, seed::Float32, col::ColorRGBA, large::Bool)::Nothing
-    segs = large ? 28 : 10
+    segs = large ? 28 : 12
     dx = (r.w - 6.0f0) / Float32(segs)
-    top_frac = large ? 0.50f0 : 0.62f0
-    amp = large ? 0.08f0 : 0.05f0
+    top_frac = large ? 0.50f0 : 0.54f0
+    amp = large ? 0.08f0 : 0.06f0
     bottom = r.y + r.h - 3.0f0
     for s in 0:(segs - 1)
         x = r.x + 3.0f0 + Float32(s) * dx
@@ -469,8 +475,8 @@ function _ev_liquid!(c::_EVCanvas, r::Rect, t::Float32, seed::Float32, col::Colo
     np = large ? 10 : 4
     for i in 1:np
         px = r.x + r.w * (0.14f0 + 0.72f0 * _ev_bounce(t * 0.45f0 + seed + Float32(i) * 0.31f0))
-        py = r.y + r.h * ((large ? 0.60f0 : 0.72f0) + 0.20f0 * _ev_bounce(t * 0.77f0 + Float32(i) * 0.73f0))
-        _ev_dot!(c, px, py, large ? 2.8f0 : 1.5f0, with_alpha(col, UInt8(185)))
+        py = r.y + r.h * ((large ? 0.60f0 : 0.64f0) + 0.22f0 * _ev_bounce(t * 0.77f0 + Float32(i) * 0.73f0))
+        _ev_dot!(c, px, py, large ? 2.8f0 : 1.35f0, with_alpha(col, UInt8(185)))
     end
     return nothing
 end
@@ -479,10 +485,10 @@ function _ev_gas_plasma!(c::_EVCanvas, r::Rect, el::ElementSpec, ph::ElementPhas
     plasma = ph == PHASE_PLASMA
     paired = !plasma && _ev_is_diatomic(el.number)
     speed = plasma ? 1.65f0 : 0.68f0
-    rad = large ? 3.2f0 : 1.7f0
+    rad = large ? 3.2f0 : 1.6f0
     np = large ? 14 : 6
-    y_min = large ? 6.0f0 : r.h * 0.46f0
-    y_span = max(8.0f0, r.h - y_min - 6.0f0)
+    y_min = large ? 6.0f0 : 5.0f0
+    y_span = max(8.0f0, r.h - y_min - (large ? 6.0f0 : 5.0f0))
     for i in 1:np
         fi = Float32(i)
         xpos = _ev_bounce(t * speed * (0.53f0 + 0.13f0 * fi) + seed * 0.17f0 + fi * 0.57f0)
@@ -536,13 +542,13 @@ function _ev_button!(c::_EVCanvas, r::Rect, txt::String; active::Bool = false)::
 end
 
 function _ev_render_controls!(c::_EVCanvas, st::ElementViewerState)::Nothing
-    _ev_box!(c, Rect(24.0f0, 88.0f0, 1232.0f0, 114.0f0), EV_PANEL; radius = 10.0f0)
-    _ev_box!(c, Rect(24.0f0, 88.0f0, 1232.0f0, 114.0f0), EV_EDGE; radius = 10.0f0, border = true)
-    _ev_text!(c, 44.0f0, 102.0f0, "TEMPERATURE (1 ATM)", 11.0f0, EV_HEAT; mono = true)
-    _ev_text!(c, 44.0f0, 122.0f0, st.temp_str, 30.0f0, EV_INK; bold = true)
-    _ev_text!(c, 44.0f0, 168.0f0, "← / →  temp   •   Space  pause", 11.0f0, EV_MUTED; max_w = 196.0f0)
+    _ev_box!(c, Rect(24.0f0, 108.0f0, 1232.0f0, 114.0f0), EV_PANEL; radius = 10.0f0)
+    _ev_box!(c, Rect(24.0f0, 108.0f0, 1232.0f0, 114.0f0), EV_EDGE; radius = 10.0f0, border = true)
+    _ev_text!(c, 44.0f0, 122.0f0, "TEMPERATURE", 10.5f0, EV_HEAT; mono = true)
+    _ev_text!(c, 44.0f0, 140.0f0, st.temp_str, 28.0f0, EV_INK; bold = true)
+    _ev_text!(c, 44.0f0, 186.0f0, "PRESSURE   1 ATM", 10.0f0, EV_MUTED; mono = true)
 
-    _ev_box!(c, EV_TRACK, rgba(55, 62, 78); radius = 4.0f0)
+    _ev_box!(c, EV_TRACK, rgba(55, 62, 78); radius = 3.0f0)
     filled = Float32(ev_slider_pos(st.temperature)) * EV_TRACK.w
     for seg in 0:19
         off = Float32(seg) * EV_TRACK.w / 20.0f0
@@ -553,38 +559,39 @@ function _ev_render_controls!(c::_EVCanvas, st::ElementViewerState)::Nothing
     end
     kx = EV_TRACK.x + filled
     ky = EV_TRACK.y + EV_TRACK.h * 0.5f0
-    _ev_dot!(c, kx, ky, 10.0f0, rgba(112, 72, 58))
-    _ev_dot!(c, kx, ky, 7.0f0, EV_HEAT)
+    _ev_dot!(c, kx, ky, 9.0f0, rgba(112, 72, 58))
+    _ev_dot!(c, kx, ky, 6.5f0, EV_HEAT)
     _ev_dot!(c, kx, ky, 2.5f0, rgba(255, 238, 215))
 
-    _ev_text!(c, EV_TRACK.x, 141.0f0, "0 K", 10.5f0, EV_MUTED; mono = true)
+    _ev_text!(c, EV_TRACK.x, 162.0f0, "0 K", 10.5f0, EV_MUTED; mono = true)
     sx = EV_TRACK.x + Float32(EV_TRACK_SPLIT) * EV_TRACK.w
-    _ev_line!(c, sx, 138.0f0, sx, 144.0f0, EV_QUIET)
-    _ev_text!(c, sx - 24.0f0, 141.0f0, "6,500 K", 10.5f0, EV_MUTED; mono = true)
-    _ev_text!(c, EV_TRACK.x + EV_TRACK.w - 58.0f0, 141.0f0, "30,000 K", 10.5f0, EV_MUTED; mono = true)
+    _ev_line!(c, sx, 156.0f0, sx, 161.0f0, EV_QUIET)
+    _ev_text!(c, sx - 24.0f0, 162.0f0, "6,500 K", 10.5f0, EV_MUTED; mono = true)
+    _ev_text!(c, EV_TRACK.x + EV_TRACK.w - 58.0f0, 162.0f0, "30,000 K", 10.5f0, EV_MUTED; mono = true)
 
     for i in 1:length(EV_PRESETS)
         _ev_button!(c, EV_PRESET_BTNS[i], EV_PRESETS[i][1]; active = st.temperature == EV_PRESETS[i][2])
     end
+    _ev_text!(c, 1028.0f0, 190.0f0, "← / → temp  •  Space pause", 11.0f0, EV_MUTED; max_w = 210.0f0)
     return nothing
 end
 
 function _ev_render_table!(c::_EVCanvas, st::ElementViewerState)::Nothing
-    _ev_box!(c, Rect(24.0f0, 216.0f0, 966.0f0, 468.0f0), EV_PANEL; radius = 10.0f0)
-    _ev_box!(c, Rect(24.0f0, 216.0f0, 966.0f0, 468.0f0), EV_EDGE; radius = 10.0f0, border = true)
-    _ev_text!(c, 42.0f0, 226.0f0, "Elements (Periods 1-4)", 18.0f0, EV_INK; bold = true)
+    _ev_box!(c, Rect(24.0f0, 236.0f0, 966.0f0, 446.0f0), EV_PANEL; radius = 10.0f0)
+    _ev_box!(c, Rect(24.0f0, 236.0f0, 966.0f0, 446.0f0), EV_EDGE; radius = 10.0f0, border = true)
+    _ev_text!(c, 42.0f0, 250.0f0, "Elements (Periods 1–4)", 18.0f0, EV_INK; bold = true)
 
     for i in 1:4
         lx = 560.0f0 + Float32(i - 1) * 102.0f0
-        _ev_dot!(c, lx, 237.0f0, 4.0f0, EV_PHASE_COLORS[i])
-        _ev_text!(c, lx + 10.0f0, 229.0f0, st.phase_count_strs[i], 11.5f0, EV_MUTED; mono = true)
+        _ev_dot!(c, lx, 260.0f0, 3.6f0, EV_PHASE_COLORS[i])
+        _ev_text!(c, lx + 10.0f0, 253.0f0, st.phase_count_strs[i], 11.0f0, EV_MUTED; mono = true)
     end
     for i in 1:18
-        _ev_text!(c, ev_col_x(Int32(i)) + 16.0f0, 249.0f0, EV_GROUP_LABELS[i], 10.0f0, EV_QUIET; mono = true)
+        _ev_text!(c, ev_col_x(Int32(i)) + 17.0f0, 286.0f0, EV_GROUP_LABELS[i], 10.0f0, EV_QUIET; mono = true)
     end
     for i in 1:4
         r1 = ev_tile_bounds(Int32(1), Int32(i))
-        _ev_text!(c, 32.0f0, r1.y + 38.0f0, EV_PERIOD_LABELS[i], 10.0f0, EV_QUIET; mono = true)
+        _ev_text!(c, 34.0f0, r1.y + 18.0f0, EV_PERIOD_LABELS[i], 10.0f0, EV_QUIET; mono = true)
     end
 
     @inbounds for i in 1:length(st.elements)
@@ -593,43 +600,58 @@ function _ev_render_table!(c::_EVCanvas, st::ElementViewerState)::Nothing
         ph = st.phases[i]
         _ev_sample!(c, b, el, ph, st.time)
         _ev_text!(c, b.x + 4.0f0, b.y + 3.0f0, EV_ATOMIC_LABELS[el.number], 8.5f0, EV_MUTED; mono = true)
-        _ev_text!(c, b.x + 5.0f0, b.y + 13.0f0, el.symbol, 16.5f0, EV_INK; bold = true)
-        _ev_text!(c, b.x + 4.0f0, b.y + 33.0f0, el.name, 8.5f0, EV_INK; max_w = b.w - 8.0f0)
+        _ev_text!(c, b.x + 4.0f0, b.y + 13.0f0, el.symbol, 16.5f0, EV_INK; bold = true)
+        _ev_text!(c, b.x + 4.0f0, b.y + 35.0f0, el.name, 8.5f0, EV_INK; max_w = b.w - 8.0f0)
         if Int32(i) == st.selected || Int32(i) == st.hovered
             _ev_box!(c, b, Int32(i) == st.selected ? EV_HEAT : EV_INK; radius = 5.0f0, border = true)
         end
+    end
+
+    # Compact Phase Guide filling the lower region of the Periods 1-4 table card
+    _ev_line!(c, 44.0f0, 552.0f0, 970.0f0, 552.0f0, EV_EDGE)
+    _ev_text!(c, 44.0f0, 562.0f0, "PHASE STATES AT 1 ATM", 10.0f0, EV_MUTED; mono = true)
+    for i in 1:4
+        cx = 44.0f0 + Float32(i - 1) * 234.0f0
+        cr = Rect(cx, 582.0f0, 224.0f0, 74.0f0)
+        col = EV_PHASE_COLORS[i]
+        _ev_box!(c, cr, EV_PHASE_FILLS[i]; radius = 6.0f0)
+        _ev_box!(c, cr, with_alpha(col, UInt8(110)); radius = 6.0f0, border = true)
+        _ev_dot!(c, cx + 14.0f0, 599.0f0, 3.6f0, col)
+        _ev_text!(c, cx + 24.0f0, 591.0f0, EV_PHASE_NAMES[i], 13.0f0, col; bold = true)
+        _ev_text!(c, cx + 136.0f0, 593.0f0, st.phase_count_strs[i], 10.5f0, EV_INK; mono = true, max_w = 80.0f0)
+        _ev_text!(c, cx + 12.0f0, 622.0f0, EV_PHASE_DESCS[i], 10.5f0, EV_MUTED; max_w = 200.0f0)
     end
     return nothing
 end
 
 function _ev_render_detail!(c::_EVCanvas, st::ElementViewerState)::Nothing
-    _ev_box!(c, Rect(1004.0f0, 216.0f0, 252.0f0, 468.0f0), EV_PANEL; radius = 10.0f0)
-    _ev_box!(c, Rect(1004.0f0, 216.0f0, 252.0f0, 468.0f0), EV_EDGE; radius = 10.0f0, border = true)
+    _ev_box!(c, Rect(1004.0f0, 236.0f0, 252.0f0, 446.0f0), EV_PANEL; radius = 10.0f0)
+    _ev_box!(c, Rect(1004.0f0, 236.0f0, 252.0f0, 446.0f0), EV_EDGE; radius = 10.0f0, border = true)
     el = st.elements[st.selected]
     ph = st.phases[st.selected]
     pidx = Int(ph)
     col = EV_PHASE_COLORS[pidx]
 
-    _ev_text!(c, 1020.0f0, 230.0f0, "SELECTED ELEMENT", 10.5f0, EV_MUTED; mono = true)
-    _ev_sample!(c, Rect(1020.0f0, 252.0f0, 220.0f0, 152.0f0), el, ph, st.time; large = true)
-    _ev_box!(c, Rect(1028.0f0, 260.0f0, 42.0f0, 26.0f0), with_alpha(EV_BG, UInt8(220)); radius = 4.0f0)
-    _ev_text!(c, 1036.0f0, 265.0f0, el.symbol, 14.0f0, EV_INK; bold = true)
+    _ev_text!(c, 1020.0f0, 250.0f0, "SELECTED ELEMENT", 10.5f0, EV_MUTED; mono = true)
+    _ev_sample!(c, Rect(1020.0f0, 272.0f0, 220.0f0, 152.0f0), el, ph, st.time; large = true)
+    _ev_box!(c, Rect(1028.0f0, 280.0f0, 42.0f0, 26.0f0), with_alpha(EV_BG, UInt8(220)); radius = 4.0f0)
+    _ev_text!(c, 1036.0f0, 285.0f0, el.symbol, 14.0f0, EV_INK; bold = true)
 
-    _ev_text!(c, 1020.0f0, 420.0f0, el.name, 24.0f0, EV_INK; bold = true, max_w = 220.0f0)
-    _ev_text!(c, 1020.0f0, 452.0f0, st.sel_meta_str, 12.0f0, EV_MUTED; max_w = 220.0f0)
+    _ev_text!(c, 1020.0f0, 438.0f0, el.name, 24.0f0, EV_INK; bold = true, max_w = 220.0f0)
+    _ev_text!(c, 1020.0f0, 468.0f0, st.sel_meta_str, 12.0f0, EV_MUTED; max_w = 220.0f0)
 
-    _ev_box!(c, Rect(1020.0f0, 484.0f0, 220.0f0, 30.0f0), EV_PHASE_FILLS[pidx]; radius = 5.0f0)
-    _ev_dot!(c, 1034.0f0, 499.0f0, 3.5f0, col)
-    _ev_text!(c, 1044.0f0, 491.0f0, EV_PHASE_NAMES[pidx], 13.0f0, col; bold = true)
-    _ev_text!(c, 1146.0f0, 492.0f0, st.temp_str, 11.5f0, EV_MUTED; mono = true)
+    _ev_box!(c, Rect(1020.0f0, 496.0f0, 220.0f0, 30.0f0), EV_PHASE_FILLS[pidx]; radius = 5.0f0)
+    _ev_dot!(c, 1034.0f0, 511.0f0, 3.5f0, col)
+    _ev_text!(c, 1044.0f0, 503.0f0, EV_PHASE_NAMES[pidx], 13.0f0, col; bold = true)
+    _ev_text!(c, 1146.0f0, 504.0f0, st.temp_str, 11.5f0, EV_MUTED; mono = true)
 
-    _ev_text!(c, 1020.0f0, 532.0f0, st.sel_melt_str, 12.0f0, EV_INK; mono = true)
-    _ev_text!(c, 1020.0f0, 556.0f0, st.sel_boil_str, 12.0f0, EV_INK; mono = true)
-    _ev_line!(c, 1020.0f0, 584.0f0, 1240.0f0, 584.0f0, EV_EDGE)
+    _ev_text!(c, 1020.0f0, 540.0f0, st.sel_melt_str, 12.0f0, EV_INK; mono = true)
+    _ev_text!(c, 1020.0f0, 564.0f0, st.sel_boil_str, 12.0f0, EV_INK; mono = true)
+    _ev_line!(c, 1020.0f0, 590.0f0, 1240.0f0, 590.0f0, EV_EDGE)
     if ph == PHASE_GAS || ph == PHASE_PLASMA
-        _ev_text!(c, 1020.0f0, 600.0f0, st.sel_ion_str, 12.0f0, col; mono = true)
+        _ev_text!(c, 1020.0f0, 604.0f0, st.sel_ion_str, 12.0f0, col; mono = true)
     end
-    _ev_text!(c, 1020.0f0, 650.0f0, "Click any tile to inspect", 11.0f0, EV_QUIET)
+    _ev_text!(c, 1020.0f0, 650.0f0, "Select a tile to inspect an element.", 11.0f0, EV_QUIET; max_w = 220.0f0)
     return nothing
 end
 
@@ -640,11 +662,12 @@ function build_element_viewer_frame!(list::DrawList, st::ElementViewerState, ui:
     scale, ox, oy = ev_viewport(w, h)
     c = _EVCanvas(list, ui.atlas, scale, ox, oy)
 
-    _ev_line!(c, 26.0f0, 26.0f0, 42.0f0, 21.0f0, EV_HEAT, 2.0f0)
-    _ev_line!(c, 26.0f0, 31.0f0, 39.0f0, 27.0f0, EV_HEAT, 2.0f0)
-    _ev_line!(c, 26.0f0, 36.0f0, 36.0f0, 33.0f0, EV_HEAT, 2.0f0)
-    _ev_text!(c, 50.0f0, 21.0f0, "STRATA  /  ELEMENT VIEWER", 11.0f0, EV_HEAT; mono = true)
-    _ev_text!(c, 24.0f0, 38.0f0, "Periodic Table Phase Explorer", 32.0f0, EV_INK; bold = true)
+    _ev_line!(c, 26.0f0, 24.0f0, 42.0f0, 19.0f0, EV_HEAT, 2.0f0)
+    _ev_line!(c, 26.0f0, 29.0f0, 39.0f0, 25.0f0, EV_HEAT, 2.0f0)
+    _ev_line!(c, 26.0f0, 34.0f0, 36.0f0, 31.0f0, EV_HEAT, 2.0f0)
+    _ev_text!(c, 50.0f0, 19.0f0, "STRATA  /  ELEMENT VIEWER", 11.0f0, EV_HEAT; mono = true)
+    _ev_text!(c, 24.0f0, 35.0f0, "Periodic Table", 36.0f0, EV_INK; bold = true)
+    _ev_text!(c, 26.0f0, 78.0f0, "Heat the elements and watch their particles change motion.", 12.5f0, EV_MUTED)
     _ev_button!(c, EV_PAUSE_BTN, st.paused ? "Resume Motion" : "Pause Motion"; active = st.paused)
 
     _ev_render_controls!(c, st)

@@ -2,11 +2,19 @@ article img,
 article video {
     max-width: 100%;
     height: auto;
+    object-fit: contain;
     border-radius: 8px;
     border: 1px solid rgba(128, 128, 128, 0.25);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
     margin: 0.75rem 0;
     display: block;
+}
+
+.sg-gallery-video {
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+    background: #0b111b;
 }
 
 .sg-grid-2 {
@@ -43,6 +51,8 @@ article video {
 .sg-gallery-card img {
     margin: 0;
     width: 100%;
+    height: auto;
+    object-fit: contain;
     display: block;
 }
 

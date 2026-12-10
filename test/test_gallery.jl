@@ -70,6 +70,20 @@ end
         inp.mouse_clicked = false
         @test st.selected == Int32(26)
 
+        # Tile aspect ratio is compact (not vertically stretched) and uniform across window aspects
+        b_fe = _TestElementViewer.ev_tile_bounds(Int32(8), Int32(4))
+        @test 0.8f0 <= (b_fe.w / b_fe.h) <= 1.3f0
+        for (ww, wh) in ((1600.0f0, 900.0f0), (1024.0f0, 768.0f0), (800.0f0, 1000.0f0))
+            sc_v, l_v, t_v = _TestElementViewer.ev_viewport(ww, wh)
+            @test sc_v ≈ min(ww / _TestElementViewer.EV_VIEW_W, wh / _TestElementViewer.EV_VIEW_H)
+            @test l_v >= 0.0f0 && t_v >= 0.0f0
+            cx_v, cy_v = _TestElementViewer.ev_tile_center(ww, wh, 35)
+            inp.mouse_x = cx_v; inp.mouse_y = cy_v; inp.mouse_clicked = true
+            _TestElementViewer.step_element_viewer!(st, inp, 0.016f0, ww, wh)
+            inp.mouse_clicked = false
+            @test st.selected == Int32(35)
+        end
+
         # Steady-state 0 B/frame check
         function _step_and_build!(l, s, u, w, h)
             _TestElementViewer.step_element_viewer!(s, u.input, 0.016f0, w, h)
@@ -96,18 +110,38 @@ end
         @test scenes[1]["id"] == "element-viewer"
         @test get(scenes[1], "featured", false) == true
 
+        has_ffprobe = Sys.which("ffprobe") !== nothing
         for s in scenes
             src_path = joinpath(root, s["source"])
             vid_path = joinpath(root, s["video"])
             pos_path = joinpath(root, s["poster"])
             @test isfile(src_path)
             @test isfile(vid_path) && filesize(vid_path) > 4000
-            @test filesize(vid_path) < 1_572_864 # < 1.5 MiB
+            @test filesize(vid_path) < 3_145_728 # < 3 MiB
             @test isfile(pos_path) && filesize(pos_path) > 500
             @test !haskey(s, "lines")
+            @test haskey(s, "width") && haskey(s, "height")
+            @test s["width"] >= _TestGalleryPages.GALLERY_MIN_WIDTH
+            @test s["height"] >= _TestGalleryPages.GALLERY_MIN_HEIGHT
+            if has_ffprobe
+                vinfo = _TestGalleryPages._probe_media_stream(vid_path)
+                pinfo = _TestGalleryPages._probe_media_stream(pos_path)
+                @test vinfo !== nothing && pinfo !== nothing
+                @test _TestGalleryPages._valid_square_sar(vinfo.sar)
+                @test _TestGalleryPages._valid_square_sar(pinfo.sar)
+                @test vinfo.width == s["width"] && vinfo.height == s["height"]
+                @test pinfo.width == s["width"] && pinfo.height == s["height"]
+            end
             blocks = _TestGalleryPages.resolve_function_blocks(src_path, String[String(f) for f in s["functions"]])
             @test !isempty(blocks)
         end
+
+        # Unit checks for SAR / ffprobe CSV parser
+        @test _TestGalleryPages._valid_square_sar("1:1")
+        @test _TestGalleryPages._valid_square_sar("N/A")
+        @test !_TestGalleryPages._valid_square_sar("4:3")
+        @test _TestGalleryPages._parse_ffprobe_csv("1920,1080,1:1\n") == (width = 1920, height = 1080, sar = "1:1")
+        @test _TestGalleryPages._parse_ffprobe_csv("bad") === nothing
     end
 
     @testset "Zero-drift page generator (prettyurls, featured, escaping, multi-block)" begin
@@ -133,6 +167,8 @@ end
                     @test occursin(id, idx_md)
                     md = read(joinpath(tmp_out, "$(id).md"), String)
                     @test occursin("<video autoplay loop muted playsinline", md)
+                    @test occursin("class=\"sg-gallery-video\"", md)
+                    @test occursin("style=\"aspect-ratio: $(s["width"]) / $(s["height"]);\"", md)
                     @test occursin("poster=\"$(expected_prefix)assets/gallery/", md)
                     src_path = joinpath(root, s["source"])
                     all_lines = readlines(src_path)
@@ -278,5 +314,41 @@ end
         cx2, cy2 = _TestGalleryRecorder._tab_center(ui, tbar_id, labels, 2)
         @test cx2 ≈ (r.x + w1 + 6.0f0 + w2 * 0.5f0)
         @test cy2 ≈ (r.y + r.h * 0.5f0)
+
+        # Verify scale_draw_list! HiDPI scaling across primitives and packed payloads
+        slist = DrawList(32)
+        draw!(slist, Rect(10.0f0, 20.0f0, 30.0f0, 40.0f0), Fill(rgba(255, 0, 0)))
+        draw!(slist, Rect(10.0f0, 20.0f0, 30.0f0, 40.0f0), Stroke(rgba(0, 255, 0), 1.0f0))
+        draw!(slist, RoundedRect(5.0f0, 6.0f0, 20.0f0, 10.0f0, 4.0f0), Fill(rgba(0, 0, 255)))
+        draw!(slist, Circle(12.0f0, 14.0f0, 8.0f0), Fill(rgba(255, 255, 255)))
+        draw!(slist, Line(Vec2(1.0f0, 2.0f0), Vec2(3.0f0, 4.0f0)), Stroke(rgba(255, 255, 255), 2.0f0))
+        draw!(slist, SDFGlyph(10.2f0, 20.4f0, 16.0f0, UInt8('A'), UInt8(0)), Fill(rgba(255, 255, 255)))
+        tex = Texture2D(2, 2)
+        slot = push_texture!(slist, tex)
+        draw!(slist, SpriteQuad(4.0f0, 6.0f0, 8.0f0, 10.0f0, slot, 0.1f0, 0.2f0, 0.8f0, 0.9f0, 0.5f0), Fill(rgba(255, 255, 255)))
+        draw!(slist, Strata.DropShadow(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 8.0f0, 2.0f0, 2.0f0, 4.0f0, false), Fill(rgba(0, 0, 0, 128)))
+        draw!(slist, Strata.BackdropBlur(10.0f0, 20.0f0, 30.0f0, 40.0f0, 6.0f0, 10.0f0, 0.05f0, 1.2f0, UInt8(180), UInt8(0), false), Fill(rgba(20, 30, 40)))
+        Strata.set_rounded_clip!(slist, 2.0f0, 4.0f0, 10.0f0, 12.0f0, 3.0f0)
+
+        uv4_before = slist.commands[7].p4
+        uv5_before = slist.commands[7].p5
+        grain_before = slist.commands[9].p5
+
+        _TestGalleryRecorder.scale_draw_list!(slist, 1.5f0)
+        @test slist.commands[1].p0 == 15.0f0 && slist.commands[1].p2 == 45.0f0
+        @test slist.commands[2].aux == 2.0f0 # round(1.0 * 1.5)
+        @test slist.commands[3].aux == 6.0f0 # radius 4 * 1.5
+        @test slist.commands[4].p2 == 12.0f0 # radius 8 * 1.5
+        @test slist.commands[5].aux == 3.0f0 # line width 2 * 1.5
+        @test slist.commands[6].p0 == 15.0f0 && slist.commands[6].aux == 24.0f0
+        @test slist.commands[7].p0 == 6.0f0 && slist.commands[7].p4 == uv4_before && slist.commands[7].p5 == uv5_before && slist.commands[7].aux == 0.5f0
+        @test Strata._unpack_i8_px(slist.commands[8]._pad1) == 3.0f0
+        @test Strata._unpack_i8_px(slist.commands[8]._pad2) == 6.0f0
+        @test slist.commands[9].p4 == 15.0f0 && slist.commands[9].p5 == grain_before
+        @test slist.commands[10].p0 == 3.0f0 && slist.commands[10].aux == 4.5f0
+
+        p0_before = slist.commands[1].p0
+        _TestGalleryRecorder.scale_draw_list!(slist, 1.0f0)
+        @test slist.commands[1].p0 == p0_before
     end
 end

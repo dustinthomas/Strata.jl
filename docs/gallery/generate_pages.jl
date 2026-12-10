@@ -93,11 +93,14 @@ function generate_gallery_pages!(;
     h_desc = _html_escape(String(hero_entry["description"]))
     h_poster = _html_escape(_asset_rel(String(hero_entry["poster"]), idx_asset_prefix))
     h_href = _html_escape(_scene_href(h_id, prettyurls))
+    h_w = get(hero_entry, "width", nothing)
+    h_h = get(hero_entry, "height", nothing)
+    h_dim_attrs = (h_w isa Integer && h_h isa Integer) ? " width=\"$(h_w)\" height=\"$(h_h)\"" : ""
 
     println(idx_io, "```@raw html")
     println(idx_io, "<div class=\"sg-gallery-hero\">")
     println(idx_io, "  <a href=\"$(h_href)\" class=\"sg-gallery-hero-media\">")
-    println(idx_io, "    <img src=\"$(h_poster)\" alt=\"$(h_title)\" loading=\"eager\" />")
+    println(idx_io, "    <img src=\"$(h_poster)\" alt=\"$(h_title)\"$(h_dim_attrs) loading=\"eager\" />")
     println(idx_io, "  </a>")
     println(idx_io, "  <div class=\"sg-gallery-card-body\">")
     println(idx_io, "    <span class=\"sg-gallery-badge\">Featured</span>")
@@ -115,8 +118,11 @@ function generate_gallery_pages!(;
         desc = _html_escape(String(entry["description"]))
         poster = _html_escape(_asset_rel(String(entry["poster"]), idx_asset_prefix))
         href = _html_escape(_scene_href(id, prettyurls))
+        ew = get(entry, "width", nothing)
+        eh = get(entry, "height", nothing)
+        dim_attrs = (ew isa Integer && eh isa Integer) ? " width=\"$(ew)\" height=\"$(eh)\"" : ""
         println(idx_io, "  <div class=\"sg-gallery-card\">")
-        println(idx_io, "    <a href=\"$(href)\"><img src=\"$(poster)\" alt=\"$(title)\" loading=\"lazy\" /></a>")
+        println(idx_io, "    <a href=\"$(href)\"><img src=\"$(poster)\" alt=\"$(title)\"$(dim_attrs) loading=\"lazy\" /></a>")
         println(idx_io, "    <div class=\"sg-gallery-card-body\">")
         println(idx_io, "      <h3><a href=\"$(href)\">$(title)</a></h3>")
         println(idx_io, "      <p>$(desc)</p>")
@@ -146,6 +152,9 @@ function generate_gallery_pages!(;
 
         video_rel = _html_escape(_asset_rel(String(entry["video"]), page_asset_prefix))
         poster_rel = _html_escape(_asset_rel(String(entry["poster"]), page_asset_prefix))
+        vw = get(entry, "width", nothing)
+        vh = get(entry, "height", nothing)
+        v_attrs = (vw isa Integer && vh isa Integer) ? " width=\"$(vw)\" height=\"$(vh)\" style=\"aspect-ratio: $(vw) / $(vh);\"" : ""
 
         p_io = IOBuffer()
         println(p_io, "```@meta")
@@ -159,7 +168,7 @@ function generate_gallery_pages!(;
         println(p_io, desc)
         println(p_io)
         println(p_io, "```@raw html")
-        println(p_io, "<video autoplay loop muted playsinline controls preload=\"none\" poster=\"$(poster_rel)\">")
+        println(p_io, "<video autoplay loop muted playsinline controls preload=\"none\" class=\"sg-gallery-video\"$(v_attrs) poster=\"$(poster_rel)\">")
         println(p_io, "  <source src=\"$(video_rel)\" type=\"video/mp4\" />")
         println(p_io, "</video>")
         println(p_io, "```")
