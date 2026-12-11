@@ -25,6 +25,34 @@ function _valid_temp_parent(raw::AbstractString)::String
     return s
 end
 
+function _trusted_system_temp_symlink(path::AbstractString, expected_target::AbstractString;
+                                      require_root::Bool = true)::String
+    s = String(path)
+    islink(s) || return ""
+    lst = try
+        lstat(s)
+    catch
+        return ""
+    end
+    require_root && lst.uid != 0 && return ""
+    resolved = try
+        realpath(s)
+    catch
+        return ""
+    end
+    resolved == expected_target || return ""
+    st = try
+        lstat(resolved)
+    catch
+        return ""
+    end
+    islink(resolved) && return ""
+    (st.mode & 0o170000) == 0o040000 || return ""
+    require_root && st.uid != 0 && return ""
+    (st.mode & 0o1000) != 0 || return ""
+    return _valid_temp_parent(resolved)
+end
+
 function _safe_temp_parent()::String
     keys = Sys.iswindows() ? ("TEMP", "TMP") : ("TMPDIR",)
     for k in keys
@@ -35,6 +63,9 @@ function _safe_temp_parent()::String
         joinpath(String(rstrip(get(ENV, "SystemRoot", "C:\\Windows"), ('/', '\\'))), "Temp") :
         "/tmp"
     v = _valid_temp_parent(fallback)
+    if isempty(v) && Sys.isapple()
+        v = _trusted_system_temp_symlink(fallback, "/private/tmp")
+    end
     isempty(v) && error("No valid writable non-symlink temporary directory available")
     return v
 end

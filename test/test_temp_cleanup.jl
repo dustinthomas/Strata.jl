@@ -68,10 +68,40 @@ end
             sym = joinpath(td, "sym")
             mkdir(joinpath(td, "real"))
             symlink(joinpath(td, "real"), sym)
+            expected_fallback = Sys.isapple() ? "/private/tmp" : "/tmp"
+            @test !islink(expected_fallback)
             for bad in ("", "rel_path", joinpath(td, ".."), joinpath(td, "missing"), sym, sym * "/")
                 withenv("TMPDIR" => bad) do
-                    @test _TrimBuildHelperTest._safe_temp_parent() == "/tmp"
+                    @test _TrimBuildHelperTest._safe_temp_parent() == expected_fallback
                 end
+            end
+
+            # Trusted system temp symlink validation: requires symlink -> exact target, sticky bit, non-symlink target, and root ownership
+            sticky_dir = joinpath(td, "sticky_dir")
+            nosticky_dir = joinpath(td, "nosticky_dir")
+            mkdir(sticky_dir)
+            mkdir(nosticky_dir)
+            chmod(sticky_dir, 0o1700)
+            chmod(nosticky_dir, 0o700)
+            sym_sticky = joinpath(td, "sym_sticky")
+            sym_nosticky = joinpath(td, "sym_nosticky")
+            sym_dangling = joinpath(td, "sym_dangling_trusted")
+            symlink(sticky_dir, sym_sticky)
+            symlink(nosticky_dir, sym_nosticky)
+            symlink(joinpath(td, "missing_sticky"), sym_dangling)
+            try
+                real_sticky = realpath(sticky_dir)
+                @test _TrimBuildHelperTest._trusted_system_temp_symlink(sym_sticky, real_sticky; require_root = false) == real_sticky
+                @test _TrimBuildHelperTest._trusted_system_temp_symlink(sym_sticky, joinpath(td, "other"); require_root = false) == ""
+                @test _TrimBuildHelperTest._trusted_system_temp_symlink(sym_nosticky, realpath(nosticky_dir); require_root = false) == ""
+                @test _TrimBuildHelperTest._trusted_system_temp_symlink(sticky_dir, real_sticky; require_root = false) == ""
+                @test _TrimBuildHelperTest._trusted_system_temp_symlink(sym_dangling, joinpath(td, "missing_sticky"); require_root = false) == ""
+                if ccall(:geteuid, UInt32, ()) != UInt32(0)
+                    @test _TrimBuildHelperTest._trusted_system_temp_symlink(sym_sticky, real_sticky) == ""
+                end
+            finally
+                chmod(sticky_dir, 0o755)
+                chmod(nosticky_dir, 0o755)
             end
 
             # Ownership/inode guard: if workdir is swapped for a symlink to victim_dir, victim_dir must not be deleted
