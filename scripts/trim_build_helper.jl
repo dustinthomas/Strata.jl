@@ -25,6 +25,34 @@ function _valid_temp_parent(raw::AbstractString)::String
     return s
 end
 
+function _trusted_system_temp_symlink(path::AbstractString, expected_target::AbstractString;
+                                      require_root::Bool = true)::String
+    s = String(path)
+    islink(s) || return ""
+    lst = try
+        lstat(s)
+    catch
+        return ""
+    end
+    require_root && lst.uid != 0 && return ""
+    resolved = try
+        realpath(s)
+    catch
+        return ""
+    end
+    resolved == expected_target || return ""
+    st = try
+        lstat(resolved)
+    catch
+        return ""
+    end
+    islink(resolved) && return ""
+    (st.mode & 0o170000) == 0o040000 || return ""
+    require_root && st.uid != 0 && return ""
+    (st.mode & 0o1000) != 0 || return ""
+    return _valid_temp_parent(resolved)
+end
+
 function _safe_temp_parent()::String
     keys = Sys.iswindows() ? ("TEMP", "TMP") : ("TMPDIR",)
     for k in keys
@@ -35,6 +63,9 @@ function _safe_temp_parent()::String
         joinpath(String(rstrip(get(ENV, "SystemRoot", "C:\\Windows"), ('/', '\\'))), "Temp") :
         "/tmp"
     v = _valid_temp_parent(fallback)
+    if isempty(v) && Sys.isapple()
+        v = _trusted_system_temp_symlink(fallback, "/private/tmp")
+    end
     isempty(v) && error("No valid writable non-symlink temporary directory available")
     return v
 end
@@ -272,6 +303,219 @@ function _try_trim_carryover(out_bin::AbstractString, expected_fingerprint::Stri
     return _sha256_file(out_bin) == expected_bin
 end
 
+_macos_is_system_dylib(path::AbstractString)::Bool =
+    startswith(path, "/System/") || startswith(path, "/usr/lib/")
+
+function _macos_parse_otool_deps(out::AbstractString)::Vector{String}
+    deps = String[]
+    is_header = true
+    for raw in eachline(IOBuffer(out))
+        if is_header
+            is_header = false
+            continue
+        end
+        s = strip(raw)
+        isempty(s) && continue
+        idx = findfirst(" (", s)
+        p = idx === nothing ? String(s) : String(rstrip(s[1:prevind(s, first(idx))]))
+        isempty(p) || push!(deps, p)
+    end
+    return deps
+end
+
+function _macos_parse_rpaths(out::AbstractString)::Vector{String}
+    rpaths = String[]
+    in_rpath = false
+    for raw in eachline(IOBuffer(out))
+        s = strip(raw)
+        if startswith(s, "cmd ")
+            in_rpath = (s == "cmd LC_RPATH")
+        elseif in_rpath && startswith(s, "path ")
+            rest = strip(s[6:end])
+            idx = findfirst(" (offset ", rest)
+            p = idx === nothing ? String(rest) : String(rstrip(rest[1:prevind(rest, first(idx))]))
+            isempty(p) || push!(rpaths, p)
+            in_rpath = false
+        end
+    end
+    return rpaths
+end
+
+function _macos_resolve_dylib_source(dep::AbstractString, src_dir::AbstractString,
+                                     search_dirs::AbstractVector{<:AbstractString})::String
+    name = basename(dep)
+    isempty(name) && return ""
+    for d in search_dirs
+        cand = joinpath(d, name)
+        isfile(cand) && return cand
+    end
+    cand_local = joinpath(src_dir, name)
+    isfile(cand_local) && return cand_local
+    isabspath(dep) && isfile(dep) && return String(dep)
+    return ""
+end
+
+function _macos_run_checked(cmd::Cmd, label::AbstractString)::Nothing
+    out = IOBuffer()
+    proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out))
+    if proc.exitcode != 0
+        msg = strip(String(take!(out)))
+        error("$label failed (exit=$(proc.exitcode)):\n$msg")
+    end
+    return nothing
+end
+
+_macos_default_otool_deps(path::String)::Vector{String} =
+    _macos_parse_otool_deps(read(`otool -L $path`, String))
+
+function _macos_default_patch_dylib!(dst::String, new_id::String,
+                                      rewrites::Vector{Tuple{String, String}})::Nothing
+    args = String["-id", new_id]
+    for (old_p, new_p) in rewrites
+        push!(args, "-change", old_p, new_p)
+    end
+    push!(args, dst)
+    _macos_run_checked(`install_name_tool $args`, "install_name_tool ($dst)")
+    return nothing
+end
+
+_macos_default_codesign!(path::String)::Nothing =
+    _macos_run_checked(`codesign --force --sign - $path`, "codesign ($path)")
+
+function _macos_stage_dylib_closure!(lib_dir::String,
+                                     seeds::Vector{Tuple{String, String}},
+                                     search_dirs::Vector{String};
+                                     otool_fn::Function = _macos_default_otool_deps,
+                                     patch_fn::Function = _macos_default_patch_dylib!,
+                                     sign_fn::Function = _macos_default_codesign!)::Vector{String}
+    mkpath(lib_dir)
+    staged = Dict{String, String}()
+    dep_rewrites = Dict{String, Vector{Tuple{String, String}}}()
+    queue = copy(seeds)
+    while !isempty(queue)
+        target_name, src_path = popfirst!(queue)
+        haskey(staged, target_name) && continue
+        isfile(src_path) || error("macOS dylib source not found for $target_name: $src_path")
+        dst = joinpath(lib_dir, target_name)
+        rm(dst; force = true)
+        cp(src_path, dst; force = true, follow_symlinks = true)
+        chmod(dst, 0o755)
+        staged[target_name] = dst
+
+        src_dir = dirname(src_path)
+        rewrites = Tuple{String, String}[]
+        for dep in otool_fn(src_path)
+            _macos_is_system_dylib(dep) && continue
+            dep_name = basename(dep)
+            (isempty(dep_name) || dep_name == target_name) && continue
+            dep_src = _macos_resolve_dylib_source(dep, src_dir, search_dirs)
+            isempty(dep_src) && continue
+            same_file = try
+                realpath(dep_src) == realpath(src_path)
+            catch
+                false
+            end
+            same_file && continue
+            haskey(staged, dep_name) || push!(queue, (dep_name, dep_src))
+            new_dep = "@loader_path/" * dep_name
+            if dep != new_dep && !any(p -> p[1] == dep, rewrites)
+                push!(rewrites, (dep, new_dep))
+            end
+        end
+        dep_rewrites[target_name] = rewrites
+    end
+
+    for target_name in sort!(collect(keys(staged)))
+        dst = staged[target_name]
+        patch_fn(dst, "@rpath/" * target_name, get(dep_rewrites, target_name, Tuple{String, String}[]))
+        sign_fn(dst)
+    end
+    return sort!(collect(keys(staged)))
+end
+
+function _macos_patch_exe_rpath!(out_bin::String;
+                                 rpath::String = "@executable_path/lib",
+                                 otool_l_fn::Function = p -> read(`otool -l $p`, String),
+                                 add_rpath_fn::Function = (p, rp) -> _macos_run_checked(`install_name_tool -add_rpath $rp $p`, "install_name_tool -add_rpath"),
+                                 sign_fn::Function = _macos_default_codesign!)::Bool
+    rpaths = _macos_parse_rpaths(otool_l_fn(out_bin))
+    rpath in rpaths && return false
+    add_rpath_fn(out_bin, rpath)
+    sign_fn(out_bin)
+    return true
+end
+
+function _macos_discover_jll_dylibs(root::String; manifest_src::String = "")::Tuple{String, String, Vector{String}}
+    return with_clean_tempdir(; prefix = "strata_macos_jll_") do jll_proj
+        write(joinpath(jll_proj, "Project.toml"), """
+        [deps]
+        FreeType2_jll = "d7e528f0-a631-5988-bf34-fe36492bcfd7"
+        SDL2_jll = "ab825dc5-c88e-5901-9575-1e5e20358fcf"
+
+        [compat]
+        FreeType2_jll = "2.13"
+        SDL2_jll = "2.24"
+        """)
+        ms = !isempty(manifest_src) && isfile(manifest_src) ? manifest_src : joinpath(root, "Manifest.toml")
+        isfile(ms) && cp(ms, joinpath(jll_proj, "Manifest.toml"); force = true)
+        probe_expr = "using Pkg; Pkg.resolve(; io = devnull); Pkg.instantiate(; io = devnull); using FreeType2_jll, SDL2_jll; println(\"FT=\", FreeType2_jll.libfreetype_path); println(\"SDL=\", SDL2_jll.libsdl2_path); for d in vcat(FreeType2_jll.LIBPATH_list, SDL2_jll.LIBPATH_list); println(\"DIR=\", d); end"
+        cmd = addenv(
+            `$(Base.julia_cmd()) --startup-file=no --project=$jll_proj -e $probe_expr`,
+            "JULIA_PKG_PRECOMPILE_AUTO" => "0",
+            "TMPDIR" => jll_proj, "TMP" => jll_proj, "TEMP" => jll_proj,
+        )
+        out = read(cmd, String)
+        ft_path = ""
+        sdl_path = ""
+        dirs = String[]
+        for line in eachline(IOBuffer(out))
+            if startswith(line, "FT=")
+                ft_path = strip(line[4:end])
+            elseif startswith(line, "SDL=")
+                sdl_path = strip(line[5:end])
+            elseif startswith(line, "DIR=")
+                d = strip(line[5:end])
+                isempty(d) || (d in dirs) || push!(dirs, d)
+            end
+        end
+        isfile(ft_path) || error("Could not locate FreeType2_jll.libfreetype_path (got '$ft_path')")
+        isfile(sdl_path) || error("Could not locate SDL2_jll.libsdl2_path (got '$sdl_path')")
+        return (ft_path, sdl_path, dirs)
+    end
+end
+
+function _macos_ensure_trim_dylibs!(root::String, build_dir::String; manifest_src::String = "")::Vector{String}
+    ft_path, sdl_path, dirs = _macos_discover_jll_dylibs(root; manifest_src = manifest_src)
+    lib_dir = joinpath(build_dir, "lib")
+    stamp_path = joinpath(lib_dir, ".macos-dylib-stamp")
+    stamp = _read_trim_stamp(stamp_path)
+    if get(stamp, "ft", "") == ft_path && get(stamp, "sdl", "") == sdl_path
+        listed = filter(!isempty, split(get(stamp, "files", ""), ';'))
+        if !isempty(listed) && all(f -> isfile(joinpath(lib_dir, f)), listed)
+            return String.(listed)
+        end
+    end
+    files = _macos_stage_dylib_closure!(
+        lib_dir,
+        [("libfreetype.6.dylib", ft_path), ("libSDL2-2.0.0.dylib", sdl_path)],
+        dirs,
+    )
+    tmp = stamp_path * ".tmp." * string(getpid())
+    open(tmp, "w") do io
+        println(io, "ft=", ft_path)
+        println(io, "sdl=", sdl_path)
+        println(io, "files=", join(files, ";"))
+    end
+    mv(tmp, stamp_path; force = true)
+    return files
+end
+
+function _macos_bundle_trim_dylibs!(root::String, build_dir::String, out_bin::String; manifest_src::String = "")::Nothing
+    _macos_ensure_trim_dylibs!(root, build_dir; manifest_src = manifest_src)
+    _macos_patch_exe_rpath!(out_bin)
+    return nothing
+end
+
 function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_name::String;
                            root::String = normpath(joinpath(@__DIR__, "..")),
                            build_script::String = "")::String
@@ -288,6 +532,9 @@ function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_
     fp = _trim_build_fingerprint(root, entry_rel, out_name; build_script = build_script, juliac_path = juliac)
 
     if get(ENV, "STRATA_TRIM_CARRYOVER", "0") == "1" && _try_trim_carryover(out_bin, fp)
+        if Sys.isapple() && isfile(joinpath(root, "src", "Strata.jl"))
+            _macos_ensure_trim_dylibs!(root, build_dir; manifest_src = joinpath(root, "Manifest.toml"))
+        end
         sz_mb = round(filesize(out_bin) / (1024 * 1024); digits = 2)
         println("Carry-over HIT (byte-identical source/script/Julia + verified binary): $out_bin ($(sz_mb) MiB)")
         return out_bin
@@ -315,6 +562,9 @@ function build_trimmed_exe(label::String, entry_rel::Tuple{Vararg{String}}, out_
             run_in_clean_tmpdir(dev_cmd)
             cmd = `$(Base.julia_cmd()) --project=$trim_proj $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`
             run_in_clean_tmpdir(cmd)
+            if Sys.isapple()
+                _macos_bundle_trim_dylibs!(root, build_dir, out_bin; manifest_src = joinpath(trim_proj, "Manifest.toml"))
+            end
         end
     else
         cmd = `$(Base.julia_cmd()) --project=$root $juliac --output-exe $out_bin --experimental --trim=safe --verbose $entry`

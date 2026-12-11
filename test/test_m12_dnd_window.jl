@@ -3305,6 +3305,10 @@ end
     @testset "Pending zombie reap after post-SIGKILL grace expiry (#54)" begin
         @test Strata._PLATFORM_PENDING_REAP_CAP == 64
         @test Strata._PLATFORM_KILL_REAP_GRACE_NS == UInt64(100_000_000)
+        @test Strata._PLATFORM_WNOHANG == Cint(1)
+        @test Strata._PLATFORM_SIGKILL == Cint(9)
+        @test Strata._PLATFORM_SIGSTOP == (Sys.isapple() ? Cint(17) : Cint(19))
+        @test Strata._PLATFORM_SIGCONT == (Sys.isapple() ? Cint(19) : Cint(18))
 
         reg0 = Strata._PlatformPendingReap(0)
         @test length(reg0.pids) == 1
@@ -3385,31 +3389,56 @@ end
                 return (pid_buf[1], wfd)
             end
 
+            function _parse_ps_state_54(out::AbstractString)::UInt8
+                s = strip(out)
+                return isempty(s) ? 0x00 : codeunit(s, 1)
+            end
+
+            for (raw_ps, expected_ps) in (("Z\n", UInt8('Z')), ("  Z+ \n", UInt8('Z')),
+                                          ("T\n", UInt8('T')), ("T+\n", UInt8('T')),
+                                          ("Ts", UInt8('T')), ("S\n", UInt8('S')),
+                                          ("", 0x00), ("  \n", 0x00))
+                @test _parse_ps_state_54(raw_ps) == expected_ps
+            end
+            if Sys.which("ps") !== nothing
+                ps_self = read(pipeline(ignorestatus(`ps -o state= -p $(Int(getpid()))`); stderr = devnull), String)
+                @test _parse_ps_state_54(ps_self) in (UInt8('R'), UInt8('S'))
+            end
+
             function _proc_stat_state_54(pid::Cint)::UInt8
-                stat_s = try
-                    read("/proc/$(pid)/stat", String)
+                if Sys.islinux()
+                    stat_s = try
+                        read("/proc/$(pid)/stat", String)
+                    catch
+                        return 0x00
+                    end
+                    cu = codeunits(stat_s)
+                    rp = findlast(==(UInt8(')')), cu)
+                    rp === nothing && return 0x00
+                    idx = rp + 2
+                    return idx <= length(cu) ? cu[idx] : 0x00
+                end
+                out = try
+                    read(pipeline(ignorestatus(`ps -o state= -p $(Int(pid))`); stderr = devnull), String)
                 catch
                     return 0x00
                 end
-                cu = codeunits(stat_s)
-                rp = findlast(==(UInt8(')')), cu)
-                rp === nothing && return 0x00
-                idx = rp + 2
-                return idx <= length(cu) ? cu[idx] : 0x00
+                return _parse_ps_state_54(out)
             end
 
             function _wait_proc_state_54(pid::Cint, target::UInt8)::Bool
-                for _ in 1:400
+                deadline_ns = time_ns() + UInt64(2_000_000_000)
+                while true
                     _proc_stat_state_54(pid) == target && return true
+                    time_ns() >= deadline_ns && return false
                     ccall(:usleep, Cint, (UInt32,), UInt32(5_000))
                 end
-                return false
             end
 
             function _cleanup_child_54(pid::Cint, wfd::Cint)
                 wfd >= Cint(0) && ccall(:close, Cint, (Cint,), wfd)
                 if pid > Cint(1)
-                    ccall(:kill, Cint, (Cint, Cint), pid, Cint(18)) # SIGCONT
+                    ccall(:kill, Cint, (Cint, Cint), pid, Strata._PLATFORM_SIGCONT)
                     ccall(:kill, Cint, (Cint, Cint), pid, Strata._PLATFORM_SIGKILL)
                     for _ in 1:200
                         wp = ccall(:waitpid, Cint, (Cint, Ptr{Cint}, Cint), pid, C_NULL, Strata._PLATFORM_WNOHANG)
@@ -3457,11 +3486,7 @@ end
             try
                 @test pid1 > Cint(1)
                 ccall(:kill, Cint, (Cint, Cint), pid1, Strata._PLATFORM_SIGSTOP)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(pid1, UInt8('T'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(pid1, UInt8('T'))
 
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 @test !Strata._platform_reap_or_record!(pid1, UInt64(0))
@@ -3476,15 +3501,10 @@ end
                 @test (@atomic Strata._PLATFORM_PENDING_REAP.reaped_total) == reaped_before
 
                 # Resume and close stdin pipe so child exits into zombie 'Z'
-                ccall(:kill, Cint, (Cint, Cint), pid1, Cint(18)) # SIGCONT
+                ccall(:kill, Cint, (Cint, Cint), pid1, Strata._PLATFORM_SIGCONT)
                 ccall(:close, Cint, (Cint,), wfd1)
                 wfd1 = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(pid1, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                    ccall(:usleep, Cint, (UInt32,), UInt32(50_000))
-                end
+                @test _wait_proc_state_54(pid1, UInt8('Z'))
 
                 # Next poll reaps the zombie non-blockingly
                 @test !wm_poll_events!(wm1)
@@ -3506,11 +3526,7 @@ end
                 @test !Strata._platform_reap_or_record!(pid_wm, UInt64(0))
                 ccall(:close, Cint, (Cint,), wfd_wm)
                 wfd_wm = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(pid_wm, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(pid_wm, UInt8('Z'))
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 wm_destroy!(wm2)
                 @test (@atomic Strata._PLATFORM_PENDING_REAP.count) == Int32(0)
@@ -3527,11 +3543,7 @@ end
                 @test !Strata._platform_reap_or_record!(pid_app, UInt64(0))
                 ccall(:close, Cint, (Cint,), wfd_app)
                 wfd_app = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(pid_app, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(pid_app, UInt8('Z'))
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 m_app = AppMetrics()
                 rc_app = run_app!(
@@ -3562,11 +3574,7 @@ end
                 @test !Strata._platform_reap_or_record!(pid_pop, UInt64(0))
                 ccall(:close, Cint, (Cint,), wfd_pop)
                 wfd_pop = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(pid_pop, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(pid_pop, UInt8('Z'))
                 reaped_before = @atomic Strata._PLATFORM_PENDING_REAP.reaped_total
                 out_pop = Strata._platform_popen_read_timeout("printf ok", 200)
                 @test out_pop == "ok"
@@ -3591,12 +3599,8 @@ end
                 @test !Strata._platform_reap_or_record!(owned_pid, UInt64(0))
                 ccall(:close, Cint, (Cint,), wfd_own); wfd_own = Cint(-1)
                 ccall(:close, Cint, (Cint,), wfd_unown); wfd_unown = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(owned_pid, UInt8('Z'))
-                    @test _wait_proc_state_54(unowned_pid, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(owned_pid, UInt8('Z'))
+                @test _wait_proc_state_54(unowned_pid, UInt8('Z'))
                 @test Strata._platform_reap_pending!() == Int32(1)
                 @test ccall(:waitpid, Cint, (Cint, Ptr{Cint}, Cint), owned_pid, C_NULL, Strata._PLATFORM_WNOHANG) == Cint(-1)
                 # Unowned zombie must remain unreaped until explicitly waited by its owner
@@ -3636,11 +3640,7 @@ end
                 @test Strata._platform_pending_reap_push!(p_c, reg_c)
                 @test (@atomic reg_c.count) == Int32(3)
                 ccall(:close, Cint, (Cint,), w_b); w_b = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(p_b, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(p_b, UInt8('Z'))
                 @test Strata._platform_reap_pending!(reg_c) == Int32(1)
                 @test (@atomic reg_c.count) == Int32(2)
                 @test reg_c.pids[1] == p_a
@@ -3672,11 +3672,7 @@ end
 
                 # Exit p1 -> push p3 sweeps p1 and inserts p3
                 ccall(:close, Cint, (Cint,), w1); w1 = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(p1, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(p1, UInt8('Z'))
                 @test Strata._platform_pending_reap_push!(p3, reg_f)
                 @test (@atomic reg_f.reaped_total) == UInt64(1)
                 @test (@atomic reg_f.count) == Int32(2)
@@ -3696,11 +3692,7 @@ end
 
                 # Synchronous reap with typemax(UInt64) grace on zombie p2
                 ccall(:close, Cint, (Cint,), w2); w2 = Cint(-1)
-                if Sys.islinux()
-                    @test _wait_proc_state_54(p2, UInt8('Z'))
-                else
-                    @test_skip "requires Linux (/proc)"
-                end
+                @test _wait_proc_state_54(p2, UInt8('Z'))
                 reg_s = Strata._PlatformPendingReap(2)
                 @test Strata._platform_reap_or_record!(p2, typemax(UInt64), reg_s)
                 @test (@atomic reg_s.count) == Int32(0)
