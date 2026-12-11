@@ -981,12 +981,46 @@ end
                         ccall((:LocalFree, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid},), Ptr{Cvoid}(sddl_ptr[]))
                         @test startswith(sddl, "D:P(")
                         @test count(==('('), sddl) == 1
-                        @test occursin(owner_sid, sddl)
+                        @test occursin(";" * owner_sid * ")", sddl) ||
+                              (endswith(owner_sid, "-500") && occursin(";LA)", sddl))
                         @test !occursin(";WD)", sddl)
                         @test !occursin(";AU)", sddl)
                         @test !occursin(";BU)", sddl)
                         @test !occursin(";BA)", sddl)
                         @test !occursin(";SY)", sddl)
+
+                        # Also verify the binary DACL ACE directly so SDDL trustee aliases (e.g. LA for -500) cannot mask a mismatch
+                        dacl_present = Ref{Cint}(0)
+                        dacl_defaulted = Ref{Cint}(0)
+                        p_dacl = Ref{Ptr{Cvoid}}(C_NULL)
+                        ok_dacl = ccall((:GetSecurityDescriptorDacl, "advapi32.dll"), Cint,
+                                        (Ptr{Cvoid}, Ptr{Cint}, Ptr{Ptr{Cvoid}}, Ptr{Cint}),
+                                        pSD[], dacl_present, p_dacl, dacl_defaulted)
+                        @test ok_dacl != Cint(0)
+                        @test dacl_present[] != Cint(0)
+                        @test p_dacl[] != C_NULL
+                        p_ace = Ref{Ptr{Cvoid}}(C_NULL)
+                        ok_ace0 = ccall((:GetAce, "advapi32.dll"), Cint,
+                                        (Ptr{Cvoid}, UInt32, Ptr{Ptr{Cvoid}}),
+                                        p_dacl[], UInt32(0), p_ace)
+                        @test ok_ace0 != Cint(0)
+                        @test p_ace[] != C_NULL
+                        @test unsafe_load(Ptr{UInt8}(p_ace[])) == UInt8(0) # ACCESS_ALLOWED_ACE_TYPE
+                        p_ace1 = Ref{Ptr{Cvoid}}(C_NULL)
+                        ok_ace1 = ccall((:GetAce, "advapi32.dll"), Cint,
+                                        (Ptr{Cvoid}, UInt32, Ptr{Ptr{Cvoid}}),
+                                        p_dacl[], UInt32(1), p_ace1)
+                        @test ok_ace1 == Cint(0) # strictly 1 ACE
+                        p_ace_sid = Ptr{Cvoid}(UInt(p_ace[]) + UInt(8))
+                        ace_sid_ptr = Ref{Ptr{UInt8}}(C_NULL)
+                        ok_sid = ccall((:ConvertSidToStringSidA, "advapi32.dll"), Cint,
+                                       (Ptr{Cvoid}, Ptr{Ptr{UInt8}}),
+                                       p_ace_sid, ace_sid_ptr)
+                        @test ok_sid != Cint(0)
+                        @test ace_sid_ptr[] != C_NULL
+                        ace_sid = unsafe_string(ace_sid_ptr[])
+                        ccall((:LocalFree, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid},), Ptr{Cvoid}(ace_sid_ptr[]))
+                        @test ace_sid == owner_sid
                     finally
                         ccall((:LocalFree, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid},), pSD[])
                     end
