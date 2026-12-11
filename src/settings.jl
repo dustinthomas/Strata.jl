@@ -113,28 +113,16 @@ end
 
 function _settings_read_all(path::String)::String
     isempty(path) && return ""
-    fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    fp == C_NULL && return ""
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2))
-    sz = Int(ccall(:ftell, Clong, (Ptr{Cvoid},), fp))
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0))
-    if sz <= 0 || sz > 1_048_576
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-        return ""
-    end
-    buf = Vector{UInt8}(undef, sz)
-    nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                        pointer(buf), Csize_t(1), Csize_t(sz), fp))
-    ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    nread <= 0 && return ""
-    nread < sz && resize!(buf, nread)
-    return String(buf)
+    bytes, code = read_regular_file(path, SETTINGS_MAX_FILE_BYTES)
+    (code != READ_FILE_OK || isempty(bytes)) && return ""
+    return String(bytes)
 end
 
 """
     settings_load!(st::SettingsStore, path::String) -> Bool
 
-Load INI settings from `path` into `st` using `libc` `fopen`/`fread`, returning `true` on success (`--trim=safe`).
+Load INI settings from `path` into `st`, returning `true` on success (`--trim=safe`).
+Non-regular paths and files over 1 MiB fail immediately.
 """
 function settings_load!(st::SettingsStore, path::String)::Bool
     empty!(st.sections); empty!(st.keys); empty!(st.values)
