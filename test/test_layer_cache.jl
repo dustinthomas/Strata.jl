@@ -4,17 +4,19 @@ using Strata
 @testset "CPU Raster Layer Cache (execute_cached!)" begin
     @testset "Public API exports & internal visibility" begin
         exported = Set(names(Strata))
-        for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!)
+        for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!,
+                    :begin_scroll_hint!, :end_scroll_hint!)
             @test sym in exported
             @test isdefined(Strata, sym)
         end
         @test isbitstype(LayerCacheStats)
 
         for sym in (:_LAYER_CACHE_MERGE_GAP, :_LAYER_CACHE_MAX_DIRTY,
-                    :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!,
+                    :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!, :_layer_scroll_blit!,
                     :_cmd_bounds, :_add_dirty_rect!, :_diff_to_dirty_rects!,
                     :_execute_range_clipped!, :_execute_range_with_snapshot!,
-                    :_dispatch_tri_fill_clipped!, :_execute_cached_impl!)
+                    :_dispatch_tri_fill_clipped!, :_execute_cached_impl!,
+                    :CMD_SCROLL_HINT, :SCROLL_HINT_BEGIN, :SCROLL_HINT_END)
             @test !(sym in exported)
             @test isdefined(Strata, sym)
         end
@@ -595,5 +597,114 @@ using Strata
         clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
         @test fb_c.pixels == fb_r.pixels
         @test layer_cache_stats(cache).prefix_frames == prev_pref + UInt64(1)
+    end
+
+    @testset "Scroll blit (CMD_SCROLL_HINT, SDF Sterbenz exactness, overlays, UI scroll/table)" begin
+        @test sizeof(DrawCommand) == 36
+        @test Integer(Strata.CMD_SCROLL_HINT) == 0x16
+
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_c = Framebuffer(480, 360)
+        fb_r = Framebuffer(480, 360)
+        cache = LayerCache(fb_c)
+        list = DrawList(2048)
+
+        function build_scroll_scene!(dl::DrawList, sy::Float32; with_glass_and_overlay::Bool = true)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 480f0, 360f0), Fill(rgba(12, 18, 32)))
+            draw!(dl, RoundedRect(20f0, 20f0, 440f0, 320f0, 8f0), Fill(rgba(22, 30, 48)))
+            draw!(dl, RoundedRect(20f0, 20f0, 440f0, 320f0, 8f0), Stroke(rgba(60, 90, 140), 1f0))
+            set_clip!(dl, 21f0, 21f0, 438f0, 318f0)
+            begin_scroll_hint!(dl, UInt32(101), Rect(21f0, 21f0, 438f0, 318f0), 0f0, sy)
+            for row in 0:39
+                ry = 24f0 + Float32(row) * 28f0 - sy
+                (ry + 28f0 < 20f0 || ry > 345f0) && continue
+                bg_r = (row % 2 == 0) ? rgba(28, 38, 60) : rgba(24, 34, 52)
+                draw!(dl, Rect(26f0, ry, 428f0, 24f0), Fill(bg_r))
+                draw_sdf_text!(dl, atlas, 34f0, ry + 18f0, "Row 0123456789 ABC", 14f0, rgba(235, 240, 250))
+                if with_glass_and_overlay && row % 5 == 0
+                    draw!(dl, RoundedRect(280f0, ry + 2f0, 120f0, 20f0, 4f0),
+                          GradientFill(rgba(60, 100, 180, 200), rgba(30, 50, 100, 200), 0.4f0, true))
+                    draw!(dl, DropShadow(280f0, ry + 2f0, 120f0, 20f0, 4f0, 4f0, 0f0, 1f0, 1f0, true),
+                          Fill(rgba(0, 0, 0, 100)))
+                end
+            end
+            end_scroll_hint!(dl, UInt32(101))
+            reset_clip!(dl)
+            if with_glass_and_overlay
+                # Overlay badge overlapping scroll region
+                draw!(dl, RoundedRect(300f0, 140f0, 120f0, 48f0, 6f0), Fill(rgba(20, 120, 200, 210)))
+            end
+        end
+
+        # Cold frame -> FULL
+        build_scroll_scene!(list, 0f0)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # Scroll down & up across power-of-2 boundaries -> SCROLL_BLIT, 0-pixel mismatch
+        for sy in (12f0, 24f0, 36f0, 60f0, 96f0, 132f0, 168f0, 144f0, 108f0, 72f0, 36f0, 0f0)
+            build_scroll_scene!(list, sy)
+            execute_cached!(fb_c, list, atlas, cache)
+            clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+            @test fb_c.pixels == fb_r.pixels
+        end
+        @test layer_cache_stats(cache).scroll_blit_frames == UInt64(12)
+
+        # Non-integer dy falls back safely with 0-pixel mismatch
+        build_scroll_scene!(list, 12.5f0)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # Full Strata UI begin_scroll! / end_scroll! and begin_table! / table_row! / end_table!
+        fb_ui_c = Framebuffer(640, 400)
+        fb_ui_r = Framebuffer(640, 400)
+        ui_cache = LayerCache(fb_ui_c)
+        ui_list = DrawList(4096)
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        cols = [TableColumn("ID"; width = 80f0), TableColumn("Name"; width = 180f0), TableColumn("Value"; width = 120f0)]
+        tbl_st = TableState()
+        tbl_id = widget_id("scroll_tbl")
+        row_cells = ["R", "Item", "1.23"]
+
+        function run_ui_table_frame!(dl::DrawList, wy::Float32)
+            inp.mouse_x = 200f0; inp.mouse_y = 200f0
+            inp.wheel_y = wy
+            reset!(dl)
+            begin_frame!(ui, Rect(0f0, 0f0, 640f0, 400f0), 0.016f0)
+            begin_vstack!(ui; padding = Edges(12f0), gap = 8f0, weight = 1f0)
+            ui_label!(ui, "Scrollable Table"; bold = true)
+            vis = begin_table!(ui, tbl_id, tbl_st, cols, 200)
+            for r in vis
+                table_row!(ui, tbl_id, tbl_st, r, row_cells, cols)
+            end
+            end_table!(ui, 200, vis)
+            end_container!(ui)
+            end_frame!(ui, dl)
+        end
+
+        run_ui_table_frame!(ui_list, 0f0)
+        execute_cached!(fb_ui_c, ui_list, atlas, ui_cache, rgba(12, 18, 32))
+        clear!(fb_ui_r, rgba(12, 18, 32)); execute!(fb_ui_r, ui_list, atlas)
+        @test fb_ui_c.pixels == fb_ui_r.pixels
+
+        for wy in (-1f0, -1f0, -1f0, 1f0, 1f0)
+            run_ui_table_frame!(ui_list, wy)
+            execute_cached!(fb_ui_c, ui_list, atlas, ui_cache, rgba(12, 18, 32))
+            clear!(fb_ui_r, rgba(12, 18, 32)); execute!(fb_ui_r, ui_list, atlas)
+            @test fb_ui_c.pixels == fb_ui_r.pixels
+        end
+        @test layer_cache_stats(ui_cache).scroll_blit_frames >= UInt64(4)
+
+        # 0 B/frame steady-state allocation & zero dynamic dispatch for scroll blit
+        build_scroll_scene!(list, 40f0; with_glass_and_overlay = false)
+        execute_cached!(fb_c, list, atlas, cache)
+        build_scroll_scene!(list, 64f0; with_glass_and_overlay = false)
+        @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
+        assert_zero_dynamic_dispatch(begin_scroll_hint!, (DrawList, UInt32, Rect, Float32, Float32))
+        assert_zero_dynamic_dispatch(end_scroll_hint!, (DrawList, UInt32))
     end
 end

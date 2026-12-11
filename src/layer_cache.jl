@@ -1,8 +1,9 @@
-# CPU Raster Layer Cache (ADR-0017, tracking issue #79).
+# CPU Raster Layer Cache (ADR-0017, ADR-0018, tracking issues #79, #80).
 #
-# Accelerates repeated CPU software rasterization (`execute_cached!`) via a 4-mode
-# hierarchy: UNCHANGED -> DIRTY -> PREFIX -> FULL, with zero steady-state allocations
-# (`0 B/frame`), zero dynamic dispatch, and bit-exact parity with `execute!`.
+# Accelerates repeated CPU software rasterization (`execute_cached!`) via a 5-mode
+# hierarchy: UNCHANGED -> SCROLL_BLIT -> DIRTY -> PREFIX -> FULL, with zero
+# steady-state allocations (`0 B/frame`), zero dynamic dispatch, and bit-exact
+# parity with `execute!`.
 
 const _LAYER_CACHE_MERGE_GAP = Int32(16)
 const _LAYER_CACHE_MAX_DIRTY = Int32(24)
@@ -18,6 +19,7 @@ Immutable `isbits` statistics snapshot returned by [`layer_cache_stats`](@ref) (
 # Fields
 - `total_frames::UInt64`: total calls to [`execute_cached!`](@ref) since creation or [`reset!`](@ref).
 - `unchanged_frames::UInt64`: frames short-circuited with zero rasterization work.
+- `scroll_blit_frames::UInt64`: frames accelerated via scroll-region pixel blit + strip repaint.
 - `dirty_frames::UInt64`: frames replayed only inside merged dirty rectangles.
 - `prefix_frames::UInt64`: frames restored from the cached static-backdrop prefix snapshot.
 - `full_frames::UInt64`: frames executed as a full raster pass.
@@ -27,6 +29,7 @@ Immutable `isbits` statistics snapshot returned by [`layer_cache_stats`](@ref) (
 struct LayerCacheStats
     total_frames::UInt64
     unchanged_frames::UInt64
+    scroll_blit_frames::UInt64
     dirty_frames::UInt64
     prefix_frames::UInt64
     full_frames::UInt64
@@ -90,6 +93,7 @@ mutable struct LayerCache
     valid::Bool
     total_frames::UInt64
     unchanged_frames::UInt64
+    scroll_blit_frames::UInt64
     dirty_frames::UInt64
     prefix_frames::UInt64
     full_frames::UInt64
@@ -112,7 +116,7 @@ function LayerCache(; width::Int = 0, height::Int = 0, cmd_cap::Int = 4096, back
         _EMPTY_LAYER_ATLAS, Int32(0), Int32(0), 0.0f0, 0.0f0, false, false, false, UInt32(0),
         prefix_pix, Int32(0), false, _EMPTY_CLIP, _EMPTY_CLIP, false, bd,
         dirty, Vector{ClipRect}(undef, cap), falses(cap),
-        false, UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), Int32(0),
+        false, UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), Int32(0),
     )
 end
 
@@ -131,6 +135,7 @@ Return the current [`LayerCacheStats`](@ref) snapshot for `cache` (`0 B` allocat
     return LayerCacheStats(
         cache.total_frames,
         cache.unchanged_frames,
+        cache.scroll_blit_frames,
         cache.dirty_frames,
         cache.prefix_frames,
         cache.full_frames,
@@ -151,6 +156,7 @@ function reset!(cache::LayerCache)::Nothing
     cache.last_clear_argb = UInt32(0)
     cache.total_frames = UInt64(0)
     cache.unchanged_frames = UInt64(0)
+    cache.scroll_blit_frames = UInt64(0)
     cache.dirty_frames = UInt64(0)
     cache.prefix_frames = UInt64(0)
     cache.full_frames = UInt64(0)
@@ -193,6 +199,36 @@ function _layer_fill_rect!(dst::Vector{UInt32}, fb_w::Int32, r::ClipRect, opaque
         row_off = y * w
         @simd for x in x0:x1
             dst[row_off + x + 1] = opaque_argb
+        end
+    end
+    return nothing
+end
+
+function _layer_scroll_blit!(pixels::Vector{UInt32}, fb_w::Int32, r::ClipRect, dy::Int32)::Nothing
+    (r.x0 >= r.x1 || r.y0 >= r.y1 || dy == Int32(0)) && return nothing
+    h = Int(r.y1 - r.y0)
+    d = Int(dy)
+    abs(d) >= h && return nothing
+    w = Int(fb_w)
+    x0 = Int(r.x0)
+    x1 = Int(r.x1) - 1
+    y0 = Int(r.y0)
+    y1 = Int(r.y1)
+    if d > 0
+        @inbounds for y in y0:(y1 - d - 1)
+            dst_off = y * w
+            src_off = (y + d) * w
+            @simd for x in x0:x1
+                pixels[dst_off + x + 1] = pixels[src_off + x + 1]
+            end
+        end
+    else
+        @inbounds for y in (y1 - 1):-1:(y0 - d)
+            dst_off = y * w
+            src_off = (y + d) * w
+            @simd for x in x0:x1
+                pixels[dst_off + x + 1] = pixels[src_off + x + 1]
+            end
         end
     end
     return nothing
@@ -442,6 +478,8 @@ function _cmd_bounds(cmd::DrawCommand, atlas::SDFFontAtlas, fb_w::Int32, fb_h::I
         x1 = _clamp_i32_ceil_inf(scx + shx + pad, x0, fb_w)
         y1 = _clamp_i32_ceil_inf(scy + shy + pad, y0, fb_h)
         return (true, ClipRect(x0, y0, x1, y1))
+    elseif k == CMD_SCROLL_HINT
+        return (true, _EMPTY_CLIP)
     else
         # Clip commands or unknown CmdKind have no standalone dirty bounds
         return (false, _EMPTY_CLIP)
@@ -881,7 +919,513 @@ function _ensure_bounds_cap!(cache::LayerCache, n::Int)::Nothing
 end
 
 # ---------------------------------------------------------------------------
-# Main 4-mode cached executor
+# Scroll-blit acceleration (ADR-0018, tracking issue #80)
+# ---------------------------------------------------------------------------
+
+@inline function _shift_rect_y(r::ClipRect, delta_y::Int32, clamp_r::ClipRect)::ClipRect
+    (r.x0 >= r.x1 || r.y0 >= r.y1) && return _EMPTY_CLIP
+    return _intersect_clip(ClipRect(r.x0, r.y0 + delta_y, r.x1, r.y1 + delta_y), clamp_r)
+end
+
+@inline function _cmd_shifted_exact(a::DrawCommand, b::DrawCommand, dy::Float32,
+                                    atlas::SDFFontAtlas, tex_changed::Vector{Bool}, max_tc::Int)::Bool
+    k = b.kind
+    a.kind == k || return false
+    a.color === b.color || return false
+    a.extra == b.extra || return false
+    a._pad1 == b._pad1 || return false
+    a._pad2 == b._pad2 || return false
+    dy64 = Float64(dy)
+
+    if k == CMD_FILL_RECT
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.p3 === b.p3 &&
+               a.p4 === b.p4 && a.p5 === b.p5 && a.aux === b.aux &&
+               floor(b.p1 + 0.5f0) === (floor(a.p1 + 0.5f0) - dy) &&
+               floor(b.p1 + b.p3 + 0.5f0) === (floor(a.p1 + a.p3 + 0.5f0) - dy)
+    elseif k == CMD_STROKE_RECT
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.p3 === b.p3 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64 &&
+               floor(b.p1 + 0.5f0) === (floor(a.p1 + 0.5f0) - dy) &&
+               floor(b.p1 + b.p3 + 0.5f0) === (floor(a.p1 + a.p3 + 0.5f0) - dy) &&
+               floor(b.p1 + b.aux + 0.5f0) === (floor(a.p1 + a.aux + 0.5f0) - dy) &&
+               floor(b.p1 + b.p3 - b.aux + 0.5f0) === (floor(a.p1 + a.p3 - a.aux + 0.5f0) - dy)
+    elseif k == CMD_FILL_ROUNDED_RECT || k == CMD_STROKE_ROUNDED_RECT || k == CMD_BLUR_BACKDROP
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.p3 === b.p3 &&
+               a.p4 === b.p4 && a.p5 === b.p5 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64 &&
+               (Float64(a.p1 + a.p3) - Float64(b.p1 + b.p3)) === dy64 &&
+               (Float64(a.p1 + a.p3 * 0.5f0) - Float64(b.p1 + b.p3 * 0.5f0)) === dy64
+    elseif k == CMD_FILL_CIRCLE || k == CMD_STROKE_CIRCLE
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64
+    elseif k == CMD_STROKE_LINE
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64 &&
+               (Float64(a.p3) - Float64(b.p3)) === dy64
+    elseif k == CMD_GLYPH
+        return a.p0 === b.p0 && a.aux === b.aux &&
+               floor(b.p1 + 0.5f0) === (floor(a.p1 + 0.5f0) - dy)
+    elseif k == CMD_SDF_GLYPH
+        (a.p0 === b.p0 && a.aux === b.aux && (Float64(a.p1) - Float64(b.p1)) === dy64) || return false
+        (!atlas.loaded || b.aux <= 0.0f0 || atlas.base_px <= 0.0f0) && return true
+        m = glyph_metric(atlas, b.extra, b._pad1)
+        !m.valid && return true
+        sc = b.aux / atlas.base_px
+        by_sc = m.bearing_y * sc
+        gy0_1 = a.p1 - by_sc
+        gy0_2 = b.p1 - by_sc
+        gh = Float32(m.ph) * sc
+        return (Float64(gy0_1) - Float64(gy0_2)) === dy64 &&
+               ceil(gy0_2 + gh) === (ceil(gy0_1 + gh) - dy) &&
+               gy0_1 >= max(gh, 2.0f0) && gy0_2 >= max(gh, 2.0f0)
+    elseif k == CMD_IMAGE_QUAD || k == CMD_SPRITE_QUAD
+        slot = Int(b.extra) | (Int(b._pad1) << 8)
+        if 1 <= slot <= max_tc && @inbounds(tex_changed[slot])
+            return false
+        end
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.p3 === b.p3 &&
+               a.p4 === b.p4 && a.p5 === b.p5 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64 &&
+               (Float64(a.p1 + a.p3) - Float64(b.p1 + b.p3)) === dy64
+    elseif k == CMD_FILL_GRADIENT_RECT || k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+        (b._pad1 & GLASS_FLAG_DITHER) == 0x00 || return false
+        return a.p0 === b.p0 && a.p2 === b.p2 && a.p3 === b.p3 &&
+               a.p4 === b.p4 && a.p5 === b.p5 && a.aux === b.aux &&
+               (Float64(a.p1) - Float64(b.p1)) === dy64 &&
+               (Float64(a.p1 + a.p3) - Float64(b.p1 + b.p3)) === dy64 &&
+               (Float64(a.p1 + a.p3 * 0.5f0) - Float64(b.p1 + b.p3 * 0.5f0)) === dy64
+    end
+    return false
+end
+
+@inline function _cmd_shifted_pos_match(a::DrawCommand, b::DrawCommand, dy::Float32)::Bool
+    k = b.kind
+    (a.kind == k && !_is_clip_cmd(k) && k != CMD_SCROLL_HINT) || return false
+    (a.p0 === b.p0 && a.p2 === b.p2 && a.extra == b.extra && a._pad1 == b._pad1) || return false
+    if k == CMD_GLYPH
+        return floor(b.p1 + 0.5f0) === (floor(a.p1 + 0.5f0) - dy)
+    end
+    return abs((b.p1 + dy) - a.p1) <= 1.0f-3
+end
+
+function _find_moved_scroll_hint(cmds::Vector{DrawCommand}, n::Int,
+                                 prev::Vector{DrawCommand}, n_prev::Int,
+                                 fb_w::Int32, fb_h::Int32,
+                                 full_clip::ClipRect)::Tuple{Bool, Int, Int, Int, Int, ClipRect, Float32, Int32}
+    found = false
+    c_lo = 0; c_hi = 0; p_lo = 0; p_hi = 0
+    best_R = _EMPTY_CLIP
+    best_dy = 0.0f0
+    best_dy_i = Int32(0)
+
+    rc_c = full_clip; rclip_c = full_clip; has_rc_c = false
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        ok_c, rc_c, rclip_c, has_rc_c, eff_c, _ = _step_clip(cmd, rc_c, rclip_c, has_rc_c, fb_w, fb_h, full_clip)
+        ok_c || return (false, 0, 0, 0, 0, _EMPTY_CLIP, 0.0f0, Int32(0))
+        if cmd.kind == CMD_SCROLL_HINT && cmd.extra == SCROLL_HINT_BEGIN
+            rid = cmd.color.argb
+            rid == UInt32(0) && continue
+            # Find matching END in cmds
+            hi = 0
+            for j in (i + 1):n
+                cj = cmds[j]
+                if cj.kind == CMD_SCROLL_HINT && cj.color.argb == rid && cj.extra == SCROLL_HINT_END
+                    hi = j
+                    break
+                end
+            end
+            hi == 0 && continue
+
+            # Find unique matching BEGIN/END in prev
+            plo = 0; phi = 0
+            rc_p = full_clip; rclip_p = full_clip; has_rc_p = false
+            eff_p_match = full_clip
+            dup = false
+            for j in 1:n_prev
+                pj = prev[j]
+                ok_p, rc_p, rclip_p, has_rc_p, eff_p, _ = _step_clip(pj, rc_p, rclip_p, has_rc_p, fb_w, fb_h, full_clip)
+                ok_p || return (false, 0, 0, 0, 0, _EMPTY_CLIP, 0.0f0, Int32(0))
+                if pj.kind == CMD_SCROLL_HINT && pj.color.argb == rid && pj.extra == SCROLL_HINT_BEGIN
+                    if plo != 0
+                        dup = true; break
+                    end
+                    plo = j
+                    eff_p_match = eff_p
+                end
+            end
+            (dup || plo == 0) && continue
+            for j in (plo + 1):n_prev
+                pj = prev[j]
+                if pj.kind == CMD_SCROLL_HINT && pj.color.argb == rid && pj.extra == SCROLL_HINT_END
+                    phi = j
+                    break
+                end
+            end
+            phi == 0 && continue
+
+            pc = prev[plo]
+            if pc.p0 === cmd.p0 && pc.p1 === cmd.p1 && pc.p2 === cmd.p2 && pc.p3 === cmd.p3 &&
+               pc.p4 === cmd.p4 && eff_p_match == eff_c && pc.p5 !== cmd.p5
+                found && return (false, 0, 0, 0, 0, _EMPTY_CLIP, 0.0f0, Int32(0))
+                dy = cmd.p5 - pc.p5
+                (isfinite(dy) && floor(dy) == dy && abs(dy) <= Float32(fb_h)) || return (false, 0, 0, 0, 0, _EMPTY_CLIP, 0.0f0, Int32(0))
+                dy_i = unsafe_trunc(Int32, dy)
+                R = _intersect_clip(_rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, fb_w, fb_h), eff_c)
+                if dy_i == Int32(0) || abs(dy_i) >= (R.y1 - R.y0)
+                    return (false, 0, 0, 0, 0, _EMPTY_CLIP, 0.0f0, Int32(0))
+                end
+                found = true
+                c_lo = i; c_hi = hi; p_lo = plo; p_hi = phi
+                best_R = R; best_dy = dy; best_dy_i = dy_i
+            end
+        end
+    end
+    return (found, c_lo, c_hi, p_lo, p_hi, best_R, best_dy, best_dy_i)
+end
+
+function _check_scroll_bg_invariance(cmds::Vector{DrawCommand}, cur_lo::Int,
+                                     B_in::ClipRect, atlas::SDFFontAtlas,
+                                     fb_w::Int32, fb_h::Int32,
+                                     full_clip::ClipRect)::Tuple{Bool, ClipRect}
+    B = B_in
+    rc = full_clip; rclip = full_clip; has_rc = false
+    @inbounds for i in 1:(cur_lo - 1)
+        cmd = cmds[i]
+        ok, rc, rclip, has_rc, eff, is_clip = _step_clip(cmd, rc, rclip, has_rc, fb_w, fb_h, full_clip)
+        ok || return (false, _EMPTY_CLIP)
+        (is_clip || cmd.kind == CMD_SCROLL_HINT) && continue
+        has_b, br = _cmd_bounds(cmd, atlas, fb_w, fb_h)
+        has_b || return (false, _EMPTY_CLIP)
+        cr = _intersect_clip(br, eff)
+        _rects_overlap(cr, B) || continue
+        k = cmd.kind
+        if k == CMD_FILL_RECT
+            y0_r = floor(cmd.p1 + 0.5f0)
+            y1_r = floor(cmd.p1 + cmd.p3 + 0.5f0)
+            (y0_r <= Float32(B.y0) && y1_r >= Float32(B.y1)) || return (false, _EMPTY_CLIP)
+        elseif k == CMD_FILL_ROUNDED_RECT || k == CMD_STROKE_ROUNDED_RECT || k == CMD_BLUR_BACKDROP
+            rad_raw = (k == CMD_STROKE_ROUNDED_RECT) ? cmd.p4 : cmd.aux
+            rad = clamp(_glass_mag(rad_raw), 0.0f0, min(cmd.p2 * 0.5f0, cmd.p3 * 0.5f0))
+            extra_pad = (k == CMD_STROKE_ROUNDED_RECT) ? (_glass_mag(cmd.aux) * 0.5f0 + 1.5f0) : 1.0f0
+            new_y0 = max(B.y0, _clamp_i32_ceil_inf(cmd.p1 + rad + extra_pad, B.y0, B.y1))
+            new_y1 = min(B.y1, _clamp_i32_floor_inf(cmd.p1 + cmd.p3 - rad - extra_pad, new_y0, B.y1))
+            B = ClipRect(B.x0, new_y0, B.x1, new_y1)
+            (B.y0 >= B.y1) && return (false, _EMPTY_CLIP)
+        elseif k == CMD_STROKE_RECT
+            sw = cmd.aux
+            new_y0 = max(B.y0, _clamp_i32_ceil_inf(cmd.p1 + sw + 1.0f0, B.y0, B.y1))
+            new_y1 = min(B.y1, _clamp_i32_floor_inf(cmd.p1 + cmd.p3 - sw - 1.0f0, new_y0, B.y1))
+            B = ClipRect(B.x0, new_y0, B.x1, new_y1)
+            (B.y0 >= B.y1) && return (false, _EMPTY_CLIP)
+        else
+            return (false, _EMPTY_CLIP)
+        end
+    end
+    return (true, B)
+end
+
+function _try_scroll_blit!(cache::LayerCache, fb::Framebuffer, list::DrawList,
+                          atlas::SDFFontAtlas, replay_start::Int,
+                          init_rc::ClipRect, init_rclip::ClipRect, init_has_rclip::Bool,
+                          use_clear::Bool, clear_argb::UInt32, max_tc::Int)::Bool
+    n = Int(list.count)
+    n_prev = Int(cache.prev_count)
+    cmds = list.commands
+    prev = cache.prev_cmds
+    tex_changed = cache.tex_changed
+    fb_w = fb.width
+    fb_h = fb.height
+    full_clip = ClipRect(Int32(0), Int32(0), fb_w, fb_h)
+
+    found, c_lo, c_hi, p_lo, p_hi, R, dy, dy_i = _find_moved_scroll_hint(cmds, n, prev, n_prev, fb_w, fb_h, full_clip)
+    (found && c_lo >= replay_start && p_lo >= replay_start) || return false
+
+    # Pre-scroll region: must have identical command count or no changes overlapping R
+    rects = cache.dirty_rects
+    count = Int32(0)
+    collapsed = false
+
+    p_lo == c_lo || return false
+    rc_pre = init_rc; rclip_pre = init_rclip; has_rc_pre = init_has_rclip
+    @inbounds for i in replay_start:(c_lo - 1)
+        a = prev[i]
+        b = cmds[i]
+        ok_b, rc_pre, rclip_pre, has_rc_pre, eff_b, is_clip_b =
+            _step_clip(b, rc_pre, rclip_pre, has_rc_pre, fb_w, fb_h, full_clip)
+        ok_b || return false
+        _cmd_equiv(a, b, tex_changed, max_tc) && continue
+        (_is_clip_cmd(a.kind) || is_clip_b || a.kind == CMD_SCROLL_HINT || b.kind == CMD_SCROLL_HINT) && return false
+        ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+        ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+        (ok1 && ok2) || return false
+        cr1 = _intersect_clip(r1, eff_b)
+        cr2 = _intersect_clip(r2, eff_b)
+        (_rects_overlap(cr1, R) || _rects_overlap(cr2, R)) && return false
+        count, collapsed = _add_dirty_rect!(rects, count, collapsed, cr1)
+        count, collapsed = _add_dirty_rect!(rects, count, collapsed, cr2)
+    end
+    exit_rc = rc_pre; exit_rclip = rclip_pre; exit_has_rc = has_rc_pre
+    exit_eff = exit_has_rc ? _intersect_clip(exit_rc, exit_rclip) : exit_rc
+
+    # Ensure every pre-scroll command overlapping B is vertically translation-invariant
+    bg_ok, B = _check_scroll_bg_invariance(cmds, c_lo, R, atlas, fb_w, fb_h, full_clip)
+    (bg_ok && (B.y1 - B.y0) > abs(dy_i)) || return false
+
+    if dy_i > Int32(0)
+        B_src = ClipRect(B.x0, B.y0 + dy_i, B.x1, B.y1)
+        B_dst = ClipRect(B.x0, B.y0, B.x1, B.y1 - dy_i)
+        exposed = ClipRect(B.x0, B.y1 - dy_i, B.x1, B.y1)
+    else
+        B_src = ClipRect(B.x0, B.y0, B.x1, B.y1 + dy_i)
+        B_dst = ClipRect(B.x0, B.y0 - dy_i, B.x1, B.y1)
+        exposed = ClipRect(B.x0, B.y0, B.x1, B.y0 - dy_i)
+    end
+    count, collapsed = _add_dirty_rect!(rects, count, collapsed, exposed)
+    if B.y0 > R.y0
+        count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(R.x0, R.y0, R.x1, B.y0))
+    end
+    if B.y1 < R.y1
+        count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(R.x0, B.y1, R.x1, R.y1))
+    end
+
+    # Verify no nested clip changes inside the scroll region
+    @inbounds for i in (p_lo + 1):(p_hi - 1)
+        _is_clip_cmd(prev[i].kind) && return false
+    end
+    @inbounds for i in (c_lo + 1):(c_hi - 1)
+        _is_clip_cmd(cmds[i].kind) && return false
+    end
+
+    # Align commands inside (p_lo+1):(p_hi-1) and (c_lo+1):(c_hi-1)
+    has_prev_inner = (p_lo + 1) <= (p_hi - 1)
+    has_cur_inner = (c_lo + 1) <= (c_hi - 1)
+    if has_prev_inner && has_cur_inner
+        a_anchor = 0; b_anchor = 0
+        tried = 0
+        @inbounds for ib in (c_lo + 1):(c_hi - 1)
+            cb_cmd = cmds[ib]
+            cb_cmd.kind == CMD_SCROLL_HINT && continue
+            ok_b, r_b = _cmd_bounds(cb_cmd, atlas, fb_w, fb_h)
+            ok_b || return false
+            _rects_overlap(_intersect_clip(r_b, R), B_dst) || continue
+            tried += 1
+            for ia in (p_lo + 1):(p_hi - 1)
+                if _cmd_shifted_pos_match(prev[ia], cb_cmd, dy)
+                    # Prefer 2-command confirmation if another command follows
+                    if ib + 1 < c_hi && ia + 1 < p_hi && !_cmd_shifted_pos_match(prev[ia + 1], cmds[ib + 1], dy)
+                        continue
+                    end
+                    a_anchor = ia; b_anchor = ib
+                    break
+                end
+            end
+            a_anchor > 0 && break
+            tried >= 8 && break
+        end
+        # Fallback to single-command anchor if no 2-command anchor was found
+        if a_anchor == 0
+            tried = 0
+            @inbounds for ib in (c_lo + 1):(c_hi - 1)
+                cb_cmd = cmds[ib]
+                cb_cmd.kind == CMD_SCROLL_HINT && continue
+                ok_b, r_b = _cmd_bounds(cb_cmd, atlas, fb_w, fb_h)
+                ok_b || return false
+                _rects_overlap(_intersect_clip(r_b, R), B_dst) || continue
+                tried += 1
+                for ia in (p_lo + 1):(p_hi - 1)
+                    if _cmd_shifted_pos_match(prev[ia], cb_cmd, dy)
+                        a_anchor = ia; b_anchor = ib
+                        break
+                    end
+                end
+                a_anchor > 0 && break
+                tried >= 8 && break
+            end
+        end
+        a_anchor == 0 && return false
+
+        a_start = a_anchor; b_start = b_anchor
+        @inbounds while a_start > (p_lo + 1) && b_start > (c_lo + 1)
+            if _cmd_shifted_pos_match(prev[a_start - 1], cmds[b_start - 1], dy)
+                a_start -= 1; b_start -= 1
+            else
+                break
+            end
+        end
+
+        # Unmatched head in prev -> shift old bounds into B_dst
+        @inbounds for ia in (p_lo + 1):(a_start - 1)
+            a = prev[ia]
+            a.kind == CMD_SCROLL_HINT && continue
+            ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+            ok1 || return false
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(r1, B_src), -dy_i, B_dst))
+        end
+        # Unmatched head in cmds -> new bounds in R
+        @inbounds for ib in (c_lo + 1):(b_start - 1)
+            b = cmds[ib]
+            b.kind == CMD_SCROLL_HINT && continue
+            ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+            ok2 || return false
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, R))
+        end
+
+        # Lockstep aligned span
+        ia = a_start; ib = b_start
+        @inbounds while ia < p_hi && ib < c_hi
+            a = prev[ia]; b = cmds[ib]
+            if !_cmd_shifted_exact(a, b, dy, atlas, tex_changed, max_tc)
+                ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+                ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+                (ok1 && ok2) || return false
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(r1, B_src), -dy_i, B_dst))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, R))
+            end
+            ia += 1; ib += 1
+        end
+
+        # Unmatched tails
+        @inbounds while ia < p_hi
+            a = prev[ia]
+            if a.kind != CMD_SCROLL_HINT
+                ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+                ok1 || return false
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(r1, B_src), -dy_i, B_dst))
+            end
+            ia += 1
+        end
+        @inbounds while ib < c_hi
+            b = cmds[ib]
+            if b.kind != CMD_SCROLL_HINT
+                ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+                ok2 || return false
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, R))
+            end
+            ib += 1
+        end
+    elseif has_prev_inner
+        @inbounds for ia in (p_lo + 1):(p_hi - 1)
+            a = prev[ia]
+            a.kind == CMD_SCROLL_HINT && continue
+            ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+            ok1 || return false
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(r1, B_src), -dy_i, B_dst))
+        end
+    elseif has_cur_inner
+        @inbounds for ib in (c_lo + 1):(c_hi - 1)
+            b = cmds[ib]
+            b.kind == CMD_SCROLL_HINT && continue
+            ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+            ok2 || return false
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, R))
+        end
+    end
+
+    # Post-scroll region: diff changes AND protect any overlay/scrollbar overlapping B
+    n_post_p = n_prev - p_hi
+    n_post_c = n - c_hi
+    if n_post_p == n_post_c
+        rc_a = exit_rc; rclip_a = exit_rclip; has_rc_a = exit_has_rc
+        rc_b = exit_rc; rclip_b = exit_rclip; has_rc_b = exit_has_rc
+        @inbounds for k in 1:n_post_c
+            a = prev[p_hi + k]
+            b = cmds[c_hi + k]
+            ok_a, rc_a, rclip_a, has_rc_a, eff_a, is_ca = _step_clip(a, rc_a, rclip_a, has_rc_a, fb_w, fb_h, full_clip)
+            ok_b, rc_b, rclip_b, has_rc_b, eff_b, is_cb = _step_clip(b, rc_b, rclip_b, has_rc_b, fb_w, fb_h, full_clip)
+            (ok_a && ok_b) || return false
+            if !is_ca && a.kind != CMD_SCROLL_HINT
+                ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+                ok1 || return false
+                cr1 = _intersect_clip(r1, eff_a)
+                if _rects_overlap(cr1, B_src)
+                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(cr1, B_src), -dy_i, B_dst))
+                end
+                if !_cmd_equiv(a, b, tex_changed, max_tc) || eff_a != eff_b
+                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, cr1)
+                end
+            end
+            if !is_cb && b.kind != CMD_SCROLL_HINT
+                ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+                ok2 || return false
+                cr2 = _intersect_clip(r2, eff_b)
+                if _rects_overlap(cr2, B) || !_cmd_equiv(a, b, tex_changed, max_tc) || eff_a != eff_b
+                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, cr2)
+                end
+            end
+        end
+    else
+        rc_a = exit_rc; rclip_a = exit_rclip; has_rc_a = exit_has_rc
+        @inbounds for ia in (p_hi + 1):n_prev
+            a = prev[ia]
+            ok_a, rc_a, rclip_a, has_rc_a, eff_a, is_ca = _step_clip(a, rc_a, rclip_a, has_rc_a, fb_w, fb_h, full_clip)
+            ok_a || return false
+            (is_ca || a.kind == CMD_SCROLL_HINT) && continue
+            ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+            ok1 || return false
+            cr1 = _intersect_clip(r1, eff_a)
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _shift_rect_y(_intersect_clip(cr1, B_src), -dy_i, B_dst))
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, cr1)
+        end
+        rc_b = exit_rc; rclip_b = exit_rclip; has_rc_b = exit_has_rc
+        @inbounds for ib in (c_hi + 1):n
+            b = cmds[ib]
+            ok_b, rc_b, rclip_b, has_rc_b, eff_b, is_cb = _step_clip(b, rc_b, rclip_b, has_rc_b, fb_w, fb_h, full_clip)
+            ok_b || return false
+            (is_cb || b.kind == CMD_SCROLL_HINT) && continue
+            ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+            ok2 || return false
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, eff_b))
+        end
+    end
+
+    (count == Int32(1) && @inbounds(rects[1]) == full_clip) && return false
+
+    # Execute scroll blit + dirty-rect strip repaint
+    _layer_scroll_blit!(fb.pixels, fb_w, B, dy_i)
+
+    if count > Int32(0)
+        _ensure_bounds_cap!(cache, n)
+        cb = cache.cmd_bounds
+        chb = cache.cmd_has_bounds
+        rc_cur = init_rc
+        rclip_cur = init_rclip
+        has_rclip_cur = init_has_rclip
+        @inbounds for i in replay_start:n
+            _, rc_cur, rclip_cur, has_rclip_cur, eff_cur, is_clip_cur =
+                _step_clip(cmds[i], rc_cur, rclip_cur, has_rclip_cur, fb_w, fb_h, full_clip)
+            if is_clip_cur
+                chb[i] = false
+                cb[i] = _EMPTY_CLIP
+            else
+                has_b, b_rect = _cmd_bounds(cmds[i], atlas, fb_w, fb_h)
+                chb[i] = has_b
+                cb[i] = has_b ? _intersect_clip(b_rect, eff_cur) : _EMPTY_CLIP
+            end
+        end
+
+        opaque_clear = clear_argb | 0xff000000
+        @inbounds for d in 1:Int(count)
+            dr = rects[d]
+            if cache.prefix_valid
+                _layer_copy_rect!(fb.pixels, cache.prefix_pixels, fb_w, dr)
+            else
+                _layer_fill_rect!(fb.pixels, fb_w, dr, opaque_clear)
+            end
+            _execute_range_clipped!(fb, cmds, replay_start, n, atlas, list.textures, list.tex_count,
+                                    dr, init_rc, init_rclip, init_has_rclip, cb, chb)
+        end
+    end
+
+    _store_frame_state!(cache, fb, list, atlas, use_clear, clear_argb)
+    cache.scroll_blit_frames += UInt64(1)
+    cache.last_dirty_rects = count
+    reset_clip!(fb)
+    return true
+end
+
+# ---------------------------------------------------------------------------
+# Main 5-mode cached executor
 # ---------------------------------------------------------------------------
 
 function _execute_cached_impl!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas,
@@ -948,6 +1492,11 @@ function _execute_cached_impl!(fb::Framebuffer, list::DrawList, atlas::SDFFontAt
         init_rc = cache.prefix_valid ? cache.prefix_rect_clip : full_clip
         init_rclip = cache.prefix_valid ? cache.prefix_rclip : full_clip
         init_has_rclip = cache.prefix_valid ? cache.prefix_has_rclip : false
+
+        if _try_scroll_blit!(cache, fb, list, atlas, replay_start, init_rc, init_rclip, init_has_rclip,
+                             use_clear, clear_argb, max_tc)
+            return nothing
+        end
 
         dirty_ok, dirty_count = _diff_to_dirty_rects!(cache, cmds, n, n_prev, p, s,
                                                       replay_start, init_rc, init_rclip, init_has_rclip,

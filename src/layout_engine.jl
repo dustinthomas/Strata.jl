@@ -2081,6 +2081,11 @@ end
 
 @inline _needs_rect_clip(k::NodeKind)::Bool = (k == NODE_DOCK_PANE || k == NODE_FREE_CANVAS)
 
+@inline function _scroll_hint_id(id::WidgetID)::UInt32
+    h = xor(UInt32(id.raw & 0xffffffff), UInt32(id.raw >> 32))
+    return h == UInt32(0) ? UInt32(1) : h
+end
+
 @inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext)::Nothing
     if n.kind == NODE_SCROLL
         n.id.raw != UInt64(0) && state_update_content_h!(ui.store, n.id, n.value, ui.frame_index)
@@ -2091,6 +2096,9 @@ end
         _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + 1.0f0,
                                     max(n.rect.w - sb_gutter - 2.0f0, 0.0f0),
                                     max(n.rect.h - 2.0f0, 0.0f0)))
+        eff_clip = @inbounds buf.clip_stack[buf.clip_depth]
+        sx = n.tb_idx > Int32(0) ? n.font_size : 0.0f0
+        begin_scroll_hint!(list, _scroll_hint_id(n.id), eff_clip, sx, n.aux)
     elseif n.kind == NODE_MODAL
         draw!(list, ui.viewport, Fill(rgba(0, 0, 0, 150)))
         _emit_layered_shadow!(list, n.rect, n.radius)
@@ -2123,6 +2131,7 @@ end
 
 @inline function _emit_node_exit!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext)::Nothing
     if n.kind == NODE_SCROLL
+        end_scroll_hint!(list, _scroll_hint_id(n.id))
         _pop_clip!(list, buf)
         n.value > n.rect.h + 1.0f0 && _emit_scroll_bar!(list, n, ui.theme)
         n.tb_idx > Int32(0) && Float32(n.tb_idx) > n.rect.w + 1.0f0 && _emit_scroll_bar_h!(list, n, ui.theme)
