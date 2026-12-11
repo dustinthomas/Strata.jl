@@ -1,6 +1,7 @@
 # Portable GPU shader sources (GLSL ES 3.00 for WebGL2 and OpenGL 3.30 Core).
-# Embedded at compile time from `shaders/es300/*.glsl` so trimmed binaries and
-# WasmGC builds perform zero runtime file I/O while keeping a single source of truth.
+# `shaders/es300/*.glsl` are read at compile/include time (recording `Base.include_dependency`
+# for precompile invalidation) so trimmed binaries and WasmGC builds perform zero runtime
+# file I/O while keeping a single source of truth.
 
 @enum GpuShaderKind::UInt8 begin
     GPU_SHADER_MAIN_VERT   = 0x01

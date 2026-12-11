@@ -259,6 +259,7 @@ include("rasterizer.jl")
 include("tiled_rasterizer.jl")
 include("gpu_shaders.jl")
 include("gl_backend.jl")
+include("gpu_export.jl")
 include("png_export.jl")
 include("png_decode.jl")
 # Platform Shell & Demo
@@ -300,6 +301,9 @@ let
     draw_glass!(list, Rect(4.0f0, 4.0f0, 32.0f0, 24.0f0), glass_style(ui.theme))
     execute!(fb, list, atlas)
     tessellate!(mesh, list, atlas, Int32(64), Int32(64))
+    gbuf = GpuExportBuffer(; vcap = 1024, icap = 3072, bcap = 16, byte_cap = 32768)
+    gpu_export_frame!(gbuf, list, atlas, Int32(64), Int32(64))
+    gpu_validate_buffer(gpu_export_bytes(gbuf))
 end
 
 function __init__()
