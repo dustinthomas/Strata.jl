@@ -95,6 +95,8 @@ const _RUNTEST_FILES_PART1 = String[
 const _RUNTEST_FILES_PART2 = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
+    "test_glass.jl",
+    "test_gallery.jl",
 ]
 
 const _RUNTEST_WEIGHTS = Dict{String, Float64}(
@@ -366,6 +368,11 @@ end
             @test mesh.icount > 0
             @test mesh.bcount >= 1
             @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360))) == 0
+            for s in (1.0f0, 1.25f0, 1.5f0)
+                tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)
+                @test mesh.vcount > 0
+                @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)) == 0
+            end
         end
 
         # Scene 1 uses scissor clipping -> must split into >= 3 batches (pre-clip, clipped, post-clip)
@@ -374,6 +381,7 @@ end
         tessellate!(mesh, list, atlas, Int32(640), Int32(360))
         @test mesh.bcount >= 3
         assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32))
+        assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32, Float32, Float32))
     end
 
     @testset "Zero heap allocations in steady-state render loop (all 4 scenes)" begin
@@ -508,7 +516,7 @@ end
         @test !occursin(r"\bFramebuffer\b", strip_comments_and_docstrings("\"\"\"Does not touch Framebuffer.\"\"\"\n#= SDL_Init =#\nx = 1"))
 
         src_dir = normpath(joinpath(@__DIR__, "..", "src"))
-        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
+        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_glass.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
         core_forbidden = (
             ("SDL2_jll", r"\bSDL2_jll\b"),
             ("libsdl2", r"\blibsdl2\b"),

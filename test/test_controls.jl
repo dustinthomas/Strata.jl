@@ -183,4 +183,140 @@ end
     draw_icon!(dl_ref, ICON_REFRESH, 0.0f0, 0.0f0, 24.0f0, rgba(255, 255, 255))
     draw_icon!(dl_dwn, ICON_DOWNLOAD, 0.0f0, 0.0f0, 24.0f0, rgba(255, 255, 255))
     @test dl_ref.count != dl_dwn.count || dl_ref.commands[1:dl_ref.count] != dl_dwn.commands[1:dl_dwn.count]
+
+    @testset "Issue #14: _format_f64_into_buf! clears undo/redo history" begin
+        tb = TextBuffer("10")
+        @test text_buffer_insert_bytes!(tb, collect(codeunits("5")), tb.len)
+        @test text_buffer_insert_bytes!(tb, collect(codeunits("9")), tb.len)
+        @test text_buffer_undo!(tb)
+        @test Strata.edit_history_can_undo(tb.history)
+        @test Strata.edit_history_can_redo(tb.history)
+
+        Strata._format_f64_into_buf!(tb, 42.5, false)
+        @test text_buffer_string(tb) == "42.5"
+        @test !Strata.edit_history_can_undo(tb.history)
+        @test !Strata.edit_history_can_redo(tb.history)
+        @test tb.history.count == Int32(0)
+        @test tb.history.cursor == Int32(0)
+        @test tb.history.slab_used == Int32(0)
+        @test !text_buffer_undo!(tb)
+        @test !text_buffer_redo!(tb)
+        @test text_buffer_string(tb) == "42.5"
+
+        inp_cz = InputState()
+        inp_cz.last_key = KEY_Z
+        inp_cz.key_mod = MOD_CTRL
+        @test !text_buffer_handle_input!(tb, inp_cz)
+        @test text_buffer_string(tb) == "42.5"
+
+        # Non-finite path (NaN) also clears history
+        @test text_buffer_insert_bytes!(tb, collect(codeunits("1")), tb.len)
+        @test Strata.edit_history_can_undo(tb.history)
+        Strata._format_f64_into_buf!(tb, NaN, false)
+        @test text_buffer_string(tb) == "0"
+        @test !Strata.edit_history_can_undo(tb.history)
+        @test !Strata.edit_history_can_redo(tb.history)
+
+        # Subsequent edits still undo cleanly back to "0"
+        tb.cursor = tb.len
+        @test text_buffer_insert_bytes!(tb, collect(codeunits("7")), tb.len)
+        @test text_buffer_string(tb) == "07"
+        @test text_buffer_undo!(tb)
+        @test text_buffer_string(tb) == "0"
+
+        # Zero allocations & zero dynamic dispatch
+        Strata._format_f64_into_buf!(tb, 42.5, false)
+        @test (@allocated Strata._format_f64_into_buf!(tb, 42.5, false)) == 0
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(Strata._format_f64_into_buf!, (TextBuffer, Float64, Bool))
+        end
+
+        # End-to-end ui_spinbox! (KEY_RETURN commit, KEY_ESCAPE revert, stepper commit)
+        sb_inp = InputState()
+        sb_ui = UIContext(empty_sdf_atlas(), sb_inp)
+        sb_dl = DrawList(2048)
+        sb_vp = Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0)
+        sb_st = SpinBoxState(10.0)
+        sb_val = 10.0
+        sb_id = widget_id("sb_14")
+        function _sb14_step!(v::Float64)
+            reset!(sb_dl)
+            begin_frame!(sb_ui, sb_vp, 0.016f0)
+            out_v, _ = ui_spinbox!(sb_ui, sb_id, sb_st, v, -100.0, 1000.0; step = 1.0, width = 180.0f0)
+            end_frame!(sb_ui, sb_dl)
+            return out_v
+        end
+        sb_val = _sb14_step!(sb_val)
+        sb_r = widget_rect(sb_ui, sb_id)
+
+        # 1) Commit via KEY_RETURN after typing + backspace
+        reset_frame_input!(sb_inp)
+        sb_inp.mouse_x = sb_r.x + 12.0f0; sb_inp.mouse_y = sb_r.y + sb_r.h * 0.5f0
+        sb_inp.mouse_clicked = true
+        sb_val = _sb14_step!(sb_val)
+        reset_frame_input!(sb_inp)
+        input_push_text!(sb_inp, "99")
+        sb_val = _sb14_step!(sb_val)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_BACKSPACE
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "9"
+        @test Strata.edit_history_can_undo(sb_st.tb.history)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_RETURN
+        sb_val = _sb14_step!(sb_val)
+        @test sb_val == 9.0
+        @test text_buffer_string(sb_st.tb) == "9"
+        @test !Strata.edit_history_can_undo(sb_st.tb.history)
+        # Refocus spinbox and send Ctrl+Z
+        reset_frame_input!(sb_inp)
+        sb_inp.mouse_x = sb_r.x + 12.0f0; sb_inp.mouse_y = sb_r.y + sb_r.h * 0.5f0
+        sb_inp.mouse_clicked = true
+        sb_val = _sb14_step!(sb_val)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_Z; sb_inp.key_mod = MOD_CTRL
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "9"
+
+        # 2) Revert via KEY_ESCAPE
+        reset_frame_input!(sb_inp)
+        sb_inp.key_mod = MOD_NONE
+        input_push_text!(sb_inp, "123")
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "123"
+        @test Strata.edit_history_can_undo(sb_st.tb.history)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_ESCAPE
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "9"
+        @test !Strata.edit_history_can_undo(sb_st.tb.history)
+        reset_frame_input!(sb_inp)
+        sb_inp.mouse_x = sb_r.x + 12.0f0; sb_inp.mouse_y = sb_r.y + sb_r.h * 0.5f0
+        sb_inp.mouse_clicked = true
+        sb_val = _sb14_step!(sb_val)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_Z; sb_inp.key_mod = MOD_CTRL
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "9"
+
+        # 3) Stepper commit after draft edit
+        reset_frame_input!(sb_inp)
+        sb_inp.key_mod = MOD_NONE
+        input_push_text!(sb_inp, "55")
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "55"
+        @test Strata.edit_history_can_undo(sb_st.tb.history)
+        reset_frame_input!(sb_inp)
+        sb_inp.key_mod = MOD_NONE
+        sb_inp.mouse_x = sb_r.x + sb_r.w - 8.0f0; sb_inp.mouse_y = sb_r.y + 6.0f0
+        sb_inp.mouse_clicked = true
+        sb_val = _sb14_step!(sb_val)
+        @test sb_val == 10.0
+        @test text_buffer_string(sb_st.tb) == "10"
+        @test !Strata.edit_history_can_undo(sb_st.tb.history)
+        reset_frame_input!(sb_inp)
+        sb_inp.last_key = KEY_Z; sb_inp.key_mod = MOD_CTRL
+        sb_val = _sb14_step!(sb_val)
+        @test text_buffer_string(sb_st.tb) == "10"
+    end
 end

@@ -52,6 +52,7 @@
     NODE_MARKDOWN   = 0x2f
     NODE_WRAP       = 0x30
     NODE_SPINNER    = 0x31
+    NODE_GLASS_PANEL = 0x32
 end
 """
     NodeKind
@@ -81,6 +82,7 @@ end
     NODE_DOCK_PANE
     NODE_FREE_CANVAS
     NODE_FREE_ITEM
+    NODE_GLASS_PANEL
 
 Layout node tag (`UInt8` enum) stored inside [`LayoutNode`](@ref).
 """
@@ -88,7 +90,7 @@ NodeKind, NODE_HSTACK, NODE_VSTACK, NODE_ZSTACK, NODE_PANEL,
 NODE_LABEL, NODE_BUTTON, NODE_PROGRESS, NODE_RECT, NODE_SPACER, NODE_METRIC, NODE_TEXT_INPUT,
 NODE_SCROLL, NODE_SPLIT, NODE_CHECKBOX, NODE_TOGGLE, NODE_SLIDER, NODE_DROPDOWN, NODE_TAB_BAR,
 NODE_PLOT, NODE_MODAL, NODE_IMAGE, NODE_HEATMAP, NODE_DOCK_SPACE, NODE_DOCK_PANE,
-NODE_FREE_CANVAS, NODE_FREE_ITEM
+NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL
 
 # Load-time ceiling of `NodeKind`. Values are contiguous from `NODE_HSTACK`, so the
 # dev decoder accepts `UInt8(NODE_HSTACK):UInt8(_NODE_KIND_LAST)`. A kind appended
@@ -100,6 +102,7 @@ const NODE_FLAG_PRESSED    = UInt8(0x02)
 const NODE_FLAG_IS_INT     = UInt8(0x04)
 const NODE_FLAG_MONO       = UInt8(0x04)
 const NODE_FLAG_HAS_BORDER = UInt8(0x08)
+const NODE_FLAG_CLIP       = UInt8(0x08)
 const NODE_FLAG_FOCUSED    = UInt8(0x10)
 const NODE_FLAG_CHECKED    = UInt8(0x20)
 const NODE_FLAG_BOLD       = UInt8(0x20)
@@ -305,6 +308,8 @@ end
     )
 end
 
+const GLASS_STYLE_CAPACITY = Int32(64)
+
 """
     LayoutBuffer(node_cap = 512, str_cap = 512, depth_cap = 64)
 
@@ -338,10 +343,14 @@ mutable struct LayoutBuffer
     code_count::Int32
     dock_spaces::Vector{DockSpace}
     dock_count::Int32
+    glass_styles::Vector{GlassStyle}
+    glass_count::Int32
+    glass_overflow_count::Int32
     disabled_active::Bool
 end
 
-function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 64)
+function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 64;
+                      glass_cap::Int = Int(GLASS_STYLE_CAPACITY))
     nodes = Vector{LayoutNode}(undef, node_cap)
     strings = fill("", str_cap)
     tbs = [TextBuffer(; capacity = 1) for _ in 1:64]
@@ -359,11 +368,12 @@ function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 
     creqs = [CodeEditorRenderReq(CodeBuffer(""; capacity = 16), SYNTAX_NONE, false) for _ in 1:4]
     dspaces = DockSpace[]
     sizehint!(dspaces, 4)
+    gstyles = fill(GlassStyle(), max(glass_cap, 0))
     return LayoutBuffer(nodes, Int32(0), strings, Int32(0), tbs, Int32(0),
                         pstack, Int32(0), cstack, Int32(0), enstack, ecstack,
                         preqs, Int32(0), itexs, Int32(0), hreqs, Int32(0),
                         greqs, Int32(0), cpick, Int32(0), creqs, Int32(0),
-                        dspaces, Int32(0), false)
+                        dspaces, Int32(0), gstyles, Int32(0), Int32(0), false)
 end
 
 """
@@ -384,8 +394,23 @@ Reset all node, string, and auxiliary request counts in `buf` to zero (`0 B` all
     buf.cp_count = Int32(0)
     buf.code_count = Int32(0)
     buf.dock_count = Int32(0)
+    buf.glass_count = Int32(0)
+    buf.glass_overflow_count = Int32(0)
     buf.disabled_active = false
     return nothing
+end
+
+# Store a GlassStyle in the preallocated per-frame table (`0 B/frame`).
+# Returns 0 on capacity overflow so callers deterministically fall back without resizing.
+@inline function _push_glass_style!(buf::LayoutBuffer, style::GlassStyle)::Int32
+    idx = Int(buf.glass_count) + 1
+    if idx > length(buf.glass_styles)
+        buf.glass_overflow_count += Int32(1)
+        return Int32(0)
+    end
+    @inbounds buf.glass_styles[idx] = style
+    buf.glass_count = Int32(idx)
+    return Int32(idx)
 end
 
 """
@@ -1071,7 +1096,7 @@ function _measure_node!(buf::LayoutBuffer, i::Int32, atlas::SDFFontAtlas, theme:
     end
     w, h = if k == NODE_HSTACK || k == NODE_BAR
         _measure_hstack(n, buf.nodes)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
         _measure_vstack(n, buf.nodes)
     elseif k == NODE_GRID
         _measure_grid(n, buf.nodes)
@@ -1305,7 +1330,7 @@ function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
     k = n.kind
     if k == NODE_HSTACK || k == NODE_BAR
         _place_hstack!(buf.nodes, n)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
         _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding))
     elseif k == NODE_GRID
         _place_grid!(buf.nodes, n)
@@ -1535,8 +1560,23 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
     raw_frac = clamp(n.value, 0.0f0, 1.0f0)
     frac = isnan(raw_frac) ? 0.0f0 : raw_frac
-    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, n.font_size - 1.0f0, _dim_disabled(theme.text_muted, dis))
-    draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    val_fs = n.font_size - 1.0f0
+    vcol = _dim_disabled(theme.text, dis)
+    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, val_fs, _dim_disabled(theme.text_muted, dis))
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        if !isfinite(n.aux)
+            lbl = _nonfinite_label(n.aux)
+            lw = measure_text_width(atlas, lbl, val_fs)
+            draw_sdf_text!(list, atlas, r.x + max(r.w - lw, 0.0f0), r.y + 1.0f0, lbl, val_fs, vcol)
+        else
+            r64 = clamp(round(Float64(n.aux)), Float64(typemin(Int32)), Float64(typemax(Int32)))
+            iv = unsafe_trunc(Int32, r64)
+            iv_w = measure_int_width(atlas, iv, val_fs)
+            draw_sdf_int!(list, atlas, r.x + max(r.w - iv_w, 0.0f0), r.y + 1.0f0, iv, val_fs, vcol)
+        end
+    else
+        draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, val_fs, vcol)
+    end
     track_y = r.y + r.h - 13.0f0
     track = RoundedRect(r.x, track_y, r.w, 6.0f0, 3.0f0)
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))
@@ -1966,10 +2006,20 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
     return nothing
 end
 
+@inline function _emit_glass_panel!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, theme::Theme)::Nothing
+    idx = Int(n.tb_idx)
+    style = (idx >= 1 && idx <= Int(buf.glass_count) && idx <= length(buf.glass_styles)) ?
+            (@inbounds buf.glass_styles[idx]) : glass_style(theme)
+    draw_glass!(list, n.rect, style)
+    return nothing
+end
+
 function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
     k = n.kind
     if k == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
+    elseif k == NODE_GLASS_PANEL
+        _emit_glass_panel!(list, buf, n, theme)
     elseif k == NODE_LABEL
         txt = _node_str(buf, n.text_idx)
         is_mono = (n.flags & NODE_FLAG_MONO) != 0x00
@@ -2060,6 +2110,9 @@ end
         _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + ui.theme.panel_header_h,
                                     max(n.rect.w - 2.0f0, 0.0f0),
                                     max(n.rect.h - ui.theme.panel_header_h - 1.0f0, 0.0f0)))
+    elseif n.kind == NODE_GLASS_PANEL
+        _emit_glass_panel!(list, buf, n, ui.theme)
+        (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)
     elseif _needs_rect_clip(n.kind)
         _push_clip!(list, buf, n.rect)
     else
@@ -2075,6 +2128,8 @@ end
         n.tb_idx > Int32(0) && Float32(n.tb_idx) > n.rect.w + 1.0f0 && _emit_scroll_bar_h!(list, n, ui.theme)
     elseif n.kind == NODE_MODAL || n.kind == NODE_POPOVER || n.kind == NODE_PANEL || _needs_rect_clip(n.kind)
         _pop_clip!(list, buf)
+    elseif n.kind == NODE_GLASS_PANEL
+        (n.flags & NODE_FLAG_CLIP) != 0x00 && _pop_clip!(list, buf)
     elseif n.kind == NODE_DOCK_SPACE
         didx = Int(n.tb_idx)
         didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_drag_overlay!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme)

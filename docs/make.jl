@@ -1,6 +1,11 @@
 using Documenter
 using Strata
 
+include(joinpath(@__DIR__, "gallery", "generate_pages.jl"))
+
+const PRETTY_URLS = get(ENV, "CI", "false") == "true"
+const GALLERY_PAGES = generate_gallery_pages!(; prettyurls = PRETTY_URLS)
+
 DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata); recursive = true)
 
 makedocs(
@@ -12,7 +17,7 @@ makedocs(
     doctest = true,
     warnonly = false,
     format = Documenter.HTML(
-        prettyurls = get(ENV, "CI", "false") == "true",
+        prettyurls = PRETTY_URLS,
         canonical = "https://dustinthomas.github.io/Strata.jl/stable",
         edit_link = "master",
         assets = ["assets/custom.css", "assets/custom.js"],
@@ -21,11 +26,16 @@ makedocs(
     ),
     pages = [
         "Home" => "index.md",
+        "Gallery" => [
+            "Showcase Gallery" => "gallery/index.md",
+            GALLERY_PAGES...,
+        ],
         "User Manual" => [
             "Getting Started" => "getting_started.md",
             "Live Editing from the REPL" => "guides/live_editing.md",
             "Windows Setup" => "windows_setup.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
+            "Glassmorphism" => "guides/glassmorphism.md",
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
@@ -57,4 +67,8 @@ makedocs(
 deploydocs(
     repo = "github.com/dustinthomas/Strata.jl.git",
     devbranch = "master",
+    # stable -> newest release, v#.# -> latest patch per minor (0.x), dev -> master
+    versions = ["stable" => "v^", "v#.#", "dev" => "dev"],
+    push_preview = false,
+    forcepush = true,
 )

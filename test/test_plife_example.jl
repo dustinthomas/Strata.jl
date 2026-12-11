@@ -118,4 +118,49 @@ include(joinpath(@__DIR__, "..", "examples", "particle_life", "plife_app.jl"))
         @test snap_end.step_count >= sc_before + 6
         @test any(i -> fb_a.pixels[i] != fb_b.pixels[i], eachindex(fb_a.pixels))
     end
+
+    # Fixed-seed determinism, toroidal wrap, named presets, single-step & 2000-particle 0 B/step
+    c1 = PLifeControl(; seed = UInt32(0x12345678))
+    b1 = SnapshotBridge(PLifeSnapshot(), PLifeSnapshot(), PLifeSnapshot())
+    c2 = PLifeControl(; seed = UInt32(0x12345678))
+    b2 = SnapshotBridge(PLifeSnapshot(), PLifeSnapshot(), PLifeSnapshot())
+    for _ in 1:20
+        step_plife!(b1, c1, 0.016)
+        step_plife!(b2, c2, 0.016)
+    end
+    @test c1.xs == c2.xs
+    @test c1.ys == c2.ys
+    @test c1.vxs == c2.vxs
+    @test c1.vys == c2.vys
+
+    # Toroidal wrap strictly inside [0, PLIFE_W) x [0, PLIFE_H)
+    @test _wrap_coord(-0.5, PLIFE_W) ≈ PLIFE_W - 0.5
+    @test _wrap_coord(PLIFE_W + 0.5, PLIFE_W) ≈ 0.5
+    @test 0.0 <= _wrap_coord(PLIFE_W, PLIFE_W) < PLIFE_W
+    @test 0.0 <= _wrap_coord(-1e-9, PLIFE_H) < PLIFE_H
+
+    # Named presets (1 Symbiosis, 2 Chains, 3 Clusters, 4 Chaos, 6 Snakes)
+    mats = Matrix{Float64}[]
+    for p in (Int32(1), Int32(2), Int32(3), Int32(4), Int32(6))
+        _apply_plife_preset!(c1, p)
+        @test all(isfinite, c1.rules)
+        @test all(v -> -1.0 <= v <= 1.0, c1.rules)
+        push!(mats, copy(c1.rules))
+    end
+    @test length(unique(mats)) == 5
+
+    # Single-step while paused
+    c1.paused[] = true
+    sc_p = c1.step_count
+    c1.step_once[] = true
+    step_plife!(b1, c1, 0.016)
+    @test c1.step_count == sc_p + 1
+    step_plife!(b1, c1, 0.016)
+    @test c1.step_count == sc_p + 1
+    c1.paused[] = false
+
+    # 0 B/step allocation at 2000 particles
+    c1.active_n[] = Int32(2000)
+    step_plife!(b1, c1, 0.016)
+    @test (@allocated step_plife!(b1, c1, 0.016)) == 0
 end

@@ -10,9 +10,9 @@ This page keeps the longer reference material that used to live in the README: t
 
 The same `DrawList` and FreeType TrueType SDF font atlas run on three backends:
 
-- **CPU (`--backend=cpu`)**: Pure-Julia SDF anti-aliased software rasterizer with SWAR ARGB8888 blending.
+- **CPU (`--backend=cpu`)**: Pure-Julia SDF anti-aliased software rasterizer with SWAR ARGB8888 blending, analytic SDF shadows/glow, linear gradients, and deterministic flat-tint fallback for `BackdropBlur`.
 - **Tiled CPU (`--backend=tiled`)**: Cache-friendly horizontal tiles (`-t auto` for multi-core) with pixel parity against the single-thread CPU rasterizer.
-- **OpenGL 3.3 (`--backend=gl`)**: Batched triangle tessellation with 4× MSAA (the window is created again without multisampling if the driver rejects 4×), `glScissor`, and `fwidth` SDF text.
+- **OpenGL 3.3 (`--backend=gl`)**: Batched triangle tessellation with 4× MSAA (the window is created again without multisampling if the driver rejects 4×), pixel-snapped rects/glyphs, ~1 px SDF text smoothing, `glScissor`, `fwidth` SDF text and rounded clips, and Dual Kawase backdrop blur.
 
 `AppConfig` selects them with `BACKEND_CPU`, `BACKEND_TILED`, and `BACKEND_GL`. `./run.sh demo` defaults to CPU. The other bundled app launchers pass `--backend=gl`.
 
@@ -21,12 +21,13 @@ The same `DrawList` and FreeType TrueType SDF font atlas run on three backends:
 - **App Platform (`run_app!`):** Typed `AppConfig` and `AppMetrics` shell (`src/app_shell.jl`) unifying CPU, tiled CPU, and OpenGL 3.3, live multi-monitor fractional HiDPI (`wm_refresh_dpi!`), `--idle-wait`, headless checks, trim-safe `export_plot_csv` and `export_png`, pure-Julia `load_png`, `ui_alert_box`, and disk-cached `SGF2` SDF atlases with on-demand UTF-8 glyph paging (`DynamicGlyphCache`, `ensure_glyph!`).
 - **Containers and data UI:** `HStack`, `VStack`, `ZStack`, flow `begin_wrap!` / `end_wrap!`, `Panel`, clipped `ScrollArea`, `SplitPane`, `Z_MODAL` dialogs (`begin_modal!` / `end_modal!`, `ui_confirm_dialog!`, `ui_input_dialog!`), `Z_POPUP` context menus (`begin_context_menu!`) and tooltips (`ui_tooltip!`), virtualized sortable tables (`begin_table!`, `table_row!`, `end_table!`, with multi-row selection, column visibility, ellipsis, and inline edit), `ui_canvas!`, `Texture2D` / `ui_image!` / `ui_heatmap!` (`CMAP_*`), `ui_markdown!`, light and dark `Theme` presets (`platform_is_dark_mode`), vector `IconKind`s, and regular, bold, and mono SDF fonts.
 - **Controls, instrumentation, and plots:** `Button`, `Label`, `Metric`, `ProgressBar`, `TextInput`, `ui_code_editor!` (word navigation, double- and triple-click selection, `Ctrl+F` / `Ctrl+H`), `Checkbox`, `Toggle`, `Slider`, closable and reorderable `ui_tab_bar!`, `Dropdown`, `ui_breadcrumbs!`, `ui_spinner!`, `ui_date_picker!`, `ui_icon_button!`, `ui_spinbox!`, `ui_gauge!`, `ui_led!`, `ui_segmented!`, virtualized `LogBuffer` `ui_text_area!`, and plot views (`StripBuffer`, min-max decimation, dual Y, `PlotLinkGroup`, `C1` / `C2` cursors). Milestone 11 adds `ui_separator!`, `ui_badge!`, `ui_radio_group!`, `ui_range_slider!`, `begin_popover!`, `ui_text_wrapped!`, `ui_knob!`, and plot v4 (`PLOT_STEP`, `PLOT_AREA`, error bands). `SpriteQuad` is the textured quad primitive used by the showcase.
+- **Glassmorphism ([Glassmorphism](@ref guide_glassmorphism)):** `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL`, `GradientFill`, `GradientStroke`, `DropShadow`, `GlowRect`, `BackdropBlur`, `RoundedClip`, and `set_rounded_clip!`.
 - **Workstation chrome and hardware I/O:** Menu bar, status bar, collapsible sections, toasts, `shortcut_pressed`, trim-safe INI `SettingsStore` (`save_window_geometry!` / `load_window_geometry!`), wait-free `SnapshotBridge{T}`, and non-blocking `poll()` TCP, UDP, and serial (`src/io_poll.jl`).
 - **Desktop layouts, docking, and multi-window:** `Grid`, `Form`, scoped `push_style!` / `pop_style!`, `Tree`, `ui_combobox!`, `ui_color_picker!`, `Ctrl+K` `ui_command_palette!`, drag-and-drop (`DragPayload`, `begin_drag_source!` / `begin_drop_target!`), `DockSpace`, `WindowManager` (`wm_set_size_limits!`, `sdl_set_window_icon!`), `src/platform.jl`, `ui_file_dialog!`, and Strata Studio (`./run.sh studio`).
 - **Shared-memory worker bridge (`ShmBridge`):** Zero-copy OS shared-memory slabs for `Float64` series, `UInt32` heatmap textures, and UTF-8 table cells (`shm_publish_table!`), plus async RPC (`ShmRpcState`, `shm_send_rpc!`) and worker supervision (`ShmWorkerProcess`). `ShmCmdRing` and `LogRing` are internal to `src/shm_bridge.jl` and are not exported. `ShmWorkbench` is the example program (`./run.sh shm-lab`, `./run.sh shm-lab-trim`), not a public type. `./run.sh shm-sysimage` builds the stock-Julia worker sysimage. A trimmed UI pairs with a stock-Julia worker (`examples/shm_worker.jl`).
 - **Engineer dev mode:** `--dev` and `--dev-port=auto` enable the in-app inspector (`F12`, `Ctrl+Shift+D`, `dev_knob!`), the `DesignScene` builder (`SGUI1`, `dev_slot!`), and the loopback `DevServer` / `DevClient` control plane. `./run.sh visual-check` writes headless CPU and OpenGL PNG snapshots under `build/ui_snapshots/`. The Complete Platform Showcase is `./run.sh showcase`.
 
-These milestones are in the tree and listed in [CHANGELOG.md](https://github.com/dustinthomas/Strata.jl/blob/master/CHANGELOG.md). Milestones 11 and 12, the Windows tooling, and #91 ship in 0.2.0; Milestone 13 is still in progress.
+These milestones are in the tree and tracked in [CHANGELOG.md](https://github.com/dustinthomas/Strata.jl/blob/master/CHANGELOG.md). The development branch (`master`) includes the newest unreleased features while remaining Milestone 13 cross-platform CI/packaging items are still in progress.
 
 ## Measured Performance (`1280×720`, Julia `1.12.7`)
 
@@ -109,6 +110,7 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | `./run.sh e2e-ui` | Deterministic multi-frame synthetic `InputState` replay (CPU and OpenGL 3.3) |
 | `./run.sh docs` | Build and verify the Documenter site (`docs/build/`) |
 | `./run.sh docs-assets` | Regenerate the user-manual PNGs and MP4s |
+| `./run.sh gallery-assets` | Regenerate scripted MP4 and WebP assets for the Showcase Gallery |
 | `./run.sh visual-check` | Headless CPU and OpenGL UI snapshots (`build/ui_snapshots/*.png`) |
 | `./run.sh distro-test` | Docker verification across the Linux distro matrix |
 | `./run.sh trim` | `juliac --experimental --trim=safe` binary `build/strata_demo`, then a smoke check |
@@ -127,6 +129,8 @@ Julia runtime DLLs for a trimmed executable are a separate requirement. `run.ps1
 | `./run.sh vacuum` / `./run.sh vacuum-trim` | Vacuum telemetry monitor (`examples/vacuum_monitor.jl`, `build/strata_vacuum`) |
 | `./run.sh vtools` / `./run.sh vtools-trim` | Vacuum units and gauges (`examples/vacuum_tools.jl`, `build/strata_vtools`) |
 | `./run.sh plife` / `./run.sh plife-trim` | ParticleLife (`examples/particle_life.jl`, `build/strata_plife`) |
+| `./run.sh starship` / `./run.sh starship-trim` | Glassmorphism Starship Console (`examples/starship_console.jl`, `build/strata_starship`) |
+| `./run.sh element-viewer` | Periodic Table Element Viewer (`examples/element_viewer.jl`) |
 | `./run.sh hmi` / `./run.sh hmi-trim` | Process HMI (`examples/process_hmi.jl`, `build/strata_hmi`) |
 | `./run.sh studio` / `./run.sh studio-trim` | Strata Studio (`examples/studio_inspector.jl`, `build/strata_studio`) |
 | `./run.sh shm-lab` / `./run.sh shm-lab-trim` | Shared-memory workbench (`examples/shm_workbench.jl`, `build/strata_shm_workbench`) |

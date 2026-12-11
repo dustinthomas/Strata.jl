@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # AOT Compilation (`--trim=safe`) & SHM Worker Bridge
 
-Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over POSIX shared memory ([`ShmBridge`](@ref)).
+Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over OS shared memory (POSIX `/dev/shm` and Windows) ([`ShmBridge`](@ref)).
 
 ---
 
@@ -27,6 +27,12 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 **Key Takeaways:**
 - Every Core type (`DrawCommand`, `PlotSeriesView`, `WidgetID`, `Theme`) is `isbits` or backed by preallocated typed buffers so `juliac --trim=safe` tree-shakes unused runtime code cleanly.
+
+### Packaging & GitHub Release Bundles
+
+On Linux and macOS, `./run.sh package <app>` (`scripts/package_app.jl`) packages a `--trim=safe` binary, its Julia runtime libraries (`lib/` and `lib/julia/`), bundled `assets/fonts/`, and a top-level launcher script setting `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` into `build/dist/<bin>-<os>-<arch>.tar.gz` (excluding host driver/system libraries such as `libSDL2`, `libfreetype`, `libGL`, `libX11`, and `libwayland`).
+
+GitHub Releases ([`.github/workflows/release.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/release.yml)) build on `ubuntu-24.04` (`linux-x86_64`) and attach four archives: `strata_demo-linux-x86_64.tar.gz`, `strata_gallery-linux-x86_64.tar.gz`, `strata_studio-linux-x86_64.tar.gz`, and `strata_hmi-linux-x86_64.tar.gz`. Extracting and running `./<bin_name>` on another Linux machine requires host `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 for `BACKEND_GL` (or `--backend=cpu`), and a compatible `glibc` (`JULIA_CPU_TARGET` is not overridden by the build scripts). On Windows, `package` is not yet automated; see [Windows Setup](../windows_setup.md) for manual DLL staging.
 
 ---
 
