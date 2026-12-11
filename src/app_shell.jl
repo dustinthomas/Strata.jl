@@ -102,11 +102,49 @@ end
 
 const _WIN_PMC_BUF = zeros(UInt8, 72)
 
+# macOS: `task_info(mach_task_self(), MACH_TASK_BASIC_INFO, ...)`.
+# `struct mach_task_basic_info` is declared under `#pragma pack(4)` as
+#   mach_vm_size_t virtual_size;       # offset  0 (8 B)
+#   mach_vm_size_t resident_size;      # offset  8 (8 B)  <- current RSS, bytes
+#   mach_vm_size_t resident_size_max;  # offset 16 (8 B)
+#   time_value_t   user_time;          # offset 24 (2 x int32 = 8 B)
+#   time_value_t   system_time;        # offset 32 (8 B)
+#   policy_t       policy;             # offset 40 (4 B)
+#   integer_t      suspend_count;      # offset 44 (4 B)
+# = 48 bytes = 12 `natural_t` words (`MACH_TASK_BASIC_INFO_COUNT`). Identical on ARM64
+# and x86_64: every 8-byte field already sits on an 8-byte boundary, so pack(4)
+# introduces no padding difference.
+const _MACH_TASK_BASIC_INFO = UInt32(20)
+const _MACH_TASK_BASIC_INFO_COUNT = UInt32(12)
+const _MACH_TBI_RESIDENT_OFFSET = 8
+const _MACH_TBI_BUF = zeros(UInt32, 16)   # 64 B, >= 48 B struct
+const _MACH_TBI_CNT = zeros(UInt32, 1)    # in/out `mach_msg_type_number_t`
+
+# Decode `resident_size` (bytes, offset 8) of a `mach_task_basic_info` buffer to MiB.
+@inline function _app_mach_rss_mib(buf::Vector{UInt32})::Float32
+    rss = GC.@preserve buf unsafe_load(Ptr{UInt64}(pointer(buf)) + _MACH_TBI_RESIDENT_OFFSET)
+    return Float32(rss) / 1048576.0f0
+end
+
+@static if Sys.isapple()
+    function _app_sample_rss_mib_macos()::Float32
+        return GC.@preserve _MACH_TBI_BUF _MACH_TBI_CNT begin
+            unsafe_store!(pointer(_MACH_TBI_CNT), _MACH_TASK_BASIC_INFO_COUNT)
+            task = ccall(:mach_task_self, UInt32, ())
+            kr = ccall(:task_info, Cint, (UInt32, UInt32, Ptr{UInt32}, Ptr{UInt32}),
+                       task, _MACH_TASK_BASIC_INFO, pointer(_MACH_TBI_BUF), pointer(_MACH_TBI_CNT))
+            kr == Cint(0) || return 0.0f0
+            _app_mach_rss_mib(_MACH_TBI_BUF)
+        end
+    end
+end
+
 """
     app_sample_rss_mib!(buf::Vector{UInt8}) -> Float32
 
 Read the current process resident set size (MiB) with `0 B` heap allocation
-(`/proc/self/statm` on Linux, `K32GetProcessMemoryInfo` on Windows).
+(`/proc/self/statm` on Linux, `K32GetProcessMemoryInfo` on Windows,
+`task_info(MACH_TASK_BASIC_INFO)` on macOS).
 """
 function app_sample_rss_mib!(buf::Vector{UInt8})::Float32
     if Sys.iswindows()
@@ -120,6 +158,9 @@ function app_sample_rss_mib!(buf::Vector{UInt8})::Float32
             ws = unsafe_load(Ptr{UInt64}(p + 16))
             Float32(ws) / 1048576.0f0
         end
+    end
+    @static if Sys.isapple()
+        return _app_sample_rss_mib_macos()
     end
     Sys.islinux() || return 0.0f0
     fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), "/proc/self/statm", "r")
