@@ -664,10 +664,13 @@ end
         )
         @test staged == ["libSDL2-2.0.0.dylib", "libbz2.1.0.8.dylib", "libfreetype.6.dylib", "libpng16.16.dylib", "libz.1.dylib"]
         @test sort!(signed) == staged
+        # On Windows, NTFS/libuv chmod only toggles the read-only attribute (owner write 0o200);
+        # the execute bit (0o100) is only synthesized for .exe/.bat/.cmd/.com, never .dylib.
+        expected_mode = Sys.iswindows() ? 0o600 : 0o700
         for f in staged
             p = joinpath(lib_dir, f)
             @test isfile(p) && !islink(p)
-            @test (filemode(p) & 0o700) == 0o700
+            @test (filemode(p) & expected_mode) == expected_mode
         end
         @test patched["libfreetype.6.dylib"] == ("@rpath/libfreetype.6.dylib", [
             ("@rpath/libpng16.16.dylib", "@loader_path/libpng16.16.dylib"),

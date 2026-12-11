@@ -24,6 +24,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     continue-on-error: true
+    env:
+      GALLIUM_DRIVER: llvmpipe
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -35,6 +37,56 @@ jobs:
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
         with:
           version: '1.12'
+
+      - name: Cache Mesa3D llvmpipe (OpenGL 3.3 software driver)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/mesa-dist-win
+          key: ${{ runner.os }}-mesa-dist-win-26.3.1-64e84cf13d67
+
+      - name: Install Mesa3D llvmpipe next to julia.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mesaVersion = '26.3.1'
+          $mesaSha256 = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+          $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/$mesaVersion/mesa3d-$mesaVersion-release-msvc.7z"
+          $mesaDir = Join-Path $HOME 'mesa-dist-win'
+          $mesaX64 = Join-Path $mesaDir 'x64'
+          $mesaGl = Join-Path $mesaX64 'opengl32.dll'
+
+          if (-not (Test-Path $mesaGl)) {
+            New-Item -ItemType Directory -Force -Path $mesaDir | Out-Null
+            $archive = Join-Path $env:RUNNER_TEMP "mesa3d-$mesaVersion-release-msvc.7z"
+            Write-Host "Downloading Mesa3D $mesaVersion from $mesaUrl"
+            Invoke-WebRequest -Uri $mesaUrl -OutFile $archive
+            $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $mesaSha256) {
+              throw "Mesa3D SHA256 mismatch: expected $mesaSha256, got $actual"
+            }
+            & 7z x -y "-o$mesaDir" $archive 'x64\*.dll' | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+              throw "7z extraction failed with exit code $LASTEXITCODE"
+            }
+            Remove-Item -Force $archive
+          } else {
+            Write-Host "Using cached Mesa3D from $mesaX64"
+          }
+
+          $dlls = Get-ChildItem -Path $mesaX64 -Filter '*.dll' | Select-Object -ExpandProperty Name
+          Write-Host "Mesa x64 DLLs: $($dlls -join ', ')"
+          if (-not (Test-Path $mesaGl)) {
+            throw "Expected $mesaGl after extraction"
+          }
+
+          $juliaBin = Split-Path (Get-Command julia).Source -Parent
+          Write-Host "Copying Mesa3D runtime DLLs to $juliaBin"
+          foreach ($name in @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')) {
+            $src = Join-Path $mesaX64 $name
+            if (Test-Path $src) {
+              Copy-Item -Path $src -Destination (Join-Path $juliaBin $name) -Force
+              Write-Host "  staged $name"
+            }
+          }
 
       - name: Cache Julia depot
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -50,6 +102,23 @@ jobs:
 
       - name: Precompile Strata
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
+
+      - name: Verify Mesa OpenGL 3.3 context
+        run: |
+          julia --startup-file=no --project=. -e '
+            using Strata
+            gl = Strata.gl_create_backend("CI GL probe", 64, 64, Strata.empty_sdf_atlas(); vsync = false, hidden = true)
+            try
+              glGetString = Strata._gl_proc("glGetString")
+              ver = unsafe_string(ccall(glGetString, Ptr{UInt8}, (UInt32,), UInt32(0x1F02)))
+              ren = unsafe_string(ccall(glGetString, Ptr{UInt8}, (UInt32,), UInt32(0x1F01)))
+              println("GL_VERSION=", ver)
+              println("GL_RENDERER=", ren)
+              occursin("llvmpipe", lowercase(ren)) || error("Expected llvmpipe GL_RENDERER, got: " * ren)
+            finally
+              Strata.gl_destroy!(gl)
+            end
+          '
 
       - name: Run Pkg.test
         run: |
