@@ -501,8 +501,37 @@ function _add_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool
     return (Int32(n), false)
 end
 
+@inline function _step_clip(cmd::DrawCommand, rc::ClipRect, rclip::ClipRect, has_rclip::Bool,
+                            fb_w::Int32, fb_h::Int32,
+                            full_clip::ClipRect)::Tuple{Bool, ClipRect, ClipRect, Bool, ClipRect, Bool}
+    k = cmd.kind
+    if k == CMD_SET_CLIP
+        (isfinite(cmd.p0) && isfinite(cmd.p1) && isfinite(cmd.p2) && isfinite(cmd.p3) &&
+         isfinite(cmd.p0 + cmd.p2) && isfinite(cmd.p1 + cmd.p3)) ||
+            return (false, rc, rclip, has_rclip, rc, true)
+        x0 = _clamp_i32_floor(cmd.p0, Int32(0), fb_w)
+        y0 = _clamp_i32_floor(cmd.p1, Int32(0), fb_h)
+        x1 = _clamp_i32_ceil(cmd.p0 + cmd.p2, x0, fb_w)
+        y1 = _clamp_i32_ceil(cmd.p1 + cmd.p3, y0, fb_h)
+        new_rc = ClipRect(x0, y0, x1, y1)
+        eff = has_rclip ? _intersect_clip(new_rc, rclip) : new_rc
+        return (true, new_rc, rclip, has_rclip, eff, true)
+    elseif k == CMD_SET_ROUNDED_CLIP
+        new_rclip = _rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, fb_w, fb_h)
+        eff = _intersect_clip(rc, new_rclip)
+        return (true, rc, new_rclip, true, eff, true)
+    elseif k == CMD_RESET_CLIP
+        return (true, full_clip, full_clip, false, full_clip, true)
+    else
+        eff = has_rclip ? _intersect_clip(rc, rclip) : rc
+        return (true, rc, rclip, has_rclip, eff, false)
+    end
+end
+
 function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
                                n_cur::Int, n_prev::Int, p::Int, s::Int,
+                               replay_start::Int,
+                               init_rc::ClipRect, init_rclip::ClipRect, init_has_rclip::Bool,
                                atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32,
                                max_tc::Int)::Tuple{Bool, Int32}
     prev = cache.prev_cmds
@@ -510,34 +539,97 @@ function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
     rects = cache.dirty_rects
     count = Int32(0)
     collapsed = false
+    full_clip = ClipRect(Int32(0), Int32(0), fb_w, fb_h)
+
+    rc_p = init_rc
+    rclip_p = init_rclip
+    has_rclip_p = init_has_rclip
+    @inbounds for i in replay_start:p
+        ok_p, rc_p, rclip_p, has_rclip_p, _, _ = _step_clip(cmds[i], rc_p, rclip_p, has_rclip_p, fb_w, fb_h, full_clip)
+        ok_p || return (false, Int32(0))
+    end
 
     if n_prev == n_cur
-        @inbounds for i in (p + 1):(n_cur - s)
+        rc_a = rc_p; rclip_a = rclip_p; has_rclip_a = has_rclip_p
+        rc_b = rc_p; rclip_b = rclip_p; has_rclip_b = has_rclip_p
+        @inbounds for i in (p + 1):n_cur
+            if i > n_cur - s && rc_a == rc_b && rclip_a == rclip_b && has_rclip_a == has_rclip_b
+                break
+            end
             a = prev[i]
             b = cmds[i]
-            _cmd_equiv(a, b, tex_changed, max_tc) && continue
-            (_is_clip_cmd(a.kind) || _is_clip_cmd(b.kind)) && return (false, Int32(0))
-            ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
-            ok1 || return (false, Int32(0))
-            ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
-            ok2 || return (false, Int32(0))
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, r1)
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, r2)
+            ok_a, rc_a, rclip_a, has_rclip_a, eff_a, is_clip_a = _step_clip(a, rc_a, rclip_a, has_rclip_a, fb_w, fb_h, full_clip)
+            ok_a || return (false, Int32(0))
+            ok_b, rc_b, rclip_b, has_rclip_b, eff_b, is_clip_b = _step_clip(b, rc_b, rclip_b, has_rclip_b, fb_w, fb_h, full_clip)
+            ok_b || return (false, Int32(0))
+
+            if is_clip_a && is_clip_b
+                continue
+            elseif is_clip_a && !is_clip_b
+                ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+                ok2 || return (false, Int32(0))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, eff_b))
+            elseif !is_clip_a && is_clip_b
+                ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+                ok1 || return (false, Int32(0))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r1, eff_a))
+            elseif _cmd_equiv(a, b, tex_changed, max_tc)
+                if eff_a == eff_b
+                    continue
+                end
+                ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
+                ok || return (false, Int32(0))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+            else
+                ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
+                ok1 || return (false, Int32(0))
+                ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
+                ok2 || return (false, Int32(0))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r1, eff_a))
+                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, eff_b))
+            end
         end
     else
+        rc_a = rc_p; rclip_a = rclip_p; has_rclip_a = has_rclip_p
         @inbounds for i in (p + 1):(n_prev - s)
             a = prev[i]
-            _is_clip_cmd(a.kind) && return (false, Int32(0))
+            ok_a, rc_a, rclip_a, has_rclip_a, eff_a, is_clip_a = _step_clip(a, rc_a, rclip_a, has_rclip_a, fb_w, fb_h, full_clip)
+            ok_a || return (false, Int32(0))
+            is_clip_a && continue
             ok, r = _cmd_bounds(a, atlas, fb_w, fb_h)
             ok || return (false, Int32(0))
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, r)
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
         end
+
+        rc_b = rc_p; rclip_b = rclip_p; has_rclip_b = has_rclip_p
         @inbounds for i in (p + 1):(n_cur - s)
             b = cmds[i]
-            _is_clip_cmd(b.kind) && return (false, Int32(0))
+            ok_b, rc_b, rclip_b, has_rclip_b, eff_b, is_clip_b = _step_clip(b, rc_b, rclip_b, has_rclip_b, fb_w, fb_h, full_clip)
+            ok_b || return (false, Int32(0))
+            is_clip_b && continue
             ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
             ok || return (false, Int32(0))
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, r)
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+        end
+
+        if rc_a != rc_b || rclip_a != rclip_b || has_rclip_a != has_rclip_b
+            @inbounds for k in 0:(s - 1)
+                (rc_a == rc_b && rclip_a == rclip_b && has_rclip_a == has_rclip_b) && break
+                a = prev[n_prev - s + 1 + k]
+                b = cmds[n_cur - s + 1 + k]
+                ok_a, rc_a, rclip_a, has_rclip_a, eff_a, is_clip_a = _step_clip(a, rc_a, rclip_a, has_rclip_a, fb_w, fb_h, full_clip)
+                ok_a || return (false, Int32(0))
+                ok_b, rc_b, rclip_b, has_rclip_b, eff_b, is_clip_b = _step_clip(b, rc_b, rclip_b, has_rclip_b, fb_w, fb_h, full_clip)
+                ok_b || return (false, Int32(0))
+                (is_clip_a || is_clip_b) && continue
+                if eff_a != eff_b
+                    ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
+                    ok || return (false, Int32(0))
+                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
+                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+                end
+            end
         end
     end
     return (true, count)
@@ -852,23 +944,35 @@ function _execute_cached_impl!(fb::Framebuffer, list::DrawList, atlas::SDFFontAt
     end
 
     if can_incremental && (cache.prefix_valid || use_clear)
-        dirty_ok, dirty_count = _diff_to_dirty_rects!(cache, cmds, n, n_prev, p, s, atlas, fb_w, fb_h, max_tc)
+        replay_start = cache.prefix_valid ? (Int(cache.prefix_len) + 1) : 1
+        init_rc = cache.prefix_valid ? cache.prefix_rect_clip : full_clip
+        init_rclip = cache.prefix_valid ? cache.prefix_rclip : full_clip
+        init_has_rclip = cache.prefix_valid ? cache.prefix_has_rclip : false
+
+        dirty_ok, dirty_count = _diff_to_dirty_rects!(cache, cmds, n, n_prev, p, s,
+                                                      replay_start, init_rc, init_rclip, init_has_rclip,
+                                                      atlas, fb_w, fb_h, max_tc)
         is_full_dirty = (dirty_count == Int32(1)) && (cache.dirty_rects[1] == full_clip)
         if dirty_ok && !is_full_dirty
             # 2. DIRTY mode
             if dirty_count > Int32(0)
-                replay_start = cache.prefix_valid ? (Int(cache.prefix_len) + 1) : 1
-                init_rc = cache.prefix_valid ? cache.prefix_rect_clip : full_clip
-                init_rclip = cache.prefix_valid ? cache.prefix_rclip : full_clip
-                init_has_rclip = cache.prefix_valid ? cache.prefix_has_rclip : false
-
                 _ensure_bounds_cap!(cache, n)
                 cb = cache.cmd_bounds
                 chb = cache.cmd_has_bounds
+                rc_cur = init_rc
+                rclip_cur = init_rclip
+                has_rclip_cur = init_has_rclip
                 @inbounds for i in replay_start:n
-                    has_b, b_rect = _cmd_bounds(cmds[i], atlas, fb_w, fb_h)
-                    chb[i] = has_b
-                    cb[i] = b_rect
+                    _, rc_cur, rclip_cur, has_rclip_cur, eff_cur, is_clip_cur =
+                        _step_clip(cmds[i], rc_cur, rclip_cur, has_rclip_cur, fb_w, fb_h, full_clip)
+                    if is_clip_cur
+                        chb[i] = false
+                        cb[i] = _EMPTY_CLIP
+                    else
+                        has_b, b_rect = _cmd_bounds(cmds[i], atlas, fb_w, fb_h)
+                        chb[i] = has_b
+                        cb[i] = has_b ? _intersect_clip(b_rect, eff_cur) : _EMPTY_CLIP
+                    end
                 end
 
                 opaque_clear = clear_argb | 0xff000000

@@ -207,19 +207,19 @@ using Strata
         @test fb_c.pixels == fb_r.pixels
         @test layer_cache_stats(cache).dirty_frames == 3
 
-        # Frame 6: PREFIX fallback when clip command is introduced
+        # Frame 6: DIRTY when clip command is introduced (clip-aware diff)
         build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); clip_override = true)
         execute_cached!(fb_c, list, atlas, cache)
         clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
         @test fb_c.pixels == fb_r.pixels
-        @test layer_cache_stats(cache).prefix_frames == 1
+        @test layer_cache_stats(cache).dirty_frames == 4
 
         # Frame 7: PREFIX fallback when unbounded (NaN) command is introduced
         build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); nan_item = true)
         execute_cached!(fb_c, list, atlas, cache)
         clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
         @test fb_c.pixels == fb_r.pixels
-        @test layer_cache_stats(cache).prefix_frames == 2
+        @test layer_cache_stats(cache).prefix_frames == 1
 
         # Frame 8: Changing backdrop invalidates prefix -> FULL
         reset!(list)
@@ -383,11 +383,16 @@ using Strata
             end
             draw!(list, Rect(260f0, 160f0, 24f0, 24f0), (eff % 13 == 0) ? tex2 : tex1)
 
-            # Periodic clip command (triggers PREFIX mode)
+            # Periodic clip command (stays in DIRTY mode via clip-aware diff)
             if eff % 19 == 1
                 set_clip!(list, 140f0, 90f0, 100f0, 80f0)
                 draw!(list, Circle(190f0, 130f0, 35f0), Fill(rgba(120, 200, 255, 160)))
                 reset_clip!(list)
+            end
+
+            # Periodic full-viewport translucent tint (triggers PREFIX mode)
+            if eff % 37 == 1
+                draw!(list, Rect(0f0, 0f0, w, h), Fill(rgba(20, 40, 80, 16)))
             end
 
             # Periodic >24 disjoint dirty rects (triggers 24-rect union cap)
@@ -447,6 +452,12 @@ using Strata
         fill_scene!(list, 30f0)
         execute_cached!(fb, list, atlas, cache)            # DIRTY
         fill_clip_scene!(list_clip, 40f0)
+        execute_cached!(fb, list_clip, atlas, cache)       # DIRTY (clipped)
+        fill_clip_scene!(list_clip, 50f0)
+        execute_cached!(fb, list_clip, atlas, cache)       # DIRTY (clipped)
+        reset!(list_clip)
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(20, 40, 80, 16)))
         execute_cached!(fb, list_clip, atlas, cache)       # PREFIX
         execute_cached!(fb, list, atlas, cache, bg)        # FULL with clear_color
         execute_cached!(fb, list, atlas, cache, bg)        # UNCHANGED with clear_color
@@ -465,9 +476,16 @@ using Strata
         fill_scene!(list, 36f0)
         @test (@allocated execute_cached!(fb, list, atlas, cache)) == 0
 
-        # Measure PREFIX (0 B)
+        # Measure DIRTY with clip (0 B)
         fill_clip_scene!(list_clip, 50f0)
         @test (@allocated execute_cached!(fb, list_clip, atlas, cache)) == 0
+
+        # Measure PREFIX (0 B)
+        reset!(list_clip)
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(20, 40, 80, 16)))
+        @test (@allocated execute_cached!(fb, list_clip, atlas, cache)) == 0
+        @test layer_cache_stats(cache).prefix_frames == UInt64(1)
 
         # Measure FULL (0 B) via backdrop change
         reset!(list)
@@ -487,5 +505,95 @@ using Strata
         assert_zero_dynamic_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache, ColorRGBA))
         assert_zero_dynamic_dispatch(layer_cache_stats, (LayerCache,))
         assert_zero_dynamic_dispatch(reset!, (LayerCache,))
+    end
+
+    @testset "Clip-aware dirty diff (SET_CLIP, SET_ROUNDED_CLIP, RESET_CLIP)" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_c = Framebuffer(320, 240)
+        fb_r = Framebuffer(320, 240)
+        cache = LayerCache(fb_c)
+        list = DrawList(64)
+
+        # 1. Clip resized on unchanged commands in common suffix (suffix-divergence case)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 40f0, 100f0, 100f0)
+        draw!(list, Rect(30f0, 30f0, 140f0, 140f0), Fill(rgba(220, 80, 60)))
+        draw_sdf_text!(list, atlas, 44f0, 90f0, "Clipped", 18f0, rgba(255, 255, 255))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 60f0, 50f0, 90f0, 90f0)
+        draw!(list, Rect(30f0, 30f0, 140f0, 140f0), Fill(rgba(220, 80, 60)))
+        draw_sdf_text!(list, atlas, 44f0, 90f0, "Clipped", 18f0, rgba(255, 255, 255))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == UInt64(1)
+
+        # 2. Adding/removing set_clip! and set_rounded_clip! + reset_clip! (unequal lengths)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 40f0, 120f0, 120f0)
+        set_rounded_clip!(list, 50f0, 50f0, 100f0, 100f0, 12f0)
+        draw!(list, Circle(100f0, 100f0, 70f0), Fill(rgba(80, 180, 255)))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == UInt64(2)
+
+        # 3. Editing a command completely outside its active clip -> DIRTY with 0 dirty rects
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 20f0, 20f0, 80f0, 80f0)
+        draw!(list, Rect(200f0, 20f0, 40f0, 40f0), Fill(rgba(255, 0, 0)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 20f0, 20f0, 80f0, 80f0)
+        draw!(list, Rect(200f0, 20f0, 40f0, 40f0), Fill(rgba(0, 255, 0)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).last_dirty_rects == Int32(0)
+
+        # 4. CMD_FILL_TRIANGLE whose left CMD_SET_CLIP edge changes
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 20f0, 140f0, 160f0)
+        draw!(list, Triangle(Vec2(20f0, 30f0), Vec2(160f0, 50f0), Vec2(70f0, 150f0)), Fill(rgba(240, 140, 50, 220)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 55f0, 20f0, 125f0, 160f0)
+        draw!(list, Triangle(Vec2(20f0, 30f0), Vec2(160f0, 50f0), Vec2(70f0, 150f0)), Fill(rgba(240, 140, 50, 220)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 5. Non-finite CMD_SET_CLIP falls back cleanly to PREFIX
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, NaN32, 20f0, 100f0, 100f0)
+        draw!(list, Rect(20f0, 20f0, 40f0, 40f0), Fill(rgba(255, 255, 0)))
+        reset_clip!(list)
+        prev_pref = layer_cache_stats(cache).prefix_frames
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).prefix_frames == prev_pref + UInt64(1)
     end
 end
