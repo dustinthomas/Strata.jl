@@ -419,13 +419,13 @@ const GAL_FPS = 24
 const GAL_HIDPI_SCALE = 1.5f0
 
 function record_element_viewer!(atlas::SDFFontAtlas)::Nothing
-    w, h = 1280, 720
+    w, h = 1440, 900
     wf, hf = Float32(w), Float32(h)
     ev = _GalElementViewer.ElementViewerState()
-    tl = Timeline(; x = 640.0f0, y = 360.0f0)
+    tl = Timeline(; x = 720.0f0, y = 450.0f0)
 
-    # Click Bromine (Z=35, liquid at room temp)
-    tl_move_click!(tl, 6, 16, _GalElementViewer.ev_tile_center(wf, hf, 35))
+    # Click Mercury (Z=80, liquid at room temp)
+    tl_move_click!(tl, 6, 16, _GalElementViewer.ev_tile_center(wf, hf, 80))
     # Click 77 K Liquid N2 preset
     tl_move_click!(tl, 26, 36, _GalElementViewer.ev_preset_center(wf, hf, 1))
     # Drag temperature slider from 77 K to 1811 K (Iron melts)
@@ -438,11 +438,13 @@ function record_element_viewer!(atlas::SDFFontAtlas)::Nothing
     # Tap KEY_RIGHT twice to step temperature
     tl_key!(tl, 98, KEY_RIGHT)
     tl_key!(tl, 102, KEY_RIGHT)
+    # Click Uranium (Z=92, f-block actinide)
+    tl_move_click!(tl, 106, 114, _GalElementViewer.ev_tile_center(wf, hf, 92))
     # Click 25000 K Plasma preset
-    tl_move_click!(tl, 108, 118, _GalElementViewer.ev_preset_center(wf, hf, 5))
+    tl_move_click!(tl, 118, 128, _GalElementViewer.ev_preset_center(wf, hf, 5))
     # Pause and resume via Space
-    tl_key!(tl, 134, KEY_SPACE)
-    tl_key!(tl, 146, KEY_SPACE)
+    tl_key!(tl, 140, KEY_SPACE)
+    tl_key!(tl, 150, KEY_SPACE)
 
     record_scene(
         joinpath(GALLERY_ASSET_DIR, "element_viewer.mp4"),
