@@ -91,6 +91,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
     "test_glass.jl",
+    "test_gpu_export.jl",
     "test_gallery.jl",
 ]
 
