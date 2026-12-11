@@ -566,6 +566,150 @@ end
     @test !occursin("mktemp -d)", run_sh_src)
 end
 
+@testset "macOS trimmed binary dylib bundling helpers" begin
+    @test _TrimBuildHelperTest._macos_is_system_dylib("/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa")
+    @test _TrimBuildHelperTest._macos_is_system_dylib("/usr/lib/libSystem.B.dylib")
+    @test !_TrimBuildHelperTest._macos_is_system_dylib("@rpath/libfreetype.6.dylib")
+    @test !_TrimBuildHelperTest._macos_is_system_dylib("/opt/homebrew/lib/libfreetype.6.dylib")
+
+    otool_sample = """
+    /tmp/jll/libfreetype.6.dylib:
+    \t@rpath/libfreetype.6.dylib (compatibility version 27.0.0, current version 27.2.0)
+    \t@rpath/libpng16.16.dylib (compatibility version 57.0.0, current version 57.0.0)
+    \t@rpath/libbz2.1.0.8.dylib (compatibility version 1.0.0, current version 1.0.8)
+    \t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 2202.0.0)
+    \t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.0.0)
+    \t/tmp/dir with spaces/libextra.dylib (compatibility version 1.0.0, current version 1.0.0)
+    """
+    @test _TrimBuildHelperTest._macos_parse_otool_deps(otool_sample) == [
+        "@rpath/libfreetype.6.dylib",
+        "@rpath/libpng16.16.dylib",
+        "@rpath/libbz2.1.0.8.dylib",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/usr/lib/libSystem.B.dylib",
+        "/tmp/dir with spaces/libextra.dylib",
+    ]
+
+    otool_l_sample = """
+    Load command 12
+          cmd LC_LOAD_DYLIB
+      cmdsize 56
+         name @rpath/libjulia.1.12.dylib (offset 24)
+    Load command 13
+          cmd LC_RPATH
+      cmdsize 40
+         path @executable_path/lib (offset 12)
+    Load command 14
+          cmd LC_RPATH
+      cmdsize 48
+         path /opt/julia/lib/julia (offset 12)
+    """
+    @test _TrimBuildHelperTest._macos_parse_rpaths(otool_l_sample) == [
+        "@executable_path/lib",
+        "/opt/julia/lib/julia",
+    ]
+
+    mktempdir() do td
+        art1 = joinpath(td, "art1")
+        art2 = joinpath(td, "art2")
+        src_dir = joinpath(td, "src")
+        lib_dir = joinpath(td, "build_lib")
+        mkpath(art1); mkpath(art2); mkpath(src_dir)
+
+        ft_src = joinpath(art1, "libfreetype.6.dylib")
+        png_src = joinpath(art2, "libpng16.16.dylib")
+        z_src = joinpath(art2, "libz.1.dylib")
+        bz_src = joinpath(art2, "libbz2.1.0.8.dylib")
+        sdl_real = joinpath(art1, "libSDL2-2.0.0.dylib")
+        sdl_link = joinpath(art1, "libSDL2.dylib")
+        local_only = joinpath(src_dir, "liblocal.dylib")
+        for f in (ft_src, png_src, z_src, bz_src, sdl_real, local_only)
+            write(f, "FAKE_DYLIB_" * basename(f))
+            chmod(f, 0o444)
+        end
+        symlink(sdl_real, sdl_link)
+
+        @test _TrimBuildHelperTest._macos_resolve_dylib_source("@rpath/libpng16.16.dylib", src_dir, [art1, art2]) == png_src
+        @test _TrimBuildHelperTest._macos_resolve_dylib_source("@rpath/liblocal.dylib", src_dir, [art1, art2]) == local_only
+        @test _TrimBuildHelperTest._macos_resolve_dylib_source("@rpath/libmissing.dylib", src_dir, [art1, art2]) == ""
+
+        fake_otool = Dict(
+            ft_src => [
+                "@rpath/libfreetype.6.dylib",
+                "@rpath/libpng16.16.dylib",
+                "@rpath/libbz2.1.0.8.dylib",
+                "@rpath/libgcc_s.1.1.dylib",
+                "/usr/lib/libSystem.B.dylib",
+            ],
+            png_src => [
+                "@rpath/libpng16.16.dylib",
+                "@rpath/libz.1.dylib",
+            ],
+            z_src => ["@rpath/libz.1.dylib"],
+            bz_src => ["@rpath/libbz2.1.0.8.dylib"],
+            sdl_link => [
+                "@rpath/libSDL2-2.0.0.dylib",
+                "/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa",
+            ],
+        )
+        patched = Dict{String, Tuple{String, Vector{Tuple{String, String}}}}()
+        signed = String[]
+        staged = _TrimBuildHelperTest._macos_stage_dylib_closure!(
+            lib_dir,
+            [("libfreetype.6.dylib", ft_src), ("libSDL2-2.0.0.dylib", sdl_link)],
+            [art1, art2];
+            otool_fn = p -> fake_otool[p],
+            patch_fn = (dst, new_id, rewrites) -> (patched[basename(dst)] = (new_id, rewrites)),
+            sign_fn = dst -> push!(signed, basename(dst)),
+        )
+        @test staged == ["libSDL2-2.0.0.dylib", "libbz2.1.0.8.dylib", "libfreetype.6.dylib", "libpng16.16.dylib", "libz.1.dylib"]
+        @test sort!(signed) == staged
+        for f in staged
+            p = joinpath(lib_dir, f)
+            @test isfile(p) && !islink(p)
+            @test (filemode(p) & 0o700) == 0o700
+        end
+        @test patched["libfreetype.6.dylib"] == ("@rpath/libfreetype.6.dylib", [
+            ("@rpath/libpng16.16.dylib", "@loader_path/libpng16.16.dylib"),
+            ("@rpath/libbz2.1.0.8.dylib", "@loader_path/libbz2.1.0.8.dylib"),
+        ])
+        @test patched["libpng16.16.dylib"] == ("@rpath/libpng16.16.dylib", [
+            ("@rpath/libz.1.dylib", "@loader_path/libz.1.dylib"),
+        ])
+        @test patched["libSDL2-2.0.0.dylib"] == ("@rpath/libSDL2-2.0.0.dylib", Tuple{String, String}[])
+
+        # _macos_patch_exe_rpath! adds when absent and skips when present
+        added = String[]
+        exe_signed = Int[0]
+        @test _TrimBuildHelperTest._macos_patch_exe_rpath!(
+            "/tmp/fake_bin";
+            otool_l_fn = _ -> "Load command 0\n  cmd LC_LOAD_DYLIB\n",
+            add_rpath_fn = (p, rp) -> push!(added, "$p:$rp"),
+            sign_fn = _ -> (exe_signed[1] += 1),
+        )
+        @test added == ["/tmp/fake_bin:@executable_path/lib"]
+        @test exe_signed[1] == 1
+        @test !_TrimBuildHelperTest._macos_patch_exe_rpath!(
+            "/tmp/fake_bin";
+            otool_l_fn = _ -> otool_l_sample,
+            add_rpath_fn = (_, _) -> error("should not run"),
+            sign_fn = _ -> error("should not sign"),
+        )
+    end
+
+    # End-to-end JLL discovery runs cleanly inside an isolated private TMPDIR without leaking
+    root_dir = normpath(joinpath(@__DIR__, ".."))
+    mktempdir() do private_tmp
+        ft_p, sdl_p, lib_dirs = withenv("TMPDIR" => private_tmp, "TEMP" => private_tmp, "TMP" => private_tmp) do
+            _TrimBuildHelperTest._macos_discover_jll_dylibs(root_dir)
+        end
+        @test !isempty(ft_p) && isfile(ft_p)
+        @test !isempty(sdl_p) && isfile(sdl_p)
+        @test !isempty(lib_dirs)
+        @test isempty(readdir(private_tmp))
+    end
+end
+
 @testset "Issue #82: Windows platform_temp_dir validation & UNC paths" begin
     if Sys.iswindows()
         for good in ("C:\\Temp", "c:/temp", "\\\\server\\share", "\\\\server\\share\\tmp",
