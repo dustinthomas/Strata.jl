@@ -32,7 +32,7 @@ From a local clone, run `julia --startup-file=no --project=. -e 'using Pkg; Pkg.
     and **restart Julia** (compile-time preference). Standalone `--trim=safe` builds (`scripts/trim_build_helper.jl`) already write the same `lib_source = "system"` key into their temporary build project automatically. Depending on your distro's SDL2 build, Wayland is auto-detected when `WAYLAND_DISPLAY` is set or enabled via `SDL_VIDEODRIVER=wayland`.
   - **Custom JLL overrides:** In the default `lib_source = "jll"` mode, use `Preferences.set_preferences!` on `Strata.FreeType2_jll` (`libfreetype_path`) and `Strata.SDL2_jll` (`libsdl2_path`) and **restart Julia** (not used when `lib_source = "system"`).
 - **Windows:** `Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` via JLLs automatically, and OpenGL enables per-monitor-v2 DPI scaling (`SDL_WINDOWS_DPI_SCALING`). Informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml)). See [Windows Setup](windows_setup.md).
-- **macOS:** Not yet fully supported. Non-blocking CI runs on `macos-15` ([`.github/workflows/macos.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/macos.yml)) running `Pkg.test()`, `./run.sh trim`, and `./run.sh gallery-trim`.
+- **macOS:** Not yet fully supported. Required CI runs on `macos-15` ([`.github/workflows/macos.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/macos.yml)) running `Pkg.test()`, `./run.sh trim`, and `./run.sh gallery-trim`. A job failure fails the workflow.
 
 ---
 
