@@ -93,6 +93,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `./run.sh app` |
 | `src/tiled_rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
 | `src/gl_backend.jl` | `test/runtests.jl` (tessellation, scissor batches, 0-alloc, `code_typed`) |
+| `src/gpu_shaders.jl`, `src/gpu_export.jl` | `test/test_gpu_export.jl` (ES 3.00/GL 3.30 parity, `SGCB` v1.0 format, round-trip, `0 B/frame`, `code_typed`) |
 | `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |
 | `src/live_edit.jl`, `ext/StrataReviseExt.jl`, `run_live!` | `test/test_live_edit.jl`. Revise is a weakdep of the package and a test dep in `test/Project.toml`. `Pkg.test` and `./run.sh test` run the e2e in an isolated child (`Base.julia_cmd()`); the main test process does not load Revise. Steady `run_live!` frames are 0 bytes. `wm_poll_events!` records the timeout argument before the headless return, and the live call passes `h.poll_timeout_ms`. `run_app!` stays `0 B/frame`; `--trim=safe` must not load Revise. |
 | `examples/rga_viewer.jl`, `examples/rga/**` | `test/test_rga_example.jl`, `./run.sh rga-trim` |

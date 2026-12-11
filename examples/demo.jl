@@ -448,6 +448,18 @@ function run_trim_probe(probe_wav::String = "")::Cint
     bg_px = rgba(12, 18, 32).argb
     any(p -> p != bg_px, g_fb.pixels) || return Cint(36)
 
+    # GPU command export --trim=safe probe: GpuExportBuffer, gpu_export_frame!, gpu_validate_buffer, gpu_shader_source
+    ge_buf = GpuExportBuffer(; vcap = 1024, icap = 3072, bcap = 32, byte_cap = 32768)
+    ge_n = gpu_export_frame!(ge_buf, t_list, t_atlas, Int32(160), Int32(120))
+    ge_n > Int32(GPU_EXPORT_HEADER_BYTES) || return Cint(37)
+    gpu_validate_buffer(ge_buf.bytes, Int(ge_n)) || return Cint(38)
+    ge_alloc = @allocated gpu_export_frame!(ge_buf, t_list, t_atlas, Int32(160), Int32(120))
+    ge_alloc == 0 || return Cint(39)
+    ge_hdr = gpu_decode_header(ge_buf.bytes)
+    (ge_hdr.magic == GPU_EXPORT_MAGIC && ge_hdr.total_bytes == UInt32(ge_n)) || return Cint(40)
+    startswith(gpu_shader_source(GPU_SHADER_MAIN_FRAG), "#version 300 es") || return Cint(41)
+    length(gpu_atlas_pixels(t_atlas)) >= 1 || return Cint(42)
+
     _cputs("trim_probe=ok")
     return Cint(0)
 end

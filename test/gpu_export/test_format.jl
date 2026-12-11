@@ -20,24 +20,7 @@ end
 end
 
 @testset "SGCB v1.0 binary format, dirty tracking, validation & 0 B/frame" begin
-    # 1. Unexported until PR 05
-    exported = Set(names(Strata))
-    for sym in (
-        :GPU_EXPORT_MAGIC, :GPU_EXPORT_VERSION_MAJOR, :GPU_EXPORT_VERSION_MINOR,
-        :GPU_EXPORT_HEADER_BYTES, :GpuExportHeader, :GpuAtlasRecord, :GpuTextureRecord,
-        :GpuBatchRecord, :GpuBlurOpRecord, :GpuExtEntry, :GpuExportBuffer,
-        :reset_gpu_export!, :gpu_export_frame!, :gpu_export_bytes,
-        :gpu_atlas_pixels, :gpu_texture_pixels,
-        :gpu_validate_buffer, :gpu_decode_header, :gpu_decode_atlas,
-        :gpu_decode_texture, :gpu_decode_batch, :gpu_decode_vertex,
-        :gpu_decode_index, :gpu_decode_sdf_param, :gpu_decode_blur_op,
-        :gpu_decode_extension,
-    )
-        @test !(sym in exported)
-        @test isdefined(Strata, sym)
-    end
-
-    # 2. isbits and exact wire sizes
+    # 1. isbits and exact wire sizes
     for (T, sz) in (
         (_GF.GpuExportHeader, 128),
         (_GF.GpuAtlasRecord, 48),

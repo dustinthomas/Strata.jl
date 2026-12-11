@@ -14,6 +14,26 @@ const GPU_INDEX_RECORD_BYTES       = Int32(4)
 const GPU_SDF_PARAM_RECORD_BYTES   = Int32(48)
 const GPU_BLUR_OP_RECORD_BYTES     = Int32(72)
 const GPU_EXT_ENTRY_BYTES          = Int32(16)
+"""
+    GPU_EXPORT_MAGIC
+    GPU_EXPORT_VERSION_MAJOR
+    GPU_EXPORT_VERSION_MINOR
+    GPU_EXPORT_HEADER_BYTES
+    GPU_ATLAS_RECORD_BYTES
+    GPU_TEXTURE_RECORD_BYTES
+    GPU_BATCH_RECORD_BYTES
+    GPU_VERTEX_RECORD_BYTES
+    GPU_INDEX_RECORD_BYTES
+    GPU_SDF_PARAM_RECORD_BYTES
+    GPU_BLUR_OP_RECORD_BYTES
+    GPU_EXT_ENTRY_BYTES
+
+Format magic (`"SGCB"`), SemVer version (`1.0`), and wire record byte sizes for `SGCB` v1.0.
+"""
+GPU_EXPORT_MAGIC, GPU_EXPORT_VERSION_MAJOR, GPU_EXPORT_VERSION_MINOR, GPU_EXPORT_HEADER_BYTES,
+GPU_ATLAS_RECORD_BYTES, GPU_TEXTURE_RECORD_BYTES, GPU_BATCH_RECORD_BYTES,
+GPU_VERTEX_RECORD_BYTES, GPU_INDEX_RECORD_BYTES, GPU_SDF_PARAM_RECORD_BYTES,
+GPU_BLUR_OP_RECORD_BYTES, GPU_EXT_ENTRY_BYTES
 
 const GPU_FRAME_FLAG_HAS_SDF_PARAMS    = UInt32(1) << 0
 const GPU_FRAME_FLAG_HAS_BLUR_OPS      = UInt32(1) << 1
@@ -21,26 +41,79 @@ const GPU_FRAME_FLAG_ATLAS_LOADED      = UInt32(1) << 2
 const GPU_FRAME_FLAG_ATLAS_DIRTY       = UInt32(1) << 3
 const GPU_FRAME_FLAG_ATLAS_FULL_UPLOAD = UInt32(1) << 4
 const GPU_FRAME_FLAG_HAS_EXTENSIONS    = UInt32(1) << 5
+"""
+    GPU_FRAME_FLAG_HAS_SDF_PARAMS
+    GPU_FRAME_FLAG_HAS_BLUR_OPS
+    GPU_FRAME_FLAG_ATLAS_LOADED
+    GPU_FRAME_FLAG_ATLAS_DIRTY
+    GPU_FRAME_FLAG_ATLAS_FULL_UPLOAD
+    GPU_FRAME_FLAG_HAS_EXTENSIONS
 
-const GPU_BATCH_FLAG_HAS_CLIP   = UInt8(1) << 0
-const GPU_BATCH_FLAG_HAS_RCLIP  = UInt8(1) << 1
+Frame-level `UInt32` bitmask flags stored in [`GpuExportHeader`](@ref) `.flags`.
+"""
+GPU_FRAME_FLAG_HAS_SDF_PARAMS, GPU_FRAME_FLAG_HAS_BLUR_OPS, GPU_FRAME_FLAG_ATLAS_LOADED,
+GPU_FRAME_FLAG_ATLAS_DIRTY, GPU_FRAME_FLAG_ATLAS_FULL_UPLOAD, GPU_FRAME_FLAG_HAS_EXTENSIONS
+
+const GPU_BATCH_FLAG_HAS_CLIP    = UInt8(1) << 0
+const GPU_BATCH_FLAG_HAS_RCLIP   = UInt8(1) << 1
 const GPU_BATCH_FLAG_HAS_BLUR_OP = UInt8(1) << 2
 const GPU_BATCH_FLAG_HAS_TEXTURE = UInt8(1) << 3
+"""
+    GPU_BATCH_FLAG_HAS_CLIP
+    GPU_BATCH_FLAG_HAS_RCLIP
+    GPU_BATCH_FLAG_HAS_BLUR_OP
+    GPU_BATCH_FLAG_HAS_TEXTURE
+
+Per-batch `UInt8` bitmask flags stored in [`GpuBatchRecord`](@ref) `.batch_flags`.
+"""
+GPU_BATCH_FLAG_HAS_CLIP, GPU_BATCH_FLAG_HAS_RCLIP, GPU_BATCH_FLAG_HAS_BLUR_OP, GPU_BATCH_FLAG_HAS_TEXTURE
 
 const GPU_ATLAS_FLAG_LOADED      = UInt32(1) << 0
 const GPU_ATLAS_FLAG_DIRTY       = UInt32(1) << 1
 const GPU_ATLAS_FLAG_FULL_UPLOAD = UInt32(1) << 2
 const GPU_ATLAS_FLAG_MONO_LOADED = UInt32(1) << 3
 const GPU_ATLAS_FLAG_BOLD_LOADED = UInt32(1) << 4
+"""
+    GPU_ATLAS_FLAG_LOADED
+    GPU_ATLAS_FLAG_DIRTY
+    GPU_ATLAS_FLAG_FULL_UPLOAD
+    GPU_ATLAS_FLAG_MONO_LOADED
+    GPU_ATLAS_FLAG_BOLD_LOADED
+
+Font atlas `UInt32` bitmask flags stored in [`GpuAtlasRecord`](@ref) `.atlas_flags`.
+"""
+GPU_ATLAS_FLAG_LOADED, GPU_ATLAS_FLAG_DIRTY, GPU_ATLAS_FLAG_FULL_UPLOAD,
+GPU_ATLAS_FLAG_MONO_LOADED, GPU_ATLAS_FLAG_BOLD_LOADED
 
 const GPU_TEX_FLAG_DIRTY   = UInt16(1) << 0
 const GPU_TEX_FLAG_REALLOC = UInt16(1) << 1
 const GPU_TEX_FLAG_INVALID = UInt16(1) << 2
+"""
+    GPU_TEX_FLAG_DIRTY
+    GPU_TEX_FLAG_REALLOC
+    GPU_TEX_FLAG_INVALID
+
+Texture slot `UInt16` bitmask flags stored in [`GpuTextureRecord`](@ref) `.flags`.
+"""
+GPU_TEX_FLAG_DIRTY, GPU_TEX_FLAG_REALLOC, GPU_TEX_FLAG_INVALID
 
 const GPU_PIXEL_FORMAT_R8       = UInt32(1)
 const GPU_PIXEL_FORMAT_ARGB8888 = UInt32(2)
+"""
+    GPU_PIXEL_FORMAT_R8
+    GPU_PIXEL_FORMAT_ARGB8888
+
+Pixel format identifiers (`UInt32`) for [`GpuAtlasRecord`](@ref) (`R8`) and [`GpuTextureRecord`](@ref) (`ARGB8888`).
+"""
+GPU_PIXEL_FORMAT_R8, GPU_PIXEL_FORMAT_ARGB8888
 
 const GPU_EXT_FLAG_REQUIRED = UInt32(1) << 0
+"""
+    GPU_EXT_FLAG_REQUIRED
+
+Extension directory `UInt32` flag bit (`0x01`) in [`GpuExtEntry`](@ref); decoders must reject unknown required extensions.
+"""
+GPU_EXT_FLAG_REQUIRED
 
 const _EMPTY_TEX_PIXELS = UInt32[]
 
@@ -240,7 +313,9 @@ end
 """
     gpu_export_bytes(buf::GpuExportBuffer) -> SubArray{UInt8, 1}
 
-Return a zero-copy view of the valid `SGCB` bytes produced by the last [`gpu_export_frame!`](@ref).
+Return a convenience `SubArray` view over `buf.bytes[1:Int(buf.byte_len)]`.
+Note that retaining a `SubArray` wrapper allocates in Julia; for `0 B/frame` hot paths,
+use the `Int32` byte count returned by [`gpu_export_frame!`](@ref) with `buf.bytes`.
 """
 @inline function gpu_export_bytes(buf::GpuExportBuffer)
     return @view buf.bytes[1:Int(buf.byte_len)]
@@ -700,7 +775,8 @@ end
 """
     gpu_decode_header(bytes::AbstractVector{UInt8}) -> GpuExportHeader
 
-Decode the 128-byte [`GpuExportHeader`](@ref) from offset `0` of `bytes` (`0 B` allocation).
+Decode the 128-byte [`GpuExportHeader`](@ref) from offset `0` of `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first on untrusted inputs.
 """
 function gpu_decode_header(bytes::AbstractVector{UInt8})::GpuExportHeader
     return GpuExportHeader(
@@ -743,7 +819,8 @@ end
 """
     gpu_decode_atlas(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader) -> GpuAtlasRecord
 
-Decode the 48-byte [`GpuAtlasRecord`](@ref) referenced by `hdr.atlas_offset` (`0 B` allocation).
+Decode the 48-byte [`GpuAtlasRecord`](@ref) referenced by `hdr.atlas_offset`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first on untrusted inputs.
 """
 function gpu_decode_atlas(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader)::GpuAtlasRecord
     base = Int(hdr.atlas_offset) + 1
@@ -766,7 +843,8 @@ end
 """
     gpu_decode_texture(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> GpuTextureRecord
 
-Decode the 1-based `idx`-th [`GpuTextureRecord`](@ref) from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th [`GpuTextureRecord`](@ref) from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.texture_count`.
 """
 function gpu_decode_texture(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::GpuTextureRecord
     base = Int(hdr.textures_offset) + (idx - 1) * Int(GPU_TEXTURE_RECORD_BYTES) + 1
@@ -784,7 +862,8 @@ end
 """
     gpu_decode_batch(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> GpuBatchRecord
 
-Decode the 1-based `idx`-th [`GpuBatchRecord`](@ref) from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th [`GpuBatchRecord`](@ref) from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.batch_count`.
 """
 function gpu_decode_batch(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::GpuBatchRecord
     base = Int(hdr.batches_offset) + (idx - 1) * Int(GPU_BATCH_RECORD_BYTES) + 1
@@ -809,7 +888,8 @@ end
 """
     gpu_decode_vertex(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> Vertex
 
-Decode the 1-based `idx`-th 24-byte [`Vertex`](@ref) from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th 24-byte [`Vertex`](@ref) from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.vertex_count`.
 """
 function gpu_decode_vertex(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::Vertex
     base = Int(hdr.vertices_offset) + (idx - 1) * Int(GPU_VERTEX_RECORD_BYTES) + 1
@@ -826,7 +906,8 @@ end
 """
     gpu_decode_index(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> UInt32
 
-Decode the 1-based `idx`-th `UInt32` index from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th `UInt32` index from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.index_count`.
 """
 @inline function gpu_decode_index(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::UInt32
     base = Int(hdr.indices_offset) + (idx - 1) * Int(GPU_INDEX_RECORD_BYTES) + 1
@@ -836,7 +917,8 @@ end
 """
     gpu_decode_sdf_param(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> SdfParams
 
-Decode the 1-based `idx`-th 48-byte `SdfParams` record from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th 48-byte `SdfParams` record from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.sdf_param_count`.
 """
 function gpu_decode_sdf_param(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::SdfParams
     base = Int(hdr.sdf_params_offset) + (idx - 1) * Int(GPU_SDF_PARAM_RECORD_BYTES) + 1
@@ -859,7 +941,8 @@ end
 """
     gpu_decode_blur_op(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> GpuBlurOpRecord
 
-Decode the 1-based `idx`-th 72-byte [`GpuBlurOpRecord`](@ref) from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th 72-byte [`GpuBlurOpRecord`](@ref) from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.blur_op_count`.
 """
 function gpu_decode_blur_op(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::GpuBlurOpRecord
     base = Int(hdr.blur_ops_offset) + (idx - 1) * Int(GPU_BLUR_OP_RECORD_BYTES) + 1
@@ -888,7 +971,8 @@ end
 """
     gpu_decode_extension(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int) -> GpuExtEntry
 
-Decode the 1-based `idx`-th 16-byte [`GpuExtEntry`](@ref) from `bytes` (`0 B` allocation).
+Decode the 1-based `idx`-th 16-byte [`GpuExtEntry`](@ref) from `bytes`.
+Uses `@inbounds` without per-call bounds checks; call [`gpu_validate_buffer`](@ref) first and pass `1 <= idx <= hdr.extension_count`.
 """
 function gpu_decode_extension(bytes::AbstractVector{UInt8}, hdr::GpuExportHeader, idx::Int)::GpuExtEntry
     base = Int(hdr.extension_offset) + (idx - 1) * Int(GPU_EXT_ENTRY_BYTES) + 1
