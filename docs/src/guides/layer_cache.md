@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # [CPU Raster Layer Cache](@id guide_layer_cache)
 
-[`execute_cached!`](@ref) accelerates repeated CPU software rasterization onto a [`Framebuffer`](@ref) using a preallocated [`LayerCache`](@ref) ([ADR-0017](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0017-cpu-raster-layer-cache.md)). It maintains `0 B/frame` steady-state allocations, zero dynamic dispatch, and bit-exact pixel parity with [`execute!`](@ref).
+[`execute_cached!`](@ref) accelerates repeated CPU software rasterization onto a [`Framebuffer`](@ref) using a preallocated [`LayerCache`](@ref) ([ADR-0017](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0017-cpu-raster-layer-cache.md), [ADR-0018](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0018-scroll-blit-hint-command.md)). It maintains `0 B/frame` steady-state allocations, zero dynamic dispatch, and bit-exact pixel parity with [`execute!`](@ref).
 
 ---
 
@@ -75,21 +75,29 @@ On each call, [`execute_cached!`](@ref) selects the fastest valid mode:
 | Mode | Stat Field | When Selected |
 | :--- | :--- | :--- |
 | **Unchanged** | `unchanged_frames` | Framebuffer, atlas, `clear_color`, and all commands/textures match the previous frame. |
-| **Dirty** | `dirty_frames` | Command diff produces bounded rects (merged within `16 px`, capped at `24` rects then unioned). |
-| **Prefix** | `prefix_frames` | Diff hits a changed clip or unbounded command, and a static-backdrop snapshot is valid. |
+| **Scroll Blit** | `scroll_blit_frames` | A single [`begin_scroll_hint!`](@ref)/[`end_scroll_hint!`](@ref) region scrolled vertically by an integer `dy` with invariant background; blits the kept interior and repaints only the exposed strip, non-invariant items, and overlapping overlays. |
+| **Dirty** | `dirty_frames` | Clip-aware command diff produces bounded rects (tracking `CMD_SET_CLIP` / `CMD_SET_ROUNDED_CLIP` / `CMD_RESET_CLIP`, hollow knockout shadow/glow rings, merged within `16 px`, capped at `24` rects then unioned). |
+| **Prefix** | `prefix_frames` | Diff hits an unbounded/non-finite command or full-viewport dirty rect, and a static-backdrop snapshot is valid. |
 | **Full** | `full_frames` | Cold cache, resize, atlas/`clear_color` change, non-self-clearing list, or no valid prefix. |
 
 Call [`layer_cache_stats`](@ref) to read a [`LayerCacheStats`](@ref) snapshot (`0 B` allocation), and [`reset!`](@ref)`(cache)` to invalidate cached pixels and zero all counters without freeing preallocated capacity.
 
 ---
 
-## 3. Self-Clearing Lists vs `clear_color`
+## 3. Scroll Blit Hints & Retained Offscreen Layers
+
+- **Scroll hints:** `NODE_SCROLL` containers (`begin_scroll!`, `begin_table!`) automatically emit [`begin_scroll_hint!`](@ref) and [`end_scroll_hint!`](@ref) (`CMD_SCROLL_HINT`). Custom `DrawList` producers can also wrap vertically scrolled regions with these helpers; non-caching rasterizers and OpenGL ignore them.
+- **Retained layers:** [`RetainedLayer`](@ref) pairs an offscreen [`Framebuffer`](@ref), a [`LayerCache`](@ref), and a zero-copy [`Texture2D`](@ref) view. Render sub-scenes (e.g. a virtualized table or sliding drawer) with [`render_layer!`](@ref), resize in-place with [`resize_layer!`](@ref), and composite onto a destination [`Framebuffer`](@ref) with [`composite_layer!`](@ref) or draw via [`layer_texture`](@ref) at `0 B/frame`.
+
+---
+
+## 4. Self-Clearing Lists vs `clear_color`
 
 - **4-arg / 3-arg without `clear_color`:** `execute_cached!(fb, list, atlas, cache)` and `execute_cached!(fb, list, cache)` assume `list` is self-clearing (contains a full-viewport opaque cover command before any clip command). If `list` is not self-clearing, `execute_cached!` safely falls back to full execution.
 - **5-arg / 4-arg with `clear_color`:** `execute_cached!(fb, list, atlas, cache, clear_color)` and `execute_cached!(fb, list, cache, clear_color)` clear `fb` (or dirty rects when no prefix snapshot is present) to `clear_color` and support any [`DrawList`](@ref), including scenes without a full-viewport background command.
 
 ---
 
-## 4. Internal Seams
+## 5. Internal Seams
 
-All implementation helpers (`_layer_copy_full!`, `_layer_copy_rect!`, `_layer_fill_rect!`, `_cmd_bounds`, `_diff_to_dirty_rects!`, `_execute_range_clipped!`) are unexported and concretely typed, allowing downstream targets to override pixel bulk-copy primitives without changing the public API.
+All implementation helpers (`_layer_copy_full!`, `_layer_copy_rect!`, `_layer_fill_rect!`, `_layer_scroll_blit!`, `_layer_blit_opaque!`, `_layer_blit_alpha!`, `_cmd_bounds`, `_diff_to_dirty_rects!`, `_execute_range_clipped!`) are unexported and concretely typed, allowing downstream targets to override pixel bulk-copy primitives without changing the public API.

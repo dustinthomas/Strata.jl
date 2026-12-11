@@ -206,6 +206,7 @@ flowchart LR
 
 | `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL` | Core (`src/types.jl`, `src/drawlist.jl`, `src/layout_engine.jl`, `src/ui_glass.jl`) + Adapters | `isbits` frosted-glass style, Dual-Kawase GL backdrop blur (8/frame budget, `reuse_backdrop` snapshot sharing) with deterministic CPU/Tiled `fallback_alpha` tint, analytic SDF shadow/glow (`DropShadow`, `GlowRect`), linear gradient fill/stroke (`GradientFill`, `GradientStroke`), and `RoundedClip` / `set_rounded_clip!` (`0 B/frame`). |
 | `GpuExportBuffer`, `gpu_export_frame!`, `gpu_validate_buffer`, `gpu_shader_source` | Adapters (`src/gpu_export.jl`, `src/gpu_shaders.jl`) + `shaders/es300/` | `SGCB` v1.0 little-endian GPU command-buffer export (`GpuExportHeader`, `GpuAtlasRecord`, `GpuTextureRecord`, `GpuBatchRecord`, `GpuBlurOpRecord`, `GpuExtEntry`), overflow-safe validation/decoding, `0 B/frame` steady state, and compile-time embedded GLSL ES 3.00 / GL 3.30 single-source shaders. |
+| `LayerCache`, `RetainedLayer`, `execute_cached!`, `begin_scroll_hint!` | Core (`src/drawlist.jl`) + Adapters (`src/layer_cache.jl`) | 5-mode CPU raster cache (`Unchanged -> Scroll Blit -> Dirty -> Prefix -> Full`), clip-aware dirty diff, `CMD_SCROLL_HINT` (`0x16`), offscreen [`RetainedLayer`](@ref) (`render_layer!`, `composite_layer!`), and hollow-interior shadow/glow bounds (`0 B/frame`, bit-exact with `execute!`). |
 
 ---
 
