@@ -78,7 +78,7 @@ set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0";
 
 ### macOS
 
-macOS is **not yet fully supported**. A non-blocking macOS CI workflow ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `macos-15`, `continue-on-error: true`) runs `Pkg.test()` and `./run.sh trim` + `./run.sh gallery-trim`. `Pkg` installs load `SDL2_jll` and `FreeType2_jll`; `--trim=safe` builds look for `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`; native file dialogs use `osascript`.
+macOS is **not yet fully supported**. macOS CI ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `macos-15`) runs `Pkg.test()` (`macos-tests`) and `./run.sh trim` + `./run.sh gallery-trim` (`macos-trim`). A failing macOS job fails the macOS CI workflow. `Pkg` installs load `SDL2_jll` and `FreeType2_jll`; `--trim=safe` builds look for `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`; native file dialogs use `osascript`.
 
 ## Quick start
 
@@ -164,7 +164,7 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 
 - **Linux:** Required CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on `ubuntu-24.04` with Julia 1.12 (`unit-tests`, `examples-and-app`, `trim-matrix`, `crap`, aggregated by `gauntlet`), plus allowed-to-fail `julia-1-13` and `coverage` jobs. Docs deploy via [`.github/workflows/docs.yml`](.github/workflows/docs.yml). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml)) runs on `workflow_dispatch` or `v*` tags.
 - **Windows:** Use `.\run.ps1` from a clone (`.\run.ps1 setup-deps` stages `build\win-deps` and sets `STRATA_LIBFREETYPE` for trim builds; `run.ps1` prepends Julia 1.12's `Sys.BINDIR` to `PATH` when launching `build\*.exe`). Informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `continue-on-error: true`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
-- **macOS:** Not yet fully supported. Non-blocking CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `continue-on-error: true`).
+- **macOS:** Not yet fully supported. CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml)) without `continue-on-error`. A failing macOS job fails the macOS CI workflow.
 
 ## More to read
 
