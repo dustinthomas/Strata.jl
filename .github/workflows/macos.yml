@@ -17,7 +17,6 @@ jobs:
   macos-tests:
     runs-on: macos-15
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -64,7 +63,6 @@ jobs:
   macos-trim:
     runs-on: macos-15
     timeout-minutes: 45
-    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

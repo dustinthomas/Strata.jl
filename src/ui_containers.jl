@@ -235,6 +235,13 @@ end
     return nothing
 end
 
+const _MAX_UI_DT = 1.0f0
+
+@inline function _sanitize_dt(dt::Float32)::Float32
+    (isfinite(dt) && dt > 0.0f0) || return 0.0f0
+    return dt > _MAX_UI_DT ? _MAX_UI_DT : dt
+end
+
 @inline function _advance_time_s(t::Float64, dt::Float32)::Float64
     (isfinite(dt) && dt > 0.0f0) || return t
     return (isfinite(t) ? t : 0.0) + Float64(dt)
@@ -244,6 +251,7 @@ end
     begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)
 
 Begin an immediate-mode UI frame in `ui` over `viewport` with delta time `dt` seconds (`0 B/frame`).
+Non-finite or negative `dt` is clamped to `0.0f0`, and large `dt` is capped at `1.0f0`.
 Pair with [`end_frame!`](@ref) (or [`end_base!`](@ref) + [`end_overlays!`](@ref)).
 """
 function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
@@ -259,8 +267,9 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     ui.disabled_depth = Int32(0)
     ui.animating = false
     ui.frame_index += UInt32(1)
-    ui.dt = dt
-    ui.time_s = _advance_time_s(ui.time_s, dt)
+    sdt = _sanitize_dt(dt)
+    ui.dt = sdt
+    ui.time_s = _advance_time_s(ui.time_s, sdt)
     ui.tab_closed_idx = Int32(0)
     ui.tab_swap_from = Int32(0)
     ui.tab_swap_to = Int32(0)
