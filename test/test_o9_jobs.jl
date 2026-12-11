@@ -11,6 +11,22 @@ function _o9_load_module(path::String, mod_sym::Symbol)
     return sb
 end
 
+# Julia 1.13 replaced Test.push_testset/pop_testset with ScopedValues-based Test.@with_testset.
+macro _o9_with_testset(ts, body)
+    if isdefined(Test, Symbol("@with_testset"))
+        return esc(:(Test.@with_testset $ts $body))
+    else
+        return esc(quote
+            Test.push_testset($ts)
+            try
+                $body
+            finally
+                Test.pop_testset()
+            end
+        end)
+    end
+end
+
 function _o9_rewrite_runtests_body(ex)
     ex isa Expr || return ex
     if ex.head === :macrocall && length(ex.args) >= 4 && ex.args[1] == Symbol("@testset")
@@ -20,15 +36,28 @@ function _o9_rewrite_runtests_body(ex)
             ts_name == "Runtime shard include count guard" ||
             ts_name == "Runtime worker include count guard"
         )
-            return quote
-                push!(_SB_GUARD_TS, $ts_name)
-                let _gts = Test.DefaultTestSet($ts_name)
-                    Test.push_testset(_gts)
-                    try
-                        $(ts_body)
-                    finally
-                        Test.pop_testset()
-                        Test.record(_SB_OUTER_TS, _gts)
+            if isdefined(Test, Symbol("@with_testset"))
+                return quote
+                    push!(_SB_GUARD_TS, $ts_name)
+                    let _gts = Test.DefaultTestSet($ts_name)
+                        try
+                            Test.@with_testset _gts $(ts_body)
+                        finally
+                            Test.record(_SB_OUTER_TS, _gts)
+                        end
+                    end
+                end
+            else
+                return quote
+                    push!(_SB_GUARD_TS, $ts_name)
+                    let _gts = Test.DefaultTestSet($ts_name)
+                        Test.push_testset(_gts)
+                        try
+                            $(ts_body)
+                        finally
+                            Test.pop_testset()
+                            Test.record(_SB_OUTER_TS, _gts)
+                        end
                     end
                 end
             end
@@ -78,15 +107,12 @@ function _o9_eval_runtests_gating(rt_path::String, env_map::Dict{String, String}
     Base.eval(sb, :(flush(::IO) = nothing))
 
     rewritten = _o9_rewrite_runtests_body(outer_body)
-    Test.push_testset(outer_ts)
-    try
+    @_o9_with_testset outer_ts begin
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 Base.eval(sb, rewritten)
             end
         end
-    finally
-        Test.pop_testset()
     end
 
     tc = Test.get_test_counts(outer_ts)
@@ -187,15 +213,12 @@ end
 function _o9_scratch_counts(f)
     ts = Test.DefaultTestSet("o9 scratch")
     local result
-    Test.push_testset(ts)
-    try
+    @_o9_with_testset ts begin
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 result = f()
             end
         end
-    finally
-        Test.pop_testset()
     end
     tc = Test.get_test_counts(ts)
     return (
@@ -225,7 +248,7 @@ end
 
         meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
         all_files = meta.all_files
-        @test length(all_files) == 59
+        @test length(all_files) == 61
 
         # Independent expected serial-lane set (kills SERIAL_LANE_FILES = Set{String}())
         expected_serial_set = Set{String}([
@@ -782,6 +805,62 @@ end
             @test r_pre_fail.exited
             @test r_pre_fail.rc != 0
             @test !isempty(strip(r_pre_fail.out))
+
+            # Healthy root project with a reachable broken unused transitive dep in Manifest.toml must still exit 0
+            # (MiniEnvProj -> DirectGoodDep -> BrokenUnusedDep, without `using BrokenUnusedDep`).
+            direct_dep_dir = joinpath(td, "DirectGoodDep")
+            mkpath(joinpath(direct_dep_dir, "src"))
+            broken_dep_dir = joinpath(td, "BrokenUnusedDep")
+            mkpath(joinpath(broken_dep_dir, "src"))
+            write(
+                joinpath(broken_dep_dir, "Project.toml"),
+                "name = \"BrokenUnusedDep\"\nuuid = \"99999999-8888-7777-6666-555555555555\"\nversion = \"0.1.0\"\n",
+            )
+            write(joinpath(broken_dep_dir, "src", "BrokenUnusedDep.jl"), "module BrokenUnusedDep\nfunction broken(\nend\n")
+            write(
+                joinpath(direct_dep_dir, "Project.toml"),
+                "name = \"DirectGoodDep\"\nuuid = \"22222222-3333-4444-5555-666666666666\"\nversion = \"0.1.0\"\n\n[deps]\nBrokenUnusedDep = \"99999999-8888-7777-6666-555555555555\"\n",
+            )
+            write(joinpath(direct_dep_dir, "src", "DirectGoodDep.jl"), "module DirectGoodDep\nend\n")
+            write(
+                joinpath(fake_proj, "Project.toml"),
+                "name = \"MiniEnvProj\"\nuuid = \"11111111-2222-3333-4444-555555555555\"\nversion = \"0.1.0\"\n\n[deps]\nDirectGoodDep = \"22222222-3333-4444-5555-666666666666\"\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n",
+            )
+            write(joinpath(fake_proj, "src", "MiniEnvProj.jl"), "module MiniEnvProj\nusing DirectGoodDep\nend\n")
+            write(
+                joinpath(fake_proj, "Manifest.toml"),
+                """
+                julia_version = "$(VERSION)"
+                manifest_format = "2.0"
+
+                [[deps.BrokenUnusedDep]]
+                path = $(repr(broken_dep_dir))
+                uuid = "99999999-8888-7777-6666-555555555555"
+                version = "0.1.0"
+
+                [[deps.DirectGoodDep]]
+                deps = ["BrokenUnusedDep"]
+                path = $(repr(direct_dep_dir))
+                uuid = "22222222-3333-4444-5555-666666666666"
+                version = "0.1.0"
+
+                [[deps.Test]]
+                uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+                """,
+            )
+            log_dir_trans = joinpath(td, "env_logs_trans")
+            mkpath(log_dir_trans)
+            rc_trans = withenv("O9_ENV_LOG_DIR" => log_dir_trans, "JULIA_DEPOT_PATH" => isolated_depot) do
+                Base.invokelatest(
+                    run_jobs_fn;
+                    root = fake_proj,
+                    n_jobs = 2,
+                    files_override = String["f1.jl", "f2.jl"],
+                    fixture_mode = false,
+                    quiet = true,
+                )
+            end
+            @test rc_trans == 0
         end
 
         # Direct unit killers for _aggregate_worker_results (isolate r.rc != 0 from summary.fail > 0)

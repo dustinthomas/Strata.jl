@@ -47,6 +47,41 @@ end
         y0 = unsafe_trunc(Int32, floor(cmd.p1 - pad))
         y1 = unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3 + pad))
         return (y0, y1)
+    elseif k == CMD_FILL_GRADIENT_RECT
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3)) &&
+            return (Int32(0), Int32(0))
+        return (_clamp_i32_floor(cmd.p1 - 1.0f0, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + 1.0f0, Int32(0), fb_h))
+    elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+        sw = _glass_mag(cmd.aux)
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3) ||
+         sw <= 0.0f0) && return (Int32(0), Int32(0))
+        pad = sw * 0.5f0 + 1.5f0
+        return (_clamp_i32_floor(cmd.p1 - pad, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + pad, Int32(0), fb_h))
+    elseif k == CMD_DROP_SHADOW || k == CMD_GLOW_RECT
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3)) &&
+            return (Int32(0), Int32(0))
+        sp = isfinite(cmd.p5) ? cmd.p5 : 0.0f0
+        shx = cmd.p2 * 0.5f0 + sp
+        shy = cmd.p3 * 0.5f0 + sp
+        (!isfinite(shx) || !isfinite(shy) || shx <= 0.0f0 || shy <= 0.0f0) && return (Int32(0), Int32(0))
+        dy = k == CMD_DROP_SHADOW ? _unpack_i8_px(cmd._pad2) : 0.0f0
+        scy = cmd.p1 + cmd.p3 * 0.5f0 + dy
+        !isfinite(scy) && return (Int32(0), Int32(0))
+        sigma = max(_glass_mag(cmd.p4) * 0.5f0, 1.0f-3)
+        pad = 3.0f0 * sigma + 1.0f0
+        return (_clamp_i32_floor_inf(scy - shy - pad, Int32(0), fb_h),
+                _clamp_i32_ceil_inf(scy + shy + pad, Int32(0), fb_h))
+    elseif k == CMD_BLUR_BACKDROP
+        (!isfinite(cmd.p0) || !isfinite(cmd.p1) || !isfinite(cmd.p2) || !isfinite(cmd.p3) ||
+         cmd.p2 <= 0.0f0 || cmd.p3 <= 0.0f0 || !isfinite(cmd.p0 + cmd.p2) || !isfinite(cmd.p1 + cmd.p3) ||
+         cmd._pad2 == 0x00) && return (Int32(0), Int32(0))
+        return (_clamp_i32_floor(cmd.p1 - 1.0f0, Int32(0), fb_h),
+                _clamp_i32_ceil(cmd.p1 + cmd.p3 + 1.0f0, Int32(0), fb_h))
     elseif k == CMD_FILL_CIRCLE
         r = cmd.p2 + 1.5f0
         return (unsafe_trunc(Int32, floor(cmd.p1 - r)), unsafe_trunc(Int32, ceil(cmd.p1 + r)))
@@ -82,20 +117,15 @@ end
     end
 end
 
-@inline function _intersect_clip(a::ClipRect, b::ClipRect)::ClipRect
-    x0 = max(a.x0, b.x0)
-    y0 = max(a.y0, b.y0)
-    x1 = max(min(a.x1, b.x1), x0)
-    y1 = max(min(a.y1, b.y1), y0)
-    return ClipRect(x0, y0, x1, y1)
-end
-
 function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
                           cmd_y0::Vector{Int32}, cmd_y1::Vector{Int32},
                           n::Int, ty0::Int32, ty1::Int32, atlas::SDFFontAtlas,
                           textures::Vector{Texture2D}, tex_count::Int32)::Nothing
     tile_clip = ClipRect(Int32(0), ty0, vfb.width, ty1)
-    user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    full_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    rect_clip = full_clip
+    rclip = full_clip
+    has_rclip = false
     vfb.clip = tile_clip
 
     @inbounds for i in 1:n
@@ -106,17 +136,24 @@ function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
             y0 = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), vfb.height)
             x1 = clamp(unsafe_trunc(Int32, ceil(cmd.p0 + cmd.p2)), x0, vfb.width)
             y1 = clamp(unsafe_trunc(Int32, ceil(cmd.p1 + cmd.p3)), y0, vfb.height)
-            user_clip = ClipRect(x0, y0, x1, y1)
-            vfb.clip = _intersect_clip(user_clip, tile_clip)
+            rect_clip = ClipRect(x0, y0, x1, y1)
+            eff = has_rclip ? _intersect_clip(rect_clip, rclip) : rect_clip
+            vfb.clip = _intersect_clip(eff, tile_clip)
+        elseif k == CMD_SET_ROUNDED_CLIP
+            rclip = _rounded_clip_bbox(cmd.p0, cmd.p1, cmd.p2, cmd.p3, vfb.width, vfb.height)
+            has_rclip = true
+            vfb.clip = _intersect_clip(_intersect_clip(rect_clip, rclip), tile_clip)
         elseif k == CMD_RESET_CLIP
-            user_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+            rect_clip = full_clip
+            rclip = full_clip
+            has_rclip = false
             vfb.clip = tile_clip
         else
             # Fast vertical tile-cull! Skips commands that don't touch this tile.
             if cmd_y1[i] <= ty0 || cmd_y0[i] >= ty1
                 continue
             end
-            vfb.clip.y0 >= vfb.clip.y1 && continue
+            (vfb.clip.y0 >= vfb.clip.y1 || vfb.clip.x0 >= vfb.clip.x1) && continue
             _dispatch_cmd!(vfb, cmd, atlas, textures, tex_count)
         end
     end

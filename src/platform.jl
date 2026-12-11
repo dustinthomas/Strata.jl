@@ -12,6 +12,31 @@ macro _sdl_ccall(sym, rt, argtypes, args...)
     return :(ccall(($(esc(sym)), $lib), $(esc(rt)), $(esc(argtypes)), $(map(esc, args)...)))
 end
 
+# Windows HiDPI. SDL2 on Windows ignores SDL_WINDOW_ALLOW_HIGHDPI unless the
+# process is DPI aware, so DWM bitmap-stretches the window at 125%/150%. The
+# SDL_WINDOWS_DPI_SCALING hint (SDL >= 2.24) declares per-monitor-v2 awareness,
+# reports window and mouse coordinates in DPI-scaled points, and keeps
+# SDL_GL_GetDrawableSize in physical pixels. That is the logical/drawable split
+# the OpenGL backend already uses (viewport and scissor are drawable-sized, the
+# shader viewport and input are logical). Hidden/headless windows stay unaware:
+# the quiet-window path pins SDL_WINDOWS_DPI_AWARENESS=unaware, and SDL applies
+# the scaling hint after it. Must run before the first SDL_Init(SDL_INIT_VIDEO).
+# Priority DEFAULT (0) keeps a user's SDL_WINDOWS_DPI_SCALING env var in charge.
+@inline _sdl_wants_dpi_scaling(windows::Bool, hidden::Bool)::Bool = windows && !hidden
+
+function _sdl_win_arm_dpi_scaling!()::Nothing
+    @_sdl_ccall(:SDL_SetHintWithPriority, Cint, (Cstring, Cstring, Cint),
+                "SDL_WINDOWS_DPI_SCALING", "1", Cint(0))
+    return nothing
+end
+
+function _sdl_arm_dpi_scaling!(hidden::Bool)::Nothing
+    @static if Sys.iswindows()
+        _sdl_wants_dpi_scaling(true, hidden) && _sdl_win_arm_dpi_scaling!()
+    end
+    return nothing
+end
+
 macro _ft_ccall(sym, rt, argtypes, args...)
     lib = _LIB_SOURCE == "system" ? GlobalRef(@__MODULE__, :LIBFREETYPE) : :(($(@__MODULE__).FreeType2_jll).libfreetype)
     return :(ccall(($(esc(sym)), $lib), $(esc(rt)), $(esc(argtypes)), $(map(esc, args)...)))

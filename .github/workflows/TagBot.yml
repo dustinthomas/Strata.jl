@@ -22,7 +22,7 @@ jobs:
       group: tagbot
       cancel-in-progress: false
     # ubuntu-slim does not support the TagBot container.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: JuliaRegistries/TagBot@a761b867f05e7e410011ab16b244f2fffec16c85 # v1.26.1

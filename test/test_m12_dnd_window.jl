@@ -1,6 +1,30 @@
 using Test
 using Strata
 
+# Extract the C target symbol from a :foreigncall Expr across Julia 1.12 and 1.13 IR:
+# Julia 1.12 lowers ccall(:sym, ...) to QuoteNode(:sym) and ccall((:sym, lib), ...)
+# to Expr(:call, Core.tuple, QuoteNode(:sym), lib) or QuoteNode((:sym, lib));
+# Julia 1.13 lowers both forms to Expr(:tuple, QuoteNode(:sym)[, lib]).
+function _m12_foreigncall_sym(stmt)
+    stmt isa Expr && stmt.head === :foreigncall && !isempty(stmt.args) || return nothing
+    t = stmt.args[1]
+    t = t isa QuoteNode ? t.value : t
+    if t isa Symbol
+        return t
+    elseif t isa Expr && t.head === :tuple && !isempty(t.args)
+        s = t.args[1]
+        return s isa QuoteNode ? s.value : (s isa Symbol ? s : nothing)
+    elseif t isa Tuple && !isempty(t)
+        s = t[1]
+        return s isa QuoteNode ? s.value : (s isa Symbol ? s : nothing)
+    elseif t isa Expr && t.head === :call && length(t.args) == 3 &&
+           (t.args[1] === Core.tuple || t.args[1] == GlobalRef(Core, :tuple))
+        s = t.args[2]
+        return s isa QuoteNode ? s.value : (s isa Symbol ? s : nothing)
+    end
+    return nothing
+end
+
 # Child pids listed for `pid`, including stopped ones. setsid does not drop
 # them from this list while the parent is alive.
 function _proc_child_pids_136(pid::Int32)::Vector{Int32}
@@ -462,7 +486,7 @@ end
                     ir, _ = cts[1]
                     for stmt in ir.code
                         stmt isa Expr && stmt.head === :foreigncall || continue
-                        sym = stmt.args[1] isa QuoteNode ? stmt.args[1].value : stmt.args[1]
+                        sym = _m12_foreigncall_sym(stmt)
                         if sym === :pipe
                             pipe_calls += 1
                         elseif sym === :pipe2
@@ -779,8 +803,7 @@ end
                         ref isa Core.Const && (ref = ref.val)
                         return ref
                     end
-                    _is_kill_fc(st) = st isa Expr && st.head === :foreigncall &&
-                                      (let s = st.args[1]; (s isa QuoteNode ? s.value : s) === :kill end)
+                    _is_kill_fc(st) = _m12_foreigncall_sym(st) === :kill
                     _is_arg2(x) = x == Core.SlotNumber(2) || x == Core.Argument(2)
                     _is_pid_pred(c) = (c isa GlobalRef && c.mod === Strata && c.name === :_kill_tree_pid_ok) ||
                                       c === Strata._kill_tree_pid_ok
@@ -1337,8 +1360,7 @@ end
             ir, _ = cts[1]
             fc_indices(sym_name::Symbol) = [
                 i for (i, st) in enumerate(ir.code)
-                if st isa Expr && st.head === :foreigncall &&
-                   ((st.args[1] isa QuoteNode ? st.args[1].value : st.args[1]) === sym_name)
+                if _m12_foreigncall_sym(st) === sym_name
             ]
             hrtime_idxs = fc_indices(:jl_hrtime)
             opendir_idxs = fc_indices(:opendir)

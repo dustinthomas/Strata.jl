@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- Frosted-glass ("glassmorphism") rendering with a public API: `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL`, and the primitives `GradientFill`, `GradientStroke`, `DropShadow`, `GlowRect`, `BackdropBlur`, `RoundedClip`, `set_rounded_clip!`. The OpenGL 3.3 backend draws gradient fills, specular rims, analytic SDF shadow/glow, rounded clipping, and a Dual Kawase backdrop blur; the CPU and Tiled backends draw the same glass with analytic shadow/glow, a bounding-box rounded clip, and a tint fallback instead of blur. Steady-state frames allocate 0 bytes and the API is `--trim=safe` ([#55](https://github.com/dustinthomas/Strata.jl/pull/55), [#57](https://github.com/dustinthomas/Strata.jl/pull/57), [#59](https://github.com/dustinthomas/Strata.jl/pull/59), [#60](https://github.com/dustinthomas/Strata.jl/pull/60), [#61](https://github.com/dustinthomas/Strata.jl/pull/61), [#62](https://github.com/dustinthomas/Strata.jl/pull/62), [#66](https://github.com/dustinthomas/Strata.jl/pull/66), [#67](https://github.com/dustinthomas/Strata.jl/pull/67); [#54](https://github.com/dustinthomas/Strata.jl/issues/54)).
+- Showcase Gallery in the docs: recorded interactive scenes (video) next to the exact example source they run, led by a new self-contained Periodic Table Element Viewer example (`./run.sh element-viewer`) ([#69](https://github.com/dustinthomas/Strata.jl/pull/69)).
+- Informational Windows (`windows-latest`) and macOS (`macos-15`) CI workflows, both non-blocking ([#63](https://github.com/dustinthomas/Strata.jl/pull/63), [#52](https://github.com/dustinthomas/Strata.jl/pull/52)).
+
+### Changed
+- Windows OpenGL windows now enable `SDL_WINDOWS_DPI_SCALING` by default, so Strata renders at native HiDPI resolution instead of blurry OS-upscaled 1x ([#48](https://github.com/dustinthomas/Strata.jl/pull/48); [#45](https://github.com/dustinthomas/Strata.jl/issues/45)).
+- OpenGL backend text edges are anti-aliased over about 1 px instead of about 2 px, so SDF text looks sharper ([#49](https://github.com/dustinthomas/Strata.jl/pull/49)).
+- The GL backend snaps rect edges, stroke widths, and text origins to physical pixels, so the UI is sharper at fractional display scales; sub-pixel strokes draw as 1 physical pixel ([#50](https://github.com/dustinthomas/Strata.jl/pull/50)).
+- `TextBuffer` undo/redo history is cleared on programmatic resets in numeric formatting, file dialog text, and combo/palette queries ([#64](https://github.com/dustinthomas/Strata.jl/pull/64); fixes [#14](https://github.com/dustinthomas/Strata.jl/issues/14)).
+- Install and platform documentation refreshed: registry, development-branch and clone installs, per-OS prerequisites, a native Wayland note (`LocalPreferences.toml` with `[Strata] lib_source = "system"`), release bundle contents, and a glassmorphism user guide ([#70](https://github.com/dustinthomas/Strata.jl/pull/70)).
+
+### Fixed
+- Windows setup guide warns that the DLL override paths are placeholders and explains how to restore the bundled `SDL2_jll` / `FreeType2_jll` libraries after a bad override ([#44](https://github.com/dustinthomas/Strata.jl/pull/44); fixes [#43](https://github.com/dustinthomas/Strata.jl/issues/43)).
+- Julia 1.13 compatibility in the test harness (IR audit helpers, `Test` testset API, precompile failure detection); the Julia 1.13 CI job now has the same native dependencies as the 1.12 job ([#68](https://github.com/dustinthomas/Strata.jl/pull/68)).
+
 ## [0.2.0] - 2026-12-09
 
 **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
@@ -100,5 +118,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/dustinthomas/Strata.jl/releases/tag/v0.2.0
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/dustinthomas/Strata.jl/compare/34715f719889b6d2883c598de610e95b08c371a4...v0.2.0

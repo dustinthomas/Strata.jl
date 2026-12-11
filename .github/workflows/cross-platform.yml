@@ -1,6 +1,6 @@
 name: Cross-Platform Matrix
 
-# Currently runs only ubuntu-latest (exact duplicate of ci.yml Pkg.test/trim/gallery-trim).
+# Currently runs only ubuntu-24.04 (exact duplicate of ci.yml Pkg.test/trim/gallery-trim).
 # Keep manual-only until windows-latest / macos-latest runners are enabled.
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   cross-platform:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
