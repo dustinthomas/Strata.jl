@@ -1,0 +1,101 @@
+using Test
+using Strata
+
+# `names` returns public bindings (exported and `public`) and omits deprecated aliases.
+# `using` imports only exported names.
+
+@testset "API freeze name pin" begin
+    public_names = Set(names(Strata))
+
+    for n in (
+        :DrawPanel, :DrawPanelStyle, :DrawButton, :DrawButtonStyle,
+        :DrawProgressBar, :DrawProgressBarStyle, :DrawCrosshair,
+        :KEY_ESCAPE, :KEY_R, :CmdKind, :CMD_IMAGE_QUAD, :CMD_SPRITE_QUAD,
+        :dark_theme, :dev_knob!, :dev_command!, :SHM_MAGIC, :SHM_VERSION, :DEV_PROTO_MAGIC,
+        :run_live!, :stop_live!, :LiveHandle, :GlassStyle, :draw_glass!,
+        :begin_glass_panel!, :ui_button!, :begin_panel!,
+    )
+        @test n in public_names
+        @test Base.isexported(Strata, n)
+    end
+
+    for n in (:Glyph, :draw_text!, :draw_int!, :draw_fixed2!, :sdl_key_down, :NodeKind)
+        @test n in public_names
+        @test Base.ispublic(Strata, n)
+        @test !Base.isexported(Strata, n)
+    end
+
+    hidden = (
+        :SDL_WINDOWEVENT_DISPLAY_CHANGED,
+        :SDL_SCANCODE_A, :SDL_SCANCODE_D, :SDL_SCANCODE_R, :SDL_SCANCODE_S, :SDL_SCANCODE_W,
+        :SDL_SCANCODE_1, :SDL_SCANCODE_2, :SDL_SCANCODE_3, :SDL_SCANCODE_SPACE, :SDL_SCANCODE_F9,
+        :SDL_SCANCODE_RIGHT, :SDL_SCANCODE_LEFT, :SDL_SCANCODE_DOWN, :SDL_SCANCODE_UP,
+        :GLProcs,
+        :platform_build_file_dialog_cmd, :platform_parse_ipv4_be, :platform_pack_sockaddr_in!,
+        :state_find_slot, :state_update_rect!, :state_update_scroll!, :state_update_content_h!,
+        :state_update_split!, :state_update_flags!,
+        :NODE_HSTACK, :NODE_VSTACK, :NODE_ZSTACK, :NODE_PANEL, :NODE_BUTTON, :NODE_GLASS_PANEL,
+        :NODE_WRAP, :NODE_GRID, :NODE_FORM,
+        :CMD_FILL_RECT, :CMD_SDF_GLYPH, :CMD_SET_CLIP, :CMD_GLYPH, :CMD_RESET_CLIP,
+    )
+    for n in hidden
+        @test !(n in public_names)
+        @test !Base.isexported(Strata, n)
+        @test !Base.ispublic(Strata, n)
+        @test isdefined(Strata, n)
+    end
+
+    cmd_exported = Symbol[n for n in names(Strata; all = true) if startswith(string(n), "CMD_") && Base.isexported(Strata, n)]
+    @test sort!(cmd_exported) == [:CMD_IMAGE_QUAD, :CMD_SPRITE_QUAD]
+
+    node_exported = Symbol[n for n in names(Strata; all = true) if startswith(string(n), "NODE_") && Base.isexported(Strata, n)]
+    @test isempty(node_exported)
+
+    @test Strata.CMD_FILL_RECT isa CmdKind
+    @test Strata.CMD_SDF_GLYPH isa CmdKind
+    @test Strata.CMD_SET_CLIP isa CmdKind
+    @test Strata.SHM_MAGIC == 0x5347465853484d31
+    @test Strata.SHM_VERSION == 0x00000001
+    @test Strata.DEV_PROTO_MAGIC == 0x5347
+
+    aliases = (
+        :Panel => :DrawPanel,
+        :PanelStyle => :DrawPanelStyle,
+        :Button => :DrawButton,
+        :ButtonStyle => :DrawButtonStyle,
+        :ProgressBar => :DrawProgressBar,
+        :ProgressBarStyle => :DrawProgressBarStyle,
+        :Crosshair => :DrawCrosshair,
+        :SDLK_ESCAPE => :KEY_ESCAPE,
+        :SDLK_SPACE => :KEY_SPACE,
+        :SDLK_1 => :KEY_1,
+        :SDLK_2 => :KEY_2,
+        :SDLK_3 => :KEY_3,
+        :SDLK_4 => :KEY_4,
+        :SDLK_PLUS => :KEY_PLUS,
+        :SDLK_MINUS => :KEY_MINUS,
+        :SDLK_R => :KEY_R,
+    )
+    redirect_stderr(devnull) do
+        for (old, new) in aliases
+            @test !(old in public_names)
+            @test !Base.isexported(Strata, old)
+            @test Base.isdeprecated(Strata, old)
+            @test getproperty(Strata, old) === getproperty(Strata, new)
+        end
+        sample = DrawPanel(Rect(0.0f0, 0.0f0, 4.0f0, 4.0f0), "t")
+        @test sample isa Strata.Panel
+        @test sample isa DrawPanel
+    end
+
+    pin = Module(:APIFreezeUsing)
+    Core.eval(pin, :(using Strata))
+    for n in (:DrawPanel, :KEY_R, :CMD_IMAGE_QUAD, :CmdKind, :dev_knob!, :dev_command!, :SHM_VERSION, :dark_theme, :LiveHandle)
+        @test isdefined(pin, n)
+    end
+    for n in (:Panel, :PanelStyle, :Button, :ButtonStyle, :ProgressBar, :ProgressBarStyle, :Crosshair,
+              :Glyph, :draw_text!, :draw_int!, :draw_fixed2!, :sdl_key_down, :NodeKind,
+              :SDLK_R, :NODE_HSTACK, :CMD_FILL_RECT, :GLProcs, :state_find_slot)
+        @test !isdefined(pin, n)
+    end
+end

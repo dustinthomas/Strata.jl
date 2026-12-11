@@ -13,7 +13,7 @@ Append a statically-dispatched draw command for `primitive` with `style` into `l
 
 Supported primitives include [`Rect`](@ref), [`RoundedRect`](@ref), [`Circle`](@ref), [`Line`](@ref),
 [`Triangle`](@ref), [`Glyph`](@ref), [`SDFGlyph`](@ref), [`ImageQuad`](@ref), and composite widgets
-([`Panel`](@ref), [`Button`](@ref), [`ProgressBar`](@ref), [`Crosshair`](@ref)).
+([`DrawPanel`](@ref), [`DrawButton`](@ref), [`DrawProgressBar`](@ref), [`DrawCrosshair`](@ref)).
 
 # Examples
 ```jldoctest
@@ -429,7 +429,7 @@ end
 Return `true` if point `p` lies inside `shape` (`0 B` allocation).
 
 Dispatches statically over [`Rect`](@ref), [`RoundedRect`](@ref), [`Circle`](@ref),
-[`Triangle`](@ref), [`ImageQuad`](@ref), [`Panel`](@ref), and [`Button`](@ref).
+[`Triangle`](@ref), [`ImageQuad`](@ref), [`DrawPanel`](@ref), and [`DrawButton`](@ref).
 
 # Examples
 ```jldoctest

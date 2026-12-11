@@ -43,7 +43,7 @@ export Vec2, dot2, len2,
        ColorRGBA, rgba, color_a, color_r, color_g, color_b, with_alpha,
        ClipRect,
        AbstractStyle, Fill, Stroke,
-       AbstractPrimitive, Rect, RoundedRect, Circle, Line, Triangle, Glyph, FontSlot, FONT_REGULAR, FONT_MONO, FONT_BOLD, SDFGlyph,
+       AbstractPrimitive, Rect, RoundedRect, Circle, Line, Triangle, FontSlot, FONT_REGULAR, FONT_MONO, FONT_BOLD, SDFGlyph,
        Texture2D, texture_mark_dirty!, texture_set_pixel!, ImageQuad, SpriteQuad,
        CmdKind, CMD_IMAGE_QUAD, CMD_SPRITE_QUAD, DrawCommand, DrawList, reset!, push_cmd!, push_texture!,
        GlyphMetric, GlyphKey, DynamicGlyphCache, SDFFontAtlas, empty_sdf_atlas, ensure_glyph!, default_system_font_path, default_system_mono_font_path, default_system_bold_font_path,
@@ -51,9 +51,9 @@ export Vec2, dot2, len2,
        measure_int_width, measure_fixed2_width, measure_sci_width, measure_log10_tick_width,
        draw_sdf_text!, draw_sdf_text_ellipsis!, draw_sdf_bytes!, draw_sdf_bytes_range!, measure_bytes_range_width, draw_sdf_int!, draw_sdf_fixed2!,
        draw_sdf_sci!, draw_sdf_log10_tick!, draw_sdf_hex64!,
-       draw!, set_clip!, set_rounded_clip!, reset_clip!, draw_text!, draw_int!, draw_fixed2!, draw_glass!, hit_test,
+       draw!, set_clip!, set_rounded_clip!, reset_clip!, draw_glass!, hit_test,
        GradientFill, GradientStroke, DropShadow, GlowRect, BackdropBlur, RoundedClip, GlassStyle, glass_style,
-       PanelStyle, Panel, ButtonStyle, Button, ProgressBarStyle, ProgressBar, Crosshair,
+       DrawPanelStyle, DrawPanel, DrawButtonStyle, DrawButton, DrawProgressBarStyle, DrawProgressBar, DrawCrosshair,
        KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
        KEY_PLUS, KEY_MINUS, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_A, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_K, KEY_M, KEY_O, KEY_P, KEY_R, KEY_S, KEY_T, KEY_V, KEY_X, KEY_Y, KEY_Z,
        KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_F12,
@@ -63,21 +63,16 @@ export Vec2, dot2, len2,
        input_has_dropped_file, input_set_dropped_path!, input_dropped_path,
        SDLWindow, sdl_create_window, sdl_resize_texture!,
        sdl_poll_events!, sdl_present!, sdl_destroy!, sdl_set_window_icon!, ui_alert_box,
-       SDL_WINDOWEVENT_DISPLAY_CHANGED,
-       SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_R, SDL_SCANCODE_S, SDL_SCANCODE_W,
-       SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_F9,
-       SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, sdl_key_down,
        AudioVoice, AudioEngine, parse_wav_pcm16, audio_init!, audio_load_wav!, audio_play!, audio_update!, audio_shutdown!,
        decode_sdl_event!, sdl_poll_events_into!, sdl_wait_or_poll_events_into!, sdl_wait_or_poll_events!, sdl_start_text_input!,
        sdl_event_window_id,
        ManagedWindow, WindowManager, wm_open_window!, wm_close_window!, wm_set_size_limits!, wm_refresh_dpi!, wm_set_dpi_scale!, wm_find_by_win_id, wm_find_by_tag,
        wm_open_count, wm_begin_frame_inputs!, wm_route_event!, wm_poll_events!, wm_present_window!, wm_destroy!,
        platform_os_symbol, platform_temp_dir, platform_regular_font_paths, platform_mono_font_paths, platform_bold_font_paths,
-       platform_build_file_dialog_cmd, platform_parse_ipv4_be, platform_pack_sockaddr_in!, platform_is_dark_mode,
+       platform_is_dark_mode,
        native_open_file, native_save_file, native_open_folder, file_dialog_scan_dir!,
        FileDialogMode, FILE_DIALOG_OPEN, FILE_DIALOG_SAVE, FILE_DIALOG_FOLDER,
        FileEntry, FileDialogState, open_file_dialog!, close_file_dialog!, file_dialog_set_entries!, ui_file_dialog!,
-       SDLK_ESCAPE, SDLK_SPACE, SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_PLUS, SDLK_MINUS, SDLK_R,
        Edges, Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH,
        WidgetID, WIDGET_ID_NONE, widget_id,
        Theme, default_theme, dark_theme, light_theme, compact_theme, high_contrast_theme, scale_theme, with_theme, set_theme!, WidgetEntry, WidgetStateStore,
@@ -85,8 +80,7 @@ export Vec2, dot2, len2,
        ENTRY_FLAG_SPLIT_INIT, ENTRY_FLAG_OPEN, ENTRY_FLAG_DRAGGING, ENTRY_FLAG_SECTION_INIT, ENTRY_FLAG_TREE_INIT,
        FocusState, TextBuffer, EditHistory, DragPayload, text_buffer_undo!, text_buffer_redo!,
        LogBuffer, push_log_line!, clear_log!, log_line_count, log_get_line,
-       state_find_slot, state_get_or_insert!, state_update_rect!,
-       state_update_scroll!, state_update_content_h!, state_update_split!, state_update_flags!,
+       state_get_or_insert!,
        OverlayLayer, Z_BASE, Z_POPUP, Z_MODAL, OverlayKind, OVERLAY_RECT, OVERLAY_DROPDOWN, OVERLAY_MODAL_CAPTURE, OVERLAY_TOOLTIP, OVERLAY_TOAST,
        OverlayItem, OverlayQueue,
        overlay_hit_test, overlay_begin_frame!, overlay_end_frame_sync!, overlay_pointer_captured,
@@ -96,11 +90,6 @@ export Vec2, dot2, len2,
        PlotConfig, PlotState, PlotLinkGroup, reset_plot_link!, plot_link_set_cursors!, plot_cursor_delta, PlotRenderReq,
        reset_plot_zoom!, fill_nice_linear_ticks!, fill_nice_log_ticks!, compute_plot_bounds, compute_plot_bounds_y2,
        update_plot_interaction!,
-       NodeKind, NODE_HSTACK, NODE_VSTACK, NODE_ZSTACK, NODE_PANEL,
-       NODE_LABEL, NODE_BUTTON, NODE_PROGRESS, NODE_RECT, NODE_SPACER, NODE_METRIC, NODE_TEXT_INPUT,
-       NODE_SCROLL, NODE_SPLIT, NODE_CHECKBOX, NODE_TOGGLE, NODE_SLIDER, NODE_DROPDOWN, NODE_TAB_BAR,
-       NODE_PLOT, NODE_MODAL, NODE_IMAGE, NODE_HEATMAP, NODE_DOCK_SPACE, NODE_DOCK_PANE,
-       NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL,
        LayoutNode, LayoutBuffer, reset_layout_buffer!, push_str!, push_node!, push_root_node!, push_text_buffer!, push_plot_req!, push_image_tex!, push_heatmap_req!, push_dock_space!,
        DockZone, DOCK_NONE, DOCK_CENTER, DOCK_LEFT, DOCK_RIGHT, DOCK_TOP, DOCK_BOTTOM,
        DockNodeKind, DOCK_NODE_EMPTY, DOCK_NODE_LEAF, DOCK_NODE_SPLIT_H, DOCK_NODE_SPLIT_V,
@@ -223,7 +212,7 @@ export Vec2, dot2, len2,
        Framebuffer, resize_framebuffer!, clear!, rasterize!, execute!, write_ppm, export_png, export_plot_png!, load_png,
        TileWork, execute_tiled!,
        Vertex, BatchCmd, MeshBuffer, reset_mesh!, tessellate!,
-       GLProcs, GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
+       GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
        gl_resize!, gl_finish!, gl_present!,
        gl_poll_events!, gl_destroy!, gl_read_framebuffer!,
        GpuShaderKind, GPU_SHADER_MAIN_VERT, GPU_SHADER_MAIN_FRAG, GPU_SHADER_KAWASE_VERT, GPU_SHADER_KAWASE_FRAG,
@@ -300,6 +289,26 @@ include("dev_bridge.jl")
 include("shm_bridge.jl")
 include("app_shell.jl")
 include("demo_scenes.jl")
+
+public Glyph, draw_text!, draw_int!, draw_fixed2!, sdl_key_down, NodeKind
+
+# Unexported aliases. `export_old=false` keeps `using Strata` from importing the old names.
+Base.@deprecate_binding PanelStyle DrawPanelStyle false
+Base.@deprecate_binding Panel DrawPanel false
+Base.@deprecate_binding ButtonStyle DrawButtonStyle false
+Base.@deprecate_binding Button DrawButton false
+Base.@deprecate_binding ProgressBarStyle DrawProgressBarStyle false
+Base.@deprecate_binding ProgressBar DrawProgressBar false
+Base.@deprecate_binding Crosshair DrawCrosshair false
+Base.@deprecate_binding SDLK_ESCAPE KEY_ESCAPE false
+Base.@deprecate_binding SDLK_SPACE KEY_SPACE false
+Base.@deprecate_binding SDLK_1 KEY_1 false
+Base.@deprecate_binding SDLK_2 KEY_2 false
+Base.@deprecate_binding SDLK_3 KEY_3 false
+Base.@deprecate_binding SDLK_4 KEY_4 false
+Base.@deprecate_binding SDLK_PLUS KEY_PLUS false
+Base.@deprecate_binding SDLK_MINUS KEY_MINUS false
+Base.@deprecate_binding SDLK_R KEY_R false
 
 # ---------------------------------------------------------------------------
 # Built-in Precompile Workload (native code cached in Julia's pkgimage!)

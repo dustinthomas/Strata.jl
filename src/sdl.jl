@@ -157,30 +157,6 @@ SDL2 window-event code (`UInt8` 18) delivered with `SDL_WINDOWEVENT`. It is not 
 """
 const SDL_WINDOWEVENT_DISPLAY_CHANGED = UInt8(18)
 
-const SDLK_ESCAPE = KEY_ESCAPE
-const SDLK_SPACE  = KEY_SPACE
-const SDLK_1      = KEY_1
-const SDLK_2      = KEY_2
-const SDLK_3      = KEY_3
-const SDLK_4      = KEY_4
-const SDLK_PLUS   = KEY_PLUS
-const SDLK_MINUS  = KEY_MINUS
-const SDLK_R      = KEY_R
-"""
-    SDLK_ESCAPE
-    SDLK_SPACE
-    SDLK_1
-    SDLK_2
-    SDLK_3
-    SDLK_4
-    SDLK_PLUS
-    SDLK_MINUS
-    SDLK_R
-
-Legacy `SDLK_*` aliases for [`KEY_ESCAPE`](@ref) and related keycode constants.
-"""
-SDLK_ESCAPE, SDLK_SPACE, SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_PLUS, SDLK_MINUS, SDLK_R
-
 """
     SDLWindow
 

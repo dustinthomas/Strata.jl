@@ -184,7 +184,7 @@ if r.w > 0.0f0
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
     draw!(list, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
-    draw!(list, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+    draw!(list, DrawCrosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
     end_canvas!(ui, list)
 end
 end_overlays!(ui, list)

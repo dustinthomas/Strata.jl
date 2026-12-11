@@ -136,7 +136,7 @@ end
     AbstractStyle
 
 Abstract supertype for concrete `isbits` drawing styles ([`Fill`](@ref), [`Stroke`](@ref),
-[`PanelStyle`](@ref), [`ButtonStyle`](@ref), [`ProgressBarStyle`](@ref)).
+[`DrawPanelStyle`](@ref), [`DrawButtonStyle`](@ref), [`DrawProgressBarStyle`](@ref)).
 """
 abstract type AbstractStyle end
 

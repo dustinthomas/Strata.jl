@@ -2,6 +2,7 @@
 # Run via: ./run.sh docs-assets
 
 using Strata
+using Strata: NODE_PANEL, NODE_PLOT, NODE_VSTACK
 
 const ASSET_DIR = joinpath(@__DIR__, "src", "assets", "manual")
 
@@ -416,7 +417,7 @@ function gen_layout_and_widgets_assets!(atlas::SDFFontAtlas)::Nothing
             draw!(list_cv, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
             draw!(list_cv, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
             draw!(list_cv, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
-            draw!(list_cv, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+            draw!(list_cv, DrawCrosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
             end_canvas!(ui_cv, list_cv)
         end
         end_overlays!(ui_cv, list_cv)

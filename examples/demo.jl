@@ -11,6 +11,7 @@
 #   4. Trimmed binary:   ./build/strata_demo [--backend=gl] [--scene=4]
 
 using Strata
+using Strata: sdl_key_down, SDL_SCANCODE_A
 
 # Trim-safe concrete stdout helpers (proper x86_64 varargs ABI)
 @inline _cputs(s::String)::Nothing = (ccall(:puts, Cint, (Cstring,), s); nothing)

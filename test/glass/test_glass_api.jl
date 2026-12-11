@@ -59,7 +59,6 @@ end
     exported = Set(names(Strata))
     expected_public = (
         :GlassStyle, :glass_style, :draw_glass!, :begin_glass_panel!, :ui_glass_panel!,
-        :NODE_GLASS_PANEL,
         :GradientFill, :GradientStroke, :DropShadow, :GlowRect, :BackdropBlur, :RoundedClip,
         :set_rounded_clip!,
     )
@@ -67,6 +66,10 @@ end
         @test s in exported
         @test isdefined(Strata, s)
     end
+    # Layout tags are unqualified-internal. The glass call is begin_glass_panel!.
+    @test !(:NODE_GLASS_PANEL in exported)
+    @test !Base.isexported(Strata, :NODE_GLASS_PANEL)
+    @test isdefined(Strata, :NODE_GLASS_PANEL)
 
     must_stay_internal = (
         :_glass_tint_gradient, :_glass_has_shadow, :_glass_has_glow, :_push_glass_style!,
