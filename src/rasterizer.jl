@@ -701,6 +701,25 @@ function rasterize!(fb::Framebuffer, r::Rect, tex::Texture2D, tint::ColorRGBA)::
     tg = color_g(tint)
     tb = color_b(tint)
 
+    if no_tint && r.w == Float32(tw) && r.h == Float32(th) &&
+       isfinite(r.x) && isfinite(r.y) && floor(r.x) == r.x && floor(r.y) == r.y &&
+       abs(r.x) <= 1.0f6 && abs(r.y) <= 1.0f6 && tw <= 16384 && th <= 16384
+        rx = Int(r.x)
+        ry = Int(r.y)
+        @inbounds for y in Int(y0):(Int(y1) - 1)
+            src_row = clamp(y - ry, 0, th - 1) * tw
+            dst_row = y * fb_w
+            for x in Int(x0):(Int(x1) - 1)
+                sp = tpix[src_row + clamp(x - rx, 0, tw - 1) + 1]
+                sa = (sp >> 24) & 0x000000ff
+                sa == 0x00000000 && continue
+                idx = dst_row + x + 1
+                pixels[idx] = sa == 0x000000ff ? sp : blend_argb(pixels[idx], sp, sa)
+            end
+        end
+        return nothing
+    end
+
     @inbounds for y in Int(y0):(Int(y1) - 1)
         sy = clamp(unsafe_trunc(Int, floor((Float32(y) + 0.5f0 - r.y) * inv_h)), 0, th - 1)
         src_row = sy * tw

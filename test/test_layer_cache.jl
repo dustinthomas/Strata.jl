@@ -5,14 +5,16 @@ using Strata
     @testset "Public API exports & internal visibility" begin
         exported = Set(names(Strata))
         for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!,
-                    :begin_scroll_hint!, :end_scroll_hint!)
+                    :begin_scroll_hint!, :end_scroll_hint!,
+                    :RetainedLayer, :render_layer!, :resize_layer!, :layer_texture, :composite_layer!)
             @test sym in exported
             @test isdefined(Strata, sym)
         end
         @test isbitstype(LayerCacheStats)
 
         for sym in (:_LAYER_CACHE_MERGE_GAP, :_LAYER_CACHE_MAX_DIRTY,
-                    :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!, :_layer_scroll_blit!,
+                    :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!,
+                    :_layer_scroll_blit!, :_layer_blit_opaque!, :_layer_blit_alpha!,
                     :_cmd_bounds, :_add_dirty_rect!, :_diff_to_dirty_rects!,
                     :_execute_range_clipped!, :_execute_range_with_snapshot!,
                     :_dispatch_tri_fill_clipped!, :_execute_cached_impl!,
@@ -706,5 +708,172 @@ using Strata
         @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
         assert_zero_dynamic_dispatch(begin_scroll_hint!, (DrawList, UInt32, Rect, Float32, Float32))
         assert_zero_dynamic_dispatch(end_scroll_hint!, (DrawList, UInt32))
+    end
+
+    @testset "RetainedLayer: offscreen caching, compositing & 240-frame multi-scenario parity" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        layer = RetainedLayer(180, 240)
+        @test layer_texture(layer).pixels === layer.fb.pixels
+        v0 = layer_texture(layer).version
+
+        llist = DrawList(512)
+        reset!(llist)
+        draw!(llist, Rect(0f0, 0f0, 180f0, 240f0), Fill(rgba(22, 28, 44)))
+        draw!(llist, RoundedRect(10f0, 10f0, 160f0, 44f0, 6f0), Fill(rgba(40, 80, 140, 200)))
+        draw_sdf_text!(llist, atlas, 18f0, 38f0, "Drawer", 16f0, rgba(240, 244, 250))
+
+        # Cold render -> true, version bumped
+        @test render_layer!(layer, llist, atlas) == true
+        v1 = layer_texture(layer).version
+        @test v1 > v0
+        @test layer.renders == UInt64(1) && layer.hits == UInt64(0)
+
+        # Unchanged hit -> false, version unchanged
+        @test render_layer!(layer, llist, atlas) == false
+        @test layer_texture(layer).version == v1
+        @test layer.hits == UInt64(1)
+
+        # composite_layer! opaque & translucent bit-exact parity vs execute!
+        fb_comp = Framebuffer(320, 240)
+        fb_ref = Framebuffer(320, 240)
+        clear!(fb_comp, rgba(12, 18, 32))
+        clear!(fb_ref, rgba(12, 18, 32))
+        composite_layer!(fb_comp, layer, Int32(140), Int32(0))
+        comp_list = DrawList(16)
+        draw!(comp_list, Rect(140f0, 0f0, 180f0, 240f0), layer_texture(layer))
+        execute!(fb_ref, comp_list, atlas)
+        @test fb_comp.pixels == fb_ref.pixels
+
+        clear!(fb_comp, rgba(12, 18, 32))
+        clear!(fb_ref, rgba(12, 18, 32))
+        composite_layer!(fb_comp, layer, Int32(140), Int32(10); alpha = 0x80)
+        reset!(comp_list)
+        draw!(comp_list, Rect(140f0, 10f0, 180f0, 240f0), layer_texture(layer); tint = rgba(255, 255, 255, 128))
+        execute!(fb_ref, comp_list, atlas)
+        @test fb_comp.pixels == fb_ref.pixels
+
+        # resize_layer! no-op (0 B) and actual resize invalidation
+        @test (@allocated resize_layer!(layer, 180, 240)) == 0
+        resize_layer!(layer, 200, 240)
+        @test layer.fb.width == Int32(200) && layer_texture(layer).width == Int32(200)
+        @test layer.dirty == true
+        reset!(layer)
+        @test layer.hits == UInt64(0) && layer.renders == UInt64(0)
+
+        # 240-frame multi-scenario sequence: table scroll + search re-filter + drawer slide
+        W, H = 480, 320
+        table_layer = RetainedLayer(W, H)
+        drawer_layer = RetainedLayer(160, H)
+        main_cache = LayerCache(W, H)
+        fb_main = Framebuffer(W, H)
+        fb_ref_main = Framebuffer(W, H)
+        fb_ref_tbl = Framebuffer(W, H)
+        fb_ref_drw = Framebuffer(160, H)
+        tbl_ref_tex = Texture2D(W, H)
+        drw_ref_tex = Texture2D(160, H)
+        tbl_list = DrawList(2048)
+        drw_list = DrawList(512)
+        main_list = DrawList(32)
+        ref_main_list = DrawList(32)
+
+        function build_table_layer!(dl::DrawList, nrows::Int, sy::Float32)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, Float32(W), Float32(H)), Fill(rgba(12, 18, 32)))
+            draw!(dl, Rect(12f0, 12f0, Float32(W - 24), 28f0), Fill(rgba(22, 32, 54)))
+            draw_sdf_text!(dl, atlas, 20f0, 24f0, "Telemetry Table", 14f0, rgba(230, 236, 248))
+            set_clip!(dl, 12f0, 44f0, Float32(W - 24), Float32(H - 56))
+            begin_scroll_hint!(dl, UInt32(55), Rect(12f0, 44f0, Float32(W - 24), Float32(H - 56)), 0f0, sy)
+            for r in 0:(nrows - 1)
+                ry = 48f0 + Float32(r) * 24f0 - sy
+                (ry + 24f0 < 40f0 || ry > Float32(H)) && continue
+                col = (r % 2 == 0) ? rgba(24, 34, 56) : rgba(20, 28, 46)
+                draw!(dl, Rect(16f0, ry, Float32(W - 32), 20f0), Fill(col))
+                draw_sdf_text!(dl, atlas, 24f0, ry + 15f0, "Signal Row", 13f0, rgba(210, 224, 245))
+            end
+            end_scroll_hint!(dl, UInt32(55))
+            reset_clip!(dl)
+        end
+
+        function build_drawer_layer!(dl::DrawList, tag::Int)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 160f0, Float32(H)), Fill(rgba(26, 36, 58)))
+            draw!(dl, Rect(0f0, 0f0, 2f0, Float32(H)), Fill(rgba(80, 150, 230)))
+            draw_sdf_text!(dl, atlas, 14f0, 30f0, "Inspector", 16f0, rgba(245, 248, 255))
+            c = tag % 2 == 0 ? rgba(70, 140, 220) : rgba(220, 130, 60)
+            draw!(dl, RoundedRect(14f0, 56f0, 132f0, 40f0, 6f0), Fill(c))
+        end
+
+        sy = 0f0
+        nrows = 60
+        drawer_x = Float32(W)
+        for f in 1:240
+            if f <= 80
+                # Phase 1: Scroll down & up while drawer closed
+                sy = f <= 40 ? Float32(f * 8) : Float32((80 - f) * 8)
+            elseif f <= 160
+                # Phase 2: Drawer slides in (81..110), pauses (111..130), slides out (131..160)
+                if f <= 110
+                    drawer_x = Float32(W - (f - 80) * 5)
+                elseif f <= 130
+                    drawer_x = Float32(W - 150)
+                else
+                    drawer_x = Float32(W - (160 - f) * 5)
+                end
+            else
+                # Phase 3: Re-filter row count while drawer open & scrolling
+                drawer_x = Float32(W - 150)
+                if f % 20 == 1
+                    nrows = (nrows == 60) ? 18 : ((nrows == 18) ? 40 : 60)
+                    sy = 0f0
+                elseif f % 2 == 0
+                    sy = min(sy + 12f0, 180f0)
+                end
+            end
+            drw_tag = div(f - 1, 25)
+
+            build_table_layer!(tbl_list, nrows, sy)
+            build_drawer_layer!(drw_list, drw_tag)
+
+            render_layer!(table_layer, tbl_list, atlas)
+            render_layer!(drawer_layer, drw_list, atlas)
+
+            reset!(main_list)
+            draw!(main_list, Rect(0f0, 0f0, Float32(W), Float32(H)), layer_texture(table_layer))
+            if drawer_x < Float32(W)
+                draw!(main_list, Rect(drawer_x, 0f0, 160f0, Float32(H)), layer_texture(drawer_layer))
+            end
+            execute_cached!(fb_main, main_list, atlas, main_cache)
+
+            # Reference uncached render from scratch
+            execute!(fb_ref_tbl, tbl_list, atlas)
+            copyto!(tbl_ref_tex.pixels, fb_ref_tbl.pixels); texture_mark_dirty!(tbl_ref_tex)
+            execute!(fb_ref_drw, drw_list, atlas)
+            copyto!(drw_ref_tex.pixels, fb_ref_drw.pixels); texture_mark_dirty!(drw_ref_tex)
+            reset!(ref_main_list)
+            draw!(ref_main_list, Rect(0f0, 0f0, Float32(W), Float32(H)), tbl_ref_tex)
+            if drawer_x < Float32(W)
+                draw!(ref_main_list, Rect(drawer_x, 0f0, 160f0, Float32(H)), drw_ref_tex)
+            end
+            clear!(fb_ref_main, rgba(0, 0, 0))
+            execute!(fb_ref_main, ref_main_list, atlas)
+            @test fb_main.pixels == fb_ref_main.pixels
+        end
+        @test table_layer.cache.scroll_blit_frames > UInt64(0)
+        @test drawer_layer.hits > UInt64(100)
+
+        # 0 B/frame steady-state allocation & zero dynamic dispatch for RetainedLayer
+        build_drawer_layer!(drw_list, 0)
+        render_layer!(drawer_layer, drw_list, atlas)
+        @test (@allocated render_layer!(drawer_layer, drw_list, atlas)) == 0
+        @test (@allocated composite_layer!(fb_main, drawer_layer, Int32(320), Int32(0))) == 0
+        @test (@allocated reset!(drawer_layer)) == 0
+        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas))
+        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList))
+        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas, ColorRGBA))
+        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, ColorRGBA))
+        assert_zero_dynamic_dispatch(composite_layer!, (Framebuffer, RetainedLayer, Int32, Int32))
+        assert_zero_dynamic_dispatch(resize_layer!, (RetainedLayer, Int, Int))
+        assert_zero_dynamic_dispatch(layer_texture, (RetainedLayer,))
+        assert_zero_dynamic_dispatch(reset!, (RetainedLayer,))
     end
 end

@@ -215,6 +215,7 @@ export Vec2, dot2, len2,
        Framebuffer, resize_framebuffer!, clear!, rasterize!, execute!, write_ppm, export_png, export_plot_png!, load_png,
        TileWork, execute_tiled!,
        LayerCache, LayerCacheStats, layer_cache_stats, execute_cached!,
+       RetainedLayer, render_layer!, resize_layer!, layer_texture, composite_layer!,
        Vertex, BatchCmd, MeshBuffer, reset_mesh!, tessellate!,
        GLProcs, GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
        gl_resize!, gl_finish!, gl_present!,
@@ -330,6 +331,13 @@ let
     execute_cached!(fb, list, atlas, lcache, rgba(11, 17, 32))
     _ = layer_cache_stats(lcache)
     reset!(lcache)
+    rlayer = RetainedLayer(32, 32)
+    render_layer!(rlayer, list, atlas, rgba(11, 17, 32))
+    render_layer!(rlayer, list, atlas, rgba(11, 17, 32))
+    composite_layer!(fb, rlayer, Int32(0), Int32(0))
+    _ = layer_texture(rlayer)
+    resize_layer!(rlayer, 32, 32)
+    reset!(rlayer)
 end
 
 function __init__()

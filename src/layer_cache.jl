@@ -1642,3 +1642,246 @@ end
 function execute_cached!(fb::Framebuffer, list::DrawList, cache::LayerCache, clear_color::ColorRGBA)::Nothing
     return _execute_cached_impl!(fb, list, _EMPTY_ATLAS, cache, true, clear_color.argb)
 end
+
+# ---------------------------------------------------------------------------
+# Retained Offscreen Layers (RetainedLayer, tracking issue #80)
+# ---------------------------------------------------------------------------
+
+function _layer_blit_opaque!(dst::Vector{UInt32}, dst_w::Int32,
+                             src::Vector{UInt32}, src_w::Int32,
+                             dst_x0::Int32, dst_y0::Int32,
+                             src_x0::Int32, src_y0::Int32,
+                             copy_w::Int32, copy_h::Int32)::Nothing
+    (copy_w <= Int32(0) || copy_h <= Int32(0)) && return nothing
+    dw = Int(dst_w)
+    sw = Int(src_w)
+    cw = Int(copy_w)
+    ch = Int(copy_h)
+    dx0 = Int(dst_x0)
+    dy0 = Int(dst_y0)
+    sx0 = Int(src_x0)
+    sy0 = Int(src_y0)
+    @inbounds for row in 0:(ch - 1)
+        doff = (dy0 + row) * dw + dx0
+        soff = (sy0 + row) * sw + sx0
+        @simd for x in 1:cw
+            sp = src[soff + x]
+            sa = (sp >> 24) & 0x000000ff
+            if sa == 0x000000ff
+                dst[doff + x] = sp
+            elseif sa > 0x00000000
+                dst[doff + x] = blend_argb(dst[doff + x], sp, sa)
+            end
+        end
+    end
+    return nothing
+end
+
+function _layer_blit_alpha!(dst::Vector{UInt32}, dst_w::Int32,
+                            src::Vector{UInt32}, src_w::Int32,
+                            dst_x0::Int32, dst_y0::Int32,
+                            src_x0::Int32, src_y0::Int32,
+                            copy_w::Int32, copy_h::Int32,
+                            alpha::UInt32)::Nothing
+    (copy_w <= Int32(0) || copy_h <= Int32(0) || alpha == 0x00000000) && return nothing
+    dw = Int(dst_w)
+    sw = Int(src_w)
+    cw = Int(copy_w)
+    ch = Int(copy_h)
+    dx0 = Int(dst_x0)
+    dy0 = Int(dst_y0)
+    sx0 = Int(src_x0)
+    sy0 = Int(src_y0)
+    @inbounds for row in 0:(ch - 1)
+        doff = (dy0 + row) * dw + dx0
+        soff = (sy0 + row) * sw + sx0
+        for x in 1:cw
+            sp = src[soff + x]
+            sa = (sp >> 24) & 0x000000ff
+            sa == 0x00000000 && continue
+            ea = (sa * alpha) ÷ 0x000000ff
+            ea == 0x00000000 && continue
+            mp = (ea << 24) | (sp & 0x00ffffff)
+            dst[doff + x] = ea == 0x000000ff ? mp : blend_argb(dst[doff + x], mp, ea)
+        end
+    end
+    return nothing
+end
+
+"""
+    RetainedLayer(width::Int, height::Int; cmd_cap = 4096, backdrop_cmds = 0)
+
+Offscreen retained CPU framebuffer backed by a [`LayerCache`](@ref) and a zero-copy
+[`Texture2D`](@ref) view (`0 B/frame` steady-state).
+
+Render a sub-scene (such as a sliding drawer or virtualized table) into `layer` with
+[`render_layer!`](@ref), then either composite directly onto a destination [`Framebuffer`](@ref)
+with [`composite_layer!`](@ref) or draw via [`layer_texture`](@ref) into a parent [`DrawList`](@ref).
+
+# Examples
+```jldoctest
+julia> using Strata
+
+julia> layer = RetainedLayer(120, 80);
+
+julia> list = DrawList(16);
+
+julia> draw!(list, Rect(0f0, 0f0, 120f0, 80f0), Fill(rgba(20, 30, 50)));
+
+julia> render_layer!(layer, list)
+true
+
+julia> render_layer!(layer, list)
+false
+```
+"""
+mutable struct RetainedLayer
+    fb::Framebuffer
+    cache::LayerCache
+    tex::Texture2D
+    dirty::Bool
+    hits::UInt64
+    renders::UInt64
+end
+
+function RetainedLayer(width::Int, height::Int; cmd_cap::Int = 4096, backdrop_cmds::Int = 0)
+    w = max(width, 1)
+    h = max(height, 1)
+    fb = Framebuffer(w, h)
+    cache = LayerCache(fb; cmd_cap = cmd_cap, backdrop_cmds = backdrop_cmds)
+    tex = Texture2D(fb.pixels, fb.width, fb.height, UInt64(1))
+    return RetainedLayer(fb, cache, tex, true, UInt64(0), UInt64(0))
+end
+
+"""
+    resize_layer!(layer::RetainedLayer, width::Int, height::Int) -> Nothing
+
+Resize `layer` in-place to `width × height` pixels and invalidate its cached state
+(no-op with `0 B` allocation when dimensions already match).
+"""
+function resize_layer!(layer::RetainedLayer, width::Int, height::Int)::Nothing
+    w = max(width, 1)
+    h = max(height, 1)
+    if Int(layer.fb.width) == w && Int(layer.fb.height) == h
+        return nothing
+    end
+    resize_framebuffer!(layer.fb, w, h)
+    layer.tex.pixels = layer.fb.pixels
+    layer.tex.width = layer.fb.width
+    layer.tex.height = layer.fb.height
+    texture_mark_dirty!(layer.tex)
+    layer.cache.valid = false
+    layer.cache.prefix_valid = false
+    layer.cache.prefix_len = Int32(0)
+    layer.dirty = true
+    return nothing
+end
+
+"""
+    reset!(layer::RetainedLayer) -> Nothing
+
+Invalidate `layer`'s cached state and zero `hits` / `renders` counters while retaining
+preallocated buffers (`0 B` allocation).
+"""
+function reset!(layer::RetainedLayer)::Nothing
+    reset!(layer.cache)
+    layer.hits = UInt64(0)
+    layer.renders = UInt64(0)
+    layer.dirty = true
+    texture_mark_dirty!(layer.tex)
+    return nothing
+end
+
+"""
+    layer_texture(layer::RetainedLayer) -> Texture2D
+
+Return the zero-copy [`Texture2D`](@ref) view backed by `layer.fb.pixels` (`0 B` allocation).
+"""
+@inline layer_texture(layer::RetainedLayer)::Texture2D = layer.tex
+
+"""
+    render_layer!(layer::RetainedLayer, list::DrawList, atlas::SDFFontAtlas) -> Bool
+    render_layer!(layer::RetainedLayer, list::DrawList) -> Bool
+    render_layer!(layer::RetainedLayer, list::DrawList, atlas::SDFFontAtlas, clear_color::ColorRGBA) -> Bool
+    render_layer!(layer::RetainedLayer, list::DrawList, clear_color::ColorRGBA) -> Bool
+
+Execute `list` into `layer`'s offscreen [`Framebuffer`](@ref) via [`execute_cached!`](@ref)
+(`0 B/frame` steady-state). Returns `true` if any pixels were re-rasterized (marking
+[`layer_texture`](@ref)`(layer)` dirty) or `false` on an unchanged cache hit.
+"""
+function render_layer!(layer::RetainedLayer, list::DrawList, atlas::SDFFontAtlas)::Bool
+    prev_unchanged = layer.cache.unchanged_frames
+    execute_cached!(layer.fb, list, atlas, layer.cache)
+    if layer.cache.unchanged_frames > prev_unchanged
+        layer.dirty = false
+        layer.hits += UInt64(1)
+        return false
+    end
+    layer.dirty = true
+    layer.renders += UInt64(1)
+    texture_mark_dirty!(layer.tex)
+    return true
+end
+
+function render_layer!(layer::RetainedLayer, list::DrawList)::Bool
+    return render_layer!(layer, list, _EMPTY_ATLAS)
+end
+
+function render_layer!(layer::RetainedLayer, list::DrawList, atlas::SDFFontAtlas, clear_color::ColorRGBA)::Bool
+    prev_unchanged = layer.cache.unchanged_frames
+    execute_cached!(layer.fb, list, atlas, layer.cache, clear_color)
+    if layer.cache.unchanged_frames > prev_unchanged
+        layer.dirty = false
+        layer.hits += UInt64(1)
+        return false
+    end
+    layer.dirty = true
+    layer.renders += UInt64(1)
+    texture_mark_dirty!(layer.tex)
+    return true
+end
+
+function render_layer!(layer::RetainedLayer, list::DrawList, clear_color::ColorRGBA)::Bool
+    return render_layer!(layer, list, _EMPTY_ATLAS, clear_color)
+end
+
+"""
+    composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Int32, y::Int32; alpha = 0xff) -> Nothing
+    composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Int, y::Int; alpha = 0xff) -> Nothing
+    composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Float32, y::Float32; alpha = 0xff) -> Nothing
+
+Clip and composite `layer.fb` onto `dst` at integer position `(x, y)` (`0 B/frame` steady-state).
+Produces bit-identical output to drawing `layer_texture(layer)` at `(Float32(x), Float32(y))`.
+"""
+function composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Int32, y::Int32; alpha::UInt8 = 0xff)::Nothing
+    alpha == 0x00 && return nothing
+    lw = layer.fb.width
+    lh = layer.fb.height
+    (lw <= Int32(0) || lh <= Int32(0)) && return nothing
+    c = dst.clip
+    dx0 = max(x, c.x0)
+    dy0 = max(y, c.y0)
+    dx1 = min(x + lw, c.x1)
+    dy1 = min(y + lh, c.y1)
+    (dx0 >= dx1 || dy0 >= dy1) && return nothing
+
+    sx0 = dx0 - x
+    sy0 = dy0 - y
+    cw = dx1 - dx0
+    ch = dy1 - dy0
+    if alpha == 0xff
+        _layer_blit_opaque!(dst.pixels, dst.width, layer.fb.pixels, lw, dx0, dy0, sx0, sy0, cw, ch)
+    else
+        _layer_blit_alpha!(dst.pixels, dst.width, layer.fb.pixels, lw, dx0, dy0, sx0, sy0, cw, ch, UInt32(alpha))
+    end
+    return nothing
+end
+
+@inline function composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Int, y::Int; alpha::UInt8 = 0xff)::Nothing
+    return composite_layer!(dst, layer, Int32(x), Int32(y); alpha = alpha)
+end
+
+@inline function composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Float32, y::Float32; alpha::UInt8 = 0xff)::Nothing
+    isfinite(x) && isfinite(y) || return nothing
+    return composite_layer!(dst, layer, unsafe_trunc(Int32, floor(x)), unsafe_trunc(Int32, floor(y)); alpha = alpha)
+end
