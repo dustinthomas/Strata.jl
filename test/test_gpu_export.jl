@@ -4,4 +4,5 @@ using Strata
 
 @testset "GPU Command Export (ADR-0016)" begin
     include(joinpath(@__DIR__, "gpu_export", "test_shaders.jl"))
+    include(joinpath(@__DIR__, "gpu_export", "test_format.jl"))
 end

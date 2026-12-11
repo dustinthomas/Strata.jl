@@ -545,7 +545,7 @@ end
             end
         end
 
-        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "gpu_shaders.jl", "png_export.jl", "png_decode.jl")
+        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "gpu_shaders.jl", "gpu_export.jl", "png_export.jl", "png_decode.jl")
         raster_forbidden = (
             ("SDL2_jll", r"\bSDL2_jll\b"),
             ("libsdl2", r"\blibsdl2\b"),
@@ -570,6 +570,13 @@ end
         for fname in ("ttf_atlas.jl", "gl_backend.jl")
             code = strip_comments_and_docstrings(read(joinpath(src_dir, fname), String))
             @test !occursin(r"\bFramebuffer\b", code) || error("Dependency Rule violation in adapter $fname: matched Framebuffer")
+        end
+
+        for fname in ("gpu_shaders.jl", "gpu_export.jl")
+            code = strip_comments_and_docstrings(read(joinpath(src_dir, fname), String))
+            for (label, pat) in (("Framebuffer", r"\bFramebuffer\b"), ("ccall(", r"\bccall\s*\("), ("@ccall", r"@ccall\b"))
+                @test !occursin(pat, code) || error("Dependency Rule violation in adapter $fname: matched $label")
+            end
         end
     end
 
