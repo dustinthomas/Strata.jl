@@ -15,9 +15,14 @@ Process role (`UInt8` enum) for [`ShmBridge`](@ref) (`SHM_HOST` creates/reads; `
 """
 ShmRole, SHM_HOST, SHM_WORKER
 
-const _SHM_O_RDWR   = Cint(2)
-const _SHM_O_CREAT  = Sys.isapple() ? Cint(0x0200) : Cint(64)
-const _SHM_O_EXCL   = Sys.isapple() ? Cint(0x0800) : Cint(128)
+# `open(2)` flag values differ per OS: Linux O_CREAT=0x0040/O_EXCL=0x0080, macOS 0x0200/0x0800.
+const _SHM_O_RDWR   = Cint(0x0002)
+const _SHM_O_CREAT  = Sys.isapple() ? Cint(0x0200) : Cint(0x0040)
+const _SHM_O_EXCL   = Sys.isapple() ? Cint(0x0800) : Cint(0x0080)
+# macOS xnu posix_shm defines PSHMNAMLEN = 31 and copies PSHMNAMLEN + 1 bytes
+# (31 bytes including the leading '/', plus NUL; longer names fail with ENAMETOOLONG).
+# Linux allows NAME_MAX (255).
+const _SHM_POSIX_NAME_MAX = Sys.isapple() ? 31 : 255
 const _SHM_CREATE_MODE = UInt32(0o600)
 const _SHM_EPERM    = Cint(1)
 const _SHM_EACCES   = Cint(13)
@@ -110,6 +115,47 @@ mutable struct ShmBridge
     slot_tex::NTuple{3, Texture2D}
     slot_plot_views::NTuple{3, Vector{PlotSeriesView}}
     log_line_buf::Vector{UInt8}
+end
+
+function _shm_check_posix_name_length(norm_name::String)::Nothing
+    n = ncodeunits(norm_name)
+    n <= _SHM_POSIX_NAME_MAX || error(
+        "POSIX shared-memory name '$(norm_name)' is $(n) bytes; the limit on this OS is " *
+        "$(_SHM_POSIX_NAME_MAX) bytes including the leading '/'")
+    return nothing
+end
+
+const _SHM_NAME_SEQ = Threads.Atomic{Int}(0)
+
+"""
+    _shm_unique_name(tag::String) -> String
+
+Process-unique POSIX shared-memory name `"/strata_<tag>_<pid>_<seq>"` that fits
+`_SHM_POSIX_NAME_MAX` (`tag` is truncated to fit without splitting a UTF-8 codepoint).
+Used by tests.
+"""
+function _shm_unique_name(tag::String)::String
+    seq = string(Threads.atomic_add!(_SHM_NAME_SEQ, 1) + 1)
+    pid = string(getpid())
+    fixed = ncodeunits("/strata_") + 1 + ncodeunits(pid) + 1 + ncodeunits(seq)
+    room = max(0, _SHM_POSIX_NAME_MAX - fixed)
+    n = ncodeunits(tag)
+    t = if room == 0
+        ""
+    elseif n <= room
+        tag
+    else
+        # Avoid splitting a multi-byte UTF-8 codepoint at byte boundary `room`
+        cut = room
+        if (codeunit(tag, cut + 1) & 0xc0) == 0x80
+            while cut > 0 && (codeunit(tag, cut) & 0xc0) == 0x80
+                cut -= 1
+            end
+            cut > 0 && (cut -= 1)
+        end
+        cut > 0 ? String(codeunits(tag)[1:cut]) : ""
+    end
+    return "/strata_" * t * "_" * pid * "_" * seq
 end
 
 function _shm_normalize_name(name::String)::String
@@ -235,7 +281,7 @@ end
 
 function _shm_posix_open_create_raw(norm_name::String)::Cint
     flags = _SHM_O_CREAT | _SHM_O_EXCL | _SHM_O_RDWR
-    fd = ccall(:shm_open, Cint, (Cstring, Cint, UInt32), norm_name, flags, _SHM_CREATE_MODE)
+    fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, flags, _SHM_CREATE_MODE)
     if fd < Cint(0)
         err = Libc.errno()
         if err == _SHM_EEXIST
@@ -246,7 +292,7 @@ function _shm_posix_open_create_raw(norm_name::String)::Cint
                 end
                 error("shm_unlink failed for shared-memory object '$(norm_name)'")
             end
-            fd = ccall(:shm_open, Cint, (Cstring, Cint, UInt32), norm_name, flags, _SHM_CREATE_MODE)
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, flags, _SHM_CREATE_MODE)
             fd < Cint(0) && error("shm_open exclusive retry failed for '$(norm_name)'")
         else
             error("shm_open failed")
@@ -257,13 +303,28 @@ end
 
 function _shm_posix_open_create(norm_name::String)::Cint
     fd = _shm_posix_open_create_raw(norm_name)
-    rc_chmod = Sys.isapple() ?
-        ccall(:fchmod, Cint, (Cint, UInt16), fd, UInt16(_SHM_CREATE_MODE)) :
-        ccall(:fchmod, Cint, (Cint, UInt32), fd, _SHM_CREATE_MODE)
-    if rc_chmod != Cint(0)
-        ccall(:close, Cint, (Cint,), fd)
-        ccall(:shm_unlink, Cint, (Cstring,), norm_name)
-        error("fchmod failed")
+    if Sys.isapple()
+        # On xnu, fchmod on a shm_open fd fails (EINVAL / unsupported). xnu
+        # (bsd/kern/posix_shm.c) does not apply the process umask to shm_open, so
+        # the stored mode is exactly the 0600 passed (never wider); verify owner
+        # and no group/other bits via fstat and fail closed otherwise.
+        ok, uid, mode, _ = _shm_posix_fstat(fd)
+        euid = _shm_current_euid()
+        if !ok || !_shm_owner_ok(uid, mode, euid)
+            ccall(:close, Cint, (Cint,), fd)
+            ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+            error(!ok ? "fstat failed on shared-memory descriptor" :
+                  (uid != euid ?
+                   "Shared-memory object is owned by another user" :
+                   "Shared-memory object has insecure permissions (expected 0600)"))
+        end
+    else
+        rc_chmod = ccall(:fchmod, Cint, (Cint, UInt32), fd, _SHM_CREATE_MODE)
+        if rc_chmod != Cint(0)
+            ccall(:close, Cint, (Cint,), fd)
+            ccall(:shm_unlink, Cint, (Cstring,), norm_name)
+            error("fchmod failed")
+        end
     end
     return fd
 end
@@ -378,6 +439,7 @@ function _shm_os_open(norm_name::String, create::Bool, nbytes::Int64,
             return (Cint(-1), h, Ptr{UInt8}(p))
         end
     else
+        _shm_check_posix_name_length(norm_name)
         fd = Cint(-1)
         if create
             fd = _shm_posix_open_create(norm_name)
@@ -388,7 +450,7 @@ function _shm_os_open(norm_name::String, create::Bool, nbytes::Int64,
                 error("ftruncate failed")
             end
         else
-            fd = ccall(:shm_open, Cint, (Cstring, Cint, UInt32), norm_name, _SHM_O_RDWR, UInt32(0o600))
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), norm_name, _SHM_O_RDWR, UInt32(0o600))
             fd < Cint(0) && error("shm_open failed")
             _shm_posix_verify_fd!(fd, nbytes, Ptr{UInt8}(0), expected_uid)
         end
