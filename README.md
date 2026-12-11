@@ -74,7 +74,7 @@ set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0";
 
 ### Windows
 
-`Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` — no manual DLL staging or `STRATA_LIBFREETYPE` is needed. OpenGL enables per-monitor-v2 Windows DPI scaling (`SDL_WINDOWS_DPI_SCALING`) for visible windows. See [Windows Setup](docs/src/windows_setup.md) for custom `Preferences.jl` overrides and trim-only `.\run.ps1 setup-deps` / `build\win-deps` / `STRATA_LIBFREETYPE`. An informational Windows x64 CI workflow ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `windows-latest`, `continue-on-error: true`) runs `Pkg.test()`, golden visual regression, and headless CPU zero-allocation checks.
+`Pkg.add("Strata")` loads `SDL2.dll` and `freetype.dll` automatically via `SDL2_jll` and `FreeType2_jll` — no manual DLL staging or `STRATA_LIBFREETYPE` is needed. OpenGL enables per-monitor-v2 Windows DPI scaling (`SDL_WINDOWS_DPI_SCALING`) for visible windows. See [Windows Setup](docs/src/windows_setup.md) for custom `Preferences.jl` overrides and trim-only `.\run.ps1 setup-deps` / `build\win-deps` / `STRATA_LIBFREETYPE`. Windows CI ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `windows-latest`) runs `Pkg.test()` (`windows-tests`), golden visual regression, and headless CPU zero-allocation checks (`windows-app`). A failing Windows job fails the Windows CI workflow.
 
 ### macOS
 
@@ -163,7 +163,7 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 ## Platforms & CI
 
 - **Linux:** Required CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on `ubuntu-24.04` with Julia 1.12 (`unit-tests`, `examples-and-app`, `trim-matrix`, `crap`, aggregated by `gauntlet`), plus allowed-to-fail `julia-1-13` and `coverage` jobs. Docs deploy via [`.github/workflows/docs.yml`](.github/workflows/docs.yml). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml)) runs on `workflow_dispatch` or `v*` tags.
-- **Windows:** Use `.\run.ps1` from a clone (`.\run.ps1 setup-deps` stages `build\win-deps` and sets `STRATA_LIBFREETYPE` for trim builds; `run.ps1` prepends Julia 1.12's `Sys.BINDIR` to `PATH` when launching `build\*.exe`). Informational CI runs on `windows-latest` ([`.github/workflows/windows.yml`](.github/workflows/windows.yml), `continue-on-error: true`). See [docs/src/windows_setup.md](docs/src/windows_setup.md).
+- **Windows:** Use `.\run.ps1` from a clone (`.\run.ps1 setup-deps` stages `build\win-deps` and sets `STRATA_LIBFREETYPE` for trim builds; `run.ps1` prepends Julia 1.12's `Sys.BINDIR` to `PATH` when launching `build\*.exe`). CI runs on `windows-latest` ([`.github/workflows/windows.yml`](.github/workflows/windows.yml)) without `continue-on-error`. A failing Windows job fails the Windows CI workflow. See [docs/src/windows_setup.md](docs/src/windows_setup.md).
 - **macOS:** Not yet fully supported. CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml)) without `continue-on-error`. A failing macOS job fails the macOS CI workflow.
 
 ## More to read
