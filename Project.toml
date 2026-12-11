@@ -1,7 +1,7 @@
 name = "Strata"
 uuid = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
 authors = ["Dustin Hess <strata.jl.dev@gmail.com>"]
-version = "0.3.0"
+version = "0.3.1"
 license = "Apache-2.0"
 
 [deps]

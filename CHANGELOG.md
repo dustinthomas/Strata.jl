@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
+### Added
+- Particle Life flagship Showcase Gallery scene (`./run.sh plife`): 6 species on a 0 B/step spatial grid with glowing trails, an interactive attraction/repulsion matrix, and presets ([#74](https://github.com/dustinthomas/Strata.jl/pull/74)).
+- Glassmorphism Starship Console Showcase Gallery scene (`./run.sh starship`): `GlassStyle` frosted panels over a starfield with warp/thruster controls, power allocation, radar, and alert states ([#74](https://github.com/dustinthomas/Strata.jl/pull/74)).
+- `ui_slider!(...; is_int)` keyword for integer sliders with a safe readout, and a `starship-trim` target in the CI trim matrix ([#74](https://github.com/dustinthomas/Strata.jl/pull/74)).
+
+### Changed
+- Showcase Gallery recordings are now crisp 1.5x HiDPI captures at each scene's native aspect ratio instead of fuzzy, squeezed 960x540 clips ([#73](https://github.com/dustinthomas/Strata.jl/pull/73)).
+- The Periodic Table Element Viewer now shows all 118 elements (Periods 1–7 plus the Lanthanides 57–71 and Actinides 89–103) on square, non-stretched tiles, with live phase counts summing to 118 ([#73](https://github.com/dustinthomas/Strata.jl/pull/73), [#75](https://github.com/dustinthomas/Strata.jl/pull/75)).
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
@@ -118,6 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dustinthomas/Strata.jl/compare/34715f719889b6d2883c598de610e95b08c371a4...v0.2.0
