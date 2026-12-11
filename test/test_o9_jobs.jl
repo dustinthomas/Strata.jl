@@ -248,7 +248,7 @@ end
 
         meta = Base.invokelatest(load_meta, _O9_RUNTESTS_JL)
         all_files = meta.all_files
-        @test length(all_files) == 60
+        @test length(all_files) == 61
 
         # Independent expected serial-lane set (kills SERIAL_LANE_FILES = Set{String}())
         expected_serial_set = Set{String}([

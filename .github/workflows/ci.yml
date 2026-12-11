@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -70,7 +70,7 @@ jobs:
         run: ./run.sh test-png-bounds
 
   examples-and-app:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -113,7 +113,7 @@ jobs:
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.precompile()'
 
       # Documentation build (docs.yml) runs in parallel in .github/workflows/docs.yml
-      # on the exact same push/pull_request/workflow_dispatch triggers and ubuntu-latest env.
+      # on the exact same push/pull_request/workflow_dispatch triggers and ubuntu-24.04 env.
 
       - name: Run RGA, Vacuum, Vacuum Tools, ParticleLife & Process HMI example test suites
         run: |
@@ -129,7 +129,7 @@ jobs:
         run: ./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only
 
   trim-matrix:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -140,7 +140,7 @@ jobs:
           - name: apps-a
             targets: "rga-trim vacuum-trim vtools-trim plife-trim"
           - name: apps-b
-            targets: "hmi-trim studio-trim shm-lab-trim"
+            targets: "hmi-trim studio-trim shm-lab-trim starship-trim"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -192,7 +192,7 @@ jobs:
           done
 
   crap-coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -256,7 +256,7 @@ jobs:
           if-no-files-found: error
 
   crap:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [crap-coverage]
     steps:
@@ -277,7 +277,7 @@ jobs:
         run: ./run.sh crap --lcov=build/crap-lcov/lcov-shard-1.info --lcov=build/crap-lcov/lcov-shard-2.info
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [crap-coverage]
     continue-on-error: true
@@ -299,7 +299,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   julia-1-13:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true
     strategy:
@@ -358,7 +358,7 @@ jobs:
         run: ./run.sh test-png-bounds
 
   gauntlet:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: [unit-tests, examples-and-app, trim-matrix, crap]
     if: always()

@@ -27,6 +27,7 @@ const _O7_EXPECTED_TRIM_TARGETS = Set{String}([
     "hmi-trim",
     "studio-trim",
     "shm-lab-trim",
+    "starship-trim",
 ])
 
 const _O7_EXPECTED_RUNTEST_FILES = String[
@@ -90,6 +91,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
     "test_glass.jl",
+    "test_gallery.jl",
 ]
 
 function _o7_has_parse_error(ex)::Bool
@@ -225,7 +227,7 @@ end
             m_ro = match(r"(?m)^    runs-on:\s*([^\s#]+)\s*$", jtxt)
             @test m_ro !== nothing
             if m_ro !== nothing
-                @test String(m_ro.captures[1]) == "ubuntu-latest"
+                @test String(m_ro.captures[1]) == "ubuntu-24.04"
             end
 
             m_tmo = match(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jtxt)
@@ -301,7 +303,7 @@ end
             @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
 
-        # 3. trim-matrix: covers all 10 trim targets without drops or duplicates
+        # 3. trim-matrix: covers all 11 trim targets without drops or duplicates
         @test haskey(jobs, "trim-matrix")
         if haskey(jobs, "trim-matrix")
             ttxt = jobs["trim-matrix"]

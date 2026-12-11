@@ -161,8 +161,8 @@ Subcommands:
   bench           Run AOT vs Stock Julia TTFF & throughput benchmark
   bench-backends  Run CPU vs Tiled CPU vs OpenGL 3.3 GPU backend benchmark
   trim            Build juliac --trim=safe standalone binary and smoke-check it
-  gallery-trim / rga-trim / vacuum-trim / vtools-trim / plife-trim / hmi-trim / studio-trim / shm-lab-trim
-  demo / gallery / rga / vacuum / vtools / plife / hmi / studio / shm-lab
+  gallery-trim / rga-trim / vacuum-trim / vtools-trim / plife-trim / hmi-trim / studio-trim / shm-lab-trim / starship-trim
+  demo / gallery / rga / vacuum / vtools / plife / hmi / studio / shm-lab / starship
   help            Show this help message
 "@ | Write-Host
 }
@@ -311,6 +311,12 @@ switch ($Subcommand) {
         Check-ZeroAllocHeadless "trimmed shm-lab sim=gray-scott" @((Join-Path $Root "build\strata_shm_workbench.exe"), "--headless", "--backend=cpu", "--frames=20", "--sim=gray-scott")
         Check-ZeroAllocHeadless "trimmed shm-lab sim=spectrum" @((Join-Path $Root "build\strata_shm_workbench.exe"), "--headless", "--backend=cpu", "--frames=20", "--sim=spectrum")
     }
+    "starship-trim" {
+        Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_starship_trimmed.jl")
+        Ensure-JuliaBinPath
+        Check-LiveHeadless "trimmed starship cpu" 20 $false @((Join-Path $Root "build\strata_starship.exe"), "--headless", "--backend=cpu", "--frames=20")
+        Check-LiveHeadless "trimmed starship gl" 20 $false @((Join-Path $Root "build\strata_starship.exe"), "--headless", "--backend=gl", "--frames=20")
+    }
     "demo" {
         $bin = Join-Path $Root "build\strata_demo.exe"
         if (Test-Path $bin) { Ensure-JuliaBinPath; & $bin @RestArgs } else { Invoke-Julia (@("--startup-file=no", "--project=.", "examples/demo.jl") + $RestArgs) }
@@ -346,6 +352,10 @@ switch ($Subcommand) {
     "shm-lab" {
         $bin = Join-Path $Root "build\strata_shm_workbench.exe"
         if (Test-Path $bin) { Ensure-JuliaBinPath; & $bin --backend=gl @RestArgs } else { Invoke-Julia (@("--startup-file=no", "--project=.", "examples/shm_workbench.jl", "--backend=gl") + $RestArgs) }
+    }
+    "starship" {
+        $bin = Join-Path $Root "build\strata_starship.exe"
+        if (Test-Path $bin) { Ensure-JuliaBinPath; & $bin --backend=gl @RestArgs } else { Invoke-Julia (@("--startup-file=no", "--project=.", "examples/starship_console.jl", "--backend=gl") + $RestArgs) }
     }
     { $_ -in @("help", "-h", "--help") } {
         Show-Usage

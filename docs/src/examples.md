@@ -4,7 +4,9 @@ CurrentModule = Strata
 
 # Examples Gallery
 
-Strata includes **10 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations.
+Strata includes **11 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations, plus the `0 B/frame` **Periodic Table Element Viewer** (`./run.sh element-viewer`).
+
+> **Video + Synced Code:** Explore interactive recordings paired with their exact source functions in the **[Showcase Gallery](@ref showcase_gallery)**, starting with the featured **Periodic Table Element Viewer**.
 
 ---
 
@@ -48,7 +50,7 @@ Interactive vacuum unit converter (`Torr`, `mbar`, `Pa`, `atm`, `psi`, `mTorr`) 
 
 ## 5. ParticleLife 2D Simulation (`./run.sh plife`)
 
-Interactive 2D particle-physics sandbox with editable `6x6` attraction/repulsion force matrix, rule presets, and live kinetic energy plot.
+Interactive 6-species particle-physics sandbox powered by a `0 B/step` uniform spatial grid (`PLIFE_MAX_N = 2400`), fading trail ring buffers, named presets (`Symbiosis`, `Chains`, `Clusters`, `Snakes`, `Chaos`, `Reset`, `Randomize`), click-and-drag `6x6` attraction/repulsion matrix editor, spatial density heatmap, and live kinetic energy plot.
 
 <div class="sg-grid-2">
 
@@ -101,3 +103,9 @@ Four-tab interactive showcase of all Milestone 11 desktop widgets (`ui_knob!`, `
 ## 10. Complete Platform Showcase (`./run.sh showcase`)
 
 Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots and heatmaps, tables and trees, a canvas with sprites, and the desktop shell. The `./run.sh showcase` launcher adds `--backend=gl --idle-wait`, `./run.sh showcase-trim` builds `build/strata_showcase`, and `./run.sh package showcase` writes a portable bundle under `build/dist/` (`showcase`, `showcase-trim`, and `package` are `./run.sh`/POSIX-only; on Windows, run `examples/showcase.jl` or `scripts/build_showcase_trimmed.jl` directly via `julia`).
+
+---
+
+## 11. Glassmorphism Starship Console (`./run.sh starship`)
+
+Sci-fi bridge console showcasing the public [`GlassStyle`](@ref) API (`begin_glass_panel!`, Dual Kawase backdrop blur on OpenGL 3.3, translucent tint fallback on CPU) over an animated parallax starfield, drifting nebula wisps, and an orbiting ringed planet. Includes warp and thruster controls, budget-constrained Shields/Reactor/Weapons/Engines power allocation, tactical radar sweep with contacts, scrolling subspace waveforms, and Green/Yellow/Red alert-state lighting (`./run.sh starship-trim` builds `build/strata_starship`).

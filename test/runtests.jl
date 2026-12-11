@@ -96,6 +96,7 @@ const _RUNTEST_FILES_PART2 = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
     "test_glass.jl",
+    "test_gallery.jl",
 ]
 
 const _RUNTEST_WEIGHTS = Dict{String, Float64}(

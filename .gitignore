@@ -8,5 +8,6 @@ Manifest.toml
 *.lcov
 docs/build/
 docs/Manifest.toml
+docs/src/gallery/*.md
 test/Manifest.toml
 .env

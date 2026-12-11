@@ -1560,8 +1560,23 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
     raw_frac = clamp(n.value, 0.0f0, 1.0f0)
     frac = isnan(raw_frac) ? 0.0f0 : raw_frac
-    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, n.font_size - 1.0f0, _dim_disabled(theme.text_muted, dis))
-    draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    val_fs = n.font_size - 1.0f0
+    vcol = _dim_disabled(theme.text, dis)
+    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, val_fs, _dim_disabled(theme.text_muted, dis))
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        if !isfinite(n.aux)
+            lbl = _nonfinite_label(n.aux)
+            lw = measure_text_width(atlas, lbl, val_fs)
+            draw_sdf_text!(list, atlas, r.x + max(r.w - lw, 0.0f0), r.y + 1.0f0, lbl, val_fs, vcol)
+        else
+            r64 = clamp(round(Float64(n.aux)), Float64(typemin(Int32)), Float64(typemax(Int32)))
+            iv = unsafe_trunc(Int32, r64)
+            iv_w = measure_int_width(atlas, iv, val_fs)
+            draw_sdf_int!(list, atlas, r.x + max(r.w - iv_w, 0.0f0), r.y + 1.0f0, iv, val_fs, vcol)
+        end
+    else
+        draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, val_fs, vcol)
+    end
     track_y = r.y + r.h - 13.0f0
     track = RoundedRect(r.x, track_y, r.w, 6.0f0, 3.0f0)
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))
