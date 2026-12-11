@@ -17,7 +17,7 @@ Releases are cut only when the maintainer asks, from a green `master`.
 - `deploydocs` in `docs/make.jl` sets `versions = ["stable" => "v^", "v#.#", "dev" => "dev"]`, `devbranch = "master"`, and `push_preview = false`.
   - `stable` points to the newest release. `v#.#` keeps the latest patch of each minor series, which matters before 1.0. `dev` follows `master`.
 - `.github/workflows/docs.yml` sets `cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}`, so tag runs are never cancelled by each other while branch and PR runs still cancel superseded builds.
-- **`DOCUMENTER_KEY` trigger requirement:** pushes and releases made with the default `GITHUB_TOKEN` do not trigger other workflows. TagBot pushes the `vX.Y.Z` tag with a write-enabled SSH deploy key stored in the `DOCUMENTER_KEY` secret, and creates the GitHub Release with `GITHUB_TOKEN`. The tag push triggers `.github/workflows/docs.yml` (versioned docs) and `.github/workflows/release.yml` (release bundles). `release.yml` waits until that Release exists, then uploads the bundles onto it. Release creation stays with TagBot. No personal access token is required. If the tag was not pushed with `DOCUMENTER_KEY`, run both workflows by hand (`workflow_dispatch`).
+- **`DOCUMENTER_KEY` trigger requirement:** pushes and releases made with the default `GITHUB_TOKEN` do not trigger other workflows. TagBot pushes the `vX.Y.Z` tag with a write-enabled SSH deploy key stored in the `DOCUMENTER_KEY` secret, and creates the GitHub Release with `GITHUB_TOKEN`. The tag push triggers `.github/workflows/docs.yml` (versioned docs) and `.github/workflows/release.yml` (release bundles). `release.yml` waits until that Release is published (a draft does not count), then uploads the bundles onto it. Release creation stays with TagBot. No personal access token is required. If the tag was not pushed with `DOCUMENTER_KEY`, run both workflows by hand (`workflow_dispatch`).
 
 ## Release notes
 - `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): `## [Unreleased]` plus `## [X.Y.Z] - YYYY-MM-DD` headings, with sections in this order (omit empty ones): `Breaking`, `Added`, `Changed`, `Deprecated`, `Fixed`, `Security`, `Removed`.
@@ -34,7 +34,7 @@ Releases are cut only when the maintainer asks, from a green `master`.
 6. Once the General registry PR merges, TagBot (`.github/workflows/TagBot.yml`) creates the `vX.Y.Z` tag and the GitHub release. Never tag by hand.
 7. Post-release verification:
    - `gh-pages` has a `vX.Y.Z` folder built from the tagged commit, and `stable` (and `vX.Y`, if present) points to it.
-   - The release bundles are attached to the GitHub Release by `.github/workflows/release.yml`, which the `v*` tag push starts. The workflow waits for TagBot's Release, then uploads the archives. If they are missing, re-run Release Bundles with `workflow_dispatch` on the tag after the Release exists (the workflow does not create a Release).
+   - The release bundles are attached to the GitHub Release by `.github/workflows/release.yml`, which the `v*` tag push starts. The workflow waits until TagBot's Release is published (a draft does not count), then uploads the archives. If they are missing, re-run Release Bundles with `workflow_dispatch` on the tag after the Release exists (the workflow does not create a Release).
    - The GitHub Release body matches the `CHANGELOG.md` section for `X.Y.Z`; edit it if it still shows TagBot's raw PR list.
 
 ## Automation already in the repo
