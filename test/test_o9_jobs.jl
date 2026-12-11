@@ -264,6 +264,7 @@ end
             "test_png_cache.jl",
             "test_typography.jl",
             "test_m13_unicode_atlas.jl",
+            "test_regular_file.jl",
         ])
         @test serial_set == expected_serial_set
         @test issubset(expected_serial_set, Set(all_files))

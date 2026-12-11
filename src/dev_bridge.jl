@@ -323,25 +323,13 @@ end
     sgui_load_file!(scene::DesignScene, path::String) -> Bool
 
 Read an `SGUI1` file from `path` and deserialize it into `scene` (`--trim=safe`).
+Non-regular paths and files over 1 MiB return `false` immediately.
 """
 function sgui_load_file!(scene::DesignScene, path::String)::Bool
     isempty(path) && return false
-    fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    fp == C_NULL && return false
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2))
-    sz = Int(ccall(:ftell, Clong, (Ptr{Cvoid},), fp))
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0))
-    if sz <= 0 || sz > 2_097_152
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-        return false
-    end
-    buf = Vector{UInt8}(undef, sz)
-    nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                        pointer(buf), Csize_t(1), Csize_t(sz), fp))
-    ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    nread <= 0 && return false
-    nread < sz && resize!(buf, nread)
-    ok = sgui_deserialize!(scene, String(buf))
+    bytes, code = read_regular_file(path, SGUI_MAX_FILE_BYTES)
+    (code != READ_FILE_OK || isempty(bytes)) && return false
+    ok = sgui_deserialize!(scene, String(bytes))
     ok && _design_sync_ops!(scene)
     return ok
 end
