@@ -3,18 +3,6 @@
 const _GS = Strata
 
 @testset "Portable GLSL ES 3.00 & GL 3.30 single-source shaders" begin
-    # Symbols stay unexported until PR 05
-    exported = Set(names(Strata))
-    for sym in (
-        :GpuShaderKind, :GPU_SHADER_MAIN_VERT, :GPU_SHADER_MAIN_FRAG,
-        :GPU_SHADER_KAWASE_VERT, :GPU_SHADER_KAWASE_FRAG,
-        :GpuShaderTarget, :GPU_SHADER_ES300, :GPU_SHADER_GL330,
-        :gpu_shader_source, :gpu_shader_filename,
-    )
-        @test !(sym in exported)
-        @test isdefined(Strata, sym)
-    end
-
     kinds = (
         _GS.GPU_SHADER_MAIN_VERT,
         _GS.GPU_SHADER_MAIN_FRAG,

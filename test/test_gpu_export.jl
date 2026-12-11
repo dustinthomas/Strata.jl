@@ -6,4 +6,5 @@ using Strata
     include(joinpath(@__DIR__, "gpu_export", "test_shaders.jl"))
     include(joinpath(@__DIR__, "gpu_export", "test_format.jl"))
     include(joinpath(@__DIR__, "gpu_export", "test_roundtrip.jl"))
+    include(joinpath(@__DIR__, "gpu_export", "test_public_api.jl"))
 end

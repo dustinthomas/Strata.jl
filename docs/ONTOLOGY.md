@@ -205,6 +205,7 @@ flowchart LR
 | `PLOT_STEP`, `PLOT_AREA`, `PlotSeriesView.y_err`, `PlotState.hidden_mask`, `export_plot_png!` | Core (`src/ui_plots.jl`) + Adapter (`src/png_export.jl`) | Plot v4 series modes, shaded `y ± σ` error bands, clickable legend series toggling, and offscreen PNG export. |
 
 | `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL` | Core (`src/types.jl`, `src/drawlist.jl`, `src/layout_engine.jl`, `src/ui_glass.jl`) + Adapters | `isbits` frosted-glass style, Dual-Kawase GL backdrop blur (8/frame budget, `reuse_backdrop` snapshot sharing) with deterministic CPU/Tiled `fallback_alpha` tint, analytic SDF shadow/glow (`DropShadow`, `GlowRect`), linear gradient fill/stroke (`GradientFill`, `GradientStroke`), and `RoundedClip` / `set_rounded_clip!` (`0 B/frame`). |
+| `GpuExportBuffer`, `gpu_export_frame!`, `gpu_validate_buffer`, `gpu_shader_source` | Adapters (`src/gpu_export.jl`, `src/gpu_shaders.jl`) + `shaders/es300/` | `SGCB` v1.0 little-endian GPU command-buffer export (`GpuExportHeader`, `GpuAtlasRecord`, `GpuTextureRecord`, `GpuBatchRecord`, `GpuBlurOpRecord`, `GpuExtEntry`), overflow-safe validation/decoding, `0 B/frame` steady state, and compile-time embedded GLSL ES 3.00 / GL 3.30 single-source shaders. |
 
 ---
 
