@@ -40,9 +40,10 @@ struct _FTProcs
     load_char::Ptr{Cvoid}
     render_glyph::Ptr{Cvoid}
     get_char_index::Ptr{Cvoid}
+    new_memory_face::Ptr{Cvoid}
 end
 
-const _FT_NULL_PROCS = _FTProcs(C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL)
+const _FT_NULL_PROCS = _FTProcs(C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL)
 
 @inline function _ft_close_win_procs(pr::_FTProcs)::Nothing
     @static if Sys.iswindows()
@@ -162,6 +163,7 @@ end
     pr.load_char == C_NULL && return false
     pr.render_glyph == C_NULL && return false
     pr.get_char_index == C_NULL && return false
+    pr.new_memory_face == C_NULL && return false
     return true
 end
 
@@ -183,7 +185,8 @@ function _ft_try_win_lib(abs_path::String)::_FTProcs
     p_ld   = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Load_Char")
     p_ren  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Render_Glyph")
     p_gci  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_Get_Char_Index")
-    pr = _FTProcs(h, p_init, p_done, p_ver, p_new, p_df, p_sz, p_ld, p_ren, p_gci)
+    p_mem  = ccall((:GetProcAddress, "kernel32.dll"), Ptr{Cvoid}, (Ptr{Cvoid}, Cstring), h, "FT_New_Memory_Face")
+    pr = _FTProcs(h, p_init, p_done, p_ver, p_new, p_df, p_sz, p_ld, p_ren, p_gci, p_mem)
     if !_ft_win_procs_complete(pr)
         ccall((:FreeLibrary, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
         return _FT_NULL_PROCS
@@ -280,6 +283,28 @@ end
     return @_ft_ccall(:FT_Done_Face, Cint, (Ptr{Cvoid},), face)
 end
 
+# FreeType does not copy the buffer passed to FT_New_Memory_Face. The caller
+# keeps `bytes` rooted until `_ft_done_face` returns; GC.@preserve covers only the ccall.
+@inline function _ft_new_memory_face(pr::_FTProcs, ft_lib::Ptr{Cvoid}, bytes::Vector{UInt8},
+                                     face_ref::Ref{Ptr{Cvoid}})::Cint
+    n = length(bytes)
+    (n <= 0 || n > typemax(Clong)) && return Cint(1)
+    sz = Clong(n)
+    if _FT_USE_WIN_LOADER
+        pr.new_memory_face == C_NULL && return Cint(1)
+        return GC.@preserve bytes ccall(pr.new_memory_face, Cint,
+            (Ptr{Cvoid}, Ptr{UInt8}, Clong, Clong, Ref{Ptr{Cvoid}}),
+            ft_lib, pointer(bytes), sz, Clong(0), face_ref)
+    end
+    return GC.@preserve bytes @_ft_ccall(:FT_New_Memory_Face, Cint,
+        (Ptr{Cvoid}, Ptr{UInt8}, Clong, Clong, Ref{Ptr{Cvoid}}),
+        ft_lib, pointer(bytes), sz, Clong(0), face_ref)
+end
+
+mutable struct _FontByteRoot
+    data::Vector{UInt8}
+end
+
 @inline function _ft_set_pixel_sizes(pr::_FTProcs, face::Ptr{Cvoid}, px::Int)::Cint
     _FT_USE_WIN_LOADER && return ccall(pr.set_pixel_sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
     return @_ft_ccall(:FT_Set_Pixel_Sizes, Cint, (Ptr{Cvoid}, Cuint, Cuint), face, Cuint(0), Cuint(px))
@@ -307,12 +332,10 @@ end
 end
 
 function _file_exists(path::String)::Bool
-    fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    if fp != C_NULL
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-        return true
-    end
-    return false
+    fp, sz, code = _open_regular_file(path, FONT_MAX_FILE_BYTES)
+    code != READ_FILE_OK && return false
+    ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
+    return sz > 0
 end
 
 function _first_existing_font(paths)::String
@@ -399,11 +422,16 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
                         aw::Int32, ah::Int32, pixels::Vector{UInt8},
                         metrics::Vector{GlyphMetric}, slot_offset::Int,
                         pen_x::Int32, pen_y::Int32, row_h::Int32)::Tuple{Bool, Int32, Int32, Int32, Float32}
-    (ncodeunits(path) == 0 || !_file_exists(path)) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+    bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
+    (code != READ_FILE_OK || isempty(bytes)) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+    root = _FontByteRoot(bytes)
 
     face_ref = Ref{Ptr{Cvoid}}(C_NULL)
-    err = _ft_new_face(pr, ft_lib, path, face_ref)
-    (err != 0 || face_ref[] == C_NULL) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+    err = _ft_new_memory_face(pr, ft_lib, root.data, face_ref)
+    if err != 0 || face_ref[] == C_NULL
+        root.data = UInt8[]
+        return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+    end
     face = face_ref[]
 
     _ft_set_pixel_sizes(pr, face, base_px)
@@ -488,8 +516,10 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
         rows > row_h && (row_h = rows)
     end
 
+    packed = (true, pen_x, pen_y, row_h, max_ascent)
     _ft_done_face(pr, face)
-    return (true, pen_x, pen_y, row_h, max_ascent)
+    root.data = UInt8[]
+    return packed
 end
 
 function _sdf_mkdir_single!(dir::String)::Nothing
@@ -683,13 +713,28 @@ mutable struct _FtPagerPool
     procs::_FTProcs
     paths::Vector{String}
     faces::Vector{Ptr{Cvoid}}
+    face_bytes::Vector{Vector{UInt8}}
     base_px::Int32
 end
 
-const _FT_PAGER = _FtPagerPool(C_NULL, _FT_NULL_PROCS, ["", "", ""], [C_NULL, C_NULL, C_NULL], Int32(0))
+const _FT_PAGER = _FtPagerPool(
+    C_NULL, _FT_NULL_PROCS, ["", "", ""], [C_NULL, C_NULL, C_NULL],
+    [UInt8[], UInt8[], UInt8[]], Int32(0)
+)
+
+function _ft_drop_pager_face!(pr::_FTProcs, slot_idx::Int)::Nothing
+    face = _FT_PAGER.faces[slot_idx]
+    if face != C_NULL
+        _ft_done_face(pr, face)
+        _FT_PAGER.faces[slot_idx] = C_NULL
+    end
+    # Drop the font bytes only after FT_Done_Face. FreeType aliases this buffer.
+    _FT_PAGER.face_bytes[slot_idx] = UInt8[]
+    return nothing
+end
 
 function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
-    (slot_idx < 1 || slot_idx > 3 || ncodeunits(path) == 0 || !_file_exists(path)) && return C_NULL
+    (slot_idx < 1 || slot_idx > 3 || ncodeunits(path) == 0) && return C_NULL
     if _FT_PAGER.ft_lib == C_NULL
         pr0 = _FT_USE_WIN_LOADER ? _ft_load_win_procs() : _FT_NULL_PROCS
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
@@ -711,13 +756,16 @@ function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
     end
     pr = _FT_PAGER.procs
     if _FT_PAGER.paths[slot_idx] != path || _FT_PAGER.base_px != base_px || _FT_PAGER.faces[slot_idx] == C_NULL
-        if _FT_PAGER.faces[slot_idx] != C_NULL
-            _ft_done_face(pr, _FT_PAGER.faces[slot_idx])
-            _FT_PAGER.faces[slot_idx] = C_NULL
-        end
+        _ft_drop_pager_face!(pr, slot_idx)
+        bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
+        (code != READ_FILE_OK || isempty(bytes)) && return C_NULL
+        _FT_PAGER.face_bytes[slot_idx] = bytes
         fref = Ref{Ptr{Cvoid}}(C_NULL)
-        err = _ft_new_face(pr, _FT_PAGER.ft_lib, path, fref)
-        (err != 0 || fref[] == C_NULL) && return C_NULL
+        err = _ft_new_memory_face(pr, _FT_PAGER.ft_lib, _FT_PAGER.face_bytes[slot_idx], fref)
+        if err != 0 || fref[] == C_NULL
+            _FT_PAGER.face_bytes[slot_idx] = UInt8[]
+            return C_NULL
+        end
         _ft_set_pixel_sizes(pr, fref[], Int(base_px))
         _FT_PAGER.faces[slot_idx] = fref[]
         _FT_PAGER.paths[slot_idx] = path
@@ -831,9 +879,11 @@ end
 """
     load_sdf_font(path::String; base_px = 40, atlas_size = 1536, mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path(), use_cache = true) -> SDFFontAtlas
 
-Load TrueType Regular/Mono/Bold faces via FreeType 2, rasterize signed-distance-field glyphs
-into an [`SDFFontAtlas`](@ref), and optionally cache the result on disk (`SGF2` format).
-Returns [`empty_sdf_atlas`](@ref) if `path` cannot be opened.
+Load TrueType Regular/Mono/Bold faces via FreeType 2 (`FT_New_Memory_Face` on bytes read
+from a regular file), rasterize signed-distance-field glyphs into an [`SDFFontAtlas`](@ref),
+and optionally cache the result on disk (`SGF2` format).
+Returns [`empty_sdf_atlas`](@ref) if `path` is missing, not a regular file, or larger than 64 MiB.
+FIFOs and other non-regular paths fail immediately instead of blocking.
 
 Throws an `ErrorException` naming the found version and library path if the loaded FreeType is not
 version 2.x (struct offsets are only validated for FreeType 2); override `FreeType2_jll` via

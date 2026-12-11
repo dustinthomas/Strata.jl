@@ -224,15 +224,16 @@
     @testset "Win32 FreeType Secure DLL Loading (No CWD Hijack / Relative Reject / FreeLibrary)" begin
         @testset "Proc completeness and loaded-path choice (kills W1, L1, L2)" begin
             nz = Ptr{Cvoid}(1)
-            full = Strata._FTProcs(nz, nz, nz, nz, nz, nz, nz, nz, nz, nz)
+            full = Strata._FTProcs(nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz)
             @test Strata._ft_win_procs_complete(full)
-            # Field order matches the 10-field _FTProcs. A NULL in any field is rejected.
+            # Field order matches the 11-field _FTProcs. A NULL in any field is rejected.
             proc_fields = (
                 :handle, :init, :done, :library_version, :new_face, :done_face,
                 :set_pixel_sizes, :load_char, :render_glyph, :get_char_index,
+                :new_memory_face,
             )
             for field in proc_fields
-                vals = Ptr{Cvoid}[nz, nz, nz, nz, nz, nz, nz, nz, nz, nz]
+                vals = Ptr{Cvoid}[nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz]
                 idx = findfirst(==(field), proc_fields)
                 vals[idx] = C_NULL
                 broken = Strata._FTProcs(vals...)

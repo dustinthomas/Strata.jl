@@ -6,7 +6,7 @@ using Test
 # - loopback TCP/UDP / PTY / dev-server tests: test_dev_live_e2e.jl, test_io_poll.jl
 # - SDL / headless GL / audio context tests: test_app_shell.jl, test_sprites_audio.jl
 # - SDF font / PNG disk cache tests touching shared cache dirs: test_png_cache.jl,
-#   test_typography.jl, test_m13_unicode_atlas.jl
+#   test_typography.jl, test_m13_unicode_atlas.jl, test_regular_file.jl
 const SERIAL_LANE_FILES = Set{String}([
     "test_m12_dnd_window.jl",
     "test_shm_bridge.jl",
@@ -20,6 +20,7 @@ const SERIAL_LANE_FILES = Set{String}([
     "test_png_cache.jl",
     "test_typography.jl",
     "test_m13_unicode_atlas.jl",
+    "test_regular_file.jl",
 ])
 
 const _RUNNER_DEFAULT_WEIGHTS = Dict{String, Float64}(

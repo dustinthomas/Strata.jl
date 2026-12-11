@@ -641,6 +641,291 @@ function _platform_has_nul(s::String)::Bool
     return false
 end
 
+# BEGIN read_regular_file
+# One opener for every user-path loader. POSIX opens with O_RDONLY|O_NONBLOCK|O_CLOEXEC
+# (those flag values differ on Linux and macOS; use the PLATFORM_* constants).
+# The regular-file check is fstat/S_ISREG on the opened fd, or GetFileType on the
+# CreateFileW handle. Never stat the path: a check-then-open can be swapped for a FIFO.
+# After the check, O_NONBLOCK is cleared so a later read blocks. Removing the
+# regular-file check then makes a silent-writer FIFO hang, which the tests lock.
+
+const READ_FILE_OK = Int32(0)
+const READ_FILE_EMPTY_PATH = Int32(1)
+const READ_FILE_OPEN = Int32(2)
+const READ_FILE_NOT_REGULAR = Int32(3)
+const READ_FILE_TOO_BIG = Int32(4)
+const READ_FILE_IO = Int32(5)
+
+const FONT_MAX_FILE_BYTES = 67_108_864      # 64 MiB
+const AUDIO_MAX_FILE_BYTES = 67_108_864     # 64 MiB
+const SETTINGS_MAX_FILE_BYTES = 1_048_576   # 1 MiB
+const SGUI_MAX_FILE_BYTES = 1_048_576       # 1 MiB
+
+const _REG_S_IFMT = UInt32(0xf000)
+const _REG_S_IFREG = UInt32(0x8000)
+const _WIN_RESERVED_NAMES = ("CON", "PRN", "AUX", "NUL", "CONIN" * string('$'), "CONOUT" * string('$'))
+
+@inline function _reg_ascii_upper(b::UInt8)::UInt8
+    return (b >= UInt8('a') && b <= UInt8('z')) ? (b - UInt8(32)) : b
+end
+
+function _reg_ascii_eq(s::String, a::Int, b::Int, lit::String)::Bool
+    n = b - a + 1
+    n == ncodeunits(lit) || return false
+    @inbounds for k in 1:n
+        _reg_ascii_upper(codeunit(s, a + k - 1)) == codeunit(lit, k) || return false
+    end
+    return true
+end
+
+function _reg_is_sep(b::UInt8)::Bool
+    return b == UInt8('\\') || b == UInt8('/')
+end
+
+function _win_range_reserved(s::String, a::Int, b::Int)::Bool
+    b < a && return false
+    while b >= a
+        c = codeunit(s, b)
+        (c == UInt8(' ') || c == UInt8('.')) || break
+        b -= 1
+    end
+    b < a && return false
+    if (b - a + 1) >= 2
+        c0 = codeunit(s, a)
+        c1 = codeunit(s, a + 1)
+        is_alpha = (c0 >= UInt8('A') && c0 <= UInt8('Z')) || (c0 >= UInt8('a') && c0 <= UInt8('z'))
+        if is_alpha && c1 == UInt8(':')
+            return _win_range_reserved(s, a + 2, b)
+        end
+    end
+    if codeunit(s, b) == UInt8(':')
+        b -= 1
+        b < a && return false
+    end
+    dot = b + 1
+    @inbounds for k in a:b
+        if codeunit(s, k) == UInt8('.')
+            dot = k
+            break
+        end
+    end
+    cand_b = dot <= b ? (dot - 1) : b
+    cand_b < a && return false
+    for name in _WIN_RESERVED_NAMES
+        _reg_ascii_eq(s, a, cand_b, name) && return true
+    end
+    n = cand_b - a + 1
+    if n == 4
+        d = codeunit(s, cand_b)
+        if d >= UInt8('1') && d <= UInt8('9')
+            (_reg_ascii_eq(s, a, a + 2, "COM") || _reg_ascii_eq(s, a, a + 2, "LPT")) && return true
+        end
+    end
+    return false
+end
+
+"""
+    _path_is_win_reserved_device(path::String) -> Bool
+
+`true` when `path` is a Windows reserved device name (`CON`, `NUL`, `aux.wav`, `COM1`,
+`\\\\.\\pipe\\...`) that `CreateFileW` may block on. The check is lexical so it runs
+before any syscall. A `\\\\?\\C:\\...` or `\\\\?\\UNC\\...` extended path is not itself
+a device; its components are still checked.
+"""
+function _path_is_win_reserved_device(path::String)::Bool
+    n = ncodeunits(path)
+    n == 0 && return false
+    i = 1
+    if n >= 4 && _reg_is_sep(codeunit(path, 1)) && _reg_is_sep(codeunit(path, 2))
+        kind = codeunit(path, 3)
+        if _reg_is_sep(codeunit(path, 4)) && (kind == UInt8('.') || kind == UInt8('?'))
+            kind == UInt8('.') && return true
+            rest = 5
+            if n >= rest + 3 && _reg_ascii_eq(path, rest, rest + 2, "UNC") &&
+               (n == rest + 2 || _reg_is_sep(codeunit(path, rest + 3)))
+                i = min(n + 1, rest + 4)
+            elseif n >= rest + 1
+                c0 = codeunit(path, rest)
+                c1 = codeunit(path, rest + 1)
+                is_alpha = (c0 >= UInt8('A') && c0 <= UInt8('Z')) || (c0 >= UInt8('a') && c0 <= UInt8('z'))
+                if is_alpha && c1 == UInt8(':')
+                    i = rest
+                else
+                    return true
+                end
+            else
+                return true
+            end
+        end
+    end
+    comp = i
+    @inbounds for k in i:n
+        if _reg_is_sep(codeunit(path, k))
+            _win_range_reserved(path, comp, k - 1) && return true
+            comp = k + 1
+        end
+    end
+    return _win_range_reserved(path, comp, n)
+end
+
+function _fd_is_regular(fd::Cint)::Bool
+    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
+    sz <= 0 && return false
+    statbuf = Vector{UInt8}(undef, sz)
+    rc = GC.@preserve statbuf ccall(:jl_fstat, Cint, (Cint, Ptr{UInt8}), fd, pointer(statbuf))
+    rc == Cint(0) || return false
+    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
+    return (mode & _REG_S_IFMT) == _REG_S_IFREG
+end
+
+function _fd_regular_size(fd::Cint)::Tuple{Bool, UInt64}
+    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
+    sz <= 0 && return (false, UInt64(0))
+    statbuf = Vector{UInt8}(undef, sz)
+    rc = GC.@preserve statbuf ccall(:jl_fstat, Cint, (Cint, Ptr{UInt8}), fd, pointer(statbuf))
+    rc == Cint(0) || return (false, UInt64(0))
+    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
+    (mode & _REG_S_IFMT) == _REG_S_IFREG || return (false, UInt64(0))
+    st_sz = GC.@preserve statbuf ccall(:jl_stat_size, UInt64, (Ptr{UInt8},), pointer(statbuf))
+    return (true, st_sz)
+end
+
+function _reg_cap_code(st_sz::UInt64, max_bytes::Int)::Int32
+    max_bytes < 0 && return READ_FILE_IO
+    return st_sz > UInt64(max_bytes) ? READ_FILE_TOO_BIG : READ_FILE_OK
+end
+
+@static if !Sys.iswindows()
+function _posix_clear_nonblock(fd::Cint)::Bool
+    fl = ccall(:fcntl, Cint, (Cint, Cint), fd, _PLATFORM_F_GETFL)
+    fl < Cint(0) && return false
+    cleared = fl & ~PLATFORM_O_NONBLOCK
+    cleared == fl && return true
+    return ccall(:fcntl, Cint, (Cint, Cint, Cint...), fd, _PLATFORM_F_SETFL, cleared) >= Cint(0)
+end
+
+function _open_regular_file_posix(path::String, max_bytes::Int)::Tuple{Ptr{Cvoid}, Int, Int32}
+    flags = _PLATFORM_O_RDONLY | PLATFORM_O_NONBLOCK | _PLATFORM_O_CLOEXEC
+    fd = Cint(-1)
+    while true
+        fd = ccall(:open, Cint, (Cstring, Cint), path, flags)
+        fd >= Cint(0) && break
+        Libc.errno() == PLATFORM_EINTR || break
+    end
+    fd < Cint(0) && return (C_NULL, 0, READ_FILE_OPEN)
+    ok_reg, st_sz = _fd_regular_size(fd)
+    if !ok_reg
+        ccall(:close, Cint, (Cint,), fd)
+        return (C_NULL, 0, READ_FILE_NOT_REGULAR)
+    end
+    cap = _reg_cap_code(st_sz, max_bytes)
+    if cap != READ_FILE_OK
+        ccall(:close, Cint, (Cint,), fd)
+        return (C_NULL, 0, cap)
+    end
+    if !_posix_clear_nonblock(fd)
+        ccall(:close, Cint, (Cint,), fd)
+        return (C_NULL, 0, READ_FILE_IO)
+    end
+    fp = ccall(:fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
+    if fp == C_NULL
+        ccall(:close, Cint, (Cint,), fd)
+        return (C_NULL, 0, READ_FILE_IO)
+    end
+    return (fp, Int(st_sz), READ_FILE_OK)
+end
+end # !Sys.iswindows()
+
+@static if Sys.iswindows()
+function _open_regular_file_win(path::String, max_bytes::Int)::Tuple{Ptr{Cvoid}, Int, Int32}
+    _path_is_win_reserved_device(path) && return (C_NULL, 0, READ_FILE_NOT_REGULAR)
+    wpath = _platform_utf8_to_utf16z(path)
+    attrs = GC.@preserve wpath ccall((:GetFileAttributesW, "kernel32.dll"), UInt32, (Ptr{UInt16},), pointer(wpath))
+    if attrs != typemax(UInt32) && (attrs & UInt32(0x10)) != UInt32(0)
+        return (C_NULL, 0, READ_FILE_NOT_REGULAR)
+    end
+    h = GC.@preserve wpath ccall(
+        (:CreateFileW, "kernel32.dll"), Ptr{Cvoid},
+        (Ptr{UInt16}, UInt32, UInt32, Ptr{Cvoid}, UInt32, UInt32, Ptr{Cvoid}),
+        pointer(wpath), UInt32(0x80000000), UInt32(0x7), C_NULL,
+        UInt32(3), UInt32(0x80), C_NULL
+    )
+    h == Ptr{Cvoid}(-1) && return (C_NULL, 0, READ_FILE_OPEN)
+    ftype = ccall((:GetFileType, "kernel32.dll"), UInt32, (Ptr{Cvoid},), h)
+    if ftype != UInt32(1) # FILE_TYPE_DISK
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return (C_NULL, 0, READ_FILE_NOT_REGULAR)
+    end
+    szref = Ref{Int64}(0)
+    ok_sz = ccall((:GetFileSizeEx, "kernel32.dll"), Cint, (Ptr{Cvoid}, Ref{Int64}), h, szref)
+    if ok_sz == Cint(0) || szref[] < Int64(0)
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return (C_NULL, 0, READ_FILE_IO)
+    end
+    cap = _reg_cap_code(UInt64(szref[]), max_bytes)
+    if cap != READ_FILE_OK
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return (C_NULL, 0, cap)
+    end
+    # _O_BINARY | _O_NOINHERIT. The handle stays the one GetFileType checked.
+    fd = ccall(:_open_osfhandle, Cint, (Ptr{Cvoid}, Cint), h, Cint(0x8080))
+    if fd < Cint(0)
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return (C_NULL, 0, READ_FILE_IO)
+    end
+    fp = ccall(:_fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
+    if fp == C_NULL
+        ccall(:_close, Cint, (Cint,), fd)
+        return (C_NULL, 0, READ_FILE_IO)
+    end
+    return (fp, Int(szref[]), READ_FILE_OK)
+end
+end # Sys.iswindows()
+
+function _open_regular_file(path::String, max_bytes::Int)::Tuple{Ptr{Cvoid}, Int, Int32}
+    (isempty(path) || max_bytes < 0) && return (C_NULL, 0, isempty(path) ? READ_FILE_EMPTY_PATH : READ_FILE_IO)
+    _platform_has_nul(path) && return (C_NULL, 0, READ_FILE_OPEN)
+    @static if Sys.iswindows()
+        return _open_regular_file_win(path, max_bytes)
+    else
+        return _open_regular_file_posix(path, max_bytes)
+    end
+end
+
+function _read_opened_regular(fp::Ptr{Cvoid}, sz::Int)::Tuple{Vector{UInt8}, Int32}
+    if sz == 0
+        probe = Ref{UInt8}(0x00)
+        n = ccall(:fread, Csize_t, (Ref{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
+                  probe, Csize_t(1), Csize_t(1), fp)
+        ccall(:ferror, Cint, (Ptr{Cvoid},), fp) != Cint(0) && return (UInt8[], READ_FILE_IO)
+        return n == Csize_t(0) ? (UInt8[], READ_FILE_OK) : (UInt8[], READ_FILE_IO)
+    end
+    buf = Vector{UInt8}(undef, sz)
+    nread = GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
+                                    pointer(buf), Csize_t(1), Csize_t(sz), fp)
+    (nread != Csize_t(sz) || ccall(:ferror, Cint, (Ptr{Cvoid},), fp) != Cint(0)) &&
+        return (UInt8[], READ_FILE_IO)
+    return (buf, READ_FILE_OK)
+end
+
+"""
+    read_regular_file(path::String, max_bytes::Int) -> (Vector{UInt8}, Int32)
+
+Read a user path as a regular file without blocking on a FIFO or a Windows device.
+`max_bytes` is checked against the opened file's size before any buffer is allocated.
+The `Int32` code is `READ_FILE_OK` (`0`) on success, including a zero-length regular file.
+"""
+function read_regular_file(path::String, max_bytes::Int)::Tuple{Vector{UInt8}, Int32}
+    fp, sz, code = _open_regular_file(path, max_bytes)
+    code != READ_FILE_OK && return (UInt8[], code)
+    try
+        return _read_opened_regular(fp, sz)
+    finally
+        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
+    end
+end
+# END read_regular_file
+
 @inline function _platform_environ_ptr()::Ptr{Ptr{UInt8}}
     if Sys.isapple()
         ep = ccall(:_NSGetEnviron, Ptr{Ptr{Ptr{UInt8}}}, ())

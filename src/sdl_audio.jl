@@ -148,56 +148,18 @@ function parse_wav_pcm16(bytes::Vector{UInt8})::Vector{Int16}
     return Int16[]
 end
 
-const _AUDIO_MAX_FILE_BYTES = 67_108_864 # 64 MiB safety cap
-
-function _audio_open_nonblock(path::String)::Ptr{Cvoid}
-    (isempty(path) || _platform_has_nul(path)) && return C_NULL
-    if Sys.iswindows()
-        return ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    end
-    fd = ccall(:open, Cint, (Cstring, Cint, Cint...), path,
-               _PLATFORM_O_RDONLY | PLATFORM_O_NONBLOCK | _PLATFORM_O_CLOEXEC)
-    fd < Cint(0) && return C_NULL
-    if !_png_fd_is_regular(fd)
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    fp = ccall(:fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
-    if fp == C_NULL
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    return fp
-end
-
 function _audio_read_file(path::String)::Vector{UInt8}
-    fp = _audio_open_nonblock(path)
-    fp == C_NULL && return UInt8[]
-    buf = UInt8[]
-    try
-        ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2)) == Cint(0) || return UInt8[]
-        sz_raw = ccall(:ftell, Clong, (Ptr{Cvoid},), fp)
-        (sz_raw <= Clong(0) || sz_raw > Clong(_AUDIO_MAX_FILE_BYTES)) && return UInt8[]
-        ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0)) == Cint(0) || return UInt8[]
-        sz = Int(sz_raw)
-        buf = Vector{UInt8}(undef, sz)
-        nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                            pointer(buf), Csize_t(1), Csize_t(sz), fp))
-        ccall(:ferror, Cint, (Ptr{Cvoid},), fp) != Cint(0) && return UInt8[]
-        nread <= 0 && return UInt8[]
-        nread < sz && resize!(buf, nread)
-        return buf
-    finally
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    end
+    bytes, code = read_regular_file(path, AUDIO_MAX_FILE_BYTES)
+    code != READ_FILE_OK && return UInt8[]
+    return bytes
 end
 
 """
     audio_load_wav!(eng::AudioEngine, path::String) -> Int32
 
-Load a 16-bit PCM WAV file into `eng` via non-blocking `open`/`fstat`/`fdopen`/`fread` (`--trim=safe`)
-and return its 1-based clip ID (`0` if missing, unreadable, non-regular such as a FIFO/device/directory,
-empty, or exceeding 64 MiB).
+Load a 16-bit PCM WAV file into `eng` (`--trim=safe`) and return its 1-based clip ID
+(`0` if missing, unreadable, non-regular such as a FIFO/device/directory, empty, or exceeding 64 MiB).
+The file is opened as a regular file without blocking.
 """
 function audio_load_wav!(eng::AudioEngine, path::String)::Int32
     bytes = _audio_read_file(path)

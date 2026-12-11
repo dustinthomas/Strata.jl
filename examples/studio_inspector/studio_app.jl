@@ -252,22 +252,11 @@ end
 
 function _studio_read_file_text(path::String)::String
     isempty(path) && return ""
-    fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    fp == C_NULL && return ""
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2))
-    sz = Int(ccall(:ftell, Clong, (Ptr{Cvoid},), fp))
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0))
-    if sz <= 0 || sz > 262_144
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-        return ""
-    end
-    buf = Vector{UInt8}(undef, sz)
-    nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                        pointer(buf), Csize_t(1), Csize_t(sz), fp))
-    ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    nread <= 0 && return ""
-    nread < sz && resize!(buf, nread)
-    return String(buf)
+    # Same non-blocking regular-file open as the library loaders. 256 KiB matches
+    # the previous editor cap. Non-regular paths and anything over the cap return "".
+    bytes, code = Strata.read_regular_file(path, 262_144)
+    (code != Strata.READ_FILE_OK || isempty(bytes)) && return ""
+    return String(bytes)
 end
 
 function _studio_exec_cmd!(app::StudioInspectorAppState, cmd_id::Int32)::Nothing

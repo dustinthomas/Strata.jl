@@ -90,6 +90,7 @@ const _RUNTEST_FILES_PART1 = String[
     "test_o10_windows_gauntlet.jl",
     "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
+    "test_regular_file.jl",
 ]
 
 const _RUNTEST_FILES_PART2 = String[
