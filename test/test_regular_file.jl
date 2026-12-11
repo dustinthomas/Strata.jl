@@ -196,6 +196,12 @@ end
         @test occursin("GC.@preserve bytes", pack)
         @test occursin("finally", pack)
         @test occursin("_ft_done_face", pack)
+        cts = code_typed(Strata._pack_ft_face!, (
+            Strata._FTProcs, Ptr{Cvoid}, String, Int, Int32, Int32,
+            Vector{UInt8}, Vector{Strata.GlyphMetric}, Int, Int32, Int32, Int32,
+        ); optimize = true)
+        @test length(cts) == 1
+        @test any(stmt -> stmt isa Expr && stmt.head === :gc_preserve_end, cts[1][1].code)
     end
 
     @testset "Loader size caps" begin

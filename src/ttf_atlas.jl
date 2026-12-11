@@ -425,17 +425,20 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
     # lifetime. A local mutable wrapper is removed by SROA before FT_Done_Face,
     # which lets the GC free `bytes` while FreeType still aliases it.
     face_ref = Ref{Ptr{Cvoid}}(C_NULL)
+    # `return` inside `GC.@preserve` leaves `:gc_preserve_end` unreachable, so
+    # the value of the `if`/`else` is returned by the outer `return` only.
     return GC.@preserve bytes begin
         err = _ft_new_memory_face(pr, ft_lib, bytes, face_ref)
         if err != 0 || face_ref[] == C_NULL
-            return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
-        end
-        face = face_ref[]
-        try
-            return _pack_ft_face_glyphs!(pr, face, base_px, aw, ah, pixels, metrics,
-                                         slot_offset, pen_x, pen_y, row_h)
-        finally
-            _ft_done_face(pr, face)
+            (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+        else
+            face = face_ref[]
+            try
+                _pack_ft_face_glyphs!(pr, face, base_px, aw, ah, pixels, metrics,
+                                     slot_offset, pen_x, pen_y, row_h)
+            finally
+                _ft_done_face(pr, face)
+            end
         end
     end
 end
