@@ -28,6 +28,11 @@ jobs:
       - uses: JuliaRegistries/TagBot@a761b867f05e7e410011ab16b244f2fffec16c85 # v1.26.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # SSH key lets TagBot tag commits that touch workflow files.
-          # A PAT with workflow scope is required for those commits to also publish a release.
+          # DOCUMENTER_KEY is a write-enabled SSH deploy key. TagBot uses it to
+          # push the v* tag, including commits that touch workflow files.
+          # That tag push starts docs.yml and release.yml.
+          # The Release is created with GITHUB_TOKEN above. That token does not
+          # start other workflows, so release.yml keys off the tag push, waits
+          # for this Release, and uploads bundles onto it.
+          # A personal access token is not required.
           ssh: ${{ secrets.DOCUMENTER_KEY }}

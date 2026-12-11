@@ -486,39 +486,6 @@ function load_png(bytes::AbstractVector{UInt8};
                               ctype, bdepth, idat, plte, trns, got_plte, verify)
 end
 
-const _PNG_O_CLOEXEC = Sys.isapple() ? Cint(0x01000000) : Cint(0x00080000)
-const _PNG_S_IFMT    = UInt32(0xf000)
-const _PNG_S_IFREG   = UInt32(0x8000)
-
-function _png_fd_is_regular(fd::Cint)::Bool
-    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
-    sz <= 0 && return false
-    statbuf = Vector{UInt8}(undef, sz)
-    rc = GC.@preserve statbuf ccall(:jl_fstat, Cint, (Cint, Ptr{UInt8}), fd, pointer(statbuf))
-    rc == Cint(0) || return false
-    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
-    return (mode & _PNG_S_IFMT) == _PNG_S_IFREG
-end
-
-function _png_open_nonblock(path_str::String)::Ptr{Cvoid}
-    if Sys.iswindows()
-        return ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path_str, "rb")
-    end
-    fd = ccall(:open, Cint, (Cstring, Cint, Cint...), path_str,
-               Cint(0) | PLATFORM_O_NONBLOCK | _PNG_O_CLOEXEC)
-    fd < Cint(0) && return C_NULL
-    if !_png_fd_is_regular(fd)
-        ccall(:close, Cint, (Cint,), fd)
-        error("Unable to read PNG file")
-    end
-    fp = ccall(:fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
-    if fp == C_NULL
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    return fp
-end
-
 function _png_read_exact!(fp::Ptr{Cvoid}, buf::Vector{UInt8}, offset::Int, count::Int)::Nothing
     count == 0 && return nothing
     nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
@@ -615,16 +582,8 @@ function _png_stream_chunks!(fp::Ptr{Cvoid}, sz::Int,
     return (idat, plte, trns, got_plte)
 end
 
-function _png_read_file_chunks(fp::Ptr{Cvoid}, cap_pixels::Int, cap_raw::Int,
+function _png_read_file_chunks(fp::Ptr{Cvoid}, sz::Int, cap_pixels::Int, cap_raw::Int,
                                cap_idat::Int, verify::Bool)::Tuple{Int, Int, Int, Int, Int, Int, UInt8, UInt8, Vector{UInt8}, Vector{UInt8}, Vector{UInt8}, Bool}
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2)) == Cint(0) ||
-        error("Unable to read PNG file")
-    sz_raw = ccall(:ftell, Clong, (Ptr{Cvoid},), fp)
-    (sz_raw < Clong(0) || sz_raw > Clong(_PNG_MAX_FILE_BYTES)) &&
-        error("Unable to read PNG file")
-    sz = Int(sz_raw)
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0)) == Cint(0) ||
-        error("Unable to read PNG file")
     if sz == 0
         probe = Ref{UInt8}(0x00)
         ccall(:fread, Csize_t, (Ref{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
@@ -650,13 +609,14 @@ function load_png(path::AbstractString;
     cap_pixels, cap_raw, cap_idat = _png_resolve_caps(max_pixels, max_raw, max_idat)
     path_str = String(path)
     isempty(path_str) && error("Empty PNG file path")
-    fp = _png_open_nonblock(path_str)
-    if fp == C_NULL
-        Sys.iswindows() && platform_is_dir(path_str) && error("Unable to read PNG file")
+    fp, sz, code = _open_regular_file(path_str, _PNG_MAX_FILE_BYTES)
+    if code != READ_FILE_OK
+        (code == READ_FILE_NOT_REGULAR || code == READ_FILE_TOO_BIG || code == READ_FILE_IO) &&
+            error("Unable to read PNG file")
         error("Unable to open PNG file")
     end
     res = try
-        _png_read_file_chunks(fp, cap_pixels, cap_raw, cap_idat, verify)
+        _png_read_file_chunks(fp, sz, cap_pixels, cap_raw, cap_idat, verify)
     finally
         ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
     end

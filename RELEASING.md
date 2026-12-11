@@ -17,7 +17,7 @@ Releases are cut only when the maintainer asks, from a green `master`.
 - `deploydocs` in `docs/make.jl` sets `versions = ["stable" => "v^", "v#.#", "dev" => "dev"]`, `devbranch = "master"`, and `push_preview = false`.
   - `stable` points to the newest release. `v#.#` keeps the latest patch of each minor series, which matters before 1.0. `dev` follows `master`.
 - `.github/workflows/docs.yml` sets `cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}`, so tag runs are never cancelled by each other while branch and PR runs still cancel superseded builds.
-- **`DOCUMENTER_KEY` trigger requirement:** pushes and releases made with the default `GITHUB_TOKEN` do not trigger other workflows. TagBot must push the `vX.Y.Z` tag with a write-enabled SSH deploy key stored in the `DOCUMENTER_KEY` secret, so the tag push triggers `.github/workflows/docs.yml` (versioned docs) and the GitHub release it publishes triggers `.github/workflows/release.yml` (release bundles). Without that key, both have to be run by hand (`workflow_dispatch`).
+- **`DOCUMENTER_KEY` trigger requirement:** pushes and releases made with the default `GITHUB_TOKEN` do not trigger other workflows. TagBot pushes the `vX.Y.Z` tag with a write-enabled SSH deploy key stored in the `DOCUMENTER_KEY` secret, and creates the GitHub Release with `GITHUB_TOKEN`. The tag push triggers `.github/workflows/docs.yml` (versioned docs) and `.github/workflows/release.yml` (release bundles). `release.yml` waits until that Release is published (a draft does not count), then uploads the bundles onto it. Release creation stays with TagBot. No personal access token is required. If the tag was not pushed with `DOCUMENTER_KEY`, run both workflows by hand (`workflow_dispatch`).
 
 ## Release notes
 - `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): `## [Unreleased]` plus `## [X.Y.Z] - YYYY-MM-DD` headings, with sections in this order (omit empty ones): `Breaking`, `Added`, `Changed`, `Deprecated`, `Fixed`, `Security`, `Removed`.
@@ -34,14 +34,14 @@ Releases are cut only when the maintainer asks, from a green `master`.
 6. Once the General registry PR merges, TagBot (`.github/workflows/TagBot.yml`) creates the `vX.Y.Z` tag and the GitHub release. Never tag by hand.
 7. Post-release verification:
    - `gh-pages` has a `vX.Y.Z` folder built from the tagged commit, and `stable` (and `vX.Y`, if present) points to it.
-   - The release bundles are attached to the GitHub Release. If they are missing, re-run Release Bundles (`.github/workflows/release.yml`) with `workflow_dispatch` on the tag.
+   - The release bundles are attached to the GitHub Release by `.github/workflows/release.yml`, which the `v*` tag push starts. The workflow waits until TagBot's Release is published (a draft does not count), then uploads the archives. If they are missing, re-run Release Bundles with `workflow_dispatch` on the tag after the Release exists (the workflow does not create a Release).
    - The GitHub Release body matches the `CHANGELOG.md` section for `X.Y.Z`; edit it if it still shows TagBot's raw PR list.
 
 ## Automation already in the repo
-- `.github/workflows/TagBot.yml` runs JuliaRegistries TagBot on `ubuntu-24.04`. After registration it creates the tag and the GitHub release. It does not register the package. It uses `GITHUB_TOKEN` and `DOCUMENTER_KEY` (a write-enabled SSH deploy key, needed to tag commits that touch workflow files and to trigger the docs and release bundle workflows).
+- `.github/workflows/TagBot.yml` runs JuliaRegistries TagBot on `ubuntu-24.04`. After registration it creates the tag and the GitHub release. It does not register the package. It uses `GITHUB_TOKEN` to publish the Release and `DOCUMENTER_KEY` (a write-enabled SSH deploy key) to push the tag. The deploy key is what lets TagBot tag commits that touch workflow files, and what starts the docs and release-bundle workflows. A personal access token is not required.
 - `.github/workflows/CompatHelper.yml` runs CompatHelper weekly on `ubuntu-24.04`. It opens compatibility-bound pull requests. It does not register the package. It uses `GITHUB_TOKEN` and optionally `DOCUMENTER_KEY` (`COMPATHELPER_PRIV`).
 - `.github/workflows/docs.yml` builds the docs and deploys `dev`, versioned, and `stable` docs to `gh-pages` on pushes to `master` and `v*` tags.
-- `.github/workflows/release.yml` (Release Bundles) packages and uploads the release bundles when a GitHub release is published, or on `workflow_dispatch` with a tag.
+- `.github/workflows/release.yml` (Release Bundles) packages Linux bundles on a `v*` tag push, or on `workflow_dispatch` with a tag. The upload job waits for the GitHub Release that TagBot published and attaches the archives to it. It does not create a Release.
 
 ## Packaging & compat notes
 - `[compat]` in `Project.toml` sets `julia = "1.12"` plus bounds for the JLL runtime dependencies (`SDL2_jll`, `FreeType2_jll`) and the `Revise` weakdep. Test-only `Test` compat lives in `test/Project.toml`.
