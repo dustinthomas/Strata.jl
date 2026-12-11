@@ -6,6 +6,12 @@ using Strata
 # S_ISREG / FILE_TYPE_DISK check is removed, so that case fails closed.
 
 const _REG_FONT = joinpath(@__DIR__, "..", "assets", "fonts", "DejaVuSans.ttf")
+# Pkg.test() points Base.active_project() at a temp sandbox. The studio example
+# lives next to this file, so the child receives the path from @__DIR__.
+const _REG_STUDIO = joinpath(@__DIR__, "..", "examples", "studio_inspector", "studio_app.jl")
+# `$1` is the fifo path. `<>` opens O_RDWR so the writer does not block in open,
+# and the path is never spliced into the shell text.
+const _REG_WRITER_SH = raw"""exec 3<>"$1"; sleep 45"""
 # FNV-1a of the master atlas for DejaVuSans.ttf, base_px=32, atlas_size=1024,
 # mono_path="", bold_path="", use_cache=false (FT_New_Face tree).
 const _REG_ATLAS_HASH = 0x54f2cd24baca9e73
@@ -54,6 +60,33 @@ function _reg_pad_comment(path::String, prefix::Vector{UInt8}, n::Int)::Nothing
         remain > 1 && write(io, fill(UInt8(' '), remain - 1))
     end
     return nothing
+end
+
+function _reg_silent_writer(fifo::String)
+    return run(pipeline(`bash -c $_REG_WRITER_SH _ $fifo`; stdout = devnull, stderr = devnull); wait = false)
+end
+
+function _reg_writer_ready(proc, fifo::String)::Bool
+    # Bash inherits fd 3 until `exec 3<>` replaces it. A mismatch is not fatal;
+    # keep polling until that redirect is the fifo or the writer exits.
+    t0 = time()
+    while (time() - t0) < 2.0
+        process_running(proc) || return false
+        if Sys.islinux()
+            fd = "/proc/$(getpid(proc))/fd/3"
+            if islink(fd)
+                try
+                    Base.samefile(readlink(fd), fifo) && return true
+                catch
+                end
+            end
+        else
+            sleep(0.25)
+            return process_running(proc)
+        end
+        sleep(0.02)
+    end
+    return false
 end
 
 function _reg_child(cmd::Cmd, ready_s::Float64, work_s::Float64)
@@ -137,6 +170,32 @@ end
         @test !Strata._path_is_win_reserved_device("readme.txt")
         @test !Strata._path_is_win_reserved_device("auxiliary")
         @test !Strata._path_is_win_reserved_device("file.aux")
+        # Space before the dot, NTFS alternate data stream, and a UNC pipe share.
+        @test Strata._path_is_win_reserved_device("CON .txt")
+        @test Strata._path_is_win_reserved_device("AUX .wav")
+        @test Strata._path_is_win_reserved_device("CON:stream")
+        @test Strata._path_is_win_reserved_device(raw"AUX:$DATA")
+        @test Strata._path_is_win_reserved_device("\\\\localhost\\pipe\\strata")
+        @test Strata._path_is_win_reserved_device("//localhost/pipe/strata")
+        @test Strata._path_is_win_reserved_device("\\\\?\\UNC\\localhost\\pipe\\x")
+        @test !Strata._path_is_win_reserved_device("\\\\localhost\\share\\file.txt")
+        @test !Strata._path_is_win_reserved_device("file:stream")
+        @test !Strata._path_is_win_reserved_device("COM10:stream")
+
+        @test isfile(_REG_STUDIO)
+        me = read(@__FILE__, String)
+        # The needle is split so this assertion is not a copy of the forbidden call.
+        @test !occursin("dirname(" * "Base.active_project())", me)
+        @test occursin("include(studio_jl)", me)
+        ttf = read(joinpath(@__DIR__, "..", "src", "ttf_atlas.jl"), String)
+        @test !occursin("_FontByteRoot", ttf)
+        p0 = findfirst("function _pack_ft_face!", ttf)
+        p1 = findfirst("function _pack_ft_face_glyphs!", ttf)
+        @test p0 !== nothing && p1 !== nothing && first(p0) < first(p1)
+        pack = ttf[first(p0):first(p1)]
+        @test occursin("GC.@preserve bytes", pack)
+        @test occursin("finally", pack)
+        @test occursin("_ft_done_face", pack)
     end
 
     @testset "Loader size caps" begin
@@ -310,13 +369,26 @@ end
                 fifo_sw = joinpath(td, "silent.fifo")
                 run(`mkfifo $fifo_nw`)
                 run(`mkfifo $fifo_sw`)
-                writer_script = "exec 3>" * fifo_sw * "; sleep 45"
-                writer = run(pipeline(`bash -c $writer_script`; stdout = devnull, stderr = devnull); wait = false)
+                spaced = joinpath(td, "a b")
+                mkdir(spaced)
+                fifo_q = joinpath(spaced, "quoted.fifo")
+                run(`mkfifo $fifo_q`)
+                quoted = _reg_silent_writer(fifo_q)
+                try
+                    @test _reg_writer_ready(quoted, fifo_q)
+                finally
+                    if process_running(quoted)
+                        kill(quoted, Base.SIGKILL)
+                        wait(quoted)
+                    end
+                end
+                writer = _reg_silent_writer(fifo_sw)
+                @test _reg_writer_ready(writer, fifo_sw)
                 proj = Base.active_project()
                 child = raw"""
                 using Strata
-                font, ini, geo, sgui, png, wav, fifo_nw, fifo_sw, dirp = ARGS
-                include(joinpath(dirname(Base.active_project()), "examples", "studio_inspector", "studio_app.jl"))
+                font, ini, geo, sgui, png, wav, fifo_nw, fifo_sw, dirp, studio_jl = ARGS
+                include(studio_jl)
                 load_sdf_font(font; base_px = 16, atlas_size = 256, mono_path = "", bold_path = "", use_cache = false)
                 load_theme_ini(ini)
                 load_window_geometry!(geo)
@@ -363,7 +435,7 @@ end
                 flush(stdout)
                 exit(0)
                 """
-                cmd = `$(Base.julia_cmd()) --startup-file=no --project=$proj -e $child -- $font $ini $geo $sgui $png $wav $fifo_nw $fifo_sw $td`
+                cmd = `$(Base.julia_cmd()) --startup-file=no --project=$proj -e $child -- $font $ini $geo $sgui $png $wav $fifo_nw $fifo_sw $td $_REG_STUDIO`
                 try
                     r = _reg_child(cmd, 90.0, 8.0)
                     ok = r.ready && !r.timed_out && r.code == 0
@@ -384,7 +456,8 @@ end
             proj = Base.active_project()
             child = raw"""
             using Strata
-            include(joinpath(dirname(Base.active_project()), "examples", "studio_inspector", "studio_app.jl"))
+            studio_jl = ARGS[1]
+            include(studio_jl)
             println("READY")
             flush(stdout)
             names = ("CON", "NUL", "aux.wav", "COM1", "\\\\.\\pipe\\strata_no_such_pipe")
@@ -411,7 +484,7 @@ end
             println("DONE")
             exit(0)
             """
-            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$proj -e $child`
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$proj -e $child -- $_REG_STUDIO`
             r = _reg_child(cmd, 90.0, 8.0)
             ok = r.ready && !r.timed_out && r.code == 0
             @test ok || error("ready=$(r.ready) timeout=$(r.timed_out) code=$(r.code)\n" *

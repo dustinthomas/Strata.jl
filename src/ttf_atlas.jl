@@ -284,7 +284,8 @@ end
 end
 
 # FreeType does not copy the buffer passed to FT_New_Memory_Face. The caller
-# keeps `bytes` rooted until `_ft_done_face` returns; GC.@preserve covers only the ccall.
+# must keep `bytes` alive until `_ft_done_face` returns. `GC.@preserve` around
+# only this ccall is not enough: the face aliases the buffer afterwards.
 @inline function _ft_new_memory_face(pr::_FTProcs, ft_lib::Ptr{Cvoid}, bytes::Vector{UInt8},
                                      face_ref::Ref{Ptr{Cvoid}})::Cint
     n = length(bytes)
@@ -299,10 +300,6 @@ end
     return GC.@preserve bytes @_ft_ccall(:FT_New_Memory_Face, Cint,
         (Ptr{Cvoid}, Ptr{UInt8}, Clong, Clong, Ref{Ptr{Cvoid}}),
         ft_lib, pointer(bytes), sz, Clong(0), face_ref)
-end
-
-mutable struct _FontByteRoot
-    data::Vector{UInt8}
 end
 
 @inline function _ft_set_pixel_sizes(pr::_FTProcs, face::Ptr{Cvoid}, px::Int)::Cint
@@ -424,16 +421,29 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
                         pen_x::Int32, pen_y::Int32, row_h::Int32)::Tuple{Bool, Int32, Int32, Int32, Float32}
     bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
     (code != READ_FILE_OK || isempty(bytes)) && return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
-    root = _FontByteRoot(bytes)
-
+    # `GC.@preserve` emits llvm.julia.gc_preserve_begin/end for the whole face
+    # lifetime. A local mutable wrapper is removed by SROA before FT_Done_Face,
+    # which lets the GC free `bytes` while FreeType still aliases it.
     face_ref = Ref{Ptr{Cvoid}}(C_NULL)
-    err = _ft_new_memory_face(pr, ft_lib, root.data, face_ref)
-    if err != 0 || face_ref[] == C_NULL
-        root.data = UInt8[]
-        return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+    return GC.@preserve bytes begin
+        err = _ft_new_memory_face(pr, ft_lib, bytes, face_ref)
+        if err != 0 || face_ref[] == C_NULL
+            return (false, pen_x, pen_y, row_h, Float32(base_px) * 0.8f0)
+        end
+        face = face_ref[]
+        try
+            return _pack_ft_face_glyphs!(pr, face, base_px, aw, ah, pixels, metrics,
+                                         slot_offset, pen_x, pen_y, row_h)
+        finally
+            _ft_done_face(pr, face)
+        end
     end
-    face = face_ref[]
+end
 
+function _pack_ft_face_glyphs!(pr::_FTProcs, face::Ptr{Cvoid}, base_px::Int,
+                               aw::Int32, ah::Int32, pixels::Vector{UInt8},
+                               metrics::Vector{GlyphMetric}, slot_offset::Int,
+                               pen_x::Int32, pen_y::Int32, row_h::Int32)::Tuple{Bool, Int32, Int32, Int32, Float32}
     _ft_set_pixel_sizes(pr, face, base_px)
 
     pad = Int32(3)
@@ -516,10 +526,7 @@ function _pack_ft_face!(pr::_FTProcs, ft_lib::Ptr{Cvoid}, path::String, base_px:
         rows > row_h && (row_h = rows)
     end
 
-    packed = (true, pen_x, pen_y, row_h, max_ascent)
-    _ft_done_face(pr, face)
-    root.data = UInt8[]
-    return packed
+    return (true, pen_x, pen_y, row_h, max_ascent)
 end
 
 function _sdf_mkdir_single!(dir::String)::Nothing

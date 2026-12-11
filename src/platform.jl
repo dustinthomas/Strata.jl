@@ -698,18 +698,20 @@ function _win_range_reserved(s::String, a::Int, b::Int)::Bool
             return _win_range_reserved(s, a + 2, b)
         end
     end
-    if codeunit(s, b) == UInt8(':')
-        b -= 1
-        b < a && return false
-    end
-    dot = b + 1
+    # Cut at the first '.' or ':' so "CON .txt" and "CON:stream" / "AUX:$DATA"
+    # yield the device name, then drop spaces that sat before that cut.
+    cut = b + 1
     @inbounds for k in a:b
-        if codeunit(s, k) == UInt8('.')
-            dot = k
+        c = codeunit(s, k)
+        if c == UInt8('.') || c == UInt8(':')
+            cut = k
             break
         end
     end
-    cand_b = dot <= b ? (dot - 1) : b
+    cand_b = cut <= b ? (cut - 1) : b
+    while cand_b >= a && codeunit(s, cand_b) == UInt8(' ')
+        cand_b -= 1
+    end
     cand_b < a && return false
     for name in _WIN_RESERVED_NAMES
         _reg_ascii_eq(s, a, cand_b, name) && return true
@@ -724,13 +726,34 @@ function _win_range_reserved(s::String, a::Int, b::Int)::Bool
     return false
 end
 
+# `\\server\pipe\...` (and the `\\?\UNC\server\pipe\...` form). `server_a` is the
+# first byte of the server component. The share name `pipe` is a named pipe.
+function _win_unc_pipe_share(s::String, server_a::Int)::Bool
+    n = ncodeunits(s)
+    server_a > n && return false
+    k = server_a
+    while k <= n && !_reg_is_sep(codeunit(s, k))
+        k += 1
+    end
+    (k > n || !_reg_is_sep(codeunit(s, k))) && return false
+    a = k + 1
+    a > n && return false
+    b = a
+    while b <= n && !_reg_is_sep(codeunit(s, b))
+        b += 1
+    end
+    # `_reg_ascii_eq` uppercases the path and compares it to an uppercase literal.
+    return _reg_ascii_eq(s, a, b - 1, "PIPE")
+end
+
 """
     _path_is_win_reserved_device(path::String) -> Bool
 
 `true` when `path` is a Windows reserved device name (`CON`, `NUL`, `aux.wav`, `COM1`,
-`\\\\.\\pipe\\...`) that `CreateFileW` may block on. The check is lexical so it runs
-before any syscall. A `\\\\?\\C:\\...` or `\\\\?\\UNC\\...` extended path is not itself
-a device; its components are still checked.
+`CON .txt`, `CON:stream`, `\\\\.\\pipe\\...`, `\\\\server\\pipe\\...`) that `CreateFileW`
+may block on. The check is lexical so it runs before any syscall. A `\\\\?\\C:\\...`
+extended path is not itself a device; its components are still checked. `\\\\?\\UNC\\server\\pipe\\...`
+is a named pipe.
 """
 function _path_is_win_reserved_device(path::String)::Bool
     n = ncodeunits(path)
@@ -744,6 +767,7 @@ function _path_is_win_reserved_device(path::String)::Bool
             if n >= rest + 3 && _reg_ascii_eq(path, rest, rest + 2, "UNC") &&
                (n == rest + 2 || _reg_is_sep(codeunit(path, rest + 3)))
                 i = min(n + 1, rest + 4)
+                _win_unc_pipe_share(path, i) && return true
             elseif n >= rest + 1
                 c0 = codeunit(path, rest)
                 c1 = codeunit(path, rest + 1)
@@ -756,6 +780,8 @@ function _path_is_win_reserved_device(path::String)::Bool
             else
                 return true
             end
+        else
+            _win_unc_pipe_share(path, 3) && return true
         end
     end
     comp = i
