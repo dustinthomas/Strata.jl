@@ -40,7 +40,7 @@ Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system
 
 ## Windows CI
 
-An informational Windows x64 workflow ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml), `windows-latest`, `continue-on-error: true`) runs `Pkg.test()`, golden visual regression (`test/visual_regression.jl`), and headless CPU `examples/demo.jl` zero-allocation checks. Locally, run `.\run.ps1 gauntlet`.
+Windows CI ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml), `windows-latest`) runs `Pkg.test()` (`windows-tests`), golden visual regression (`test/visual_regression.jl`), and headless CPU `examples/demo.jl` zero-allocation checks (`windows-app`). A failing Windows job fails the Windows CI workflow. Locally, run `.\run.ps1 gauntlet`.
 
 ## Tested FreeType Versions
 
