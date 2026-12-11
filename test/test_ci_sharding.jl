@@ -27,6 +27,7 @@ const _O7_EXPECTED_TRIM_TARGETS = Set{String}([
     "hmi-trim",
     "studio-trim",
     "shm-lab-trim",
+    "starship-trim",
 ])
 
 const _O7_EXPECTED_RUNTEST_FILES = String[
@@ -302,7 +303,7 @@ end
             @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
 
-        # 3. trim-matrix: covers all 10 trim targets without drops or duplicates
+        # 3. trim-matrix: covers all 11 trim targets without drops or duplicates
         @test haskey(jobs, "trim-matrix")
         if haskey(jobs, "trim-matrix")
             ttxt = jobs["trim-matrix"]

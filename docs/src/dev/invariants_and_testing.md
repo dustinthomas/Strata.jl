@@ -100,6 +100,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `examples/vacuum_tools.jl`, `examples/vacuum_tools/**` | `test/test_vtools_example.jl`, `./run.sh vtools-trim` |
 | `examples/particle_life.jl`, `examples/particle_life/**` | `julia -t 4 test/test_plife_example.jl`, `./run.sh plife-trim` |
 | `examples/process_hmi.jl`, `examples/process_hmi/**` | `test/test_hmi_example.jl`, `./run.sh hmi-trim` |
+| `examples/starship_console.jl`, `examples/starship_console/**` | `test/test_gallery.jl`, `./run.sh starship-trim` |
 
 ## Trimmed live simulations
 

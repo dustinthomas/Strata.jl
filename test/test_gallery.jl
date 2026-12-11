@@ -16,6 +16,16 @@ module _TestGalleryRecorder
     include(joinpath(@__DIR__, "..", "docs", "gallery", "record.jl"))
 end
 
+module _TestParticleLife
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "particle_life", "plife_app.jl"))
+end
+
+module _TestStarshipConsole
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "starship_console", "console_app.jl"))
+end
+
 @testset "Showcase Gallery & ElementViewer" begin
     @testset "ElementViewer physics, interaction & 0 B/frame" begin
         @test length(_TestElementViewer.ELEMENT_TABLE) == 36
@@ -350,5 +360,155 @@ end
         p0_before = slist.commands[1].p0
         _TestGalleryRecorder.scale_draw_list!(slist, 1.0f0)
         @test slist.commands[1].p0 == p0_before
+    end
+
+    @testset "ParticleLife flagship invariants (determinism, wrap, presets, 0 B/step)" begin
+        c1 = _TestParticleLife.PLifeControl(; seed = UInt32(0xabcdef01))
+        b1 = SnapshotBridge(_TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot())
+        c2 = _TestParticleLife.PLifeControl(; seed = UInt32(0xabcdef01))
+        b2 = SnapshotBridge(_TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot(), _TestParticleLife.PLifeSnapshot())
+        for _ in 1:15
+            _TestParticleLife.step_plife!(b1, c1, 0.016)
+            _TestParticleLife.step_plife!(b2, c2, 0.016)
+        end
+        @test c1.xs == c2.xs && c1.ys == c2.ys
+        @test 0.0 <= _TestParticleLife._wrap_coord(-0.25, _TestParticleLife.PLIFE_W) < _TestParticleLife.PLIFE_W
+        @test 0.0 <= _TestParticleLife._wrap_coord(_TestParticleLife.PLIFE_H + 0.25, _TestParticleLife.PLIFE_H) < _TestParticleLife.PLIFE_H
+        for p in (Int32(1), Int32(2), Int32(3), Int32(4), Int32(6))
+            _TestParticleLife._apply_plife_preset!(c1, p)
+            @test all(v -> isfinite(v) && -1.0 <= v <= 1.0, c1.rules)
+        end
+        c1.active_n[] = Int32(2000)
+        _TestParticleLife.step_plife!(b1, c1, 0.016)
+        @test (@allocated _TestParticleLife.step_plife!(b1, c1, 0.016)) == 0
+
+        # Integer slider readout & Trails toggle settling
+        inp_pl = InputState()
+        ui_pl = UIContext(empty_sdf_atlas(), inp_pl)
+        list_pl = DrawList(16384)
+        app_pl = _TestParticleLife.PLifeAppState()
+        for _ in 1:25
+            _TestParticleLife.build_plife_frame!(list_pl, app_pl, ui_pl, 1280.0f0, 800.0f0)
+        end
+        @test (@allocated _TestParticleLife.build_plife_frame!(list_pl, app_pl, ui_pl, 1280.0f0, 800.0f0)) == 0
+        sld_idx = findfirst(k -> k == Strata.NODE_SLIDER, [ui_pl.layout.nodes[i].kind for i in 1:Int(ui_pl.layout.count)])
+        @test sld_idx !== nothing
+        @test (ui_pl.layout.nodes[sld_idx].flags & Strata.NODE_FLAG_IS_INT) != 0x00
+        trails_slot = Strata.state_find_slot(ui_pl.store, Strata._scoped_id(ui_pl, widget_id("pl_trails_tog")))
+        map_slot = Strata.state_find_slot(ui_pl.store, Strata._scoped_id(ui_pl, widget_id("pl_hm_tog")))
+        @test trails_slot > 0 && ui_pl.store.entries[trails_slot].active_t > 0.9f0
+        @test map_slot > 0 && ui_pl.store.entries[map_slot].active_t < 0.1f0
+    end
+
+    @testset "Starship Console (power budget, alert state, telemetry & 0 B/frame)" begin
+        sc = _TestStarshipConsole.StarshipConsoleState()
+        inp = InputState()
+        ui = UIContext(empty_sdf_atlas(), inp)
+        list = DrawList(16384)
+        wf, hf = 1280.0f0, 800.0f0
+
+        # Power budget clamping (over-budget, negative, NaN/Inf)
+        _TestStarshipConsole.set_starship_power!(sc, 1, 80.0f0)
+        total1 = sc.power_shields + sc.power_reactor + sc.power_weapons + sc.power_engines
+        @test 0.0f0 <= sc.power_shields <= 100.0f0
+        @test total1 <= 100.0f0 + 1.0f-4
+
+        _TestStarshipConsole.set_starship_power!(sc, 3, NaN32)
+        @test sc.power_weapons == 0.0f0
+        _TestStarshipConsole.set_starship_power!(sc, 2, Inf32)
+        @test sc.power_reactor == 0.0f0
+        _TestStarshipConsole.set_starship_power!(sc, 4, -25.0f0)
+        @test sc.power_engines == 0.0f0
+
+        for p in (1, 2, 3)
+            _TestStarshipConsole.apply_starship_power_preset!(sc, p)
+            @test sc.power_shields + sc.power_reactor + sc.power_weapons + sc.power_engines ≈ 100.0f0
+        end
+
+        # Alert state transitions & GlassStyle
+        @test isbitstype(GlassStyle)
+        g_green = _TestStarshipConsole._starship_glass_style(_TestStarshipConsole.STARSHIP_ALERT_GREEN, 0.0f0)
+        g_red = _TestStarshipConsole._starship_glass_style(_TestStarshipConsole.STARSHIP_ALERT_RED, 0.0f0)
+        @test g_green.tint != g_red.tint
+        @test g_green.border_hi != g_red.border_hi
+
+        inp.last_key = KEY_3
+        _TestStarshipConsole.step_starship_console!(sc, inp, 0.016f0, wf, hf)
+        @test sc.alert_level == _TestStarshipConsole.STARSHIP_ALERT_RED
+        inp.last_key = KEY_1
+        _TestStarshipConsole.step_starship_console!(sc, inp, 0.016f0, wf, hf)
+        @test sc.alert_level == _TestStarshipConsole.STARSHIP_ALERT_GREEN
+        inp.last_key = Int32(0)
+
+        # Steady-state 0 B/frame check
+        function _sc_step_and_build!(l, s, u, w, h)
+            _TestStarshipConsole.step_starship_console!(s, u.input, 0.016f0, w, h)
+            _TestStarshipConsole.build_starship_frame!(l, s, u, w, h)
+            return Int(l.count)
+        end
+        for _ in 1:3
+            _sc_step_and_build!(list, sc, ui, wf, hf)
+        end
+        cnt = _sc_step_and_build!(list, sc, ui, wf, hf)
+        @test cnt > 500
+        @test (@allocated _sc_step_and_build!(list, sc, ui, wf, hf)) == 0
+    end
+
+    @testset "ui_slider! is_int readout (finite, NaN, Inf, Int32 saturation, 0 B)" begin
+        function _emit_int_slider!(u::UIContext, l::DrawList, val::Float32, lo::Float32, hi::Float32)::String
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 120.0f0), 0.016f0)
+            ui_slider!(u, widget_id("tg_int_sld"), "Count", val, lo, hi; is_int = true)
+            end_frame!(u, l)
+            chars = Char[]
+            for i in 1:Int(l.count)
+                c = l.commands[i]
+                c.kind == Strata.CMD_GLYPH && push!(chars, Char(c.extra))
+            end
+            return String(chars)
+        end
+
+        ui_e = UIContext(empty_sdf_atlas(), InputState())
+        list_e = DrawList(1024)
+
+        txt_fin = _emit_int_slider!(ui_e, list_e, 1500.0f0, 0.0f0, 2400.0f0)
+        @test occursin("1500", txt_fin)
+        @test !occursin("1500.00", txt_fin)
+
+        txt_nan = _emit_int_slider!(ui_e, list_e, NaN32, 0.0f0, 100.0f0)
+        @test occursin("NaN", txt_nan)
+
+        txt_pinf = _emit_int_slider!(ui_e, list_e, Inf32, -Inf32, Inf32)
+        @test occursin("Inf", txt_pinf) && !occursin("-Inf", txt_pinf)
+
+        txt_ninf = _emit_int_slider!(ui_e, list_e, -Inf32, -Inf32, Inf32)
+        @test occursin("-Inf", txt_ninf)
+
+        txt_big_pos = _emit_int_slider!(ui_e, list_e, 3.0f9, -1.0f21, 1.0f21)
+        @test occursin("2147483647", txt_big_pos)
+        txt_huge_pos = _emit_int_slider!(ui_e, list_e, 1.0f20, -1.0f21, 1.0f21)
+        @test occursin("2147483647", txt_huge_pos)
+
+        txt_big_neg = _emit_int_slider!(ui_e, list_e, -3.0f9, -1.0f21, 1.0f21)
+        @test occursin("-2147483648", txt_big_neg)
+        txt_huge_neg = _emit_int_slider!(ui_e, list_e, -1.0f20, -1.0f21, 1.0f21)
+        @test occursin("-2147483648", txt_huge_neg)
+
+        # Steady-state 0 B/frame with a loaded SDF font atlas
+        sdf_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        ui_s = UIContext(sdf_atlas, InputState())
+        function _emit_sdf_once!(u::UIContext, l::DrawList, val::Float32, lo::Float32, hi::Float32)::Int
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 120.0f0), 0.016f0)
+            ui_slider!(u, widget_id("tg_int_sld_sdf"), "Count", val, lo, hi; is_int = true)
+            end_frame!(u, l)
+            return Int(l.count)
+        end
+        for v in (1500.0f0, NaN32, Inf32, -Inf32, 1.0f20, -1.0f20)
+            @test _emit_sdf_once!(ui_s, list_e, v, -1.0f21, 1.0f21) > 0
+        end
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, 1500.0f0, 0.0f0, 2400.0f0)) == 0
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, NaN32, 0.0f0, 100.0f0)) == 0
+        @test (@allocated _emit_sdf_once!(ui_s, list_e, 1.0f20, -1.0f21, 1.0f21)) == 0
     end
 end
