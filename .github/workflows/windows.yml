@@ -1,7 +1,7 @@
 name: Windows CI
 
-# Informational-only Windows x64 CI, mirroring macos.yml. Jobs use
-# continue-on-error until Windows CI is verified green, so it is not a merge gate.
+# Informational-only Windows x64 CI. Jobs use continue-on-error until
+# Windows CI is verified green, so a Windows job failure does not fail this workflow.
 on:
   pull_request:
   push:
