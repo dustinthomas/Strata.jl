@@ -876,4 +876,79 @@ using Strata
         assert_zero_dynamic_dispatch(layer_texture, (RetainedLayer,))
         assert_zero_dynamic_dispatch(reset!, (RetainedLayer,))
     end
+
+    @testset "Tighter shadow & glow bounds (knockout hole, per-side trim, zero-blur)" begin
+        atlas = empty_sdf_atlas()
+        fb_w = Int32(400)
+        fb_h = Int32(300)
+
+        # 1. Zero-blur shadow/glow bounds strictly tighter than 3*sigma+1
+        sh0 = DrawCommand(100f0, 80f0, 80f0, 50f0, 0f0, 0f0, 4f0, rgba(0, 0, 0, 180), Strata.CMD_DROP_SHADOW, 0x00, 0x00, 0x00)
+        ok0, r0 = Strata._cmd_bounds(sh0, atlas, fb_w, fb_h)
+        @test ok0 && r0 == ClipRect(99, 79, 181, 131)
+
+        # 2. Fully-occluded knockout shadow (negative spread) returns _EMPTY_CLIP
+        sh_occ = DrawCommand(100f0, 80f0, 120f0, 80f0, 0f0, -4f0, 4f0, rgba(0, 0, 0, 180),
+                             Strata.CMD_DROP_SHADOW, Strata.GLASS_FLAG_KNOCKOUT, 0x00, 0x00)
+        ok_occ, r_occ = Strata._cmd_bounds(sh_occ, atlas, fb_w, fb_h)
+        @test ok_occ && r_occ == Strata._EMPTY_CLIP
+
+        # 3. Directional knockout DropShadow trims top edge against hole
+        sh_dir = DrawCommand(100f0, 80f0, 120f0, 80f0, 4f0, -2f0, 4f0, rgba(0, 0, 0, 160),
+                             Strata.CMD_DROP_SHADOW, Strata.GLASS_FLAG_KNOCKOUT,
+                             Strata._pack_i8_px(0f0), Strata._pack_i8_px(8f0))
+        ok_dir, r_dir = Strata._cmd_bounds(sh_dir, atlas, fb_w, fb_h)
+        @test ok_dir
+        @test r_dir.y0 >= Int32(82) # trimmed below top of caster!
+
+        # 4. Large GlowRect toggle produces 4 perimeter dirty rects excluding interior pixels
+        fb_c = Framebuffer(400, 300)
+        fb_r = Framebuffer(400, 300)
+        cache = LayerCache(fb_c)
+        list = DrawList(64)
+
+        function build_card!(dl::DrawList, focused::Bool, inner_col::ColorRGBA)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 400f0, 300f0), Fill(rgba(12, 18, 32)))
+            if focused
+                draw!(dl, GlowRect(80f0, 60f0, 200f0, 160f0, 8f0, 10f0, 2f0, true), Fill(rgba(80, 180, 255, 160)))
+            end
+            draw!(dl, RoundedRect(80f0, 60f0, 200f0, 160f0, 8f0), Fill(rgba(28, 38, 58, 220)))
+            draw!(dl, Rect(130f0, 110f0, 100f0, 40f0), Fill(inner_col))
+        end
+
+        build_card!(list, false, rgba(200, 80, 60))
+        execute_cached!(fb_c, list, atlas, cache)
+        build_card!(list, true, rgba(200, 80, 60))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).last_dirty_rects == Int32(4)
+
+        # Interior widget update inside shadowed/glowing card stays bit-exact and 0 B/frame
+        build_card!(list, true, rgba(60, 200, 120))
+        @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 5. Randomized fuzz across DropShadow & GlowRect (0-pixel mismatch vs execute!)
+        for seed in 1:40
+            ko = (seed % 2 == 0)
+            rad = Float32((seed * 7) % 36)
+            blur = Float32((seed % 5 == 0) ? 0 : ((seed * 3) % 24))
+            spread = Float32(((seed * 5) % 13) - 6)
+            dx = Float32(((seed * 3) % 17) - 8)
+            dy = Float32(((seed * 7) % 17) - 8)
+
+            reset!(list)
+            draw!(list, Rect(0f0, 0f0, 400f0, 300f0), Fill(rgba(10, 14, 24)))
+            draw!(list, DropShadow(100f0, 70f0, 160f0, 120f0, rad, blur, spread, dx, dy, ko),
+                  Fill(rgba(0, 0, 0, 140)))
+            draw!(list, GlowRect(110f0, 80f0, 140f0, 100f0, rad * 0.5f0, blur, spread * 0.5f0, ko),
+                  Fill(rgba(90, 190, 255, 110)))
+            execute_cached!(fb_c, list, atlas, cache)
+            clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+            @test fb_c.pixels == fb_r.pixels
+        end
+    end
 end

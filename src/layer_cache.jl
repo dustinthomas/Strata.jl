@@ -471,12 +471,36 @@ function _cmd_bounds(cmd::DrawCommand, atlas::SDFFontAtlas, fb_w::Int32, fb_h::I
         scx = cmd.p0 + cmd.p2 * 0.5f0 + dx
         scy = cmd.p1 + cmd.p3 * 0.5f0 + dy
         (isfinite(scx) && isfinite(scy)) || return (false, _EMPTY_CLIP)
-        sigma = max(_glass_mag(cmd.p4) * 0.5f0, 1.0f-3)
-        pad = 3.0f0 * sigma + 1.0f0
+        b = _glass_mag(cmd.p4)
+        pad = if b == 0.0f0
+            0.52f0
+        else
+            sigma = max(b * 0.5f0, 1.0f-3)
+            3.0f0 * sigma + 1.0f0
+        end
         x0 = _clamp_i32_floor_inf(scx - shx - pad, Int32(0), fb_w)
         y0 = _clamp_i32_floor_inf(scy - shy - pad, Int32(0), fb_h)
         x1 = _clamp_i32_ceil_inf(scx + shx + pad, x0, fb_w)
         y1 = _clamp_i32_ceil_inf(scy + shy + pad, y0, fb_h)
+        (x0 >= x1 || y0 >= y1) && return (true, _EMPTY_CLIP)
+        if (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00
+            rc = clamp(_glass_mag(cmd.aux), 0.0f0, min(cmd.p2 * 0.5f0, cmd.p3 * 0.5f0))
+            hole = _shadow_knockout_hole(cmd.p0, cmd.p1, cmd.p2, cmd.p3, rc, x0, y0, x1, y1)
+            if hole.x0 < hole.x1 && hole.y0 < hole.y1
+                if hole.x0 <= x0 && hole.x1 >= x1 && hole.y0 <= y0 && hole.y1 >= y1
+                    return (true, _EMPTY_CLIP)
+                end
+                if hole.x0 <= x0 && hole.x1 >= x1
+                    hole.y0 <= y0 && (y0 = max(y0, hole.y1))
+                    hole.y1 >= y1 && (y1 = min(y1, hole.y0))
+                end
+                if hole.y0 <= y0 && hole.y1 >= y1
+                    hole.x0 <= x0 && (x0 = max(x0, hole.x1))
+                    hole.x1 >= x1 && (x1 = min(x1, hole.x0))
+                end
+                (x0 >= x1 || y0 >= y1) && return (true, _EMPTY_CLIP)
+            end
+        end
         return (true, ClipRect(x0, y0, x1, y1))
     elseif k == CMD_SCROLL_HINT
         return (true, _EMPTY_CLIP)
@@ -506,7 +530,8 @@ end
     return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 end
 
-function _add_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool, r::ClipRect)::Tuple{Int32, Bool}
+function _add_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool, r::ClipRect,
+                          merge_gap::Int32 = _LAYER_CACHE_MERGE_GAP)::Tuple{Int32, Bool}
     (r.x0 >= r.x1 || r.y0 >= r.y1) && return (count, collapsed)
     if collapsed
         @inbounds rects[1] = _rect_union(rects[1], r)
@@ -517,7 +542,7 @@ function _add_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool
     j = 1
     @inbounds while j <= n
         rj = rects[j]
-        if _rects_near(cur, rj, _LAYER_CACHE_MERGE_GAP)
+        if _rects_near(cur, rj, merge_gap)
             cur = _rect_union(cur, rj)
             rects[j] = rects[n]
             n -= 1
@@ -537,6 +562,35 @@ function _add_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool
     n += 1
     @inbounds rects[n] = cur
     return (Int32(n), false)
+end
+
+@inline function _shadow_cmd_hole(cmd::DrawCommand, fb_w::Int32, fb_h::Int32)::ClipRect
+    (cmd.extra & GLASS_FLAG_KNOCKOUT) == 0x00 && return _EMPTY_CLIP
+    (fb_w <= Int32(0) || fb_h <= Int32(0)) && return _EMPTY_CLIP
+    (isfinite(cmd.p0) && isfinite(cmd.p1) && isfinite(cmd.p2) && isfinite(cmd.p3) &&
+     cmd.p2 > 0.0f0 && cmd.p3 > 0.0f0 && isfinite(cmd.p0 + cmd.p2) && isfinite(cmd.p1 + cmd.p3)) || return _EMPTY_CLIP
+    rc = clamp(_glass_mag(cmd.aux), 0.0f0, min(cmd.p2 * 0.5f0, cmd.p3 * 0.5f0))
+    return _shadow_knockout_hole(cmd.p0, cmd.p1, cmd.p2, cmd.p3, rc, Int32(0), Int32(0), fb_w, fb_h)
+end
+
+function _add_cmd_dirty_rect!(rects::Vector{ClipRect}, count::Int32, collapsed::Bool,
+                              cmd::DrawCommand, b_rect::ClipRect, eff_clip::ClipRect,
+                              fb_w::Int32, fb_h::Int32)::Tuple{Int32, Bool}
+    clipped = _intersect_clip(b_rect, eff_clip)
+    (clipped.x0 >= clipped.x1 || clipped.y0 >= clipped.y1) && return (count, collapsed)
+    if (cmd.kind == CMD_DROP_SHADOW || cmd.kind == CMD_GLOW_RECT) && (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00
+        hole = _intersect_clip(_shadow_cmd_hole(cmd, fb_w, fb_h), clipped)
+        if (hole.x1 - hole.x0) > Int32(32) && (hole.y1 - hole.y0) > Int32(32)
+            # Emit 4 non-overlapping perimeter strips with merge_gap = -1 so opposite strips
+            # do not bridge across the hollow interior while matching strips from old/new still merge.
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(clipped.x0, clipped.y0, clipped.x1, hole.y0), Int32(-1))
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(clipped.x0, hole.y1, clipped.x1, clipped.y1), Int32(-1))
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(clipped.x0, hole.y0, hole.x0, hole.y1), Int32(-1))
+            count, collapsed = _add_dirty_rect!(rects, count, collapsed, ClipRect(hole.x1, hole.y0, clipped.x1, hole.y1), Int32(-1))
+            return (count, collapsed)
+        end
+    end
+    return _add_dirty_rect!(rects, count, collapsed, clipped)
 end
 
 @inline function _step_clip(cmd::DrawCommand, rc::ClipRect, rclip::ClipRect, has_rclip::Bool,
@@ -606,26 +660,26 @@ function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
             elseif is_clip_a && !is_clip_b
                 ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
                 ok2 || return (false, Int32(0))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, eff_b))
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, b, r2, eff_b, fb_w, fb_h)
             elseif !is_clip_a && is_clip_b
                 ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
                 ok1 || return (false, Int32(0))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r1, eff_a))
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, a, r1, eff_a, fb_w, fb_h)
             elseif _cmd_equiv(a, b, tex_changed, max_tc)
                 if eff_a == eff_b
                     continue
                 end
                 ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
                 ok || return (false, Int32(0))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, a, r, eff_a, fb_w, fb_h)
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, b, r, eff_b, fb_w, fb_h)
             else
                 ok1, r1 = _cmd_bounds(a, atlas, fb_w, fb_h)
                 ok1 || return (false, Int32(0))
                 ok2, r2 = _cmd_bounds(b, atlas, fb_w, fb_h)
                 ok2 || return (false, Int32(0))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r1, eff_a))
-                count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r2, eff_b))
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, a, r1, eff_a, fb_w, fb_h)
+                count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, b, r2, eff_b, fb_w, fb_h)
             end
         end
     else
@@ -637,7 +691,7 @@ function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
             is_clip_a && continue
             ok, r = _cmd_bounds(a, atlas, fb_w, fb_h)
             ok || return (false, Int32(0))
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
+            count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, a, r, eff_a, fb_w, fb_h)
         end
 
         rc_b = rc_p; rclip_b = rclip_p; has_rclip_b = has_rclip_p
@@ -648,7 +702,7 @@ function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
             is_clip_b && continue
             ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
             ok || return (false, Int32(0))
-            count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+            count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, b, r, eff_b, fb_w, fb_h)
         end
 
         if rc_a != rc_b || rclip_a != rclip_b || has_rclip_a != has_rclip_b
@@ -664,8 +718,8 @@ function _diff_to_dirty_rects!(cache::LayerCache, cmds::Vector{DrawCommand},
                 if eff_a != eff_b
                     ok, r = _cmd_bounds(b, atlas, fb_w, fb_h)
                     ok || return (false, Int32(0))
-                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_a))
-                    count, collapsed = _add_dirty_rect!(rects, count, collapsed, _intersect_clip(r, eff_b))
+                    count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, a, r, eff_a, fb_w, fb_h)
+                    count, collapsed = _add_cmd_dirty_rect!(rects, count, collapsed, b, r, eff_b, fb_w, fb_h)
                 end
             end
         end
@@ -784,6 +838,13 @@ function _execute_range_clipped!(fb::Framebuffer, cmds::Vector{DrawCommand},
             (cur_clip.x0 >= cur_clip.x1 || cur_clip.y0 >= cur_clip.y1) && continue
             if cmd_has_bounds[i]
                 _rects_overlap(cmd_bounds[i], cur_clip) || continue
+            end
+            if (k == CMD_DROP_SHADOW || k == CMD_GLOW_RECT) && (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00
+                hole = _shadow_cmd_hole(cmd, fb.width, fb.height)
+                if hole.x0 <= cur_clip.x0 && hole.y0 <= cur_clip.y0 &&
+                   hole.x1 >= cur_clip.x1 && hole.y1 >= cur_clip.y1
+                    continue
+                end
             end
             if k == CMD_FILL_TRIANGLE
                 _dispatch_tri_fill_clipped!(fb, cmd, eff_orig.x0)
