@@ -481,11 +481,31 @@ using Strata
         @test (@allocated reset!(cache)) == 0
 
         # Static dispatch audit (code_typed)
-        assert_zero_dynamic_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache))
-        assert_zero_dynamic_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache))
-        assert_zero_dynamic_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache, ColorRGBA))
-        assert_zero_dynamic_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache, ColorRGBA))
-        assert_zero_dynamic_dispatch(layer_cache_stats, (LayerCache,))
-        assert_zero_dynamic_dispatch(reset!, (LayerCache,))
+        _check_dispatch = if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch
+        else
+            function (f, argtypes)
+                cts = code_typed(f, argtypes; optimize = true)
+                @test length(cts) == 1
+                ir, rettype = cts[1]
+                @test isconcretetype(rettype) || rettype === Nothing
+                has_dyn = any(ir.code) do stmt
+                    stmt isa Expr && stmt.head === :call && !(
+                        stmt.args[1] isa Core.Builtin ||
+                        stmt.args[1] isa Core.IntrinsicFunction ||
+                        (stmt.args[1] isa GlobalRef && isdefined(stmt.args[1].mod, stmt.args[1].name) &&
+                         (getfield(stmt.args[1].mod, stmt.args[1].name) isa Core.Builtin ||
+                          getfield(stmt.args[1].mod, stmt.args[1].name) isa Core.IntrinsicFunction))
+                    )
+                end
+                @test !has_dyn
+            end
+        end
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache, ColorRGBA))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache, ColorRGBA))
+        _check_dispatch(layer_cache_stats, (LayerCache,))
+        _check_dispatch(reset!, (LayerCache,))
     end
 end

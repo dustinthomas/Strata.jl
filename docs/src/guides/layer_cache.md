@@ -4,7 +4,10 @@ CurrentModule = Strata
 
 # [CPU Raster Layer Cache](@id guide_layer_cache)
 
-[`execute_cached!`](@ref) accelerates repeated CPU software rasterization onto a [`Framebuffer`](@ref) using a preallocated [`LayerCache`](@ref) ([ADR-0017](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0017-cpu-raster-layer-cache.md)). It maintains `0 B/frame` steady-state allocations, zero dynamic dispatch, and bit-exact pixel parity with [`execute!`](@ref).
+[`execute_cached!`](@ref) accelerates repeated CPU software rasterization onto a [`Framebuffer`](@ref) using a preallocated [`LayerCache`](@ref) ([ADR-0017](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0017-cpu-raster-layer-cache.md)). It maintains `0 B/frame` steady-state allocations, zero dynamic dispatch, and bit-identical pixel parity with [`execute!`](@ref) under two preconditions:
+
+- **Full-framebuffer scissor:** `fb.clip` must start as the full framebuffer (as after `Framebuffer(...)`, [`clear!`](@ref), or [`reset_clip!`](@ref)). Incoming sub-rect scissors on `fb` are ignored and `fb.clip` is reset to the full framebuffer on return (matching [`execute_tiled!`](@ref)); clip commands inside `list` (`CMD_SET_CLIP`, `CMD_SET_ROUNDED_CLIP`, `CMD_RESET_CLIP`) are executed with full parity.
+- **Texture freshness:** Callers that mutate [`Texture2D`](@ref) pixels in place (for example via [`texture_set_pixel!`](@ref)) must call [`texture_mark_dirty!`](@ref) so the cache detects the version change, matching the OpenGL backend contract.
 
 ---
 

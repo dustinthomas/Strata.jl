@@ -958,7 +958,13 @@ end
     execute_cached!(fb::Framebuffer, list::DrawList, cache::LayerCache, clear_color::ColorRGBA)
 
 Execute `list` onto CPU [`Framebuffer`](@ref) `fb` using [`LayerCache`](@ref) `cache`,
-producing bit-identical output to [`execute!`](@ref) (`0 B/frame` steady-state allocation).
+producing bit-identical output to [`execute!`](@ref) (`0 B/frame` steady-state allocation)
+when `fb.clip` starts as the full framebuffer (as after `Framebuffer(...)`, [`clear!`](@ref),
+or [`reset_clip!`](@ref)) and any in-place [`Texture2D`](@ref) pixel writes are followed by
+[`texture_mark_dirty!`](@ref). Incoming sub-rect scissors on `fb` are ignored and `fb.clip` is
+reset to the full framebuffer on return (matching [`execute_tiled!`](@ref)); clip commands
+inside `list` (`CMD_SET_CLIP`, `CMD_SET_ROUNDED_CLIP`, `CMD_RESET_CLIP`) execute with full
+parity.
 
 Selects the fastest valid mode in order:
 1. **Unchanged:** short-circuits when commands, textures, atlas, framebuffer, and `clear_color` match.
