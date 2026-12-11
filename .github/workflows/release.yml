@@ -1,8 +1,16 @@
 name: Release Bundles
 
+# TagBot creates the GitHub Release with GITHUB_TOKEN. That event does not
+# start other workflows, so `release: published` never ran for TagBot releases
+# (v0.3.0). The v* tag is pushed with the DOCUMENTER_KEY deploy key, and that
+# push does start workflows (the same path docs.yml already uses).
+# `release: published` stays off so a later token that can start workflows
+# cannot run this upload twice. Manual recovery is workflow_dispatch.
+# The upload job waits for TagBot's Release and does not create one.
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -14,8 +22,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Same group for a tag push and a manual dispatch of that tag.
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
+
+env:
+  # Tag push: github.ref_name is vX.Y.Z. Dispatch: the tag input.
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -27,7 +40,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Install native SDL2 and FreeType (Linux)
         run: |
@@ -55,7 +68,8 @@ jobs:
   upload:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 15 minutes of waiting for TagBot, plus time to upload the archives.
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -66,8 +80,37 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Wait for the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG}"
+          if [ -z "${tag}" ]; then
+            echo "::error::No release tag. Push a v* tag or pass the workflow_dispatch tag input."
+            exit 1
+          fi
+          echo "Waiting up to 15 minutes for GitHub Release ${tag}."
+          deadline=$((SECONDS + 900))
+          while true; do
+            if out=$(gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" 2>&1); then
+              echo "Release ${tag} exists. Uploading bundles onto it."
+              exit 0
+            fi
+            if ! printf '%s\n' "${out}" | grep -Eiq 'not found'; then
+              echo "::error::Cannot query GitHub Release ${tag}: ${out}"
+              exit 1
+            fi
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+              echo "::error::Release ${tag} was not published within 15 minutes. TagBot creates the release after the tag push. This job uploads assets only and does not create a release. Re-run Release Bundles with workflow_dispatch once the release exists."
+              exit 1
+            fi
+            echo "Release ${tag} is not visible yet; retrying in 30s."
+            sleep 30
+          done
+
       - name: Upload release archives
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           files: dist/*.tar.gz
