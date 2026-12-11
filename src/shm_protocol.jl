@@ -71,6 +71,16 @@ ShmStatus, SHM_STATUS_BOOTING, SHM_STATUS_READY, SHM_STATUS_BUSY_GC, SHM_STATUS_
     ShmCommand(kind::ShmCmdKind; flags = 0, param_id = 0, arg_i64 = 0, arg_f64 = 0.0, arg_f64_2 = 0.0, seq = 0)
 
 64-byte `isbits` command packet queued in the [`ShmBridge`](@ref) host-to-worker command ring.
+
+`_pad1`, `_pad2`, and `_pad3` are frozen encoding that keep the packet at 64 bytes. They are not a user knob.
+
+# Stable fields
+
+`kind`, `flags`, `param_id`, `arg_i64`, `arg_f64`, `arg_f64_2`, and `seq` are the supported surface. Construct with the keyword constructor.
+
+# Do not read or construct positionally
+
+Do not read or write the `_pad*` fields, and do not build a `ShmCommand` by field position.
 """
 struct ShmCommand
     kind::ShmCmdKind
@@ -99,6 +109,16 @@ end
     ShmSpec(; n_scalars = 16, n_series = 2, series_len = 256, tex_w = 64, tex_h = 64, cmd_cap = 64, log_bytes = 16384)
 
 Immutable `isbits` geometry specification for a [`ShmBridge`](@ref) shared-memory region.
+
+`_pad` is frozen encoding. It is not a user knob.
+
+# Stable fields
+
+`n_scalars`, `n_series`, `series_len`, `tex_w`, `tex_h`, `log_cap_bytes`, `cmd_ring_cap`, `table_rows`, `table_cols`, `table_cell_bytes`, and `rpc_slots` are the supported surface. Construct with the keyword constructor.
+
+# Do not read or construct positionally
+
+Do not read `_pad`, and do not build a `ShmSpec` by field position.
 """
 struct ShmSpec
     n_scalars::Int32
@@ -175,6 +195,14 @@ RpcStatus, RPC_IDLE, RPC_RUNNING, RPC_DONE, RPC_FAILED, RPC_CANCELLED
     ShmRpcState
 
 Concrete `isbits` async RPC slot record stored in `ShmBridge v2` shared memory.
+
+# Stable fields
+
+`req_id`, `cmd_kind`, `status`, `cancel_flag`, `progress`, `arg0`, `arg1`, `result0`, and `result1` are the wire record. Prefer [`shm_rpc_progress`](@ref) and the RPC calls over reading a slot you did not decode.
+
+# Do not read or construct positionally
+
+Field order is the wire encoding. Do not build a `ShmRpcState` by field position.
 """
 struct ShmRpcState
     req_id::UInt32
@@ -207,6 +235,14 @@ const SHM_RPC_OFF_RESULT1     = Int64(52)  # Float32 bitcast UInt32 (worker-only
     ShmSlotMeta
 
 `isbits` per-slot metadata header (`sim_time`, `step_count`, `series_valid_len`, `tex_valid`, `flags`).
+
+# Stable fields
+
+`sim_time`, `step_count`, `series_valid_len`, `tex_valid`, and `flags` are the supported surface.
+
+# Do not read or construct positionally
+
+Field order is the wire encoding. Do not build a `ShmSlotMeta` by field position.
 """
 struct ShmSlotMeta
     sim_time::Float64
@@ -221,6 +257,14 @@ end
 
 Computed cache-line-aligned byte offsets for all 3 triple-buffer slots, command ring, and log ring
 within a [`ShmBridge`](@ref) region. Compute via [`compute_shm_layout`](@ref).
+
+# Stable fields
+
+None for application code. Call [`compute_shm_layout`](@ref) and pass the result through. Offsets are an encoding of [`ShmSpec`](@ref).
+
+# Do not read or construct positionally
+
+Do not build a `ShmLayout` by field position. A new field here changes the slab.
 """
 struct ShmLayout
     total_bytes::Int64

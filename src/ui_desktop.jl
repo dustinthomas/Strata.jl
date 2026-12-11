@@ -289,9 +289,11 @@ function _combobox_handle_keys!(ui::UIContext, st::ComboBoxState, sel::Int32)::I
 end
 
 """
-    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, selected::Int32, options::Vector{String}; width = 220.0f0, height = 30.0f0, weight = 0.0f0, placeholder = "Filter...") -> Int32
+    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, options::Vector{String}, selected::Int32; placeholder = "Filter...", width = 220.0f0, height = 30.0f0, weight = 0.0f0) -> Int32
 
 Emit a searchable dropdown combobox backed by [`ComboBoxState`](@ref) and return the selected 1-based index (`0 B/frame`).
+
+`options` comes before `selected`. That order is the opposite of [`ui_dropdown!`](@ref).
 """
 function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
                       options::Vector{String}, selected::Int32;

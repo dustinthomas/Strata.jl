@@ -6,6 +6,14 @@
 
 Software ARGB8888 pixel buffer (`Vector{UInt32}`) with active [`ClipRect`](@ref)
 for the CPU ([`execute!`](@ref)) and Tiled CPU ([`execute_tiled!`](@ref)) rasterizers.
+
+# Stable fields
+
+`pixels`, `width`, `height`, and `clip` are the buffer [`execute!`](@ref) writes. Read `pixels` after a frame when you need the image. Clear with [`clear!`](@ref).
+
+# Do not read or construct positionally
+
+Construct with `Framebuffer(width, height)`. Do not build one by field position.
 """
 mutable struct Framebuffer
     pixels::Vector{UInt32}

@@ -16,6 +16,14 @@ The same [`DrawList`](@ref) and [`SDFFontAtlas`](@ref) execute across three back
 - **Core** (`src/types.jl` .. `src/shm_protocol.jl`): Zero I/O, zero C/FFI, zero [`Framebuffer`](@ref).
 - **Adapters** (`platform.jl`, `ttf_atlas.jl`, `rasterizer.jl`, `tiled_rasterizer.jl`, `gl_backend.jl`, `png_export.jl`).
 - **Platform Shell** (`sdl_events.jl`, `sdl.jl`, `settings.jl`, `io_poll.jl`, `multi_window.jl`, `dev_bridge.jl`, `shm_bridge.jl`, `app_shell.jl`, `demo_scenes.jl`).
+
+# Names
+
+`draw!` appends primitives. `push_cmd!` and `push_texture!` append raw draw-list slots. `push_node!`, `push_str!`, and `push_root_node!` append layout IR. `push_id!` is the id stack. `push_style!` is the theme stack. `push_toast!`, `push_log_line!`, and `strip_push!` are domain queues. The prefixes name layers, so `push_cmd!` is not an alias of `draw!`.
+
+`reset!` applies only to [`DrawList`](@ref). `clear!` applies only to [`Framebuffer`](@ref). Other resets and clears stay qualified (`reset_clip!`, `reset_plot_zoom!`, `clear_log!`, `strip_clear!`).
+
+Interactive leaves take a positional [`WidgetID`](@ref). Stateless leaves (`ui_label!`, `ui_spacer!`, `ui_progress!`, `ui_metric!`, `ui_rect!`) omit it. Containers take `id` as a keyword.
 """
 module Strata
 

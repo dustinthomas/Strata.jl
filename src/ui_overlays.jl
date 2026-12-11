@@ -60,6 +60,14 @@ end
 
 Double-buffered Z-layer overlay queue (`Z_POPUP`, `Z_MODAL`) for dropdowns, tooltips,
 toasts, context menus, and modal input capture (`0 B/frame` steady-state).
+
+# Stable fields
+
+None. Widgets push overlays. `modal_active` is inspector state, not an application knob.
+
+# Do not read or construct positionally
+
+Item buffers and menu geometry are frame encoding. Do not build an `OverlayQueue` by field position.
 """
 mutable struct OverlayQueue
     items::Vector{OverlayItem}

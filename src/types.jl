@@ -6,6 +6,14 @@
     Vec2(x::Float32, y::Float32)
 
 Immutable 2D `Float32` vector (`isbits`). Supports `+`, `-`, scalar `*`, [`dot2`](@ref), and [`len2`](@ref).
+
+# Stable fields
+
+`x` and `y` are the supported surface.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Construct with `Vec2(x, y)`.
 """
 struct Vec2
     x::Float32
@@ -37,6 +45,14 @@ Compute the Euclidean length `sqrt(a.x^2 + a.y^2)` of vector `a` (`0 B` allocati
 Packed ARGB8888 color (`isbits`, matching `SDL_PIXELFORMAT_ARGB8888` on little-endian).
 Construct with [`rgba`](@ref) and inspect channels via [`color_r`](@ref), [`color_g`](@ref),
 [`color_b`](@ref), [`color_a`](@ref), or [`with_alpha`](@ref).
+
+# Stable fields
+
+`argb` is the only field. The pack order is ARGB8888: bits 31–24 alpha, 23–16 red, 15–8 green, 7–0 blue, the same order [`rgba`](@ref) writes. Do not shift `argb` yourself.
+
+# Do not read or construct positionally
+
+Construct with [`rgba`](@ref). Do not invent a channel-wise positional constructor.
 """
 struct ColorRGBA
     argb::UInt32
@@ -160,6 +176,14 @@ abstract type AbstractPrimitive end
     Rect(x::Float32, y::Float32, w::Float32, h::Float32)
 
 Axis-aligned rectangle primitive (`isbits`) at `(x, y)` with size `(w, h)`.
+
+# Stable fields
+
+`x`, `y`, `w`, and `h` are the supported surface.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract beyond `Rect(x, y, w, h)`.
 """
 struct Rect <: AbstractPrimitive
     x::Float32
@@ -265,6 +289,14 @@ end
 
 Mutable 2D ARGB8888 pixel buffer (`Vector{UInt32}`) with monotonic `version` counter for GPU upload caching.
 Call [`texture_mark_dirty!`](@ref) after writing pixels via [`texture_set_pixel!`](@ref) or directly into `pixels`.
+
+# Stable fields
+
+`pixels`, `width`, `height`, and `version` are the supported surface. Write `pixels`, then call [`texture_mark_dirty!`](@ref).
+
+# Do not read or construct positionally
+
+Construct with `Texture2D(w, h)`.
 """
 mutable struct Texture2D
     pixels::Vector{UInt32}
@@ -496,6 +528,14 @@ Concrete `isbits` style descriptor for frosted-glass panels ([`draw_glass!`](@re
 - `reuse_backdrop::Bool = false`: reuse the previous backdrop blur snapshot for sibling cards in a layer.
 
 Non-finite and out-of-range numeric inputs are sanitized on construction (`0 B` allocation).
+
+# Stable fields
+
+Every field listed above is the supported surface. Build a value with the keyword constructor or with [`glass_style`](@ref).
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Use the keyword constructor.
 """
 struct GlassStyle
     tint::ColorRGBA
@@ -812,6 +852,40 @@ CmdKind, CMD_IMAGE_QUAD, CMD_SPRITE_QUAD
     DrawCommand
 
 Fixed-size 36-byte `isbits` tagged command storing any primitive without heap boxing or dynamic dispatch.
+`sizeof(DrawCommand)` is 36 and stays 36. Do not add, remove, or reorder a field. New commands reuse bits in this record.
+
+Byte layout, little-endian: `p0`..`p5` (`Float32`, 24 bytes), `aux` (`Float32`), `color` (ARGB8888 `UInt32`), `kind` (`CmdKind` as `UInt8`), `extra` (`UInt8`), `_pad1` (`UInt8`), `_pad2` (`UInt8`).
+
+Frozen map (`kind` selects the meaning):
+
+- `CMD_FILL_RECT`: `p0` x, `p1` y, `p2` w, `p3` h, `color`.
+- `CMD_STROKE_RECT`: same rect, `aux` stroke width.
+- `CMD_FILL_ROUNDED_RECT`: rect in `p0`..`p3`, `aux` radius.
+- `CMD_STROKE_ROUNDED_RECT`: rect in `p0`..`p3`, `p4` radius, `aux` stroke width.
+- `CMD_FILL_CIRCLE`: `p0` cx, `p1` cy, `p2` radius.
+- `CMD_STROKE_CIRCLE`: same, `aux` stroke width.
+- `CMD_STROKE_LINE`: `p0`,`p1` start, `p2`,`p3` end, `aux` width.
+- `CMD_FILL_TRIANGLE` / `CMD_STROKE_TRIANGLE`: vertices `(p0,p1)`, `(p2,p3)`, `(p4,p5)`; stroke width in `aux`.
+- `CMD_GLYPH`: `p0` x, `p1` y, `aux` scale, `extra` ASCII code.
+- `CMD_SDF_GLYPH`: `p0` x, `p1` y, `aux` size in px, `extra` glyph code, `_pad1` font slot.
+- `CMD_SET_CLIP`: rect in `p0`..`p3`. `CMD_RESET_CLIP` carries no payload.
+- `CMD_IMAGE_QUAD`: rect in `p0`..`p3`, tint in `color`, texture slot in `extra` (low) and `_pad1` (high).
+- `CMD_SPRITE_QUAD`: rect in `p0`..`p3`, packed UV pairs in `p4` and `p5`, angle in `aux`, texture slot in `extra` and `_pad1`.
+- `CMD_FILL_GRADIENT_RECT`: rect in `p0`..`p3`, radius in `p4`, end color bits in `p5`, start color in `color`, quantized angle in `extra`, dither flag in `_pad1` bit 0.
+- `CMD_STROKE_GRADIENT_ROUNDED_RECT`: same, stroke width in `aux`.
+- `CMD_DROP_SHADOW` / `CMD_GLOW_RECT`: caster rect in `p0`..`p3`, blur in `p4`, spread in `p5`, radius in `aux`, color in `color`, knockout in `extra` bit 0, pixel offset in `_pad1` and `_pad2` as `Int8` (`CMD_GLOW_RECT` stores a zero offset).
+- `CMD_BLUR_BACKDROP`: rect in `p0`..`p3`, blur in `p4`, grain in `p5`, radius in `aux`, tint in `color`, reuse and quality in `extra`, saturation in `_pad1` (128 = 1.0), fallback alpha in `_pad2`.
+- `CMD_SET_ROUNDED_CLIP`: rect in `p0`..`p3`, radius in `aux`.
+
+`CMD_IMAGE_QUAD` and `CMD_SPRITE_QUAD` are the stable opcode names. The other numeric values are backend encoding and may gain aliases. They do not change the bytes above.
+
+# Stable fields
+
+The map above is the supported read for a custom backend. Read `p0`..`p5`, `aux`, `color`, `kind`, `extra`, `_pad1`, and `_pad2` by name.
+
+# Do not read or construct positionally
+
+`_pad1` and `_pad2` are frozen encoding, not spare padding and not a user knob. Do not construct a `DrawCommand` by field position from application code. Append with [`draw!`](@ref), [`set_clip!`](@ref), [`set_rounded_clip!`](@ref), [`reset_clip!`](@ref), or [`push_cmd!`](@ref).
 """
 struct DrawCommand
     p0::Float32
@@ -833,6 +907,14 @@ end
 
 Reusable flat command buffer storing [`DrawCommand`](@ref)s and referenced [`Texture2D`](@ref) slots
 for zero-allocation frame rendering across CPU, Tiled CPU, and OpenGL backends.
+
+# Stable fields
+
+None. Append with [`draw!`](@ref), [`push_cmd!`](@ref), and [`push_texture!`](@ref). Reset with [`reset!`](@ref). Read the live count with `length`.
+
+# Do not read or construct positionally
+
+`commands`, `count`, `textures`, and `tex_count` are the arena. Do not build a `DrawList` by field position. Construct with `DrawList(capacity)`.
 """
 mutable struct DrawList
     commands::Vector{DrawCommand}
@@ -1033,6 +1115,14 @@ MOD_NONE, MOD_SHIFT, MOD_CTRL, MOD_ALT
 
 Platform-agnostic per-frame input snapshot (mouse, keyboard, wheel, UTF-8 text input,
 clipboard, dropped file path, HiDPI `dpi_scale`, and window focus/close flags).
+
+# Stable fields
+
+Pointer, key, and DPI fields are the supported surface: `mouse_x`, `mouse_y`, `mouse_down`, `mouse_clicked`, `mouse_right_down`, `mouse_right_clicked`, `mouse_double_clicked`, `mouse_triple_clicked`, `wheel_x`, `wheel_y`, `last_key`, `key_mod`, and `dpi_scale`. `last_key` holds a `KEY_*` value (a platform keycode such as [`KEY_ESCAPE`](@ref)). It is not an `SDL_SCANCODE_*` value. `quit`, `resized`, `new_width`, `new_height`, `close_requested`, `window_focused`, and `display_changed` are the frame flags the shell fills.
+
+# Do not read or construct positionally
+
+`text_buf`, `clipboard_buf`, `dropped_path_buf`, and their length fields are scratch storage. Do not build an `InputState` by field position. Construct with `InputState()`.
 """
 mutable struct InputState
     quit::Bool

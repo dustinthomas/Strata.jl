@@ -96,6 +96,14 @@ end
 
 Binary split-tree docking manager supporting tabbed leaves, draggable splitters,
 drag-to-dock compass zones, pane close/reopen/popout, and INI layout serialization.
+
+# Stable fields
+
+`bounds` is the supported read. Add panes with `dock_add_pane!` and close the widget with `end_dock_space!` or the dock closers.
+
+# Do not read or construct positionally
+
+The node and pane vectors and the drag fields are dock encoding. Do not build a `DockSpace` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct DockSpace
     nodes::Vector{DockNode}

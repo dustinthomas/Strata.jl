@@ -6,6 +6,14 @@
 
 Trim-safe INI key/value configuration store organized by `[section]` and `key`.
 Persist via [`settings_load!`](@ref) and [`settings_save`](@ref).
+
+# Stable fields
+
+None. Read keys with `settings_get_string`, `settings_get_float`, `settings_get_int`, and `settings_get_bool`. Write with [`settings_set!`](@ref). `settings_save` takes `(store, path)` and does not mutate the store. [`settings_load!`](@ref) takes `(store, path)`.
+
+# Do not read or construct positionally
+
+`sections`, `keys`, and `values` are parallel vectors. Do not build a `SettingsStore` by field position.
 """
 mutable struct SettingsStore
     sections::Vector{String}

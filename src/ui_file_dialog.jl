@@ -20,6 +20,14 @@ FileDialogMode, FILE_DIALOG_OPEN, FILE_DIALOG_SAVE, FILE_DIALOG_FOLDER
     FileEntry(name::String, is_dir::Bool, size_bytes::Int64)
 
 Directory entry record populated by [`file_dialog_scan_dir!`](@ref) or [`file_dialog_set_entries!`](@ref).
+
+# Stable fields
+
+`name`, `is_dir`, and `size_bytes` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `FileEntry(name, is_dir, size_bytes)`.
 """
 struct FileEntry
     name::String
@@ -31,6 +39,14 @@ end
     FileDialogState(; capacity::Int = 256)
 
 Retained state for the modal [`ui_file_dialog!`](@ref) widget.
+
+# Stable fields
+
+`is_open`, `mode`, `accepted`, and `result_path` are the supported reads. Drive the dialog with [`open_file_dialog!`](@ref), [`close_file_dialog!`](@ref), and [`ui_file_dialog!`](@ref).
+
+# Do not read or construct positionally
+
+Path buffers and the entry cache are dialog scratch. Do not build a `FileDialogState` by field position.
 """
 mutable struct FileDialogState
     is_open::Bool

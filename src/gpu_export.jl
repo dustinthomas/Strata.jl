@@ -258,6 +258,14 @@ end
 
 Reusable buffer owning a [`MeshBuffer`](@ref), preallocated output byte array, and
 per-exporter atlas/texture dirty-tracking state (`0 B/frame` in steady state).
+
+# Stable fields
+
+None. Fill with `gpu_export_frame!` and read bytes with `gpu_export_bytes`.
+
+# Do not read or construct positionally
+
+The mesh and the byte slab are exporter scratch. Do not build a `GpuExportBuffer` by field position.
 """
 mutable struct GpuExportBuffer
     mesh::MeshBuffer

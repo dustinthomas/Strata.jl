@@ -5,6 +5,14 @@
     AppConfig(; title = "Strata App", width = 1280, height = 800, backend = BACKEND_GL, vsync = true, idle_wait = false, headless = false, frames = 20, drawlist_cap = 16384, show_help = false, dev_enabled = false, dev_port = -1, dev_token = UInt64(0), dev_no_auth = false, dev_caps = DEV_CAP_ALL)
 
 Typed application configuration passed to [`run_app!`](@ref) and updated from CLI flags via [`parse_app_args`](@ref).
+
+# Stable fields
+
+Every field is the supported surface. Build one with the keyword constructor.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Use `AppConfig(; ...)`.
 """
 struct AppConfig
     title::String
@@ -60,6 +68,14 @@ end
 
 Live per-frame performance telemetry (`fps`, `render_ms`, `alloc_bytes`, `rss_mib`, `dpi_scale`, `frame_count`)
 populated by [`run_app!`](@ref) and rendered via [`ui_app_metrics!`](@ref).
+
+# Stable fields
+
+`fps`, `render_ms`, `alloc_bytes`, `rss_mib`, `dpi_scale`, and `frame_count` are the supported reads.
+
+# Do not read or construct positionally
+
+`rss_acc` and `statm_buf` are sampler scratch. Do not build an `AppMetrics` by field position. Construct with `AppMetrics()`.
 """
 mutable struct AppMetrics
     fps::Float32
@@ -667,6 +683,15 @@ end
 
 Handle returned by [`run_live!`](@ref). The loop runs on `task` (calling thread,
 `@async`, sticky). [`stop_live!`](@ref) stops it. `wait(handle)` blocks until it exits.
+The live method exists only when Revise is loaded. The loop is not in the trimmed binary.
+
+# Stable fields
+
+None. `wait` the handle and call [`stop_live!`](@ref).
+
+# Do not read or construct positionally
+
+`task`, `seen_err`, `steady_alloc`, and the other refs are loop bookkeeping. Do not read them and do not build a `LiveHandle` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct LiveHandle
     task::Task

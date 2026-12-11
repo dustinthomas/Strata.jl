@@ -21,6 +21,14 @@ Strata separates pure UI/layout logic from rendering and windowing across three 
 | **Adapters** | Font atlas & rendering backends (CPU, Tiled CPU, OpenGL 3.3 Core, PNG) | [`SDFFontAtlas`](@ref), [`Framebuffer`](@ref), [`execute!`](@ref), [`export_png`](@ref) |
 | **Platform Shell** | SDL2 windowing, input dispatch, multi-window, SHM worker & Dev Mode | [`AppConfig`](@ref), [`run_app!`](@ref), [`WindowManager`](@ref), [`ShmBridge`](@ref) |
 
+## Names
+
+`draw!` appends primitives. `push_cmd!` and `push_texture!` append raw draw-list slots. `push_node!`, `push_str!`, and `push_root_node!` append layout IR. `push_id!` is the id stack, `push_style!` is the theme stack, and `push_toast!`, `push_log_line!`, and `strip_push!` are domain queues. Those prefixes are layers. `push_cmd!` is not another spelling of `draw!`.
+
+`reset!` is only [`DrawList`](@ref). `clear!` is only [`Framebuffer`](@ref). Other resets and clears stay qualified (`reset_clip!`, `reset_plot_zoom!`, `clear_log!`, `strip_clear!`).
+
+Interactive leaves take a positional [`WidgetID`](@ref). Stateless leaves (`ui_label!`, `ui_spacer!`, `ui_progress!`, `ui_metric!`, `ui_rect!`) omit it. Containers take `id` as a keyword.
+
 ## Hello Strata
 
 `run_app!` calls `render_fn(list, state, ui, width, height, metrics)` once per frame. This opens a 640×360 window on the default OpenGL backend:

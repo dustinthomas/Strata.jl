@@ -40,6 +40,14 @@ end
     AudioEngine
 
 Zero-allocation per-frame software mixer feeding SDL2's `SDL_QueueAudio` ring.
+
+# Stable fields
+
+`muted` and `master_gain` are the supported reads. Start and stop with `audio_init!` and `audio_shutdown!`.
+
+# Do not read or construct positionally
+
+Clips, voices, and the mix buffer are mixer scratch. Do not build an `AudioEngine` by field position.
 """
 mutable struct AudioEngine
     dev_id::UInt32

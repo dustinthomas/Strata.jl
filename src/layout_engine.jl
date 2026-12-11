@@ -163,6 +163,16 @@ const SPLIT_BAR_PX = 8.0f0
     LayoutNode
 
 Concrete `isbits` layout tree node stored in [`LayoutBuffer`](@ref) with flat parent/sibling/child indices.
+
+`_pad` is frozen encoding (hidden, explicit width, explicit height, disabled). It is not a user knob and not spare padding.
+
+# Stable fields
+
+None for application code. The layout solver writes `rect` after the frame.
+
+# Do not read or construct positionally
+
+Do not build a `LayoutNode` by field position, and do not read `_pad` as a knob. Widgets go through `begin_*` and `ui_*`.
 """
 struct LayoutNode
     kind::NodeKind
@@ -315,6 +325,14 @@ const GLASS_STYLE_CAPACITY = Int32(64)
 
 Preallocated flat arena of [`LayoutNode`](@ref)s and auxiliary widget payloads
 used by the 2-pass layout solver (`0 B/frame` steady-state).
+
+# Stable fields
+
+None. The layout solver owns this arena. Widgets go through `begin_*` and `ui_*`.
+
+# Do not read or construct positionally
+
+Node, string, and request stacks are frame encoding. Do not read them and do not build a `LayoutBuffer` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct LayoutBuffer
     nodes::Vector{LayoutNode}
@@ -643,6 +661,14 @@ end
 Central immediate-mode UI context holding the [`SDFFontAtlas`](@ref), [`InputState`](@ref),
 [`Theme`](@ref), [`LayoutBuffer`](@ref), [`WidgetStateStore`](@ref), [`FocusState`](@ref),
 [`OverlayQueue`](@ref), and [`DevState`](@ref).
+
+# Stable fields
+
+`atlas`, `input`, `theme`, `dt`, `viewport`, and `ui_scale` are the supported read surface. Drive the context through [`begin_frame!`](@ref), [`end_frame!`](@ref), and the `ui_*` / `begin_*` functions.
+
+# Do not read or construct positionally
+
+Stacks, scratch buffers, focus bookkeeping, and the remaining fields are frame encoding. Do not read them and do not build a `UIContext` by field position. New state belongs in an internal side table, not a new field.
 
 # Examples
 ```jldoctest

@@ -98,6 +98,14 @@ end
     DevCodec(; buf_cap = Int(MAX_DEV_FRAME_BYTES) + Int(DEV_HDR_BYTES) * 2)
 
 Preallocated streaming binary frame encoder/decoder for the Live Attach protocol (`0 B` steady-state).
+
+# Stable fields
+
+None. Feed and read frames with `dev_codec_feed!` and `dev_codec_next_frame!`.
+
+# Do not read or construct positionally
+
+The byte buffers are codec scratch. Do not build a `DevCodec` by field position.
 """
 mutable struct DevCodec
     rx_buf::Vector{UInt8}

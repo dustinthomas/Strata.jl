@@ -63,6 +63,12 @@ function text_buffer_delete_selection!(tb::TextBuffer; record::Bool = true)::Boo
     return true
 end
 
+"""
+    text_buffer_insert_bytes!(tb::TextBuffer, src::Vector{UInt8}, n::Int32; record::Bool = true) -> Bool
+
+Insert `min(n, length(src))` bytes from `src` at `tb.cursor`, replacing a selection first.
+Returns `true` when the buffer changes. `record = false` skips the undo slab.
+"""
 function text_buffer_insert_bytes!(tb::TextBuffer, src::Vector{UInt8}, n::Int32; record::Bool = true)::Bool
     cnt = min(Int(n), length(src))
     cnt <= 0 && return false
@@ -88,6 +94,12 @@ function text_buffer_insert_bytes!(tb::TextBuffer, src::Vector{UInt8}, n::Int32;
     return true
 end
 
+"""
+    text_buffer_backspace!(tb::TextBuffer; record::Bool = true) -> Bool
+
+Delete the active selection, or the UTF-8 codepoint before the cursor when there is no selection.
+Returns `true` when the buffer changes. `record = false` skips the undo slab.
+"""
 function text_buffer_backspace!(tb::TextBuffer; record::Bool = true)::Bool
     text_buffer_delete_selection!(tb; record = record) && return true
     tb.cursor <= Int32(0) && return false
@@ -105,6 +117,12 @@ function text_buffer_backspace!(tb::TextBuffer; record::Bool = true)::Bool
     return true
 end
 
+"""
+    text_buffer_delete!(tb::TextBuffer; record::Bool = true) -> Bool
+
+Delete the active selection, or the UTF-8 codepoint after the cursor when there is no selection.
+Returns `true` when the buffer changes. `record = false` skips the undo slab.
+"""
 function text_buffer_delete!(tb::TextBuffer; record::Bool = true)::Bool
     text_buffer_delete_selection!(tb; record = record) && return true
     tb.cursor >= tb.len && return false
@@ -904,9 +922,11 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    ui_plot!(ui::UIContext, id::WidgetID, ps::PlotState, series::Vector{PlotSeriesView}, cfg::PlotConfig = PlotConfig(); width = 0.0f0, height = 180.0f0, weight = 1.0f0)
+    ui_plot!(ui::UIContext, id::WidgetID, ps::PlotState, series::Vector{PlotSeriesView}, cfg::PlotConfig; width = 0.0f0, height = 240.0f0, weight = 0.0f0, link = nothing)
 
-Emit an interactive 2D [`PlotConfig`](@ref) / [`PlotState`](@ref) chart (`0 B/frame`).
+Emit an interactive 2D [`PlotConfig`](@ref) / [`PlotState`](@ref) chart (`0 B/frame`). Returns `nothing`.
+
+`height` defaults to `240.0f0` and `weight` defaults to `0.0f0`. `link` is a [`PlotLinkGroup`](@ref), or `nothing` when the plot is not linked. `cfg` is required.
 """
 function ui_plot!(ui::UIContext, id::WidgetID, ps::PlotState,
                   series::Vector{PlotSeriesView}, cfg::PlotConfig;
