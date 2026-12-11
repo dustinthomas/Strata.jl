@@ -6,13 +6,13 @@
 id = "element-viewer"
 featured = true
 title = "Periodic Table Element Viewer"
-description = "Interactive 36-element phase explorer with real-time solid lattice, flowing liquid, gas, and Saha plasma particle animations controlled by temperature slider, presets, and keyboard shortcuts."
+description = "Interactive 118-element periodic table phase explorer with real-time solid lattice, flowing liquid, gas, and Saha plasma particle animations controlled by temperature slider, presets, and keyboard shortcuts."
 source = "examples/element_viewer/element_viewer_app.jl"
 functions = ["step_element_viewer!", "build_element_viewer_frame!"]
 video = "docs/src/assets/gallery/element_viewer.mp4"
 poster = "docs/src/assets/gallery/element_viewer.webp"
-width = 1920
-height = 1080
+width = 2160
+height = 1350
 
 [[scenes]]
 id = "interactive-widgets"

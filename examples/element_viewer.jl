@@ -8,8 +8,8 @@ function (@main)(args::Vector{String})::Cint
     app = ElementViewerState()
     cfg = AppConfig(
         title = "Strata — Periodic Table Element Viewer",
-        width = 1280,
-        height = 720,
+        width = 1440,
+        height = 900,
         vsync = true,
         idle_wait = false,
         backend = BACKEND_GL,
