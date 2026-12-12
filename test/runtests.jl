@@ -1,5 +1,7 @@
 using Test
 using Strata
+using Strata.Dev
+using Strata.Shm
 # Names kept on the module but removed from `export`. Tests call them unqualified.
 using Strata: Glyph, draw_text!, draw_int!, draw_fixed2!, sdl_key_down, NodeKind,
     SDL_WINDOWEVENT_DISPLAY_CHANGED,

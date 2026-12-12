@@ -1,12 +1,14 @@
 using Documenter
 using Strata
+using Strata.Dev
+using Strata.Shm
 
 include(joinpath(@__DIR__, "gallery", "generate_pages.jl"))
 
 const PRETTY_URLS = get(ENV, "CI", "false") == "true"
 const GALLERY_PAGES = generate_gallery_pages!(; prettyurls = PRETTY_URLS)
 
-DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata); recursive = true)
+DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata, Strata.Dev, Strata.Shm); recursive = true)
 
 makedocs(
     sitename = "Strata.jl",

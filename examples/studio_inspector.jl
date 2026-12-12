@@ -3,6 +3,7 @@
 # DockSpace Pop-Out / Re-Dock via WindowManager.
 
 using Strata
+using Strata.Dev
 
 include("studio_inspector/studio_app.jl")
 

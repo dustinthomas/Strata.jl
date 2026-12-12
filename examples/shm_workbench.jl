@@ -2,6 +2,7 @@
 # Auto-spawns stock-Julia worker (examples/shm_worker.jl) or attaches via --shm=<name>.
 
 using Strata
+using Strata.Shm
 
 include("shm_workbench/workbench_app.jl")
 
