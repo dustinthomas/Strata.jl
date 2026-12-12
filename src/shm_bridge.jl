@@ -135,6 +135,20 @@ end
 
 const _SHM_NAME_SEQ = Threads.Atomic{Int}(0)
 
+@inline function _shm_utf8_trunc_len(s::String, max_b::Int)::Int
+    n = ncodeunits(s)
+    (max_b <= 0 || n <= 0) && return 0
+    n <= max_b && return n
+    cut = max_b
+    if (codeunit(s, cut + 1) & 0xc0) == 0x80
+        while cut > 0 && (codeunit(s, cut) & 0xc0) == 0x80
+            cut -= 1
+        end
+        cut > 0 && (cut -= 1)
+    end
+    return cut
+end
+
 """
     _shm_unique_name(tag::String) -> String
 
@@ -147,22 +161,8 @@ function _shm_unique_name(tag::String)::String
     pid = string(getpid())
     fixed = ncodeunits("/strata_") + 1 + ncodeunits(pid) + 1 + ncodeunits(seq)
     room = max(0, _SHM_POSIX_NAME_MAX - fixed)
-    n = ncodeunits(tag)
-    t = if room == 0
-        ""
-    elseif n <= room
-        tag
-    else
-        # Avoid splitting a multi-byte UTF-8 codepoint at byte boundary `room`
-        cut = room
-        if (codeunit(tag, cut + 1) & 0xc0) == 0x80
-            while cut > 0 && (codeunit(tag, cut) & 0xc0) == 0x80
-                cut -= 1
-            end
-            cut > 0 && (cut -= 1)
-        end
-        cut > 0 ? String(codeunits(tag)[1:cut]) : ""
-    end
+    cut = _shm_utf8_trunc_len(tag, room)
+    t = cut == ncodeunits(tag) ? tag : (cut > 0 ? String(codeunits(tag)[1:cut]) : "")
     return "/strata_" * t * "_" * pid * "_" * seq
 end
 
@@ -504,10 +504,12 @@ end
     shm_create(name::String, spec::ShmSpec; series_colors = ColorRGBA[]) -> ShmBridge
 
 Create and map a new POSIX shared-memory [`ShmBridge`](@ref) region as [`SHM_HOST`](@ref).
+Throws an error if `spec` is invalid.
 """
 function shm_create(name::String, spec::ShmSpec;
                     series_labels::Vector{String} = String[],
                     series_colors::Vector{ColorRGBA} = ColorRGBA[])::ShmBridge
+    _shm_validate_spec!(spec)
     norm = _shm_normalize_name(name)
     lay = compute_shm_layout(spec)
     fd, wh, base = _shm_os_open(norm, true, lay.total_bytes)
@@ -582,10 +584,12 @@ end
     shm_create_inmemory(spec::ShmSpec; role = SHM_HOST, series_colors = ColorRGBA[]) -> ShmBridge
 
 Create an in-process heap-backed [`ShmBridge`](@ref) for unit tests without OS `/dev/shm`.
+Throws an error if `spec` is invalid.
 """
 function shm_create_inmemory(spec::ShmSpec;
                              series_labels::Vector{String} = String[],
                              series_colors::Vector{ColorRGBA} = ColorRGBA[])::Tuple{ShmBridge, ShmBridge}
+    _shm_validate_spec!(spec)
     lay = compute_shm_layout(spec)
     backing = zeros(UInt8, Int(lay.total_bytes))
     base = pointer(backing)
@@ -1241,19 +1245,33 @@ end
     shm_publish_table!(b::ShmBridge, cells::Matrix{String}) -> Bool
 
 Write a `rows × cols` string matrix into `b`'s shared-memory table slab (`ShmBridge v2`).
+Strings longer than `b.spec.table_cell_bytes` are truncated on a UTF-8 code-point boundary,
+and any table cells not covered by `cells` are cleared to length `0` (`""`).
+
+The table slab has no seqlock or triple-buffer: unsynchronized concurrent reads during
+`shm_publish_table!` may observe torn cells (mismatched length and bytes) or cross-cell
+tearing. Callers requiring consistent snapshots must synchronize externally (for example,
+via `ShmSlotMeta.flags` on a triple-buffered `shm_publish!`/`shm_acquire!` frame or via RPC
+completion).
 """
 function shm_publish_table!(b::ShmBridge, cells::Matrix{String})::Bool
     (b.is_open && b.layout.table_off > Int64(0)) || return false
-    nr = min(size(cells, 1), Int(b.spec.table_rows))
-    nc = min(size(cells, 2), Int(b.spec.table_cols))
+    max_r = Int(b.spec.table_rows)
+    max_c = Int(b.spec.table_cols)
+    nr = min(size(cells, 1), max_r)
+    nc = min(size(cells, 2), max_c)
     max_b = Int(b.spec.table_cell_bytes)
-    @inbounds for r in 1:nr, c in 1:nc
-        s = cells[r, c]
-        nb = min(ncodeunits(s), max_b)
+    @inbounds for r in 1:max_r, c in 1:max_c
         p = _shm_table_cell_ptr(b, r, c)
-        unsafe_store!(Ptr{Int32}(p), Int32(nb))
-        for k in 1:nb
-            unsafe_store!(p + Int64(4 + k - 1), codeunit(s, k))
+        if r <= nr && c <= nc
+            s = cells[r, c]
+            nb = _shm_utf8_trunc_len(s, max_b)
+            unsafe_store!(Ptr{Int32}(p), Int32(nb))
+            for k in 1:nb
+                unsafe_store!(p + Int64(4 + k - 1), codeunit(s, k))
+            end
+        else
+            unsafe_store!(Ptr{Int32}(p), Int32(0))
         end
     end
     return true
@@ -1263,6 +1281,10 @@ end
     shm_reader_table_cell!(dst::Vector{UInt8}, b::ShmBridge, row::Int, col::Int) -> Int32
 
 Copy cell `(row, col)` from `b`'s shared-memory table slab into `dst`, returning byte length (`0 B` allocation).
+
+The table slab has no seqlock or triple-buffer; synchronize externally (for example via
+`ShmSlotMeta.flags` or RPC completion) if concurrent writes from [`shm_publish_table!`](@ref)
+must not tear.
 """
 function shm_reader_table_cell!(dst::Vector{UInt8}, b::ShmBridge, row::Int, col::Int)::Int32
     (b.is_open && b.layout.table_off > Int64(0)) || return Int32(0)
@@ -1280,6 +1302,10 @@ end
     shm_reader_table_cell(b::ShmBridge, row::Int, col::Int) -> String
 
 Read cell `(row, col)` from `b`'s shared-memory table slab as a `String`.
+
+The table slab has no seqlock or triple-buffer; synchronize externally (for example via
+`ShmSlotMeta.flags` or RPC completion) if concurrent writes from [`shm_publish_table!`](@ref)
+must not tear.
 """
 function shm_reader_table_cell(b::ShmBridge, row::Int, col::Int)::String
     (b.is_open && b.layout.table_off > Int64(0)) || return ""
@@ -1587,7 +1613,14 @@ const _SHM_WORKER_LOG_LINE_MAX = 512
 
 Trim-safe supervised worker process descriptor tracking OS `pid`, shell `cmd`,
 stderr/stdout `log_path` byte offset, restart count, Windows process/job handles,
-and a bounded (`512` B) partial-line buffer for [`shm_check_and_restart!`](@ref).
+restart backoff/reset-window timestamps, and a bounded (`512` B) partial-line buffer
+for [`shm_check_and_restart!`](@ref).
+
+On POSIX, `cmd` is executed via `posix_spawn` invoking `/bin/sh -c <cmd>` (with no PID file):
+callers must shell-quote paths/arguments, and should prefix single-process workers with `exec`
+so `pid` tracks the worker directly rather than an intermediate `/bin/sh` subshell.
+On Windows, `cmd` is passed to `CreateProcessA` inside a kill-on-close job object (use Windows
+command-line quoting).
 
 # Stable fields
 
@@ -1595,7 +1628,7 @@ and a bounded (`512` B) partial-line buffer for [`shm_check_and_restart!`](@ref)
 
 # Do not read or construct positionally
 
-Process handles and the partial-line buffer are supervisor scratch. Do not build a `ShmWorkerProcess` by field position.
+Process handles, backoff timestamps, and the partial-line buffer are supervisor scratch. Do not build a `ShmWorkerProcess` by field position.
 """
 mutable struct ShmWorkerProcess
     pid::Int32
@@ -1608,11 +1641,15 @@ mutable struct ShmWorkerProcess
     win_job_handle::Ptr{Cvoid}
     log_partial::Vector{UInt8}
     log_partial_overflow::Bool
+    last_launch_ns::UInt64
+    next_restart_ns::UInt64
+    backoff_step::Int32
 end
 
 function ShmWorkerProcess(pid::Int32, cmd::String, log_path::String, log_offset::Int64, restarts::Int32)
     launched = pid > Int32(0) || restarts > Int32(0)
-    return ShmWorkerProcess(pid, cmd, log_path, log_offset, restarts, launched, C_NULL, C_NULL, UInt8[], false)
+    launch_ns = launched ? time_ns() : UInt64(0)
+    return ShmWorkerProcess(pid, cmd, log_path, log_offset, restarts, launched, C_NULL, C_NULL, UInt8[], false, launch_ns, UInt64(0), Int32(0))
 end
 
 ShmWorkerProcess(cmd::String; pid::Int32 = Int32(0), log_path::String = "") =
@@ -1774,6 +1811,15 @@ function _drain_worker_log_file!(wp::ShmWorkerProcess, lb::LogBuffer; flush_eof:
     end
     ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2))
     sz = Int64(ccall(:ftell, Clong, (Ptr{Cvoid},), fp))
+    if sz < Int64(0)
+        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
+        flush_eof && _flush_worker_log_partial!(wp, lb)
+        return nothing
+    end
+    if sz < wp.log_offset
+        _flush_worker_log_partial!(wp, lb)
+        wp.log_offset = Int64(0)
+    end
     if sz <= wp.log_offset
         ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
         flush_eof && _flush_worker_log_partial!(wp, lb)
@@ -1810,19 +1856,37 @@ function _drain_worker_log_file!(wp::ShmWorkerProcess, lb::LogBuffer; flush_eof:
     return nothing
 end
 
-"""
-    shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer; max_restarts = 3, bridge = nothing) -> Bool
+@inline function _shm_secs_to_ns(s::Float64, max_s::Float64 = 86_400.0)::UInt64
+    (isnan(s) || s <= 0.0) && return UInt64(0)
+    capped = isinf(s) ? max_s : min(s, max_s)
+    return unsafe_trunc(UInt64, capped * 1_000_000_000.0)
+end
 
-Drain complete log lines from `wp.log_path` into `lb` via `libc` I/O (buffering any
-incomplete trailing line up to 512 bytes and flushing it on worker exit/EOF). If `wp` has
-not been launched yet (`!wp.launched && wp.pid == 0`) or its supervised process has exited
-and `wp.restarts < max_restarts`, reset any odd RPC response seqlock parity on `bridge`
-(when provided) and launch `wp.cmd` (`--trim=safe`). An already-launched worker with
-unknown/0 PID is treated as unsupervisable (`false`) rather than dead.
-"""
-function shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer;
-                                max_restarts::Int = 3,
-                                bridge::Union{Nothing, ShmBridge} = nothing)::Bool
+@inline function _shm_backoff_delay_ns(step::Int32, base_ns::UInt64, max_ns::UInt64)::UInt64
+    base_ns == UInt64(0) && return UInt64(0)
+    cap_ns = max_ns > UInt64(0) ? max_ns : base_ns
+    shift = clamp(Int(step) - 1, 0, 30)
+    if base_ns >= cap_ns
+        return cap_ns
+    end
+    # Avoid UInt64 shift overflow when base_ns is large
+    max_shift = 63 - leading_zeros(cap_ns) - (63 - leading_zeros(base_ns))
+    shift > max_shift && return cap_ns
+    return min(base_ns << shift, cap_ns)
+end
+
+@inline function _shm_add_sat_u64(a::UInt64, b::UInt64)::UInt64
+    s, ov = Base.Checked.add_with_overflow(a, b)
+    return ov ? typemax(UInt64) : s
+end
+
+function _shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer,
+                                 max_restarts::Int,
+                                 bridge::Union{Nothing, ShmBridge},
+                                 backoff_base_s::Float64,
+                                 backoff_max_s::Float64,
+                                 reset_window_s::Float64,
+                                 now_ns::UInt64)::Bool
     if wp.pid < Int32(0)
         _drain_worker_log_file!(wp, lb; flush_eof = false)
         return false
@@ -1834,6 +1898,9 @@ function shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer;
             wp.launched = true
             if _shm_launch_supervised_wp!(wp)
                 wp.restarts += Int32(1)
+                wp.last_launch_ns = now_ns
+                wp.backoff_step = Int32(0)
+                wp.next_restart_ns = UInt64(0)
                 return true
             end
         end
@@ -1845,15 +1912,77 @@ function shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer;
     end
     if _shm_worker_alive(wp)
         _drain_worker_log_file!(wp, lb; flush_eof = false)
+        if !isnan(reset_window_s) && !isinf(reset_window_s) && reset_window_s > 0.0
+            win_ns = _shm_secs_to_ns(reset_window_s)
+            if wp.last_launch_ns > UInt64(0) && now_ns >= wp.last_launch_ns && (now_ns - wp.last_launch_ns) >= win_ns
+                wp.restarts = Int32(0)
+                wp.backoff_step = Int32(0)
+                wp.next_restart_ns = UInt64(0)
+            end
+        end
         return false
     end
     _drain_worker_log_file!(wp, lb; flush_eof = true)
     if Int(wp.restarts) < max_restarts && !isempty(wp.cmd)
+        base_ns = _shm_secs_to_ns(backoff_base_s)
+        max_ns = _shm_secs_to_ns(backoff_max_s)
+        if base_ns > UInt64(0) && wp.next_restart_ns > UInt64(0) && now_ns < wp.next_restart_ns
+            return false
+        end
         bridge !== nothing && _shm_heal_rpc_resp_seq!(bridge)
         if _shm_launch_supervised_wp!(wp)
             wp.restarts += Int32(1)
+            wp.last_launch_ns = now_ns
+            if base_ns > UInt64(0)
+                wp.backoff_step = wp.backoff_step < typemax(Int32) ? (wp.backoff_step + Int32(1)) : typemax(Int32)
+                delay_ns = _shm_backoff_delay_ns(wp.backoff_step, base_ns, max_ns)
+                wp.next_restart_ns = _shm_add_sat_u64(now_ns, delay_ns)
+            else
+                wp.backoff_step = Int32(0)
+                wp.next_restart_ns = UInt64(0)
+            end
             return true
         end
     end
     return false
+end
+
+"""
+    shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer; max_restarts = 3, bridge = nothing, backoff_base_s = 0.25, backoff_max_s = 30.0, reset_window_s = 60.0) -> Bool
+
+Drain complete log lines from `wp.log_path` into `lb` via `libc` I/O:
+- Incomplete trailing lines are buffered up to `512` bytes and flushed on worker exit/EOF;
+  lines longer than `512` bytes are intentionally truncated at `512` bytes (excess bytes until
+  `'\\n'` are discarded) to keep supervisor memory bounded.
+- If `wp.log_path` is truncated or rotated (`filesize < wp.log_offset`), any buffered partial
+  line is flushed and `wp.log_offset` resets to `0` so new lines drain immediately.
+
+If `wp` has not been launched yet (`!wp.launched && wp.pid == 0`) or its supervised process has
+exited and `wp.restarts < max_restarts`, reset any odd RPC response seqlock parity on `bridge`
+(when provided) and launch `wp.cmd` (`--trim=safe`).
+
+Restart throttling & budget reset:
+- Initial launch and first crash recovery proceed immediately; rapid consecutive crashes back off
+  exponentially from `backoff_base_s` (`base * 2^(step - 1)`) up to `backoff_max_s`. Pass
+  `backoff_base_s = 0.0` to disable backoff.
+- Staying alive for `reset_window_s` seconds resets `wp.restarts` and the backoff state to `0`.
+  Pass `reset_window_s = 0.0` (or `Inf`/`NaN`) to disable budget reset.
+
+Platform command & PID notes:
+- On POSIX, `wp.cmd` is passed to `/bin/sh -c` via `posix_spawn` (no PID file is created).
+  Callers must shell-quote arguments/paths, and should use `exec <program> ...` so `wp.pid`
+  tracks the worker rather than a `/bin/sh` subshell (compound commands like `a && b` track
+  the subshell PID).
+- On Windows, `wp.cmd` is passed directly to `CreateProcessA` inside a kill-on-close job object,
+  tracking both `wp.win_process_handle` and `wp.pid`.
+- An already-launched worker with unknown/0 PID (and no Windows handle) is treated as
+  unsupervisable (`false`) rather than dead.
+"""
+function shm_check_and_restart!(wp::ShmWorkerProcess, lb::LogBuffer;
+                                max_restarts::Int = 3,
+                                bridge::Union{Nothing, ShmBridge} = nothing,
+                                backoff_base_s::Float64 = 0.25,
+                                backoff_max_s::Float64 = 30.0,
+                                reset_window_s::Float64 = 60.0)::Bool
+    return _shm_check_and_restart!(wp, lb, max_restarts, bridge, backoff_base_s, backoff_max_s, reset_window_s, time_ns())
 end

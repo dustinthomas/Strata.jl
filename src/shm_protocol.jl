@@ -426,6 +426,15 @@ function _shm_checked_total_bytes(spec::ShmSpec)::Tuple{Bool, Int64}
     ok || return (false, Int64(0))
     return _shm_checked_v2_tail(cur_end, spec)
 end
+
+function _shm_validate_spec!(spec::ShmSpec)::Nothing
+    _shm_valid_v1_spec(spec) || error("Invalid ShmSpec: v1 geometry fields out of range or non-power-of-two ring capacity")
+    _shm_valid_v2_spec(spec) || error("Invalid ShmSpec: v2 table/RPC fields out of range")
+    ok, need = _shm_checked_total_bytes(spec)
+    (ok && need >= SHM_HEADER_BYTES) || error("Invalid ShmSpec: computed shared-memory size overflows or is invalid")
+    return nothing
+end
+
 """
     shm_validate_header(magic::UInt64, version::UInt64, total_bytes::UInt64, spec::ShmSpec) -> Bool
 
