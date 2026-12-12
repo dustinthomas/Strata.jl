@@ -111,6 +111,8 @@ end
         gy0 = cmd.p1 - m.bearing_y * sc
         gh = Float32(m.ph) * sc
         return (unsafe_trunc(Int32, floor(gy0)), unsafe_trunc(Int32, ceil(gy0 + gh)))
+    elseif k == CMD_SCROLL_HINT
+        return (Int32(0), Int32(0))
     else
         # Clip commands affect all tiles
         return (Int32(0), fb_h)

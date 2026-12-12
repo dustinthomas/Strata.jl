@@ -107,6 +107,7 @@ const _RUNTEST_FILES_PART2 = String[
     "test_live_edit.jl",
     "test_glass.jl",
     "test_gpu_export.jl",
+    "test_layer_cache.jl",
     "test_gallery.jl",
     "test_api_freeze.jl",
 ]
@@ -556,7 +557,7 @@ end
             end
         end
 
-        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "gpu_shaders.jl", "gpu_export.jl", "png_export.jl", "png_decode.jl")
+        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "layer_cache.jl", "gpu_shaders.jl", "gpu_export.jl", "png_export.jl", "png_decode.jl")
         raster_forbidden = (
             ("SDL2_jll", r"\bSDL2_jll\b"),
             ("libsdl2", r"\blibsdl2\b"),
