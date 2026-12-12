@@ -1429,12 +1429,13 @@ mutable struct GLBackend
     event_buf::Vector{UInt8}
 end
 
+const _NULL_GL_PROCS = GLProcs(ntuple(_ -> C_NULL, fieldcount(GLProcs))...)
+
 # CPU-mode sentinel. `window` and `context` are `C_NULL`, GL names are zero, and no SDL or
 # GL entry point runs. `gl_destroy!` always calls `SDL_Quit`, so skip it when `window` is `C_NULL`.
 function _gl_inactive(atlas::SDFFontAtlas)::GLBackend
-    procs = GLProcs(ntuple(_ -> C_NULL, fieldcount(GLProcs))...)
     return GLBackend(
-        C_NULL, C_NULL, procs,
+        C_NULL, C_NULL, _NULL_GL_PROCS,
         UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0),
         Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1),
         UInt32[], Int32[], Int32[], UInt64[], UInt[],
