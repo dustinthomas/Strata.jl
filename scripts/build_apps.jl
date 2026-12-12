@@ -423,7 +423,7 @@ function zip_bundle!(app_dir::String, zip_path::String)::String
             ps = Sys.which("pwsh")
             ps === nothing && (ps = Sys.which("powershell"))
             ps === nothing && error("PowerShell (pwsh or powershell) is required to create release zip on Windows")
-            ps_script = "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory(\$env:STRATA_ZIP_SRC, \$env:STRATA_ZIP_DST, [System.IO.Compression.CompressionLevel]::Optimal, \$true)"
+            ps_script = "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory(\$env:STRATA_ZIP_SRC, \$env:STRATA_ZIP_DST, [System.IO.Compression.CompressionLevel]::Optimal, \$true)"
             cmd = addenv(
                 `$ps -NoProfile -NonInteractive -Command $ps_script`,
                 "STRATA_ZIP_SRC" => abspath(app_dir),
@@ -468,11 +468,28 @@ function ensure_app_package_ready!(app_pkg_dir::String)::Nothing
     )
     run_in_clean_tmpdir(cmd; prefix = "strata_apps_pkg_")
 
-    probe_code = "using Strata; println(Strata._LIB_SOURCE)"
+    probe_code = "using Strata; println(\"STRATA_LIB_SOURCE=\", Strata._LIB_SOURCE)"
     probe_cmd = `$(Base.julia_cmd()) --startup-file=no --project=$app_pkg_dir -e $probe_code`
-    lib_src = strip(read(probe_cmd, String))
+    probe_out = read(probe_cmd, String)
+    m = match(r"(?m)^STRATA_LIB_SOURCE=([^\r\n]+)", probe_out)
+    lib_src = m === nothing ? "" : strip(String(m.captures[1]))
     lib_src == "jll" || error("StrataDemos must resolve Strata with lib_source = \"jll\" (got '$lib_src'). Remove any lib_source = \"system\" LocalPreferences.toml override before building standalone apps.")
     return nothing
+end
+
+const _PACKAGECOMPILER_PKGID = Base.PkgId(Base.UUID("9b87118b-4619-50d2-8e1e-99f35a4d4d9d"), "PackageCompiler")
+
+function load_package_compiler_api(; pkgid::Base.PkgId = _PACKAGECOMPILER_PKGID)
+    pc_mod = Base.require(pkgid)
+    create_app_fn = Base.invokelatest(getfield, pc_mod, :create_app)
+    default_cpu_fn = Base.invokelatest(getfield, pc_mod, :default_app_cpu_target)
+    default_cpu = String(Base.invokelatest(default_cpu_fn))
+    return (
+        mod = pc_mod,
+        create_app = create_app_fn,
+        default_cpu_target_fn = default_cpu_fn,
+        default_cpu_target = default_cpu,
+    )
 end
 
 function build_target!(
@@ -482,10 +499,8 @@ function build_target!(
     app_pkg_dir::String,
 )::Nothing
     mkpath(dirname(target.app_dir))
-    @eval using PackageCompiler
-    create_app_fn = Base.invokelatest(getfield, PackageCompiler, :create_app)
-    default_cpu_fn = Base.invokelatest(getfield, PackageCompiler, :default_app_cpu_target)
-    cpu_target = isempty(cfg.cpu_target) ? Base.invokelatest(default_cpu_fn) : cfg.cpu_target
+    pc = load_package_compiler_api()
+    cpu_target = isempty(cfg.cpu_target) ? pc.default_cpu_target : cfg.cpu_target
 
     println("Building PackageCompiler bundle '$(target.bundle_name)' ($(length(target.specs)) executable(s))...")
     println("  app_dir    : $(target.app_dir)")
@@ -497,7 +512,7 @@ function build_target!(
         write_precompile_workload(precompile_file, target.specs)
         withenv("TMPDIR" => workdir, "TMP" => workdir, "TEMP" => workdir) do
             Base.invokelatest(
-                create_app_fn,
+                pc.create_app,
                 app_pkg_dir,
                 target.app_dir;
                 executables = target.executables,
@@ -575,11 +590,16 @@ function main(args::Vector{String}; root::String = ROOT, app_pkg_dir::String = D
     )
 
     if cfg.dry_run
+        cpu_target = cfg.cpu_target
+        if isempty(cpu_target) && Base.find_package("PackageCompiler") !== nothing
+            cpu_target = load_package_compiler_api().default_cpu_target
+        end
         println("Dry run: $(length(targets)) target(s) planned")
         for t in targets
             println("  bundle : $(t.bundle_name)")
             println("  app_dir: $(t.app_dir)")
             cfg.no_zip || println("  zip    : $(t.zip_path)")
+            isempty(cpu_target) || println("  cpu    : $cpu_target")
             println("  exes   : $(join([p.first for p in t.executables], ", "))")
         end
         return Cint(0)

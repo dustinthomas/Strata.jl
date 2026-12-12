@@ -255,4 +255,43 @@ end
         @test occursin("strata-demos-windows-x86_64.zip", doc_txt)
         @test occursin("windows_demos.md", read(_WA_DOCS_MAKE, String))
     end
+
+    @testset "Dynamic PackageCompiler loader & Windows PowerShell zip hardening" begin
+        build_src = read(_WA_BUILD_APPS_JL, String)
+        @test !occursin("@eval using PackageCompiler", build_src)
+        @test occursin("Add-Type -AssemblyName System.IO.Compression;", build_src)
+        @test occursin("Add-Type -AssemblyName System.IO.Compression.FileSystem;", build_src)
+
+        sb = _wa_load_build_apps_sandbox()
+        load_pc_fn = getfield(sb, :load_package_compiler_api)
+        mktempdir() do td
+            pkg_dir = joinpath(td, "FakePC")
+            mkpath(joinpath(pkg_dir, "src"))
+            fake_uuid = "11111111-2222-3333-4444-555555555555"
+            write(joinpath(pkg_dir, "Project.toml"), """
+            name = "FakePC"
+            uuid = "$fake_uuid"
+            version = "0.1.0"
+            """)
+            write(joinpath(pkg_dir, "src", "FakePC.jl"), """
+            module FakePC
+            default_app_cpu_target() = "generic"
+            function create_app(src::String, dst::String; kwargs...)
+                return (src = src, dst = dst, nkw = length(kwargs))
+            end
+            end
+            """)
+            pushfirst!(LOAD_PATH, td)
+            try
+                pc = Base.invokelatest(load_pc_fn; pkgid = Base.PkgId(Base.UUID(fake_uuid), "FakePC"))
+                @test pc.default_cpu_target == "generic"
+                res = Base.invokelatest(pc.create_app, "in_dir", "out_dir"; force = true)
+                @test res.src == "in_dir"
+                @test res.dst == "out_dir"
+                @test res.nkw == 1
+            finally
+                filter!(!=(td), LOAD_PATH)
+            end
+        end
+    end
 end
