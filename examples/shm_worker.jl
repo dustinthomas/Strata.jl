@@ -12,6 +12,7 @@
 # With no Manifest, --project=. keeps the built-in wave on the 12s smoke path.
 
 using Strata
+using Strata.Shm
 import LinearAlgebra
 
 const WB_SIM_WAVE = Int32(0)

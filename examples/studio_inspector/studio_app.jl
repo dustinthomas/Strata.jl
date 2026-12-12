@@ -7,6 +7,7 @@
 #     Ctrl+K Command Palette, and Virtualized Multi-Line `ui_code_editor!`
 
 using Strata
+using Strata.Dev
 
 const PANE_EXPLORER  = widget_id("pane_explorer")
 const PANE_EDITOR    = widget_id("pane_editor")

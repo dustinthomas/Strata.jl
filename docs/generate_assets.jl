@@ -2,6 +2,7 @@
 # Run via: ./run.sh docs-assets
 
 using Strata
+using Strata.Dev
 using Strata: NODE_PANEL, NODE_PLOT, NODE_VSTACK
 
 const ASSET_DIR = joinpath(@__DIR__, "src", "assets", "manual")

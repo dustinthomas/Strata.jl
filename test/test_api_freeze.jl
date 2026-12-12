@@ -11,7 +11,7 @@ using Strata
         :DrawPanel, :DrawPanelStyle, :DrawButton, :DrawButtonStyle,
         :DrawProgressBar, :DrawProgressBarStyle, :DrawCrosshair,
         :KEY_ESCAPE, :KEY_R, :CmdKind, :CMD_IMAGE_QUAD, :CMD_SPRITE_QUAD,
-        :dark_theme, :dev_knob!, :dev_command!, :SHM_MAGIC, :SHM_VERSION, :DEV_PROTO_MAGIC,
+        :dark_theme, :dev_knob!, :dev_command!, :SHM_VERSION,
         :run_live!, :stop_live!, :LiveHandle, :GlassStyle, :draw_glass!,
         :begin_glass_panel!, :ui_button!, :begin_panel!, :export_plot_png, :export_plot_png!,
     )
@@ -95,7 +95,43 @@ using Strata
     end
     for n in (:Panel, :PanelStyle, :Button, :ButtonStyle, :ProgressBar, :ProgressBarStyle, :Crosshair,
               :Glyph, :draw_text!, :draw_int!, :draw_fixed2!, :sdl_key_down, :NodeKind,
-              :SDLK_R, :NODE_HSTACK, :CMD_FILL_RECT, :GLProcs, :state_find_slot)
+              :SDLK_R, :NODE_HSTACK, :CMD_FILL_RECT, :GLProcs, :state_find_slot,
+              :SHM_MAGIC, :DevServer, :DesignScene, :dev_capture_frame_png!, :compute_shm_layout)
         @test !isdefined(pin, n)
     end
+
+    @test Strata.Dev isa Module
+    @test Strata.Shm isa Module
+    for n in (:SHM_MAGIC, :compute_shm_layout, :shm_validate_header, :shm_is_alive,
+              :ShmLayout, :ShmSlotMeta, :ShmCommand, :ShmRpcState)
+        @test !Base.isexported(Strata, n)
+        @test Base.ispublic(Strata, n)
+        @test n in public_names
+        @test Base.isexported(Strata.Shm, n)
+        @test getproperty(Strata.Shm, n) === getproperty(Strata, n)
+    end
+    for n in (:DevServer, :DevClient, :DesignScene, :DevState, :dev_capture_frame_png!,
+              :dev_put_u16!, :DEV_PROTO_MAGIC, :dev_enable!, :ui_design_canvas!)
+        @test !Base.isexported(Strata, n)
+        @test Base.ispublic(Strata, n)
+        @test Base.isexported(Strata.Dev, n)
+        @test getproperty(Strata.Dev, n) === getproperty(Strata, n)
+    end
+    @test Base.isexported(Strata.Dev, :dev_knob!)
+    @test Base.isexported(Strata.Dev, :dev_command!)
+    @test Strata.Dev.dev_knob! === dev_knob!
+    @test Strata.dev_capture_frame_png! isa Function
+
+    devpin = Module(:APIFreezeDev)
+    Core.eval(devpin, :(using Strata.Dev))
+    for n in (:DevServer, :dev_capture_frame_png!, :dev_knob!, :dev_command!, :DesignScene)
+        @test isdefined(devpin, n)
+    end
+    shmpin = Module(:APIFreezeShm)
+    Core.eval(shmpin, :(using Strata.Shm))
+    for n in (:SHM_MAGIC, :compute_shm_layout, :ShmCommand)
+        @test isdefined(shmpin, n)
+    end
+    @test !isdefined(shmpin, :SHM_VERSION)
+    @test !isdefined(shmpin, :shm_create)
 end
