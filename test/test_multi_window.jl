@@ -14,6 +14,8 @@ using Strata
 
     atlas = empty_sdf_atlas()
     wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+    @test wm.gl isa GLBackend
+    @test wm.gl.window == C_NULL
     t1 = widget_id("win_main")
     t2 = widget_id("win_inspector")
     i1 = wm_open_window!(wm, "Main", 800, 600; tag = t1, primary = true)
@@ -90,6 +92,8 @@ using Strata
 
     wm_destroy!(wm)
     @test wm_open_count(wm) == 0
+    @test wm.gl isa GLBackend
+    @test wm.gl.window == C_NULL
 
     if @isdefined(assert_zero_dynamic_dispatch)
         assert_zero_dynamic_dispatch(sdl_event_window_id, (Vector{UInt8},))

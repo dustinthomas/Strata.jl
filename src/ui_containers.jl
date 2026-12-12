@@ -400,9 +400,9 @@ end
 """
     end_wrap!(ui::UIContext)
 
-Close the open [`begin_wrap!`](@ref) container (`0 B` allocation).
+Close the open [`begin_wrap!`](@ref) container by calling [`end_container!`](@ref) (`0 B` allocation).
 """
-@inline end_wrap!(ui::UIContext)::Nothing = (_pop_parent!(ui.layout); return nothing)
+@inline end_wrap!(ui::UIContext)::Nothing = end_container!(ui)
 
 """
     begin_zstack!(ui::UIContext; padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0)

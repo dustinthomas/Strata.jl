@@ -181,11 +181,11 @@ function run_e2e_ui_replay(cpu_only::Bool = false)
         inp.mouse_x = tip_r.x + 20.0f0; inp.mouse_y = tip_r.y + tip_r.h * 0.5f0
         render_e2e!(0.40f0)
 
-        # Render final frame on CPU and OpenGL 3.3 Core + export_plot_png!
+        # Render final frame on CPU and OpenGL 3.3 Core + export_plot_png
         clear!(fb, ui.theme.bg)
         execute!(fb, list, atlas)
         @test export_png("build/e2e_cpu.png", fb) == true
-        @test export_plot_png!("build/e2e_plot_export.png", series, pcfg, ps, atlas; width = 640, height = 380) == true
+        @test export_plot_png("build/e2e_plot_export.png", series, pcfg, ps, atlas; width = 640, height = 380) == true
 
         if gl !== nothing
             execute!(gl, list, ui.theme.bg)

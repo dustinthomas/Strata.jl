@@ -178,7 +178,7 @@ function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMet
             p = joinpath(platform_temp_dir(), "strata_gallery_plot.png")
             svec = app.show_err_band ? app.series_err : app.series_plain
             cfg = @inbounds app.plot_cfgs[clamp(app.plot_kind_idx, Int32(1), Int32(5))]
-            ok = export_plot_png!(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
+            ok = export_plot_png(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
             app.status_msg = ok ? "Exported Plot PNG to temp dir" : "Plot PNG export failed"
             push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
         end

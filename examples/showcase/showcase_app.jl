@@ -318,7 +318,7 @@ function _sc_menu_bar!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetrics
             p = joinpath(platform_temp_dir(), "strata_showcase_plot.png")
             svec = app.show_err_band ? app.series_err : app.series_plain
             cfg = @inbounds app.plot_cfgs[clamp(app.plot_kind_idx, Int32(1), Int32(5))]
-            ok = export_plot_png!(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
+            ok = export_plot_png(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
             push_toast!(app.toasts, ok ? "Exported Plot PNG" : "Plot PNG failed"; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
         end
         if ui_menu_item!(ui, widget_id("sc_mi_sth"), "Save Theme INI")
