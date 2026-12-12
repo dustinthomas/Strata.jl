@@ -413,6 +413,122 @@ function smoke_check_bundle!(app_dir::String, specs::Vector{DemoAppSpec}, root::
     return nothing
 end
 
+function _find_symlinks(root::AbstractString)::Vector{String}
+    links = String[]
+    for (rpath, dirs, files) in walkdir(root; follow_symlinks = false)
+        for d in dirs
+            p = joinpath(rpath, d)
+            islink(p) && push!(links, p)
+        end
+        for f in files
+            p = joinpath(rpath, f)
+            islink(p) && push!(links, p)
+        end
+    end
+    return sort!(links)
+end
+
+function _is_same_or_ancestor(ancestor::AbstractString, descendant::AbstractString)::Bool
+    a_parts = splitpath(normpath(String(ancestor)))
+    d_parts = splitpath(normpath(String(descendant)))
+    if Sys.iswindows()
+        a_parts = lowercase.(a_parts)
+        d_parts = lowercase.(d_parts)
+    end
+    length(a_parts) <= length(d_parts) || return false
+    return view(d_parts, 1:length(a_parts)) == a_parts
+end
+
+function materialize_symlinks!(root::AbstractString; max_passes::Int = 10)::Int
+    isdir(root) || error("Cannot materialize symlinks in missing directory: $root")
+    materialized = 0
+    for _ in 1:max_passes
+        links = _find_symlinks(root)
+        isempty(links) && return materialized
+        for link in links
+            islink(link) || continue
+            raw_target = readlink(link)
+            link_dir = dirname(link)
+            resolved_raw = isabspath(raw_target) ? normpath(raw_target) : normpath(joinpath(link_dir, raw_target))
+            target_real = try
+                ispath(resolved_raw) ? realpath(resolved_raw) : ""
+            catch
+                ""
+            end
+            if isempty(target_real)
+                rm(link; force = true)
+                @warn "Removing dangling symlink in bundle" link target = raw_target
+                continue
+            end
+            link_parent_real = realpath(link_dir)
+            if _is_same_or_ancestor(target_real, link_parent_real)
+                rm(link; force = true)
+                @warn "Removing loop symlink in bundle (target is parent or ancestor)" link target = raw_target resolved = target_real
+                continue
+            end
+            rm(link; force = true)
+            cp(target_real, link; force = true, follow_symlinks = true)
+            materialized += 1
+        end
+    end
+    remaining = _find_symlinks(root)
+    isempty(remaining) || error("materialize_symlinks! exceeded $max_passes passes; remaining symlinks: $(join(remaining, ", "))")
+    return materialized
+end
+
+function _extract_zip_error_path(msg::AbstractString)::String
+    m = match(r"Access to the path '([^']+)'"i, msg)
+    m === nothing && (m = match(r"path '([^']+)'"i, msg))
+    return m === nothing ? "" : String(m.captures[1])
+end
+
+function _diagnose_windows_zip_failure(ps::String, app_dir_abs::String, zip_out::String)::Nothing
+    err_path = _extract_zip_error_path(zip_out)
+    diag_script = raw"""
+$ErrorActionPreference = 'Continue'
+Write-Output '--- ReparsePoint entries under STRATA_ZIP_SRC ---'
+$rps = Get-ChildItem -LiteralPath $env:STRATA_ZIP_SRC -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue
+if ($rps) {
+    foreach ($item in $rps) {
+        $tgt = if ($item.Target) { ($item.Target -join ', ') } else { '(none)' }
+        Write-Output ("{0} | LinkType={1} | Target={2}" -f $item.FullName, $item.LinkType, $tgt)
+    }
+} else {
+    Write-Output '(none)'
+}
+if (-not [string]::IsNullOrWhiteSpace($env:STRATA_ZIP_ERR_PATH)) {
+    Write-Output "--- Failing path diagnostics: $($env:STRATA_ZIP_ERR_PATH) ---"
+    if (Test-Path -LiteralPath $env:STRATA_ZIP_ERR_PATH) {
+        $it = Get-Item -LiteralPath $env:STRATA_ZIP_ERR_PATH -Force -ErrorAction SilentlyContinue
+        $tgt = if ($it.Target) { ($it.Target -join ', ') } else { '(none)' }
+        Write-Output ("Attributes={0} | LinkType={1} | Target={2}" -f $it.Attributes, $it.LinkType, $tgt)
+        try {
+            $sddl = (Get-Acl -LiteralPath $env:STRATA_ZIP_ERR_PATH).Sddl
+            Write-Output ("Sddl={0}" -f $sddl)
+        } catch {
+            Write-Output ("Get-Acl failed: {0}" -f $_.Exception.Message)
+        }
+    } else {
+        Write-Output '(path does not exist)'
+    }
+}
+"""
+    diag_buf = IOBuffer()
+    try
+        diag_cmd = addenv(
+            `$ps -NoProfile -NonInteractive -Command $diag_script`,
+            "STRATA_ZIP_SRC" => app_dir_abs,
+            "STRATA_ZIP_ERR_PATH" => err_path,
+        )
+        run(pipeline(ignorestatus(diag_cmd); stdout = diag_buf, stderr = diag_buf); wait = true)
+    catch e
+        println(stderr, "Windows zip diagnostics failed: ", e)
+    end
+    diag_out = String(take!(diag_buf))
+    isempty(diag_out) || println(stderr, diag_out)
+    return nothing
+end
+
 function zip_bundle!(app_dir::String, zip_path::String)::String
     isdir(app_dir) || error("Cannot zip missing bundle directory: $app_dir")
     mkpath(dirname(zip_path))
@@ -420,6 +536,8 @@ function zip_bundle!(app_dir::String, zip_path::String)::String
     rm(tmp_zip; force = true)
     try
         if Sys.iswindows()
+            n_mat = materialize_symlinks!(app_dir)
+            n_mat > 0 && println("  materialized $n_mat symlink(s) before Windows zip")
             ps = Sys.which("pwsh")
             ps === nothing && (ps = Sys.which("powershell"))
             ps === nothing && error("PowerShell (pwsh or powershell) is required to create release zip on Windows")
@@ -429,7 +547,15 @@ function zip_bundle!(app_dir::String, zip_path::String)::String
                 "STRATA_ZIP_SRC" => abspath(app_dir),
                 "STRATA_ZIP_DST" => abspath(tmp_zip),
             )
-            run(cmd)
+            buf = IOBuffer()
+            try
+                run(pipeline(cmd; stdout = buf, stderr = buf))
+            catch
+                zip_out = String(take!(buf))
+                isempty(zip_out) || println(stderr, zip_out)
+                _diagnose_windows_zip_failure(ps, abspath(app_dir), zip_out)
+                rethrow()
+            end
         elseif Sys.which("zip") !== nothing
             parent_dir = dirname(abspath(app_dir))
             folder = basename(abspath(app_dir))

@@ -247,6 +247,8 @@ end
         @test occursin("build/dist/*.zip", rel_txt)
         @test occursin("needs: [build, build-windows]", rel_txt)
         @test occursin("dist/*.zip", rel_txt)
+        @test occursin("build_ref:", rel_txt)
+        @test occursin("Verify build ref matches tag version", rel_txt)
         @test !occursin("pull_request_target", rel_txt)
 
         @test isfile(_WA_DOCS_PAGE)
@@ -262,6 +264,8 @@ end
         @test !occursin("@eval using PackageCompiler", build_src)
         @test occursin("Add-Type -AssemblyName System.IO.Compression;", build_src)
         @test occursin("Add-Type -AssemblyName System.IO.Compression.FileSystem;", build_src)
+        @test occursin("materialize_symlinks!", build_src)
+        @test occursin("ReparsePoint", build_src)
 
         sb = _wa_load_build_apps_sandbox()
         load_pc_fn = getfield(sb, :load_package_compiler_api)
@@ -292,6 +296,103 @@ end
                 @test res.nkw == 1
             finally
                 filter!(!=(td), LOAD_PATH)
+            end
+        end
+    end
+
+    @testset "materialize_symlinks! and Windows zip diagnostics" begin
+        sb = _wa_load_build_apps_sandbox()
+        mat_fn = getfield(sb, :materialize_symlinks!)
+        zip_fn = getfield(sb, :zip_bundle!)
+        extract_err_fn = getfield(sb, :_extract_zip_error_path)
+
+        sample_err = "Exception calling \"CreateFromDirectory\" with \"4\" argument(s): \"Access to the path 'D:\\a\\Strata.jl\\Strata.jl\\build\\apps\\strata-demos-windows-x86_64\\share\\julia\\artifacts\\abc\\include\\ncurses' is denied.\""
+        @test Base.invokelatest(extract_err_fn, sample_err) == "D:\\a\\Strata.jl\\Strata.jl\\build\\apps\\strata-demos-windows-x86_64\\share\\julia\\artifacts\\abc\\include\\ncurses"
+        @test Base.invokelatest(extract_err_fn, "unrelated failure without path") == ""
+
+        mktempdir() do td
+            bundle = joinpath(td, "bundle")
+            ro_dir = joinpath(bundle, "orig_ro_dir")
+            mkpath(ro_dir)
+            ro_file = joinpath(ro_dir, "header.h")
+            write(ro_file, "#pragma once\n")
+            chmod(ro_file, 0o444)
+
+            ext_dir = joinpath(td, "external_dir")
+            mkpath(ext_dir)
+            ext_file = joinpath(ext_dir, "lib.txt")
+            write(ext_file, "external-data\n")
+
+            orig_file = joinpath(bundle, "orig.txt")
+            write(orig_file, "hello-file\n")
+
+            rel_dir_link = joinpath(bundle, "rel_dir_link")
+            abs_dir_link = joinpath(bundle, "abs_dir_link")
+            file_link = joinpath(bundle, "file_link.txt")
+            dangling_link = joinpath(bundle, "dangling_link")
+            sub_dir = joinpath(bundle, "sub")
+            mkpath(sub_dir)
+            loop_link = joinpath(sub_dir, "loop_to_parent")
+
+            links_created = false
+            try
+                symlink("orig_ro_dir", rel_dir_link)
+                symlink(ext_dir, abs_dir_link)
+                symlink("orig.txt", file_link)
+                symlink(joinpath(bundle, "does_not_exist"), dangling_link)
+                symlink("..", loop_link)
+                links_created = true
+            catch
+                @test_skip "Symlink creation unsupported on this platform"
+            end
+
+            try
+                if links_created
+                    n_mat = @test_logs (:warn, r"dangling"i) (:warn, r"loop"i) match_mode = :any Base.invokelatest(mat_fn, bundle)
+                    @test n_mat == 3
+
+                    for (rpath, dirs, files) in walkdir(bundle; follow_symlinks = false)
+                        for d in dirs
+                            @test !islink(joinpath(rpath, d))
+                        end
+                        for f in files
+                            @test !islink(joinpath(rpath, f))
+                        end
+                    end
+
+                    @test isdir(rel_dir_link) && !islink(rel_dir_link)
+                    @test read(joinpath(rel_dir_link, "header.h"), String) == "#pragma once\n"
+                    @test isdir(abs_dir_link) && !islink(abs_dir_link)
+                    @test read(joinpath(abs_dir_link, "lib.txt"), String) == "external-data\n"
+                    @test isfile(file_link) && !islink(file_link)
+                    @test read(file_link, String) == "hello-file\n"
+
+                    @test !ispath(dangling_link) && !islink(dangling_link)
+                    @test !ispath(loop_link) && !islink(loop_link)
+
+                    @test read(ro_file, String) == "#pragma once\n"
+                    @test read(orig_file, String) == "hello-file\n"
+                    @test read(ext_file, String) == "external-data\n"
+
+                    @test Base.invokelatest(mat_fn, bundle) == 0
+                end
+
+                if !Sys.iswindows() && links_created
+                    posix_bundle = joinpath(td, "posix_bundle")
+                    mkpath(posix_bundle)
+                    write(joinpath(posix_bundle, "real.txt"), "posix-zip-test\n")
+                    symlink("real.txt", joinpath(posix_bundle, "link.txt"))
+                    zip_out = joinpath(td, "dist", "posix_bundle.zip")
+                    Base.invokelatest(zip_fn, posix_bundle, zip_out)
+                    @test isfile(zip_out)
+                    @test filesize(zip_out) > 50
+                    @test read(zip_out, 2) == UInt8['P', 'K']
+                    @test islink(joinpath(posix_bundle, "link.txt"))
+                end
+            finally
+                isfile(ro_file) && chmod(ro_file, 0o644)
+                copied_ro = joinpath(rel_dir_link, "header.h")
+                isfile(copied_ro) && chmod(copied_ro, 0o644)
             end
         end
     end

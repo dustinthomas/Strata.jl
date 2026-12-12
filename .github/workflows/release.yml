@@ -5,7 +5,9 @@ name: Release Bundles
 # (v0.3.0). The v* tag is pushed with the DOCUMENTER_KEY deploy key, and that
 # push does start workflows (the same path docs.yml already uses).
 # `release: published` stays off so a later token that can start workflows
-# cannot run this upload twice. Manual recovery is workflow_dispatch.
+# cannot run this upload twice. Manual recovery is workflow_dispatch; pass the
+# optional `build_ref` input (branch or SHA) to build fixed scripts for an
+# existing tag's Release (Project.toml version must match the tag).
 # The upload job waits for a published (non-draft) Release and does not create one.
 on:
   push:
@@ -16,6 +18,11 @@ on:
       tag:
         description: 'Release tag to package and upload (e.g. v0.2.0)'
         required: true
+        type: string
+      build_ref:
+        description: 'Optional ref (branch or SHA) to build from instead of the tag; Project.toml version must match the tag'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -55,7 +62,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: refs/tags/${{ steps.release_tag.outputs.tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.build_ref != '' && inputs.build_ref || format('refs/tags/{0}', steps.release_tag.outputs.tag) }}
+
+      - name: Verify build ref matches tag version
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Project.toml | head -n 1)"
+          if [ "v${version}" != "${RELEASE_TAG}" ]; then
+            echo "::error::Project.toml version (v${version}) does not match release tag (${RELEASE_TAG})."
+            exit 1
+          fi
 
       - name: Install native SDL2 and FreeType (Linux)
         run: |
@@ -105,7 +123,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: refs/tags/${{ steps.release_tag.outputs.tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.build_ref != '' && inputs.build_ref || format('refs/tags/{0}', steps.release_tag.outputs.tag) }}
+
+      - name: Verify build ref matches tag version
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          $versionLine = Select-String -Path 'Project.toml' -Pattern '^\s*version\s*=\s*"([^"]+)"\s*$' | Select-Object -First 1
+          $version = if ($versionLine) { $versionLine.Matches[0].Groups[1].Value } else { '' }
+          if ("v$version" -ne $env:RELEASE_TAG) {
+              Write-Error "::error::Project.toml version (v$version) does not match release tag ($($env:RELEASE_TAG))."
+              exit 1
+          }
 
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
         with:
