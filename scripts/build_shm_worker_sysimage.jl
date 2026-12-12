@@ -40,13 +40,18 @@ function _build_sysimage_inner(project::String, sys_out::String; expected_pc_ver
     end
 
     create_fn = Base.invokelatest(getfield, pkg_mod, :create_sysimage)
-    Base.invokelatest(
-        create_fn,
-        [:Strata];
-        sysimage_path = sys_out,
-        project = project,
-        cpu_target = WORKER_SYSIMAGE_CPU_TARGET,
-    )
+    mktempdir() do td
+        workload_file = joinpath(td, "shm_precompile_workload.jl")
+        write(workload_file, _shm_precompile_workload_source())
+        Base.invokelatest(
+            create_fn,
+            [:Strata];
+            sysimage_path = sys_out,
+            project = project,
+            cpu_target = WORKER_SYSIMAGE_CPU_TARGET,
+            precompile_execution_file = workload_file,
+        )
+    end
     println("Built ShmBridge worker sysimage -> $sys_out")
     return 0
 end
@@ -68,15 +73,84 @@ function _run_shm_workload()::Nothing
     return nothing
 end
 
+function _shm_precompile_workload_source()::String
+    return """
+    using Strata
+    let
+        spec = Strata.ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 16, tex_h = 16,
+                              table_rows = 4, table_cols = 3, table_cell_bytes = 24, rpc_slots = 4)
+        host, worker = Strata.shm_create_inmemory(spec)
+        try
+            Strata.shm_host_heartbeat!(host)
+            Strata.shm_worker_heartbeat!(worker, Strata.SHM_STATUS_READY)
+            Strata.shm_worker_status(host)
+            Strata.shm_worker_pid(host)
+            Strata.shm_worker_alive(host)
+            Strata.shm_publish!(worker)
+            Strata.shm_acquire!(host)
+            Strata.shm_send_cmd!(host, Strata.ShmCommand(Strata.SHM_CMD_SET_PARAM; param_id = Int32(1), arg_f64 = 1.0))
+            Strata.shm_poll_cmd!(worker)
+            Strata.shm_push_log!(worker, "precompile")
+            lb = Strata.LogBuffer(8)
+            Strata.shm_drain_logs!(host, lb)
+            cells = ["A" "B" "C"; "1" "2" "3"; "x" "y" "z"; "p" "q" "r"]
+            Strata.shm_publish_table!(worker, cells)
+            scratch = zeros(UInt8, 24)
+            Strata.shm_reader_table_cell!(scratch, host, 1, 1)
+            Strata.shm_reader_table_cell(host, 2, 2)
+            rid = Strata.shm_send_rpc!(host, 1, UInt16(1); arg0 = 1.0f0, arg1 = 2.0f0)
+            Strata.shm_rpc_progress(worker, 1)
+            Strata.shm_worker_update_rpc!(worker, 1, UInt8(Strata.RPC_DONE), 1.0f0; req_id = rid, result0 = 3.0f0)
+            Strata.shm_rpc_progress(host, 1)
+            rid2 = Strata.shm_send_rpc!(host, 2, UInt16(2); arg0 = 4.0f0)
+            Strata.shm_rpc_cancel!(host, 2)
+            Strata.shm_rpc_call!(host, 3, UInt16(3); arg0 = 5.0f0, timeout_ms = 0.0)
+            wp = Strata.ShmWorkerProcess(""; pid = Int32(0), log_path = "")
+            Strata.shm_check_and_restart!(wp, lb; max_restarts = 0)
+        finally
+            Strata.shm_close!(worker)
+            Strata.shm_close!(host)
+        end
+    end
+    """
+end
+
 function _shm_workload_body()::Nothing
     S = getfield(Main, :Strata)
     spec = S.ShmSpec(; n_scalars = 8, n_series = 2, series_len = 64, tex_w = 16, tex_h = 16,
-                     table_rows = 4, table_cols = 3, rpc_slots = 4)
+                     table_rows = 4, table_cols = 3, table_cell_bytes = 24, rpc_slots = 4)
     host, worker = S.shm_create_inmemory(spec)
-    S.shm_publish!(worker)
-    S.shm_acquire!(host)
-    S.shm_close!(worker)
-    S.shm_close!(host)
+    try
+        S.shm_host_heartbeat!(host)
+        S.shm_worker_heartbeat!(worker, S.SHM_STATUS_READY)
+        S.shm_worker_status(host)
+        S.shm_worker_pid(host)
+        S.shm_worker_alive(host)
+        S.shm_publish!(worker)
+        S.shm_acquire!(host)
+        S.shm_send_cmd!(host, S.ShmCommand(S.SHM_CMD_SET_PARAM; param_id = Int32(1), arg_f64 = 1.0))
+        S.shm_poll_cmd!(worker)
+        S.shm_push_log!(worker, "precompile")
+        lb = S.LogBuffer(8)
+        S.shm_drain_logs!(host, lb)
+        cells = ["A" "B" "C"; "1" "2" "3"; "x" "y" "z"; "p" "q" "r"]
+        S.shm_publish_table!(worker, cells)
+        scratch = zeros(UInt8, 24)
+        S.shm_reader_table_cell!(scratch, host, 1, 1)
+        S.shm_reader_table_cell(host, 2, 2)
+        rid = S.shm_send_rpc!(host, 1, UInt16(1); arg0 = 1.0f0, arg1 = 2.0f0)
+        S.shm_rpc_progress(worker, 1)
+        S.shm_worker_update_rpc!(worker, 1, UInt8(S.RPC_DONE), 1.0f0; req_id = rid, result0 = 3.0f0)
+        S.shm_rpc_progress(host, 1)
+        S.shm_send_rpc!(host, 2, UInt16(2); arg0 = 4.0f0)
+        S.shm_rpc_cancel!(host, 2)
+        S.shm_rpc_call!(host, 3, UInt16(3); arg0 = 5.0f0, timeout_ms = 0.0)
+        wp = S.ShmWorkerProcess(""; pid = Int32(0), log_path = "")
+        S.shm_check_and_restart!(wp, lb; max_restarts = 0)
+    finally
+        S.shm_close!(worker)
+        S.shm_close!(host)
+    end
     return nothing
 end
 
