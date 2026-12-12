@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+**Stable 1.0 release.** Starting with `1.0.0`, Strata follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its public API—names exported by `using Strata`, names marked `public`, and the exports of the `Strata.Dev` and `Strata.Shm` submodules. Breaking changes to the public API will only ship in a major release; unexported internal symbols may change in any release.
+
+**Platform support:** Linux and Windows are tested on real hardware and CI. macOS has so far been tested only in CI (GitHub-hosted `macos-15` runners), not on real Mac hardware; real Mac hardware testing is coming.
+
+### Added
+- HiDPI drawable scaling support for the CPU and tiled software rasterizer backends (5-arg `execute!` and 6-arg `execute_tiled!` overloads, drawable-sized `SDLWindow`, and `WindowManager` HiDPI scaling) [#113](https://github.com/dustinthomas/Strata.jl/pull/113); fixes [#47](https://github.com/dustinthomas/Strata.jl/issues/47).
+- SDF font atlas HiDPI small-text parameter verification and regression tests (existing defaults unchanged) [#114](https://github.com/dustinthomas/Strata.jl/pull/114); fixes [#46](https://github.com/dustinthomas/Strata.jl/issues/46).
+
+### Changed
+- Fixed `--idle-wait` throttling live plots to 100 ms by adding internal per-frame redraw requests (`Strata.ui_request_frame!` / `Strata.ui_request_frame_after!`, internal and not exported or `public`) and per-window minimized/hidden visibility tracking; `InputState`, `UIContext`, and `AppMetrics` are unchanged from `0.4.0` [#112](https://github.com/dustinthomas/Strata.jl/pull/112); fixes [#22](https://github.com/dustinthomas/Strata.jl/issues/22).
+- Added `.\run.ps1 build-apps` and release-tag packaging (`strata-demos-windows-x86_64.zip`) for standalone Windows demo executables via `PackageCompiler.create_app` [#111](https://github.com/dustinthomas/Strata.jl/pull/111); fixes [#17](https://github.com/dustinthomas/Strata.jl/issues/17).
+- Hardened `ShmBridge` creation spec validation, table cell UTF-8 truncation and clearing, worker log rotation and restart backoff, and the worker sysimage precompile workload [#110](https://github.com/dustinthomas/Strata.jl/pull/110); fixes [#7](https://github.com/dustinthomas/Strata.jl/issues/7), [#8](https://github.com/dustinthomas/Strata.jl/issues/8), [#10](https://github.com/dustinthomas/Strata.jl/issues/10).
+
 ## [0.4.0] - 2026-12-12
 
 **Breaking release (API freeze before 1.0).** Strata.jl is still pre-1.0, so this minor bump carries the breaking changes. If you only call `Strata.name`, most of it keeps working. If you use `using Strata` and rely on the names below, follow the migration notes. Old widget names and `SDLK_*` still resolve when qualified (for example `Strata.Panel`) through deprecated aliases that warn; bare names under `using Strata` raise `UndefVarError`.
@@ -158,7 +173,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dustinthomas/Strata.jl/compare/34715f719889b6d2883c598de610e95b08c371a4...v0.2.0
