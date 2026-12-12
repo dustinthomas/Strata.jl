@@ -203,19 +203,26 @@ end
 function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::Int,
                              vsync::Bool, use_tiled::Bool, idle_wait::Bool)::Cint
     atlas = _load_default_atlas()
-    fb = Framebuffer(width, height)
     list = DrawList(max(stress_count * 2 + 2048, 8192))
     input = InputState()
     ctx = UIContext(atlas, input)
-    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
     st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
     title = use_tiled ? "Strata — Tiled CPU Rasterizer (Zero-JIT)" : "Strata — CPU Rasterizer (Zero-JIT)"
     sw = sdl_create_window(title, width, height; vsync = vsync)
+    fb = Framebuffer(Int(sw.drawable_width), Int(sw.drawable_height))
+    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
+    input.dpi_scale = sw.dpi_scale
 
+    lw = Float32(sw.width)
+    lh = Float32(sw.height)
+    sx = Float32(fb.width) / max(lw, 1.0f0)
+    sy = Float32(fb.height) / max(lh, 1.0f0)
+    clear!(fb, rgba(11, 17, 32))
+    Strata.build_demo_list!(list, st, input, ctx, lw, lh)
     if use_tiled
-        Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
+        execute_tiled!(fb, list, atlas, work, sx, sy)
     else
-        Strata.render_demo!(fb, list, st, input, ctx)
+        execute!(fb, list, atlas, sx, sy)
     end
     t_prev = time_ns()
 
@@ -223,19 +230,32 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
         wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
         sdl_wait_or_poll_events!(sw, input, wait_ms)
         if input.resized
-            resize_framebuffer!(fb, Int(input.new_width), Int(input.new_height))
             sdl_resize_texture!(sw, input.new_width, input.new_height)
+            resize_framebuffer!(fb, Int(sw.drawable_width), Int(sw.drawable_height))
+            input.dpi_scale = sw.dpi_scale
+        elseif input.display_changed
+            sdl_resize_texture!(sw, sw.width, sw.height)
+            resize_framebuffer!(fb, Int(sw.drawable_width), Int(sw.drawable_height))
+            input.dpi_scale = sw.dpi_scale
         end
 
         t_now = time_ns()
         frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
         t_prev = t_now
 
-        Strata.step_demo!(st, input, frame_dt, Float32(fb.width), Float32(fb.height))
+        lw = Float32(sw.width)
+        lh = Float32(sw.height)
+        sx = Float32(fb.width) / max(lw, 1.0f0)
+        sy = Float32(fb.height) / max(lh, 1.0f0)
+        Strata.step_demo!(st, input, frame_dt, lw, lh)
 
         tr0 = time_ns()
-        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
-                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
+        bytes = @allocated begin
+            clear!(fb, rgba(11, 17, 32))
+            Strata.build_demo_list!(list, st, input, ctx, lw, lh)
+            use_tiled ? execute_tiled!(fb, list, atlas, work, sx, sy) :
+                        execute!(fb, list, atlas, sx, sy)
+        end
         tr1 = time_ns()
         render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
         Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
