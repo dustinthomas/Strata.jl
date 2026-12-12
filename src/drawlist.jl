@@ -198,6 +198,49 @@ end
     return set_rounded_clip!(list, c.x, c.y, c.w, c.h, c.radius)
 end
 
+"""
+    begin_scroll_hint!(list::DrawList, region_id::UInt32, r::Rect, scroll_x::Float32, scroll_y::Float32)
+
+Push a `CMD_SCROLL_HINT` begin marker into `list` (`0 B` allocation) describing the
+scrolled viewport `r` and current scroll offsets `(scroll_x, scroll_y)` for
+[`execute_cached!`](@ref). Ignored by non-caching rasterizers and OpenGL.
+See also [`end_scroll_hint!`](@ref).
+
+# Examples
+```jldoctest
+julia> list = DrawList(8);
+
+julia> begin_scroll_hint!(list, UInt32(1), Rect(0f0, 0f0, 200f0, 100f0), 0f0, 24f0);
+
+julia> end_scroll_hint!(list, UInt32(1));
+
+julia> length(list)
+2
+```
+"""
+@inline function begin_scroll_hint!(list::DrawList, region_id::UInt32, r::Rect,
+                                    scroll_x::Float32, scroll_y::Float32)::Nothing
+    push_cmd!(list, DrawCommand(
+        r.x, r.y, r.w, r.h, scroll_x, scroll_y, 0.0f0,
+        ColorRGBA(region_id), CMD_SCROLL_HINT, SCROLL_HINT_BEGIN, 0x00, 0x00
+    ))
+    return nothing
+end
+
+"""
+    end_scroll_hint!(list::DrawList, region_id::UInt32)
+
+Push a `CMD_SCROLL_HINT` end marker into `list` matching [`begin_scroll_hint!`](@ref)
+(`0 B` allocation).
+"""
+@inline function end_scroll_hint!(list::DrawList, region_id::UInt32)::Nothing
+    push_cmd!(list, DrawCommand(
+        0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0,
+        ColorRGBA(region_id), CMD_SCROLL_HINT, SCROLL_HINT_END, 0x00, 0x00
+    ))
+    return nothing
+end
+
 const _GLASS_SPECULAR_ANGLE = Float32(pi / 4)
 
 @inline function _glass_tint_gradient(tint::ColorRGBA, has_blur::Bool)::Tuple{ColorRGBA, ColorRGBA}

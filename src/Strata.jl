@@ -51,7 +51,7 @@ export Vec2, dot2, len2,
        measure_int_width, measure_fixed2_width, measure_sci_width, measure_log10_tick_width,
        draw_sdf_text!, draw_sdf_text_ellipsis!, draw_sdf_bytes!, draw_sdf_bytes_range!, measure_bytes_range_width, draw_sdf_int!, draw_sdf_fixed2!,
        draw_sdf_sci!, draw_sdf_log10_tick!, draw_sdf_hex64!,
-       draw!, set_clip!, set_rounded_clip!, reset_clip!, draw_text!, draw_int!, draw_fixed2!, draw_glass!, hit_test,
+       draw!, set_clip!, set_rounded_clip!, reset_clip!, begin_scroll_hint!, end_scroll_hint!, draw_text!, draw_int!, draw_fixed2!, draw_glass!, hit_test,
        GradientFill, GradientStroke, DropShadow, GlowRect, BackdropBlur, RoundedClip, GlassStyle, glass_style,
        PanelStyle, Panel, ButtonStyle, Button, ProgressBarStyle, ProgressBar, Crosshair,
        KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
@@ -222,6 +222,8 @@ export Vec2, dot2, len2,
        table_col_visible, table_set_col_visible!,
        Framebuffer, resize_framebuffer!, clear!, rasterize!, execute!, write_ppm, export_png, export_plot_png!, load_png,
        TileWork, execute_tiled!,
+       LayerCache, LayerCacheStats, layer_cache_stats, execute_cached!,
+       RetainedLayer, render_layer!, resize_layer!, layer_texture, composite_layer!,
        Vertex, BatchCmd, MeshBuffer, reset_mesh!, tessellate!,
        GLProcs, GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
        gl_resize!, gl_finish!, gl_present!,
@@ -284,6 +286,7 @@ include("platform.jl")
 include("ttf_atlas.jl")
 include("rasterizer.jl")
 include("tiled_rasterizer.jl")
+include("layer_cache.jl")
 include("gpu_shaders.jl")
 include("gl_backend.jl")
 include("gpu_export.jl")
@@ -331,6 +334,18 @@ let
     gbuf = GpuExportBuffer(; vcap = 1024, icap = 3072, bcap = 16, byte_cap = 32768)
     gpu_export_frame!(gbuf, list, atlas, Int32(64), Int32(64))
     gpu_validate_buffer(gpu_export_bytes(gbuf))
+    lcache = LayerCache(fb)
+    execute_cached!(fb, list, atlas, lcache, rgba(11, 17, 32))
+    execute_cached!(fb, list, atlas, lcache, rgba(11, 17, 32))
+    _ = layer_cache_stats(lcache)
+    reset!(lcache)
+    rlayer = RetainedLayer(32, 32)
+    render_layer!(rlayer, list, atlas, rgba(11, 17, 32))
+    render_layer!(rlayer, list, atlas, rgba(11, 17, 32))
+    composite_layer!(fb, rlayer, Int32(0), Int32(0))
+    _ = layer_texture(rlayer)
+    resize_layer!(rlayer, 32, 32)
+    reset!(rlayer)
 end
 
 function __init__()
