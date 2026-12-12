@@ -91,54 +91,106 @@ end
 mutable struct _AppMetricsExtTable
     keys::Vector{UInt}
     skipped_frames::Vector{Int64}
-    evict::Int
+    count::Int
 end
 
 const _APP_METRICS_EXT = _AppMetricsExtTable(
-    zeros(UInt, _SIDE_TABLE_CAP),
-    zeros(Int64, _SIDE_TABLE_CAP),
+    zeros(UInt, _SIDE_TABLE_INIT_CAP),
+    zeros(Int64, _SIDE_TABLE_INIT_CAP),
     0,
 )
 
 @inline function _metrics_ext_find(k::UInt)::Int
     t = _APP_METRICS_EXT
-    base = Int(k & _SIDE_TABLE_MASK)
-    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
-        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
-        t.keys[idx] == k && return idx
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        tk == UInt(0) && return 0
+        idx0 = (idx0 + 1) & mask
     end
     return 0
 end
 
+function _metrics_ext_grow!()::Nothing
+    t = _APP_METRICS_EXT
+    old_keys = t.keys
+    old_skip = t.skipped_frames
+    old_cap = length(old_keys)
+    new_cap = old_cap * 2
+    new_mask = new_cap - 1
+    new_keys = zeros(UInt, new_cap)
+    new_skip = zeros(Int64, new_cap)
+    @inbounds for i in 1:old_cap
+        k = old_keys[i]
+        k == UInt(0) && continue
+        idx0 = Int(k & UInt(new_mask))
+        while new_keys[idx0 + 1] != UInt(0)
+            idx0 = (idx0 + 1) & new_mask
+        end
+        new_keys[idx0 + 1] = k
+        new_skip[idx0 + 1] = old_skip[i]
+    end
+    t.keys = new_keys
+    t.skipped_frames = new_skip
+    return nothing
+end
+
 function _metrics_ext_slot!(k::UInt)::Int
     t = _APP_METRICS_EXT
-    base = Int(k & _SIDE_TABLE_MASK)
-    free_idx = 0
-    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
-        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
-        tk = t.keys[idx]
-        tk == k && return idx
-        if free_idx == 0 && (tk == UInt(0) || t.skipped_frames[idx] == Int64(0))
-            free_idx = idx
+    if t.count * 4 >= length(t.keys) * 3
+        _metrics_ext_grow!()
+    end
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        if tk == UInt(0)
+            keys[idx0 + 1] = k
+            t.skipped_frames[idx0 + 1] = Int64(0)
+            t.count += 1
+            return idx0 + 1
         end
+        idx0 = (idx0 + 1) & mask
     end
-    idx = free_idx > 0 ? free_idx : ((t.evict = (t.evict & (_SIDE_TABLE_CAP - 1)) + 1))
+    return 0
+end
+
+function _metrics_ext_delete_at!(idx::Int)::Nothing
+    t = _APP_METRICS_EXT
+    keys = t.keys
+    skipped = t.skipped_frames
+    cap = length(keys)
+    mask = cap - 1
+    hole0 = idx - 1
+    curr0 = (hole0 + 1) & mask
+    @inbounds while true
+        tk = keys[curr0 + 1]
+        tk == UInt(0) && break
+        if _side_table_should_shift(hole0, curr0, tk, mask)
+            keys[hole0 + 1] = tk
+            skipped[hole0 + 1] = skipped[curr0 + 1]
+            hole0 = curr0
+        end
+        curr0 = (curr0 + 1) & mask
+    end
     @inbounds begin
-        t.keys[idx] = k
-        t.skipped_frames[idx] = Int64(0)
+        keys[hole0 + 1] = UInt(0)
+        skipped[hole0 + 1] = Int64(0)
     end
-    return idx
+    t.count -= 1
+    return nothing
 end
 
 @inline function _metrics_ext_reset!(m::AppMetrics)::Nothing
     idx = _metrics_ext_find(_side_key(m))
-    if idx > 0
-        t = _APP_METRICS_EXT
-        @inbounds begin
-            t.keys[idx] = UInt(0)
-            t.skipped_frames[idx] = Int64(0)
-        end
-    end
+    idx > 0 && _metrics_ext_delete_at!(idx)
     return nothing
 end
 

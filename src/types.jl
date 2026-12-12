@@ -1158,70 +1158,131 @@ mutable struct InputState
     display_changed::Bool
 end
 
-const _SIDE_TABLE_CAP    = 256
-const _SIDE_TABLE_MASK   = UInt(255)
-const _SIDE_TABLE_PROBES = 8
+const _SIDE_TABLE_INIT_CAP = 256
 
 @inline function _side_key(x)::UInt
     k = objectid(x)
     return k == UInt(0) ? UInt(1) : k
 end
 
+@inline function _side_table_should_shift(hole0::Int, curr0::Int, k::UInt, mask::Int)::Bool
+    home0 = Int(k & UInt(mask))
+    return ((curr0 - home0) & mask) >= ((curr0 - hole0) & mask)
+end
+
 mutable struct _InputVisTable
     keys::Vector{UInt}
     hidden::Vector{Bool}
     minimized::Vector{Bool}
-    evict::Int
+    count::Int
 end
 
 const _INPUT_VIS_TABLE = _InputVisTable(
-    zeros(UInt, _SIDE_TABLE_CAP),
-    fill(false, _SIDE_TABLE_CAP),
-    fill(false, _SIDE_TABLE_CAP),
+    zeros(UInt, _SIDE_TABLE_INIT_CAP),
+    fill(false, _SIDE_TABLE_INIT_CAP),
+    fill(false, _SIDE_TABLE_INIT_CAP),
     0,
 )
 
 @inline function _input_vis_find(k::UInt)::Int
     t = _INPUT_VIS_TABLE
-    base = Int(k & _SIDE_TABLE_MASK)
-    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
-        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
-        t.keys[idx] == k && return idx
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        tk == UInt(0) && return 0
+        idx0 = (idx0 + 1) & mask
     end
     return 0
 end
 
+function _input_vis_grow!()::Nothing
+    t = _INPUT_VIS_TABLE
+    old_keys = t.keys
+    old_hidden = t.hidden
+    old_min = t.minimized
+    old_cap = length(old_keys)
+    new_cap = old_cap * 2
+    new_mask = new_cap - 1
+    new_keys = zeros(UInt, new_cap)
+    new_hidden = fill(false, new_cap)
+    new_min = fill(false, new_cap)
+    @inbounds for i in 1:old_cap
+        k = old_keys[i]
+        k == UInt(0) && continue
+        idx0 = Int(k & UInt(new_mask))
+        while new_keys[idx0 + 1] != UInt(0)
+            idx0 = (idx0 + 1) & new_mask
+        end
+        new_keys[idx0 + 1] = k
+        new_hidden[idx0 + 1] = old_hidden[i]
+        new_min[idx0 + 1] = old_min[i]
+    end
+    t.keys = new_keys
+    t.hidden = new_hidden
+    t.minimized = new_min
+    return nothing
+end
+
 function _input_vis_slot!(k::UInt)::Int
     t = _INPUT_VIS_TABLE
-    base = Int(k & _SIDE_TABLE_MASK)
-    free_idx = 0
-    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
-        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
-        tk = t.keys[idx]
-        tk == k && return idx
-        if free_idx == 0 && (tk == UInt(0) || (!t.hidden[idx] && !t.minimized[idx]))
-            free_idx = idx
+    if t.count * 4 >= length(t.keys) * 3
+        _input_vis_grow!()
+    end
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        if tk == UInt(0)
+            keys[idx0 + 1] = k
+            t.hidden[idx0 + 1] = false
+            t.minimized[idx0 + 1] = false
+            t.count += 1
+            return idx0 + 1
         end
+        idx0 = (idx0 + 1) & mask
     end
-    idx = free_idx > 0 ? free_idx : ((t.evict = (t.evict & (_SIDE_TABLE_CAP - 1)) + 1))
+    return 0
+end
+
+function _input_vis_delete_at!(idx::Int)::Nothing
+    t = _INPUT_VIS_TABLE
+    keys = t.keys
+    hidden = t.hidden
+    minimized = t.minimized
+    cap = length(keys)
+    mask = cap - 1
+    hole0 = idx - 1
+    curr0 = (hole0 + 1) & mask
+    @inbounds while true
+        tk = keys[curr0 + 1]
+        tk == UInt(0) && break
+        if _side_table_should_shift(hole0, curr0, tk, mask)
+            keys[hole0 + 1] = tk
+            hidden[hole0 + 1] = hidden[curr0 + 1]
+            minimized[hole0 + 1] = minimized[curr0 + 1]
+            hole0 = curr0
+        end
+        curr0 = (curr0 + 1) & mask
+    end
     @inbounds begin
-        t.keys[idx] = k
-        t.hidden[idx] = false
-        t.minimized[idx] = false
+        keys[hole0 + 1] = UInt(0)
+        hidden[hole0 + 1] = false
+        minimized[hole0 + 1] = false
     end
-    return idx
+    t.count -= 1
+    return nothing
 end
 
 @inline function _input_vis_clear!(inp::InputState)::Nothing
     idx = _input_vis_find(_side_key(inp))
-    if idx > 0
-        t = _INPUT_VIS_TABLE
-        @inbounds begin
-            t.keys[idx] = UInt(0)
-            t.hidden[idx] = false
-            t.minimized[idx] = false
-        end
-    end
+    idx > 0 && _input_vis_delete_at!(idx)
     return nothing
 end
 
@@ -1258,7 +1319,10 @@ end
     k = _side_key(input)
     if !v
         idx = _input_vis_find(k)
-        idx > 0 && (@inbounds _INPUT_VIS_TABLE.hidden[idx] = false)
+        if idx > 0
+            @inbounds _INPUT_VIS_TABLE.hidden[idx] = false
+            @inbounds !_INPUT_VIS_TABLE.minimized[idx] && _input_vis_delete_at!(idx)
+        end
         return nothing
     end
     idx = _input_vis_slot!(k)
@@ -1270,7 +1334,10 @@ end
     k = _side_key(input)
     if !v
         idx = _input_vis_find(k)
-        idx > 0 && (@inbounds _INPUT_VIS_TABLE.minimized[idx] = false)
+        if idx > 0
+            @inbounds _INPUT_VIS_TABLE.minimized[idx] = false
+            @inbounds !_INPUT_VIS_TABLE.hidden[idx] && _input_vis_delete_at!(idx)
+        end
         return nothing
     end
     idx = _input_vis_slot!(k)

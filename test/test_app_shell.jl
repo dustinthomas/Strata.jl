@@ -536,4 +536,66 @@ end
         Strata.ui_request_frame_after!(ui_m, 10)
         @test Strata._ui_frame_req_after_ms(ui_m) == Int32(10)
     end
+
+    @testset "7. Side-table scaling (>150 live objects) & wm_close_window! slot release" begin
+        atlas = empty_sdf_atlas()
+
+        # 300 simultaneously live minimized InputState objects (no eviction / lost flags)
+        inputs = [InputState() for _ in 1:300]
+        vis_base = Strata._INPUT_VIS_TABLE.count
+        for inp in inputs
+            Strata._input_set_window_minimized!(inp, true)
+        end
+        @test all(Strata._input_window_minimized, inputs)
+        @test all(Strata._input_window_obscured, inputs)
+        @test Strata._INPUT_VIS_TABLE.count == vis_base + 300
+        for inp in inputs
+            Strata._input_set_window_minimized!(inp, false)
+        end
+        @test !any(Strata._input_window_minimized, inputs)
+        @test Strata._INPUT_VIS_TABLE.count == vis_base
+
+        # 300 simultaneously live UIContext objects with frame requests
+        uis = [UIContext(atlas, inputs[1]) for _ in 1:300]
+        req_base = Strata._UI_FRAME_REQ_TABLE.count
+        for (i, u) in enumerate(uis)
+            Strata.ui_request_frame_after!(u, i)
+        end
+        @test all(i -> Strata._ui_frame_req_after_ms(uis[i]) == Int32(i), 1:300)
+        @test Strata._UI_FRAME_REQ_TABLE.count == req_base + 300
+        for u in uis
+            begin_frame!(u, Rect(0f0, 0f0, 100f0, 100f0), 0.016f0)
+        end
+        @test Strata._UI_FRAME_REQ_TABLE.count == req_base
+
+        # 300 simultaneously live AppMetrics objects
+        mets = [AppMetrics() for _ in 1:300]
+        met_base = Strata._APP_METRICS_EXT.count
+        for m in mets
+            Strata._metrics_inc_skipped!(m)
+        end
+        @test all(m -> Strata._metrics_skipped_frames(m) == Int64(1), mets)
+        @test Strata._APP_METRICS_EXT.count == met_base + 300
+        for m in mets
+            Strata._metrics_ext_reset!(m)
+        end
+        @test Strata._APP_METRICS_EXT.count == met_base
+
+        # 250 successively created/minimized/frame-requested/closed windows release slots
+        wm = WindowManager(atlas; backend = BACKEND_CPU, vsync = true, headless = true)
+        vis_seq_base = Strata._INPUT_VIS_TABLE.count
+        req_seq_base = Strata._UI_FRAME_REQ_TABLE.count
+        for i in 1:250
+            idx = wm_open_window!(wm, "Win$i", 160, 120; tag = widget_id("seq_$i"), primary = (i == 1))
+            w = wm.windows[idx]
+            Strata._input_set_window_minimized!(w.input, true)
+            Strata.ui_request_frame!(w.ui)
+            @test Strata._input_window_minimized(w.input)
+            @test ui_needs_redraw(w.ui)
+            wm_close_window!(wm, idx)
+        end
+        @test Strata._INPUT_VIS_TABLE.count <= vis_seq_base
+        @test Strata._UI_FRAME_REQ_TABLE.count <= req_seq_base
+        wm_destroy!(wm)
+    end
 end

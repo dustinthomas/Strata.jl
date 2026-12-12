@@ -228,6 +228,8 @@ function wm_close_window!(wm::WindowManager, idx::Int32)::Nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     w.open = false
+    _input_vis_clear!(w.input)
+    _ui_frame_req_reset!(w.ui)
     if !wm.headless
         if wm.backend == BACKEND_GL
             if !w.is_primary && w.sdl_win != C_NULL
@@ -348,7 +350,7 @@ end
 """
     wm_sync_visibility!(wm::WindowManager)
 
-Resync `window_hidden` and `window_minimized` flags from SDL2 for all open windows (`0 B` allocation).
+Resync internal hidden and minimized visibility state from SDL2 for all open windows (`0 B` allocation).
 """
 function wm_sync_visibility!(wm::WindowManager)::Nothing
     wm.headless && return nothing
