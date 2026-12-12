@@ -34,7 +34,7 @@ Add `CMD_SCROLL_HINT = 0x16` to `CmdKind::UInt8` (unexported) with two exported 
 ### D2. Backward Compatibility Across Backends
 
 `CMD_SCROLL_HINT` is a pure metadata hint:
-- `execute!` (`_dispatch_cmd!`), `execute_tiled!` (`_cmd_y_bounds -> (0, 0)`), and `tessellate!` (`gl_backend.jl` + `gpu_export_frame!`) skip `CMD_SCROLL_HINT` as a zero-cost no-op without flushing GL batches or changing `SGCB` binary output.
+- `execute!` (`_dispatch_cmd!`), `execute_tiled!` (`_cmd_y_bounds -> (0, 0)`), and `tessellate!` (`gl_backend.jl` + `gpu_export_frame!`) skip `CMD_SCROLL_HINT` as a zero-cost no-op without flushing GL batches, emitting vertices/indices/batches/SDF params/blur ops, or changing the `SGCB` wire layout or tessellated GPU payload (only the header `source_cmd_count` field reflects `list.count`).
 
 ### D3. Bit-Exact Scroll Blit Conditions
 

@@ -1682,12 +1682,16 @@ parity.
 
 Selects the fastest valid mode in order:
 1. **Unchanged:** short-circuits when commands, textures, atlas, framebuffer, and `clear_color` match.
-2. **Dirty:** diffs the command list into conservative bounding rectangles (merged within `16 px`,
-   capped at `24` rects then collapsed to one union), restores each rect from the prefix snapshot
-   (or `clear_color`), and replays only intersecting commands.
-3. **Prefix:** restores the full framebuffer from the cached static-backdrop snapshot and replays
-   only the remaining commands when a changed clip or unbounded command prevents dirty-rect diffing.
-4. **Full:** executes the full command list and captures a fresh prefix snapshot.
+2. **Scroll Blit:** when a single [`begin_scroll_hint!`](@ref)/[`end_scroll_hint!`](@ref) region
+   scrolled vertically by an integer `dy` over a vertically invariant background, blits the kept
+   interior in-place and repaints only the exposed strip, margins, non-invariant items, and overlays.
+3. **Dirty:** clip-aware command diff into conservative bounding rectangles (clip changes stay in
+   dirty mode; merged within `16 px`, capped at `24` rects then collapsed to one union), restores
+   each rect from the prefix snapshot (or `clear_color`), and replays only intersecting commands.
+4. **Prefix:** restores the full framebuffer from the cached static-backdrop snapshot and replays
+   only the remaining commands when an unbounded/non-finite command or full-viewport dirty rect
+   prevents dirty-rect diffing.
+5. **Full:** executes the full command list and captures a fresh prefix snapshot.
 
 The 3-arg and 4-arg overloads without `clear_color` require `list` to be self-clearing (contain
 a full-viewport opaque cover command before any clip command); otherwise they fall back to full
@@ -1918,7 +1922,9 @@ end
     composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Float32, y::Float32; alpha = 0xff) -> Nothing
 
 Clip and composite `layer.fb` onto `dst` at integer position `(x, y)` (`0 B/frame` steady-state).
-Produces bit-identical output to drawing `layer_texture(layer)` at `(Float32(x), Float32(y))`.
+Non-integer `Float32` positions are floored to integer pixel coordinates (`floor(x)`, `floor(y)`),
+and non-finite positions are ignored; at integer positions, produces bit-identical output to
+drawing `layer_texture(layer)` at `(Float32(x), Float32(y))`.
 """
 function composite_layer!(dst::Framebuffer, layer::RetainedLayer, x::Int32, y::Int32; alpha::UInt8 = 0xff)::Nothing
     alpha == 0x00 && return nothing

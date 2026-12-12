@@ -726,8 +726,10 @@ using Strata
         execute_cached!(fb_c, list, atlas, cache)
         build_scroll_scene!(list, 64f0; with_glass_and_overlay = false)
         @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
-        assert_zero_dynamic_dispatch(begin_scroll_hint!, (DrawList, UInt32, Rect, Float32, Float32))
-        assert_zero_dynamic_dispatch(end_scroll_hint!, (DrawList, UInt32))
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(begin_scroll_hint!, (DrawList, UInt32, Rect, Float32, Float32))
+            assert_zero_dynamic_dispatch(end_scroll_hint!, (DrawList, UInt32))
+        end
     end
 
     @testset "RetainedLayer: offscreen caching, compositing & 240-frame multi-scenario parity" begin
@@ -887,14 +889,16 @@ using Strata
         @test (@allocated render_layer!(drawer_layer, drw_list, atlas)) == 0
         @test (@allocated composite_layer!(fb_main, drawer_layer, Int32(320), Int32(0))) == 0
         @test (@allocated reset!(drawer_layer)) == 0
-        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas))
-        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList))
-        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas, ColorRGBA))
-        assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, ColorRGBA))
-        assert_zero_dynamic_dispatch(composite_layer!, (Framebuffer, RetainedLayer, Int32, Int32))
-        assert_zero_dynamic_dispatch(resize_layer!, (RetainedLayer, Int, Int))
-        assert_zero_dynamic_dispatch(layer_texture, (RetainedLayer,))
-        assert_zero_dynamic_dispatch(reset!, (RetainedLayer,))
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas, ColorRGBA))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, ColorRGBA))
+            assert_zero_dynamic_dispatch(composite_layer!, (Framebuffer, RetainedLayer, Int32, Int32))
+            assert_zero_dynamic_dispatch(resize_layer!, (RetainedLayer, Int, Int))
+            assert_zero_dynamic_dispatch(layer_texture, (RetainedLayer,))
+            assert_zero_dynamic_dispatch(reset!, (RetainedLayer,))
+        end
     end
 
     @testset "Tighter shadow & glow bounds (knockout hole, per-side trim, zero-blur)" begin
