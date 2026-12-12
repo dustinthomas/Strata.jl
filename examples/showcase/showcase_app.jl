@@ -737,6 +737,7 @@ function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UICont
     reset!(list)
     set_theme!(ui, scale_theme(_sc_base_theme(app.theme_idx), app.ui_scale))
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    app.live_running && Strata.ui_request_frame!(ui)
 
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
     _sc_menu_bar!(app, ui, metrics)

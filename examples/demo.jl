@@ -218,9 +218,17 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
         Strata.render_demo!(fb, list, st, input, ctx)
     end
     t_prev = time_ns()
+    hidden_streak = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(;
+            idle_wait = idle_wait,
+            vsync = vsync,
+            hidden = Strata._input_window_obscured(input),
+            req_now = !st.paused || ui_needs_redraw(ctx),
+            req_after_ms = ctx.frame_req_after_ms,
+            idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
+        )
         sdl_wait_or_poll_events!(sw, input, wait_ms)
         if input.resized
             resize_framebuffer!(fb, Int(input.new_width), Int(input.new_height))
@@ -233,14 +241,23 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
 
         Strata.step_demo!(st, input, frame_dt, Float32(fb.width), Float32(fb.height))
 
-        tr0 = time_ns()
-        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
-                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
+        if Strata._input_window_obscured(input)
+            hidden_streak += Int32(1)
+            if hidden_streak >= Strata._VISIBILITY_RESYNC_EVERY
+                Strata._sdl_sync_window_visibility!(sw.window, input)
+                hidden_streak = Int32(0)
+            end
+        else
+            hidden_streak = Int32(0)
+            tr0 = time_ns()
+            bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
+                                (@allocated Strata.render_demo!(fb, list, st, input, ctx))
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
 
-        sdl_present!(sw, fb)
+            sdl_present!(sw, fb)
+        end
     end
 
     sdl_destroy!(sw)
@@ -260,9 +277,17 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     execute!(gl, list)
     gl_present!(gl)
     t_prev = time_ns()
+    hidden_streak = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(;
+            idle_wait = idle_wait,
+            vsync = vsync,
+            hidden = Strata._input_window_obscured(input),
+            req_now = !st.paused || ui_needs_redraw(ctx),
+            req_after_ms = ctx.frame_req_after_ms,
+            idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
+        )
         sdl_wait_or_poll_events!(gl, input, wait_ms)
         if input.resized
             gl_resize!(gl, input.new_width, input.new_height)
@@ -274,14 +299,23 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
 
         Strata.step_demo!(st, input, frame_dt, Float32(gl.width), Float32(gl.height))
 
-        tr0 = time_ns()
-        b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
-        b2 = @allocated execute!(gl, list)
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
+        if Strata._input_window_obscured(input)
+            hidden_streak += Int32(1)
+            if hidden_streak >= Strata._VISIBILITY_RESYNC_EVERY
+                Strata._sdl_sync_window_visibility!(gl.window, input)
+                hidden_streak = Int32(0)
+            end
+        else
+            hidden_streak = Int32(0)
+            tr0 = time_ns()
+            b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+            b2 = @allocated execute!(gl, list)
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
 
-        gl_present!(gl)
+            gl_present!(gl)
+        end
     end
 
     gl_destroy!(gl)
