@@ -169,7 +169,12 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
         sdl_win = sw.window
         sdl_ren = sw.renderer
         sdl_tex = sw.texture
+        dw = sw.drawable_width
+        dh = sw.drawable_height
         dpi = sw.dpi_scale
+        if dw != w32 || dh != h32
+            resize_framebuffer!(fb, Int(dw), Int(dh))
+        end
         win_id = @_sdl_ccall(:SDL_GetWindowID, UInt32, (Ptr{Cvoid},), sdl_win)
     end
     input.dpi_scale = dpi
@@ -275,15 +280,18 @@ function _wm_apply_resize!(wm::WindowManager, w::ManagedWindow)::Nothing
         w.dpi_scale = dpi
         w.input.dpi_scale = dpi
     else
-        resize_framebuffer!(w.fb, Int(nw), Int(nh))
+        dw, dh, dpi = _sdl_query_output_size(w.sdl_ren, nw, nh)
+        w.drawable_width = dw
+        w.drawable_height = dh
+        w.dpi_scale = dpi
+        w.input.dpi_scale = dpi
+        resize_framebuffer!(w.fb, Int(dw), Int(dh))
         if w.sdl_tex != C_NULL
             @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
         end
         w.sdl_tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                           (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                          w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(nw), Cint(nh))
-        w.dpi_scale = _sdl_query_dpi_scale(w.sdl_ren, nw)
-        w.input.dpi_scale = w.dpi_scale
+                          w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     end
     return nothing
 end
@@ -307,9 +315,24 @@ Query the live OS drawable-to-logical pixel ratio for `w` and update `w.dpi_scal
 """
 function wm_refresh_dpi!(w::ManagedWindow)::Float32
     if w.sdl_win != C_NULL
-        dpi = w.sdl_ren != C_NULL ? _sdl_query_dpi_scale(w.sdl_ren, w.width) :
-                                    _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
-        wm_set_dpi_scale!(w, dpi)
+        if w.sdl_ren != C_NULL
+            dw, dh, dpi = _sdl_query_output_size(w.sdl_ren, w.width, w.height)
+            if dw != w.drawable_width || dh != w.drawable_height
+                w.drawable_width = dw
+                w.drawable_height = dh
+                resize_framebuffer!(w.fb, Int(dw), Int(dh))
+                if w.sdl_tex != C_NULL
+                    @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+                end
+                w.sdl_tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
+                                  (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
+                                  w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
+            end
+            wm_set_dpi_scale!(w, dpi)
+        else
+            dpi = _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
+            wm_set_dpi_scale!(w, dpi)
+        end
     end
     return w.dpi_scale
 end
@@ -385,8 +408,10 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     if wm.headless || wm.backend != BACKEND_GL
+        sx = Float32(w.fb.width) / Float32(max(w.width, Int32(1)))
+        sy = Float32(w.fb.height) / Float32(max(w.height, Int32(1)))
         clear!(w.fb, clear_color)
-        execute!(w.fb, w.list, wm.atlas)
+        execute!(w.fb, w.list, wm.atlas, sx, sy)
         if !wm.headless && w.sdl_ren != C_NULL && w.sdl_tex != C_NULL
             pix = w.fb.pixels
             pitch = Cint(w.fb.width) * Cint(4)

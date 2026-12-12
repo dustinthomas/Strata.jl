@@ -165,7 +165,7 @@ Create via [`sdl_create_window`](@ref) and destroy via [`sdl_destroy!`](@ref).
 
 # Stable fields
 
-`width`, `height`, and `dpi_scale` are the supported reads.
+`width`, `height`, `drawable_width`, `drawable_height`, and `dpi_scale` are the supported reads.
 
 # Do not read or construct positionally
 
@@ -177,8 +177,27 @@ mutable struct SDLWindow
     texture::Ptr{Cvoid}
     width::Int32
     height::Int32
+    drawable_width::Int32
+    drawable_height::Int32
     dpi_scale::Float32
     event_buf::Vector{UInt8}
+end
+
+function _sdl_query_output_size(ren::Ptr{Cvoid}, width::Int32, height::Int32)::Tuple{Int32, Int32, Float32}
+    w = max(width, Int32(1))
+    h = max(height, Int32(1))
+    ren == C_NULL && return (w, h, 1.0f0)
+    rw_ref = Ref{Cint}(0)
+    rh_ref = Ref{Cint}(0)
+    @_sdl_ccall(:SDL_GetRendererOutputSize, Cint,
+          (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), ren, rw_ref, rh_ref)
+    rw = Int32(rw_ref[])
+    rh = Int32(rh_ref[])
+    if rw > Int32(0) && rh > Int32(0)
+        dpi = max(Float32(rw) / Float32(w), 1.0f0)
+        return (rw, rh, dpi)
+    end
+    return (w, h, 1.0f0)
 end
 
 function _sdl_query_dpi_scale(ren::Ptr{Cvoid}, width::Int32)::Float32
@@ -204,12 +223,16 @@ end
     sdl_create_window(title::String, width::Int, height::Int; vsync = true) -> SDLWindow
 
 Create an SDL2 window with a hardware-accelerated 2D renderer and streaming ARGB8888 texture.
-On Windows, `STRATA_SDL_HIDDEN=1` or `SDL_VIDEODRIVER=dummy` selects a hidden software window and skips text input.
+On Windows, a visible window opts into per-monitor DPI scaling (`SDL_WINDOWS_DPI_SCALING=1`
+before `SDL_Init`): window size and mouse coordinates stay logical, while the drawable texture
+and `dpi_scale` follow physical pixels (set `SDL_WINDOWS_DPI_SCALING=0` to opt out).
+`STRATA_SDL_HIDDEN=1` or `SDL_VIDEODRIVER=dummy` selects a hidden software window and skips text input.
 """
 function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool = true)::SDLWindow
     _sdl_phase_enable!()
     quiet = _sdl_quiet_window()
     quiet && _sdl_arm_quiet_window!()
+    _sdl_arm_dpi_scaling!(quiet)
     _sdl_phase!("before_sdl_init_video")
     rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     _SDL_PHASE_ON[] && _sdl_phase!("after_sdl_init_video rc=" * string(rc))
@@ -233,9 +256,10 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
     _sdl_phase!("after_sdl_create_renderer")
     ren == C_NULL && error("SDL_CreateRenderer failed")
 
+    dw, dh, dpi = _sdl_query_output_size(ren, Int32(width), Int32(height))
     tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                 (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(width), Cint(height))
+                ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     tex == C_NULL && error("SDL_CreateTexture failed")
     if _sdl_wants_text_input(quiet)
         _sdl_phase!("before_text_input")
@@ -245,28 +269,30 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
         # IME setup wants a foreground window. This child has nothing to click.
         _sdl_phase!("skip_text_input")
     end
-    dpi = _sdl_query_dpi_scale(ren, Int32(width))
 
-    return SDLWindow(win, ren, tex, Int32(width), Int32(height), dpi, zeros(UInt8, 64))
+    return SDLWindow(win, ren, tex, Int32(width), Int32(height), dw, dh, dpi, zeros(UInt8, 64))
 end
 
 """
     sdl_resize_texture!(sw::SDLWindow, width::Int32, height::Int32)
 
-Recreate `sw.texture` at `(width, height)` after a window resize.
+Recreate `sw.texture` at the current drawable output size for logical `(width, height)`.
 """
 function sdl_resize_texture!(sw::SDLWindow, width::Int32, height::Int32)::Nothing
     w = max(width, Int32(1))
     h = max(height, Int32(1))
+    dw, dh, dpi = _sdl_query_output_size(sw.renderer, w, h)
     if sw.texture != C_NULL
         @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), sw.texture)
     end
     sw.texture = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                        (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                       sw.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(w), Cint(h))
+                       sw.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     sw.width = w
     sw.height = h
-    sw.dpi_scale = _sdl_query_dpi_scale(sw.renderer, w)
+    sw.drawable_width = dw
+    sw.drawable_height = dh
+    sw.dpi_scale = dpi
     return nothing
 end
 
