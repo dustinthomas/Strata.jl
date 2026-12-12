@@ -8,6 +8,11 @@ const SDL_DROPFILE   = UInt32(0x1000)
 const SDL_MOUSEWHEEL_FLIPPED = UInt32(1)
 const SDL_BUTTON_LEFT  = UInt8(1)
 const SDL_BUTTON_RIGHT = UInt8(3)
+const SDL_WINDOWEVENT_SHOWN        = UInt8(1)
+const SDL_WINDOWEVENT_HIDDEN       = UInt8(2)
+const SDL_WINDOWEVENT_EXPOSED      = UInt8(3)
+const SDL_WINDOWEVENT_MINIMIZED    = UInt8(7)
+const SDL_WINDOWEVENT_RESTORED     = UInt8(9)
 const SDL_WINDOWEVENT_FOCUS_GAINED = UInt8(12)
 const SDL_WINDOWEVENT_FOCUS_LOST   = UInt8(13)
 const SDL_WINDOWEVENT_CLOSE        = UInt8(14)
@@ -113,6 +118,17 @@ function _decode_window_event!(ptr::Ptr{UInt8}, input::InputState)::Nothing
         end
     elseif wev == SDL_WINDOWEVENT_MOVED || wev == SDL_WINDOWEVENT_DISPLAY_CHANGED
         input.display_changed = true
+    elseif wev == SDL_WINDOWEVENT_SHOWN
+        _input_set_window_hidden!(input, false)
+    elseif wev == SDL_WINDOWEVENT_HIDDEN
+        _input_set_window_hidden!(input, true)
+    elseif wev == SDL_WINDOWEVENT_EXPOSED
+        _input_set_window_hidden!(input, false)
+        _input_set_window_minimized!(input, false)
+    elseif wev == SDL_WINDOWEVENT_MINIMIZED
+        _input_set_window_minimized!(input, true)
+    elseif wev == SDL_WINDOWEVENT_RESTORED
+        _input_set_window_minimized!(input, false)
     elseif wev == SDL_WINDOWEVENT_CLOSE
         input.close_requested = true
     elseif wev == SDL_WINDOWEVENT_FOCUS_GAINED

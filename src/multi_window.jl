@@ -178,6 +178,9 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
         win_id = @_sdl_ccall(:SDL_GetWindowID, UInt32, (Ptr{Cvoid},), sdl_win)
     end
     input.dpi_scale = dpi
+    if !wm.headless && sdl_win != C_NULL
+        _sdl_sync_window_visibility!(sdl_win, input)
+    end
 
     mw = ManagedWindow(
         win_id, sdl_win, sdl_ren, sdl_tex, fb,
@@ -230,6 +233,8 @@ function wm_close_window!(wm::WindowManager, idx::Int32)::Nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     w.open = false
+    _input_vis_clear!(w.input)
+    _ui_frame_req_reset!(w.ui)
     if !wm.headless
         if wm.backend == BACKEND_GL
             if !w.is_primary && w.sdl_win != C_NULL
@@ -363,6 +368,21 @@ function wm_route_event!(wm::WindowManager, event_buf::Vector{UInt8}; free_drop:
         _sdl_pull_clipboard!(w.input)
     end
     return wid
+end
+
+"""
+    wm_sync_visibility!(wm::WindowManager)
+
+Resync internal hidden and minimized visibility state from SDL2 for all open windows (`0 B` allocation).
+"""
+function wm_sync_visibility!(wm::WindowManager)::Nothing
+    wm.headless && return nothing
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open || continue
+        _sdl_sync_window_visibility!(w.sdl_win, w.input)
+    end
+    return nothing
 end
 
 """

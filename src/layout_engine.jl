@@ -724,7 +724,7 @@ end
 
 function UIContext(atlas::SDFFontAtlas, input::InputState;
                    theme::Theme = default_theme(), node_cap::Int = 512)
-    return UIContext(
+    ui = UIContext(
         atlas, input, theme,
         LayoutBuffer(node_cap, node_cap, 64),
         WidgetStateStore(max(node_cap, 512)),
@@ -744,6 +744,134 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         _empty_drag_payload(), "",
         0.0, Int32(0), Int32(0), Int32(0)
     )
+    _ui_frame_req_reset!(ui)
+    return ui
+end
+
+mutable struct _UIFrameReqTable
+    keys::Vector{UInt}
+    req_now::Vector{Bool}
+    req_after_ms::Vector{Int32}
+    count::Int
+end
+
+const _UI_FRAME_REQ_TABLE = _UIFrameReqTable(
+    zeros(UInt, _SIDE_TABLE_INIT_CAP),
+    fill(false, _SIDE_TABLE_INIT_CAP),
+    fill(Int32(-1), _SIDE_TABLE_INIT_CAP),
+    0,
+)
+
+@inline function _ui_frame_req_find(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        tk == UInt(0) && return 0
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _ui_frame_req_grow!()::Nothing
+    t = _UI_FRAME_REQ_TABLE
+    old_keys = t.keys
+    old_now = t.req_now
+    old_after = t.req_after_ms
+    old_cap = length(old_keys)
+    new_cap = old_cap * 2
+    new_mask = new_cap - 1
+    new_keys = zeros(UInt, new_cap)
+    new_now = fill(false, new_cap)
+    new_after = fill(Int32(-1), new_cap)
+    @inbounds for i in 1:old_cap
+        k = old_keys[i]
+        k == UInt(0) && continue
+        idx0 = Int(k & UInt(new_mask))
+        while new_keys[idx0 + 1] != UInt(0)
+            idx0 = (idx0 + 1) & new_mask
+        end
+        new_keys[idx0 + 1] = k
+        new_now[idx0 + 1] = old_now[i]
+        new_after[idx0 + 1] = old_after[i]
+    end
+    t.keys = new_keys
+    t.req_now = new_now
+    t.req_after_ms = new_after
+    return nothing
+end
+
+function _ui_frame_req_slot!(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    if t.count * 4 >= length(t.keys) * 3
+        _ui_frame_req_grow!()
+    end
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        if tk == UInt(0)
+            keys[idx0 + 1] = k
+            t.req_now[idx0 + 1] = false
+            t.req_after_ms[idx0 + 1] = Int32(-1)
+            t.count += 1
+            return idx0 + 1
+        end
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _ui_frame_req_delete_at!(idx::Int)::Nothing
+    t = _UI_FRAME_REQ_TABLE
+    keys = t.keys
+    req_now = t.req_now
+    req_after_ms = t.req_after_ms
+    cap = length(keys)
+    mask = cap - 1
+    hole0 = idx - 1
+    curr0 = (hole0 + 1) & mask
+    @inbounds while true
+        tk = keys[curr0 + 1]
+        tk == UInt(0) && break
+        if _side_table_should_shift(hole0, curr0, tk, mask)
+            keys[hole0 + 1] = tk
+            req_now[hole0 + 1] = req_now[curr0 + 1]
+            req_after_ms[hole0 + 1] = req_after_ms[curr0 + 1]
+            hole0 = curr0
+        end
+        curr0 = (curr0 + 1) & mask
+    end
+    @inbounds begin
+        keys[hole0 + 1] = UInt(0)
+        req_now[hole0 + 1] = false
+        req_after_ms[hole0 + 1] = Int32(-1)
+    end
+    t.count -= 1
+    return nothing
+end
+
+@inline function _ui_frame_req_reset!(ui::UIContext)::Nothing
+    idx = _ui_frame_req_find(_side_key(ui))
+    idx > 0 && _ui_frame_req_delete_at!(idx)
+    return nothing
+end
+
+@inline function _ui_frame_req_now(ui::UIContext)::Bool
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_now[idx]) : false
+end
+
+@inline function _ui_frame_req_after_ms(ui::UIContext)::Int32
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_after_ms[idx]) : Int32(-1)
 end
 
 @inline function _inset_rect(r::Rect, e::Edges)::Rect
