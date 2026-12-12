@@ -303,7 +303,9 @@ end
 end
 
 @testset "SDF font atlas HiDPI small-text invariants (#46)" begin
-    atlas = load_sdf_font(default_system_font_path(); use_cache = false)
+    fp = normpath(joinpath(@__DIR__, "..", "assets", "fonts", "DejaVuSans.ttf"))
+    mp = normpath(joinpath(@__DIR__, "..", "assets", "fonts", "DejaVuSansMono.ttf"))
+    atlas = load_sdf_font(fp; mono_path = mp, bold_path = fp, use_cache = false)
     @test atlas.loaded
     @test atlas.base_px == 40.0f0
     @test atlas.spread_px == 8.0f0
@@ -311,60 +313,157 @@ end
     @test atlas.height == Int32(1536)
     @test length(atlas.pixels) == 1536 * 1536
 
-    # Packing & dynamic headroom: zero non-space glyphs dropped and <50% vertical usage.
-    dropped = count(m -> !m.valid && m.advance == 0.0f0, atlas.metrics)
-    @test dropped == 0
-    used_y = Int(atlas.cache.pen_y) + Int(atlas.cache.row_h)
-    @test used_y > 0 && used_y < Int(atlas.height) ÷ 2
+    # Printable non-space ASCII (33..126) completeness and public-metric packing headroom.
+    for cp in 33:126
+        m = glyph_metric(atlas, UInt8(cp), UInt8(0))
+        @test m.valid
+    end
+    valid_ms = [m for m in atlas.metrics if m.valid]
+    used_y = maximum(Int(m.py + m.ph) for m in valid_ms)
+    @test used_y > 0 && used_y <= 660
+    mean_w = sum(Int(m.pw) for m in valid_ms) / length(valid_ms)
+    mean_h = sum(Int(m.ph) for m in valid_ms) / length(valid_ms)
+    rem_slots = floor(Int, Int(atlas.width) / (mean_w + 3)) * floor(Int, (Int(atlas.height) - used_y - 3) / (mean_h + 3))
+    @test rem_slots >= Strata.DYN_GLYPH_CAP
 
-    # Outer-border isolation: no bilinear bleed across pad=3 between adjacent glyphs.
+    # Padding & outer-border isolation: exact 3 px inter-glyph/shelf gaps, zero unoccupied 1 px ring, edge <= 16.
+    by_shelf = Dict{Int, Vector{GlyphMetric}}()
+    for m in valid_ms
+        push!(get!(by_shelf, Int(m.py), GlyphMetric[]), m)
+    end
+    min_xgap = typemax(Int)
+    for (_, ms) in by_shelf
+        sort!(ms; by = m -> m.px)
+        for i in 1:(length(ms) - 1)
+            min_xgap = min(min_xgap, Int(ms[i + 1].px) - Int(ms[i].px + ms[i].pw))
+        end
+    end
+    shelf_ys = sort!(collect(keys(by_shelf)))
+    min_ygap = typemax(Int)
+    for i in 1:(length(shelf_ys) - 1)
+        y1 = maximum(Int(m.py + m.ph) for m in by_shelf[shelf_ys[i]])
+        min_ygap = min(min_ygap, shelf_ys[i + 1] - y1)
+    end
+    @test min_xgap == 3
+    @test min_ygap == 3
+
     aw = Int(atlas.width)
-    max_border = 0
-    for m in atlas.metrics
-        m.valid || continue
+    ah = Int(atlas.height)
+    ring_max = 0
+    edge_max = 0
+    for m in valid_ms
         x0 = Int(m.px); y0 = Int(m.py); x1 = x0 + Int(m.pw) - 1; y1 = y0 + Int(m.ph) - 1
         for x in x0:x1
-            max_border = max(max_border, Int(atlas.pixels[y0 * aw + x + 1]), Int(atlas.pixels[y1 * aw + x + 1]))
+            edge_max = max(edge_max, Int(atlas.pixels[y0 * aw + x + 1]), Int(atlas.pixels[y1 * aw + x + 1]))
+            y0 > 0 && (ring_max = max(ring_max, Int(atlas.pixels[(y0 - 1) * aw + x + 1])))
+            y1 + 1 < ah && (ring_max = max(ring_max, Int(atlas.pixels[(y1 + 1) * aw + x + 1])))
         end
         for y in y0:y1
-            max_border = max(max_border, Int(atlas.pixels[y * aw + x0 + 1]), Int(atlas.pixels[y * aw + x1 + 1]))
+            edge_max = max(edge_max, Int(atlas.pixels[y * aw + x0 + 1]), Int(atlas.pixels[y * aw + x1 + 1]))
+            x0 > 0 && (ring_max = max(ring_max, Int(atlas.pixels[y * aw + (x0 - 1) + 1])))
+            x1 + 1 < aw && (ring_max = max(ring_max, Int(atlas.pixels[y * aw + (x1 + 1) + 1])))
         end
     end
-    @test max_border < 64
+    @test ring_max == 0
+    @test edge_max <= 16
 
-    # HiDPI small-text rendering sharpness across 12-16 px logical @ 125%-200% (15-32 px physical).
-    fb = Framebuffer(200, 48)
-    list = DrawList(256)
+    # Small-text sharpness evaluation across 12-16 px logical @ 100%-200% (12-32 px physical) vs FreeType unhinted reference.
+    function _render_ft_unhinted(font_path::String, ch::Char, px_size::Int, W::Int, H::Int, ox::Int, by::Int)
+        buf = zeros(Float32, W * H)
+        pr = Strata._FT_NULL_PROCS
+        lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
+        Strata._ft_init(pr, lib_ref)
+        ft_lib = lib_ref[]
+        bytes, _ = Strata.read_regular_file(font_path, Strata.FONT_MAX_FILE_BYTES)
+        face_ref = Ref{Ptr{Cvoid}}(C_NULL)
+        GC.@preserve bytes begin
+            Strata._ft_new_memory_face(pr, ft_lib, bytes, face_ref)
+            face = face_ref[]
+            Strata._ft_set_pixel_sizes(pr, face, px_size)
+            Strata._ft_load_char(pr, face, UInt32(ch), Strata.FT_LOAD_NO_BITMAP | Int32(2))
+            slot = unsafe_load(Ptr{Ptr{Cvoid}}(face + Strata.FT_FACE_GLYPH_OFFSET))
+            Strata._ft_render_glyph(pr, slot, Strata.FT_RENDER_MODE_NORMAL)
+            bl = Int(unsafe_load(Ptr{Cint}(slot + Strata.FT_GLYPH_BITMAP_LEFT_OFFSET)))
+            bt = Int(unsafe_load(Ptr{Cint}(slot + Strata.FT_GLYPH_BITMAP_TOP_OFFSET)))
+            bm = slot + Strata.FT_GLYPH_BITMAP_OFFSET
+            rows = Int(unsafe_load(Ptr{Cuint}(bm + Strata.FT_BITMAP_ROWS_OFFSET)))
+            bw = Int(unsafe_load(Ptr{Cuint}(bm + Strata.FT_BITMAP_WIDTH_OFFSET)))
+            pitch = Int(unsafe_load(Ptr{Cint}(bm + Strata.FT_BITMAP_PITCH_OFFSET)))
+            pbuf = unsafe_load(Ptr{Ptr{UInt8}}(bm + Strata.FT_BITMAP_BUFFER_OFFSET))
+            gx = ox + bl; gy = by - bt
+            if pbuf != C_NULL && bw > 0 && rows > 0
+                for r in 0:(rows - 1), c in 0:(bw - 1)
+                    px = gx + c; py = gy + r
+                    if 0 <= px < W && 0 <= py < H
+                        buf[py * W + px + 1] = Float32(unsafe_load(pbuf + r * abs(pitch) + c)) / 255.0f0
+                    end
+                end
+            end
+            Strata._ft_done_face(pr, face)
+        end
+        Strata._ft_done(pr, ft_lib)
+        return buf
+    end
+
+    function _shift_rmse(pix::Vector{UInt32}, ref::Vector{Float32}, W::Int, H::Int)
+        best = Inf
+        for dy in -1:1, dx in -1:1
+            sq = 0.0; n = 0
+            for y in 2:(H - 1), x in 2:(W - 1)
+                v = Float32(pix[(y - 1) * W + x] & 0xff) / 255.0f0
+                r = ref[(y - 1 + dy) * W + (x + dx)]
+                if v > 0.0f0 || r > 0.0f0
+                    d = Float64(v - r)
+                    sq += d * d; n += 1
+                end
+            end
+            rm = sqrt(sq / max(n, 1))
+            rm < best && (best = rm)
+        end
+        return best
+    end
+
+    glyphs = collect("Haeigmnrsw01358")
+    sizes = (12, 15, 18, 20, 21, 24, 28, 32)
+    W = 64; H = 64; ox = 16; by = 48
+    fb = Framebuffer(W, H)
+    list = DrawList(16)
     bg = rgba(0, 0, 0)
     fg = rgba(255, 255, 255)
-    for sz in (15.0f0, 18.0f0, 21.0f0, 24.0f0, 32.0f0)
-        reset!(list)
-        draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", sz, fg)
-        clear!(fb, bg)
-        execute!(fb, list, atlas)
-        lum = [Int(p & 0xff) for p in fb.pixels]
-        @test count(>=(240), lum) > 0
-        @test count(v -> 0 < v < 240, lum) > 0
-    end
-    reset!(list)
-    draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", 18.0f0, fg)
-    clear!(fb, bg)
-    execute!(fb, list, atlas)
-    @test (@allocated execute!(fb, list, atlas)) == 0
-
-    gl = gl_create_backend("SDF HiDPI #46", 200, 48, atlas; vsync = false, hidden = true)
+    gl = gl_create_backend("SDF HiDPI #46", W, H, atlas; vsync = false, hidden = true)
     try
-        gl_pix = Vector{UInt32}(undef, Int(gl.drawable_width) * Int(gl.drawable_height))
-        for sz in (15.0f0, 32.0f0)
-            reset!(list)
-            draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", sz, fg)
-            execute!(gl, list, bg)
-            gl_finish!(gl)
-            @test gl_read_framebuffer!(gl, gl_pix)
-            lum = [Int(p & 0xff) for p in gl_pix]
-            @test count(>=(240), lum) > 0
-            @test count(v -> 0 < v < 240, lum) > 0
+        gl_pix = Vector{UInt32}(undef, W * H)
+        for sz in sizes
+            cpu_r = 0.0; gl_r = 0.0; cpu_s = 0.0; gl_s = 0.0
+            for ch in glyphs
+                ref = _render_ft_unhinted(fp, ch, sz, W, H, ox, by)
+                reset!(list)
+                draw!(list, SDFGlyph(Float32(ox), Float32(by), Float32(sz), UInt8(ch), UInt8(0)), Fill(fg))
+
+                clear!(fb, bg)
+                execute!(fb, list, atlas)
+                cpu_r += _shift_rmse(fb.pixels, ref, W, H)
+                nlit = count(p -> (p & 0xff) > 5, fb.pixels)
+                cpu_s += count(p -> (p & 0xff) >= 240, fb.pixels) / max(nlit, 1)
+
+                execute!(gl, list, bg)
+                gl_finish!(gl)
+                @test gl_read_framebuffer!(gl, gl_pix)
+                gl_r += _shift_rmse(gl_pix, ref, W, H)
+                glit = count(p -> (p & 0xff) > 5, gl_pix)
+                gl_s += count(p -> (p & 0xff) >= 240, gl_pix) / max(glit, 1)
+            end
+            ng = length(glyphs)
+            @test (cpu_r / ng) < 0.16
+            @test (gl_r / ng) < 0.18
+            if sz >= 18
+                @test (cpu_s / ng) >= 0.20
+                @test (gl_s / ng) >= 0.35
+            elseif sz == 15
+                @test (gl_s / ng) >= 0.25
+            end
         end
+        @test (@allocated execute!(fb, list, atlas)) == 0
         @test (@allocated execute!(gl, list, bg)) == 0
     finally
         gl_destroy!(gl)
