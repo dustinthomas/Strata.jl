@@ -84,13 +84,14 @@ mutable struct AppMetrics
     rss_mib::Float32
     dpi_scale::Float32
     frame_count::Int64
+    skipped_frames::Int64
     rss_acc::Float32
     statm_buf::Vector{UInt8}
 end
 
 function AppMetrics()
     buf = zeros(UInt8, 64)
-    return AppMetrics(60.0f0, 0.0f0, Int32(0), app_sample_rss_mib!(buf), 1.0f0, Int64(0), 0.0f0, buf)
+    return AppMetrics(60.0f0, 0.0f0, Int32(0), app_sample_rss_mib!(buf), 1.0f0, Int64(0), Int64(0), 0.0f0, buf)
 end
 
 """
@@ -546,6 +547,69 @@ function _run_app_headless_gl!(state::S, render_fn::F, step_fn::G, cfg::AppConfi
     return Cint(0)
 end
 
+const _IDLE_WAIT_MS            = Int32(100)
+const _HIDDEN_WAIT_MS          = Int32(100)
+const _NO_VSYNC_FLOOR_MS       = Int32(16)
+const _VISIBILITY_RESYNC_EVERY = Int32(16)
+
+@inline function _dev_server_cap_ms(srv::DevServer)::Int32
+    !srv.active && return Int32(-1)
+    return io_is_open(srv.client) ? Int32(8) : Int32(16)
+end
+
+@inline function _frame_wait_ms(;
+    idle_wait::Bool,
+    vsync::Bool,
+    hidden::Bool,
+    req_now::Bool,
+    req_after_ms::Int32 = Int32(-1),
+    dev_cap_ms::Int32 = Int32(-1),
+    idle_ms::Int32 = _IDLE_WAIT_MS,
+)::Int32
+    w = if hidden
+        _HIDDEN_WAIT_MS
+    elseif !idle_wait
+        Int32(0)
+    elseif req_now || req_after_ms == Int32(0)
+        vsync ? Int32(0) : _NO_VSYNC_FLOOR_MS
+    elseif req_after_ms > Int32(0)
+        base = min(idle_ms, req_after_ms)
+        vsync ? base : max(base, min(idle_ms, _NO_VSYNC_FLOOR_MS))
+    else
+        idle_ms
+    end
+    return dev_cap_ms >= Int32(0) ? min(w, dev_cap_ms) : w
+end
+
+function _wm_frame_wait_ms(wm::WindowManager, idle_wait::Bool;
+                           dev_cap_ms::Int32 = Int32(-1),
+                           extra_req_now::Bool = false,
+                           idle_ms::Int32 = _IDLE_WAIT_MS)::Int32
+    any_visible = false
+    any_req_now = extra_req_now
+    min_after_ms = Int32(-1)
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open || continue
+        _input_window_obscured(w.input) && continue
+        any_visible = true
+        ui_needs_redraw(w.ui) && (any_req_now = true)
+        req_ms = w.ui.frame_req_after_ms
+        if req_ms >= Int32(0) && (min_after_ms < Int32(0) || req_ms < min_after_ms)
+            min_after_ms = req_ms
+        end
+    end
+    return _frame_wait_ms(;
+        idle_wait = idle_wait,
+        vsync = wm.vsync,
+        hidden = !any_visible,
+        req_now = any_req_now,
+        req_after_ms = min_after_ms,
+        dev_cap_ms = dev_cap_ms,
+        idle_ms = idle_ms,
+    )
+end
+
 function _app_wm_step_inspector!(wm::WindowManager, mw::ManagedWindow, insp_tag::WidgetID)::Nothing
     if mw.input.last_key == KEY_D && (mw.input.key_mod & (MOD_CTRL | MOD_SHIFT)) == (MOD_CTRL | MOD_SHIFT)
         cur_insp = wm_find_by_tag(wm, insp_tag)
@@ -564,11 +628,103 @@ function _app_wm_step_inspector!(wm::WindowManager, mw::ManagedWindow, insp_tag:
         if iw.input.close_requested
             wm_close_window!(wm, iidx)
             mw.ui.dev.show_hud = true
-        else
+        elseif !_input_window_obscured(iw.input)
             redock = dev_render_inspector_window!(iw.list, mw.ui, iw.ui, Float32(iw.width), Float32(iw.height))
             wm_present_window!(wm, iidx, iw.ui.theme.bg)
             redock && (wm_close_window!(wm, iidx); mw.ui.dev.show_hud = true)
         end
+    end
+    return nothing
+end
+
+function _run_app_wm_loop!(wm::WindowManager, pidx::Int32, state::S, render_fn::F, step_fn::G,
+                           cfg::AppConfig, metrics::AppMetrics, base_theme::Theme, dev_ui::UIContext,
+                           use_srv::Bool, srv::DevServer, cap_pix::Vector{UInt32},
+                           cursor_cache::SDLCursorCache, insp_tag::WidgetID,
+                           dev_slot_scene::D = nothing;
+                           max_iters::Int64 = Int64(-1),
+                           on_iter::H = nothing)::Nothing where {S, F, G, D, H}
+    mw = wm.windows[pidx]
+    t_prev = time_ns()
+    first_frame = true
+    hidden_streak = Int32(0)
+    iter = Int64(0)
+
+    while !wm.quit_all && mw.open && !mw.input.quit && !mw.input.close_requested && (max_iters < Int64(0) || iter < max_iters)
+        dev_cap = use_srv ? _dev_server_cap_ms(srv) : Int32(-1)
+        wait_ms = first_frame ? Int32(0) : _wm_frame_wait_ms(wm, cfg.idle_wait; dev_cap_ms = dev_cap)
+        wm_poll_events!(wm; timeout_ms = wait_ms)
+        iter += Int64(1)
+        on_iter !== nothing && on_iter(iter, wait_ms, wm)
+        (wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested) && break
+
+        t_now = time_ns()
+        dt = wm.headless ? 0.016f0 : clamp(Float32((t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
+        t_prev = t_now
+        metrics.dpi_scale = mw.dpi_scale
+
+        use_srv && dev_server_poll!(srv, mw.ui)
+        use_srv && dev_slot_scene !== nothing && dev_server_consume_scene!(srv, dev_slot_scene)
+        w = Float32(mw.width)
+        h = Float32(mw.height)
+        obscured = _input_window_obscured(mw.input)
+        tr0 = time_ns()
+        if obscured
+            b = @allocated begin
+                app_in = dev_intercept_input!(mw.ui, mw.input)
+                _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
+                mw.ui.input = app_in
+                step_fn(state, app_in, dt, w, h)
+            end
+            if use_srv && srv.capture_requested
+                srv.capture_requested = false
+                dev_put_u16!(srv.tmp_payload, 1, UInt16(503))
+                dev_server_post_frame!(srv, DEV_MSG_ERR, srv.capture_req_id, srv.tmp_payload, 2)
+            end
+            metrics.alloc_bytes = Int32(b)
+            metrics.skipped_frames += Int64(1)
+            hidden_streak += Int32(1)
+            if hidden_streak >= _VISIBILITY_RESYNC_EVERY
+                wm_sync_visibility!(wm)
+                hidden_streak = Int32(0)
+            end
+        else
+            hidden_streak = Int32(0)
+            b = @allocated begin
+                app_in = dev_intercept_input!(mw.ui, mw.input)
+                _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
+                mw.ui.input = app_in
+                step_fn(state, app_in, dt, w, h)
+                render_fn(mw.list, state, mw.ui, w, h, metrics)
+                if mw.ui.dev.enabled
+                    emit_dev_overlay!(mw.list, mw.ui)
+                    hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
+                    dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
+                                            dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
+                end
+            end
+            if use_srv && srv.capture_requested
+                if cfg.backend == BACKEND_GL && _gl_is_live(wm.gl)
+                    _app_handle_capture_gl!(srv, wm.gl, cap_pix)
+                else
+                    _app_handle_capture!(srv, mw.fb)
+                end
+            end
+            wm_present_window!(wm, pidx, mw.ui.theme.bg)
+            !wm.headless && sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
+            metrics.alloc_bytes = Int32(b)
+            metrics.frame_count += Int64(1)
+        end
+        _app_wm_step_inspector!(wm, mw, insp_tag)
+
+        metrics.render_ms = Float32((time_ns() - tr0) * 1e-6)
+        metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
+        metrics.rss_acc += dt
+        if metrics.rss_acc >= 0.5f0
+            metrics.rss_mib = app_sample_rss_mib!(metrics.statm_buf)
+            metrics.rss_acc = 0.0f0
+        end
+        first_frame = false
     end
     return nothing
 end
@@ -589,59 +745,10 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
     cap_pix = use_srv ? Vector{UInt32}(undef, max(cfg.width * cfg.height, 1)) : UInt32[]
     cursor_cache = SDLCursorCache()
     insp_tag = widget_id("app_dev_insp")
-    t_prev = time_ns()
 
-    while !wm.quit_all && mw.open && !mw.input.quit && !mw.input.close_requested
-        base_wait = cfg.idle_wait ? Int32(100) : Int32(0)
-        ui_needs_redraw(mw.ui) && (base_wait = min(base_wait, Int32(16)))
-        wait_ms = use_srv ? dev_server_wait_cap_ms(srv, base_wait) : base_wait
-        wm_poll_events!(wm; timeout_ms = wait_ms)
-        (wm.quit_all || !mw.open || mw.input.quit || mw.input.close_requested) && break
+    _run_app_wm_loop!(wm, pidx, state, render_fn, step_fn, cfg, metrics, base_theme, dev_ui,
+                      use_srv, srv, cap_pix, cursor_cache, insp_tag, dev_slot_scene)
 
-        t_now = time_ns()
-        dt = clamp(Float32((t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
-        t_prev = t_now
-        metrics.dpi_scale = mw.dpi_scale
-
-        use_srv && dev_server_poll!(srv, mw.ui)
-        use_srv && dev_slot_scene !== nothing && dev_server_consume_scene!(srv, dev_slot_scene)
-        w = Float32(mw.width)
-        h = Float32(mw.height)
-        tr0 = time_ns()
-        b = @allocated begin
-            app_in = dev_intercept_input!(mw.ui, mw.input)
-            _apply_ui_zoom!(mw.ui, base_theme, app_in) && (app_in.last_key = Int32(0))
-            mw.ui.input = app_in
-            step_fn(state, app_in, dt, w, h)
-            render_fn(mw.list, state, mw.ui, w, h, metrics)
-            if mw.ui.dev.enabled
-                emit_dev_overlay!(mw.list, mw.ui)
-                hud_r = emit_dev_hud!(mw.list, mw.ui, dev_ui)
-                dev_update_interaction!(mw.ui, mw.input; hud_rect = hud_r,
-                                        dev_ui_focused = dev_ui.focus.focused_id != WIDGET_ID_NONE)
-            end
-        end
-        if use_srv && srv.capture_requested
-            if cfg.backend == BACKEND_GL && _gl_is_live(wm.gl)
-                _app_handle_capture_gl!(srv, wm.gl, cap_pix)
-            else
-                _app_handle_capture!(srv, mw.fb)
-            end
-        end
-        wm_present_window!(wm, pidx, mw.ui.theme.bg)
-        sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
-        _app_wm_step_inspector!(wm, mw, insp_tag)
-
-        metrics.render_ms = Float32((time_ns() - tr0) * 1e-6)
-        metrics.fps = metrics.fps * 0.9f0 + (1.0f0 / dt) * 0.1f0
-        metrics.alloc_bytes = Int32(b)
-        metrics.frame_count += Int64(1)
-        metrics.rss_acc += dt
-        if metrics.rss_acc >= 0.5f0
-            metrics.rss_mib = app_sample_rss_mib!(metrics.statm_buf)
-            metrics.rss_acc = 0.0f0
-        end
-    end
     use_srv && dev_server_stop!(srv)
     sdl_destroy_cursors!(cursor_cache)
     wm_destroy!(wm)
@@ -731,8 +838,8 @@ function LiveHandle(metrics::AppMetrics)::LiveHandle
     )
 end
 
-@inline function _live_poll_timeout_ms()::Int32
-    return Int32(0)
+@inline function _live_poll_timeout_ms(desired_wait_ms::Int32 = Int32(0))::Int32
+    return desired_wait_ms > Int32(0) ? Int32(0) : Int32(0)
 end
 
 @inline function _live_stop_requested(h::LiveHandle, wm::WindowManager, mw::ManagedWindow)::Bool
@@ -826,7 +933,8 @@ function _live_task!(h::LiveHandle, state, render_fn, step_fn, cfg::AppConfig, b
         t_prev = time_ns()
         while h.frame[] < max_frames
             _live_stop_requested(h, wm, mw) && break
-            h.poll_timeout_ms = _live_poll_timeout_ms()
+            desired_wait = _wm_frame_wait_ms(wm, cfg.idle_wait)
+            h.poll_timeout_ms = _live_poll_timeout_ms(desired_wait)
             wm_poll_events!(wm; timeout_ms = h.poll_timeout_ms)
             h.observed_poll_ms = wm.last_poll_timeout_ms
             _live_stop_requested(h, wm, mw) && break

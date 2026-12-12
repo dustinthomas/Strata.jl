@@ -1156,6 +1156,8 @@ mutable struct InputState
     close_requested::Bool
     window_focused::Bool
     display_changed::Bool
+    window_hidden::Bool
+    window_minimized::Bool
 end
 
 function InputState()
@@ -1166,9 +1168,11 @@ function InputState()
         zeros(UInt8, 256), Int32(0), false,
         false, false, false, false,
         zeros(UInt8, 512), Int32(0), 1.0f0,
-        false, true, false
+        false, true, false, false, false
     )
 end
+
+@inline _input_window_obscured(input::InputState)::Bool = input.window_hidden || input.window_minimized
 
 """
     reset_frame_input!(input::InputState)

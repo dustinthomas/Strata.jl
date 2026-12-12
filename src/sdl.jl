@@ -6,6 +6,7 @@ const SDL_INIT_VIDEO              = UInt32(0x00000020)
 const SDL_WINDOWPOS_CENTERED      = Cint(0x2FFF0000)
 const SDL_WINDOW_SHOWN            = UInt32(0x00000004)
 const SDL_WINDOW_RESIZABLE        = UInt32(0x00000020)
+const SDL_WINDOW_MINIMIZED        = UInt32(0x00000040)
 const SDL_WINDOW_ALLOW_HIGHDPI    = UInt32(0x00002000)
 const SDL_RENDERER_SOFTWARE       = UInt32(0x00000001)
 const SDL_RENDERER_ACCELERATED    = UInt32(0x00000002)
@@ -198,6 +199,14 @@ function _sdl_query_gl_dpi_scale(win::Ptr{Cvoid}, width::Int32)::Float32
           (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), win, dw_ref, dh_ref)
     dw = Int32(dw_ref[])
     return dw > Int32(0) ? max(Float32(dw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
+end
+
+@inline function _sdl_sync_window_visibility!(sdl_win::Ptr{Cvoid}, input::InputState)::Nothing
+    sdl_win == C_NULL && return nothing
+    flags = @_sdl_ccall(:SDL_GetWindowFlags, UInt32, (Ptr{Cvoid},), sdl_win)
+    input.window_hidden = (flags & SDL_WINDOW_HIDDEN) != UInt32(0)
+    input.window_minimized = (flags & SDL_WINDOW_MINIMIZED) != UInt32(0)
+    return nothing
 end
 
 """
