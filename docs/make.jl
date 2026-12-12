@@ -36,6 +36,7 @@ makedocs(
             "Getting Started" => "getting_started.md",
             "Live Editing from the REPL" => "guides/live_editing.md",
             "Windows Setup" => "windows_setup.md",
+            "Windows Standalone Demos" => "windows_demos.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
             "Glassmorphism" => "guides/glassmorphism.md",
             "GPU Command Export" => "guides/gpu_command_export.md",

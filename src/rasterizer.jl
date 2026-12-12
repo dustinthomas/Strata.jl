@@ -1305,13 +1305,84 @@ const _EMPTY_TEXTURES = Texture2D[]
     return nothing
 end
 
+@inline function _cpu_valid_scale(s::Float32)::Float32
+    return (isfinite(s) && s > 0.0f0) ? s : 1.0f0
+end
+
+@inline function _scale_cmd(cmd::DrawCommand, sx::Float32, sy::Float32)::DrawCommand
+    k = cmd.kind
+    s = 0.5f0 * (sx + sy)
+    if k == CMD_FILL_RECT || k == CMD_IMAGE_QUAD || k == CMD_SPRITE_QUAD || k == CMD_SET_CLIP
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4, cmd.p5, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_RECT || k == CMD_FILL_ROUNDED_RECT || k == CMD_BLUR_BACKDROP
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_ROUNDED_RECT
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * s, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_SET_ROUNDED_CLIP
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * s, cmd.p5, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_FILL_CIRCLE
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * s, cmd.p3,
+                           cmd.p4, cmd.p5, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_CIRCLE
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * s, cmd.p3,
+                           cmd.p4, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_LINE
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_FILL_TRIANGLE
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * sx, cmd.p5 * sy, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_TRIANGLE
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * sx, cmd.p5 * sy, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_GLYPH || k == CMD_SDF_GLYPH
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2, cmd.p3,
+                           cmd.p4, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_FILL_GRADIENT_RECT
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * s, cmd.p5, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_STROKE_GRADIENT_ROUNDED_RECT
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * s, cmd.p5, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_DROP_SHADOW || k == CMD_GLOW_RECT
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * s, cmd.p5 * s, cmd.aux * s, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    elseif k == CMD_SCROLL_HINT
+        return DrawCommand(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.p4 * sx, cmd.p5 * sy, cmd.aux, cmd.color, k, cmd.extra, cmd._pad1, cmd._pad2)
+    else
+        return cmd
+    end
+end
+
+@inline function _dispatch_cmd_scaled!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
+                                       textures::Vector{Texture2D}, tex_count::Int32,
+                                       sx::Float32, sy::Float32)::Nothing
+    if cmd.kind == CMD_DROP_SHADOW
+        s = 0.5f0 * (sx + sy)
+        _rasterize_shadow!(fb, cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
+                           cmd.aux * s, cmd.p4 * s, cmd.p5 * s,
+                           _unpack_i8_px(cmd._pad1) * sx, _unpack_i8_px(cmd._pad2) * sy,
+                           cmd.color, (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00)
+        return nothing
+    end
+    return _dispatch_cmd!(fb, _scale_cmd(cmd, sx, sy), atlas, textures, tex_count)
+end
+
 """
     execute!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas)
+    execute!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, scale_x::Float32, scale_y::Float32)
     execute!(fb::Framebuffer, list::DrawList)
     execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(11, 17, 32))
 
 Execute all commands in `list` on the CPU [`Framebuffer`](@ref) or OpenGL 3.3 [`GLBackend`](@ref)
 (`0 B/frame` steady-state allocation). See also [`execute_tiled!`](@ref).
+The 5-argument CPU overload scales logical `DrawList` coordinates by `(scale_x, scale_y)` into
+physical framebuffer pixels (with `1.0f0` fast-pathing byte-identically to the 3-argument method).
 
 On CPU and Tiled CPU, `CMD_SET_ROUNDED_CLIP` applies bounding-box scissor clipping only
 (corners are not masked, deliberately deterministic per ADR-0015 D5/D7). Nesting: the
@@ -1348,6 +1419,51 @@ function execute!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas)::Nothing
             fb.clip = full_clip
         else
             _dispatch_cmd!(fb, cmd, atlas, texs, tc)
+        end
+    end
+    return nothing
+end
+
+function execute!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas,
+                  scale_x::Float32, scale_y::Float32)::Nothing
+    sx = _cpu_valid_scale(scale_x)
+    sy = _cpu_valid_scale(scale_y)
+    if sx == 1.0f0 && sy == 1.0f0
+        return execute!(fb, list, atlas)
+    end
+    n = Int(list.count)
+    cmds = list.commands
+    texs = list.textures
+    tc = list.tex_count
+    full_clip = ClipRect(Int32(0), Int32(0), fb.width, fb.height)
+    rect_clip = fb.clip
+    rclip = full_clip
+    has_rclip = false
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        k = cmd.kind
+        if k == CMD_SET_CLIP
+            cx = cmd.p0 * sx
+            cy = cmd.p1 * sy
+            cw = cmd.p2 * sx
+            ch = cmd.p3 * sy
+            x0 = clamp(unsafe_trunc(Int32, floor(cx)), Int32(0), fb.width)
+            y0 = clamp(unsafe_trunc(Int32, floor(cy)), Int32(0), fb.height)
+            x1 = clamp(unsafe_trunc(Int32, ceil(cx + cw)), x0, fb.width)
+            y1 = clamp(unsafe_trunc(Int32, ceil(cy + ch)), y0, fb.height)
+            rect_clip = ClipRect(x0, y0, x1, y1)
+            fb.clip = has_rclip ? _intersect_clip(rect_clip, rclip) : rect_clip
+        elseif k == CMD_SET_ROUNDED_CLIP
+            rclip = _rounded_clip_bbox(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy, fb.width, fb.height)
+            has_rclip = true
+            fb.clip = _intersect_clip(rect_clip, rclip)
+        elseif k == CMD_RESET_CLIP
+            rect_clip = full_clip
+            rclip = full_clip
+            has_rclip = false
+            fb.clip = full_clip
+        else
+            _dispatch_cmd_scaled!(fb, cmd, atlas, texs, tc, sx, sy)
         end
     end
     return nothing

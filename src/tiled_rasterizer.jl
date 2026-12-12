@@ -119,6 +119,30 @@ end
     end
 end
 
+@inline function _cmd_y_bounds_scaled(cmd::DrawCommand, atlas::SDFFontAtlas, fb_h::Int32,
+                                      sx::Float32, sy::Float32)::Tuple{Int32, Int32}
+    if cmd.kind == CMD_DROP_SHADOW
+        s = 0.5f0 * (sx + sy)
+        p0 = cmd.p0 * sx; p1 = cmd.p1 * sy; p2 = cmd.p2 * sx; p3 = cmd.p3 * sy
+        p4 = cmd.p4 * s;  p5 = cmd.p5 * s
+        (!isfinite(p0) || !isfinite(p1) || !isfinite(p2) || !isfinite(p3) ||
+         p2 <= 0.0f0 || p3 <= 0.0f0 || !isfinite(p0 + p2) || !isfinite(p1 + p3)) &&
+            return (Int32(0), Int32(0))
+        sp = isfinite(p5) ? p5 : 0.0f0
+        shx = p2 * 0.5f0 + sp
+        shy = p3 * 0.5f0 + sp
+        (!isfinite(shx) || !isfinite(shy) || shx <= 0.0f0 || shy <= 0.0f0) && return (Int32(0), Int32(0))
+        dy = _unpack_i8_px(cmd._pad2) * sy
+        scy = p1 + p3 * 0.5f0 + dy
+        !isfinite(scy) && return (Int32(0), Int32(0))
+        sigma = max(_glass_mag(p4) * 0.5f0, 1.0f-3)
+        pad = 3.0f0 * sigma + 1.0f0
+        return (_clamp_i32_floor_inf(scy - shy - pad, Int32(0), fb_h),
+                _clamp_i32_ceil_inf(scy + shy + pad, Int32(0), fb_h))
+    end
+    return _cmd_y_bounds(_scale_cmd(cmd, sx, sy), atlas, fb_h)
+end
+
 function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
                           cmd_y0::Vector{Int32}, cmd_y1::Vector{Int32},
                           n::Int, ty0::Int32, ty1::Int32, atlas::SDFFontAtlas,
@@ -162,12 +186,62 @@ function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
     return nothing
 end
 
+function _rasterize_tile_scaled!(vfb::Framebuffer, cmds::Vector{DrawCommand},
+                                 cmd_y0::Vector{Int32}, cmd_y1::Vector{Int32},
+                                 n::Int, ty0::Int32, ty1::Int32, atlas::SDFFontAtlas,
+                                 textures::Vector{Texture2D}, tex_count::Int32,
+                                 sx::Float32, sy::Float32)::Nothing
+    tile_clip = ClipRect(Int32(0), ty0, vfb.width, ty1)
+    full_clip = ClipRect(Int32(0), Int32(0), vfb.width, vfb.height)
+    rect_clip = full_clip
+    rclip = full_clip
+    has_rclip = false
+    vfb.clip = tile_clip
+
+    @inbounds for i in 1:n
+        cmd = cmds[i]
+        k = cmd.kind
+        if k == CMD_SET_CLIP
+            cx = cmd.p0 * sx
+            cy = cmd.p1 * sy
+            cw = cmd.p2 * sx
+            ch = cmd.p3 * sy
+            x0 = clamp(unsafe_trunc(Int32, floor(cx)), Int32(0), vfb.width)
+            y0 = clamp(unsafe_trunc(Int32, floor(cy)), Int32(0), vfb.height)
+            x1 = clamp(unsafe_trunc(Int32, ceil(cx + cw)), x0, vfb.width)
+            y1 = clamp(unsafe_trunc(Int32, ceil(cy + ch)), y0, vfb.height)
+            rect_clip = ClipRect(x0, y0, x1, y1)
+            eff = has_rclip ? _intersect_clip(rect_clip, rclip) : rect_clip
+            vfb.clip = _intersect_clip(eff, tile_clip)
+        elseif k == CMD_SET_ROUNDED_CLIP
+            rclip = _rounded_clip_bbox(cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy, vfb.width, vfb.height)
+            has_rclip = true
+            vfb.clip = _intersect_clip(_intersect_clip(rect_clip, rclip), tile_clip)
+        elseif k == CMD_RESET_CLIP
+            rect_clip = full_clip
+            rclip = full_clip
+            has_rclip = false
+            vfb.clip = tile_clip
+        else
+            if cmd_y1[i] <= ty0 || cmd_y0[i] >= ty1
+                continue
+            end
+            (vfb.clip.y0 >= vfb.clip.y1 || vfb.clip.x0 >= vfb.clip.x1) && continue
+            _dispatch_cmd_scaled!(vfb, cmd, atlas, textures, tex_count, sx, sy)
+        end
+    end
+    return nothing
+end
+
 """
     execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork)
+    execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork, scale_x::Float32, scale_y::Float32)
 
 Execute `list` into `fb` using horizontal cache tiles in `work` (`0 B/frame`).
 When Julia runs with multiple threads (`-t auto`), tiles execute in parallel with
 zero locks and pixel-for-pixel parity with [`execute!`](@ref).
+The 6-argument overload scales logical `DrawList` coordinates by `(scale_x, scale_y)` into
+physical framebuffer pixels (with `1.0f0` fast-pathing byte-identically to the 4-argument method).
 """
 function execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork)::Nothing
     n = Int(list.count)
@@ -213,6 +287,62 @@ function execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, wo
             ty1 = Int32(min(t * tile_h, Int(fb_h)))
             if ty0 < ty1
                 @inbounds _rasterize_tile!(views[t], cmds, cy0, cy1, n, ty0, ty1, atlas, texs, tc)
+            end
+        end
+    end
+    reset_clip!(fb)
+    return nothing
+end
+
+function execute_tiled!(fb::Framebuffer, list::DrawList, atlas::SDFFontAtlas, work::TileWork,
+                        scale_x::Float32, scale_y::Float32)::Nothing
+    sx = _cpu_valid_scale(scale_x)
+    sy = _cpu_valid_scale(scale_y)
+    if sx == 1.0f0 && sy == 1.0f0
+        return execute_tiled!(fb, list, atlas, work)
+    end
+    n = Int(list.count)
+    if length(work.cmd_y0) < n
+        resize!(work.cmd_y0, max(n, length(work.cmd_y0) * 2))
+        resize!(work.cmd_y1, length(work.cmd_y0))
+    end
+
+    cmds = list.commands
+    cy0 = work.cmd_y0
+    cy1 = work.cmd_y1
+    fb_h = fb.height
+    @inbounds for i in 1:n
+        y0, y1 = _cmd_y_bounds_scaled(cmds[i], atlas, fb_h, sx, sy)
+        cy0[i] = y0
+        cy1[i] = y1
+    end
+
+    nt = Int(work.ntiles)
+    views = work.fb_views
+    @inbounds for t in 1:nt
+        v = views[t]
+        v.pixels = fb.pixels
+        v.width = fb.width
+        v.height = fb.height
+    end
+
+    texs = list.textures
+    tc = list.tex_count
+    tile_h = cld(Int(fb_h), nt)
+    if Threads.nthreads() > 1
+        Threads.@threads :static for t in 1:nt
+            ty0 = Int32((t - 1) * tile_h)
+            ty1 = Int32(min(t * tile_h, Int(fb_h)))
+            if ty0 < ty1
+                @inbounds _rasterize_tile_scaled!(views[t], cmds, cy0, cy1, n, ty0, ty1, atlas, texs, tc, sx, sy)
+            end
+        end
+    else
+        for t in 1:nt
+            ty0 = Int32((t - 1) * tile_h)
+            ty1 = Int32(min(t * tile_h, Int(fb_h)))
+            if ty0 < ty1
+                @inbounds _rasterize_tile_scaled!(views[t], cmds, cy0, cy1, n, ty0, ty1, atlas, texs, tc, sx, sy)
             end
         end
     end
