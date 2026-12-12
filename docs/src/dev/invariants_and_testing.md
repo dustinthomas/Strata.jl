@@ -92,6 +92,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/ttf_atlas.jl`, `src/png_export.jl` | `test/test_png_cache.jl`, `test/runtests.jl` |
 | `src/rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `./run.sh app` |
 | `src/tiled_rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/layer_cache.jl` | `test/test_layer_cache.jl`, `./run.sh trim` |
 | `src/gl_backend.jl` | `test/runtests.jl` (tessellation, scissor batches, 0-alloc, `code_typed`) |
 | `src/gpu_shaders.jl`, `src/gpu_export.jl` | `test/test_gpu_export.jl` (ES 3.00/GL 3.30 parity, `SGCB` v1.0 format, round-trip, `0 B/frame`, `code_typed`) |
 | `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |

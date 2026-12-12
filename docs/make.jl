@@ -37,6 +37,7 @@ makedocs(
             "Layout & Widgets" => "guides/layout_and_widgets.md",
             "Glassmorphism" => "guides/glassmorphism.md",
             "GPU Command Export" => "guides/gpu_command_export.md",
+            "CPU Raster Layer Cache" => "guides/layer_cache.md",
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
