@@ -1877,4 +1877,271 @@ end
             end
         end
     end
+
+    @testset "Issues #7, #8, #10: SHM Hardening Regressions" begin
+        @testset "Issue #8: Validate ShmSpec in shm_create & shm_create_inmemory" begin
+            invalid_specs = [
+                # Exact issue #8 repro (negative table_cell_bytes)
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(8192), Int32(64), Int32(0),
+                        Int32(4), Int32(4), Int32(-100), Int32(0)),
+                # c17/hdr.jl cases
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(1024), Int32(64), Int32(0),
+                        Int32(1000), Int32(1000), Int32(-100), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(1024), Int32(64), Int32(0),
+                        Int32(1 << 30), Int32(1 << 30), Int32(12), Int32(4)),
+                # v1 invalid fields
+                ShmSpec(Int32(4), Int32(-1), Int32(16), Int32(8), Int32(8), Int32(512), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(300), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(512), Int32(12), Int32(0)),
+                # v2 invalid fields
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(4097), Int32(2), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(2), Int32(65), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(2), Int32(2), Int32(4), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(0), Int32(0), Int32(32), Int32(257)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(0), Int32(0), Int32(32), Int32(-1)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        typemax(Int32), typemax(Int32), typemax(Int32), typemax(Int32)),
+            ]
+            for (idx, bad) in enumerate(invalid_specs)
+                @test_throws ErrorException shm_create_inmemory(bad)
+                nm = Strata._shm_unique_name("invspec$(idx)")
+                @test_throws ErrorException shm_create(nm, bad)
+                if !Sys.iswindows()
+                    @test !isfile("/dev/shm" * nm)
+                end
+            end
+            # Valid v1-compat (0/0/0 trailing) & valid v2 still succeed
+            v1_compat = ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                                Int32(0), Int32(0), Int32(0), Int32(0))
+            h1, w1 = shm_create_inmemory(v1_compat)
+            shm_close!(w1); shm_close!(h1)
+        end
+
+        @testset "Issue #7: Table UTF-8 Boundary Truncation & Stale Cell Clearing" begin
+            # UTF-8 helper edge cases
+            @test Strata._shm_utf8_trunc_len("✓✓✓", 8) == 6
+            @test Strata._shm_utf8_trunc_len("😀😀😀", 9) == 8
+            @test Strata._shm_utf8_trunc_len("😀", 3) == 0
+            @test Strata._shm_utf8_trunc_len("ééééé", 9) == 8
+            @test Strata._shm_utf8_trunc_len("abcdefgh", 8) == 8
+            @test Strata._shm_utf8_trunc_len("", 8) == 0
+
+            # 8-byte cells: "✓✓✓" (9 B) -> "✓✓" (6 B, valid UTF-8)
+            spec8 = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8,
+                            table_rows = 4, table_cols = 3, table_cell_bytes = 8, rpc_slots = 1)
+            host, worker = shm_create_inmemory(spec8)
+            try
+                full = [
+                    "✓✓✓"   "ééééé" "abcdefgh";
+                    "r2c1"  "r2c2"  "r2c3";
+                    "r3c1"  "r3c2"  "old-valu";
+                    "r4c1"  "r4c2"  "r4c3"
+                ]
+                @test shm_publish_table!(worker, full)
+                c11 = shm_reader_table_cell(host, 1, 1)
+                @test c11 == "✓✓"
+                @test isvalid(c11)
+                @test ncodeunits(c11) == 6
+
+                c12 = shm_reader_table_cell(host, 1, 2)
+                @test c12 == "éééé"
+                @test isvalid(c12)
+                @test ncodeunits(c12) == 8
+                @test shm_reader_table_cell(host, 1, 3) == "abcdefgh"
+                @test shm_reader_table_cell(host, 3, 3) == "old-valu"
+
+                # Smaller 2x1 publish must clear all uncovered cells
+                small = reshape(["new-11", "new-21"], 2, 1)
+                @test shm_publish_table!(worker, small)
+                @test shm_reader_table_cell(host, 1, 1) == "new-11"
+                @test shm_reader_table_cell(host, 2, 1) == "new-21"
+                scratch = zeros(UInt8, 16)
+                for r in 1:4, c in 1:3
+                    (r <= 2 && c == 1) && continue
+                    @test shm_reader_table_cell(host, r, c) == ""
+                    @test shm_reader_table_cell!(scratch, host, r, c) == Int32(0)
+                end
+
+                # Empty 0x0 publish clears every cell
+                @test shm_publish_table!(worker, Matrix{String}(undef, 0, 0))
+                @test shm_reader_table_cell(host, 1, 1) == ""
+                @test shm_reader_table_cell(host, 2, 1) == ""
+
+                # 0-alloc & static dispatch checks
+                shm_publish_table!(worker, full)
+                @test (@allocated shm_publish_table!(worker, full)) == 0
+                @test (@allocated shm_reader_table_cell!(scratch, host, 1, 1)) == 0
+                if @isdefined(assert_zero_dynamic_dispatch)
+                    assert_zero_dynamic_dispatch(shm_publish_table!, (ShmBridge, Matrix{String}))
+                    assert_zero_dynamic_dispatch(shm_reader_table_cell!, (Vector{UInt8}, ShmBridge, Int, Int))
+                    assert_zero_dynamic_dispatch(shm_reader_table_cell, (ShmBridge, Int, Int))
+                    assert_zero_dynamic_dispatch(Strata._shm_utf8_trunc_len, (String, Int))
+                end
+            finally
+                shm_close!(worker)
+                shm_close!(host)
+            end
+
+            # 4-byte emoji truncation in 9-byte cell
+            spec9 = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8,
+                            table_rows = 1, table_cols = 1, table_cell_bytes = 9)
+            h9, w9 = shm_create_inmemory(spec9)
+            try
+                @test shm_publish_table!(w9, fill("😀😀😀", 1, 1))
+                c = shm_reader_table_cell(h9, 1, 1)
+                @test c == "😀😀"
+                @test isvalid(c)
+                @test ncodeunits(c) == 8
+            finally
+                shm_close!(w9)
+                shm_close!(h9)
+            end
+        end
+
+        @testset "Issue #10: Log Truncation/Rotation, Restart Backoff/Reset & Sysimage Workload" begin
+            mktempdir() do td
+                # 1. Log truncation to 0 bytes resets offset and resumes draining
+                lp = joinpath(td, "rot.log")
+                write(lp, "line1\nline2\n")
+                wp = ShmWorkerProcess(Int32(getpid()), "", lp, Int64(0), Int32(0))
+                lb = LogBuffer(16)
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(2)
+                @test wp.log_offset == Int64(12)
+
+                write(lp, "")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test wp.log_offset == Int64(0)
+
+                write(lp, "new1\n")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(3)
+                @test log_get_line(lb, 3) == "new1"
+
+                # 2. Rotation to shorter non-empty file flushes old partial and drains new lines immediately
+                open(lp, "a") do io
+                    write(io, "old_part")
+                end
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(3)
+                @test String(copy(wp.log_partial)) == "old_part"
+                @test wp.log_offset == Int64(13)
+
+                write(lp, "rotA\n")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(5)
+                @test log_get_line(lb, 4) == "old_part"
+                @test log_get_line(lb, 5) == "rotA"
+                @test wp.log_offset == Int64(5)
+            end
+
+            # 3. Deterministic exponential backoff & healthy reset window
+            dead_cmd = Sys.iswindows() ? "cmd /c exit 0" : "/bin/sh -c 'true'"
+            live_cmd = Sys.iswindows() ? "cmd /c \"ping -n 6 127.0.0.1 >NUL\"" : "exec sleep 10"
+            wp_b = ShmWorkerProcess(dead_cmd)
+            lb_b = LogBuffer(8)
+            t_ns = UInt64(1_000_000_000_000)
+            base_s = 0.5
+            max_s = 1.5
+            win_s = 10.0
+
+            function _wait_dead!(w)
+                t0 = time()
+                while Strata._shm_worker_alive(w) && (time() - t0) < 5.0
+                    sleep(0.01)
+                end
+                @test !Strata._shm_worker_alive(w)
+            end
+
+            try
+                # Initial launch: immediate, restarts=1, backoff_step=0
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(1)
+                @test wp_b.backoff_step == Int32(0)
+                _wait_dead!(wp_b)
+
+                # First crash recovery: immediate, restarts=2, arms base (0.5s)
+                t_ns += UInt64(10_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(2)
+                @test wp_b.backoff_step == Int32(1)
+                @test wp_b.next_restart_ns == t_ns + UInt64(500_000_000)
+                _wait_dead!(wp_b)
+
+                # Second crash before 0.5s elapses: held off
+                @test !Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns + UInt64(400_000_000))
+                @test wp_b.restarts == Int32(2)
+
+                # Once 0.5s elapses: restarts=3, arms 2*base (1.0s)
+                t_ns += UInt64(500_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(3)
+                @test wp_b.backoff_step == Int32(2)
+                @test wp_b.next_restart_ns == t_ns + UInt64(1_000_000_000)
+                _wait_dead!(wp_b)
+
+                # Third crash before 1.0s elapses: held off
+                @test !Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns + UInt64(900_000_000))
+                @test wp_b.restarts == Int32(3)
+
+                # Once 1.0s elapses: restarts=4, arms 4*base capped at max_s (1.5s)
+                t_ns += UInt64(1_000_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(4)
+                @test wp_b.backoff_step == Int32(3)
+                @test wp_b.next_restart_ns == t_ns + UInt64(1_500_000_000)
+                _wait_dead!(wp_b)
+            finally
+                Strata._shm_worker_close_handles!(wp_b)
+            end
+
+            # Healthy reset window: staying alive >= reset_window_s resets restarts & backoff
+            wp_r = ShmWorkerProcess(live_cmd)
+            try
+                @test Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_r.restarts == Int32(1)
+                # Poll while alive before window: restarts stays 1
+                @test !Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns + UInt64(5_000_000_000))
+                @test wp_r.restarts == Int32(1)
+                # Poll while alive after window (10s): restarts & backoff reset to 0
+                @test !Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns + UInt64(10_000_000_000))
+                @test wp_r.restarts == Int32(0)
+                @test wp_r.backoff_step == Int32(0)
+                @test wp_r.next_restart_ns == UInt64(0)
+            finally
+                if Sys.iswindows()
+                    if wp_r.win_process_handle != C_NULL
+                        ccall((:TerminateProcess, "kernel32.dll"), Cint, (Ptr{Cvoid}, UInt32), wp_r.win_process_handle, UInt32(1))
+                        ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), wp_r.win_process_handle, UInt32(5000))
+                    end
+                    Strata._shm_worker_close_handles!(wp_r)
+                elseif wp_r.pid > Int32(0)
+                    ccall(:kill, Cint, (Int32, Cint), wp_r.pid, Cint(9))
+                    ccall(:waitpid, Int32, (Int32, Ptr{Cint}, Cint), wp_r.pid, C_NULL, Cint(0))
+                end
+            end
+
+            # NaN / Inf / negative timing arguments do not throw
+            @test Strata._shm_secs_to_ns(NaN) == UInt64(0)
+            @test Strata._shm_secs_to_ns(-1.0) == UInt64(0)
+            @test Strata._shm_secs_to_ns(Inf) > UInt64(0)
+            wp_edge = ShmWorkerProcess(""; pid = Int32(0))
+            @test !shm_check_and_restart!(wp_edge, lb_b; max_restarts = 0, backoff_base_s = NaN, backoff_max_s = Inf, reset_window_s = -1.0)
+
+            if @isdefined(assert_zero_dynamic_dispatch)
+                assert_zero_dynamic_dispatch(Strata._shm_check_and_restart!, (ShmWorkerProcess, LogBuffer, Int, Nothing, Float64, Float64, Float64, UInt64))
+            end
+
+            # 4. Sysimage script covers ShmBridge v2 hot paths & precompile_execution_file
+            sys_txt = read(joinpath(@__DIR__, "..", "scripts", "build_shm_worker_sysimage.jl"), String)
+            for fn_tok in ("shm_publish_table!", "shm_reader_table_cell!", "shm_send_rpc!", "shm_rpc_progress", "shm_worker_update_rpc!", "precompile_execution_file")
+                @test occursin(fn_tok, sys_txt)
+            end
+        end
+    end
 end
