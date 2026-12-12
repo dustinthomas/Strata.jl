@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>DockSpace &amp; Tab Switching · Strata.jl</title><meta name="title" content="DockSpace &amp; Tab Switching · Strata.jl"/><meta property="og:title" content="DockSpace &amp; Tab Switching · Strata.jl"/><meta property="twitter:title" content="DockSpace &amp; Tab Switching · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/docking-tabs/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/docking-tabs/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/docking-tabs/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li class="is-active"><a class="tocitem" href>DockSpace &amp; Tab Switching</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/showcase/showcase_app.jl"><span>Synced Source: <code>examples/showcase/showcase_app.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>DockSpace &amp; Tab Switching</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>DockSpace &amp; Tab Switching</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/docking-tabs.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="DockSpace-and-Tab-Switching"><a class="docs-heading-anchor" href="#DockSpace-and-Tab-Switching">DockSpace &amp; Tab Switching</a><a id="DockSpace-and-Tab-Switching-1"></a><a class="docs-heading-anchor-permalink" href="#DockSpace-and-Tab-Switching" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Interactive split-pane DockSpace resizing paired with reorderable top-level tabs, live canvases, and platform telemetry.</p><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="1920" height="1200" style="aspect-ratio: 1920 / 1200;" poster="../../assets/gallery/docking_tabs.webp">
+  <source src="../../assets/gallery/docking_tabs.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/showcase/showcase_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/showcase/showcase_app.jl">Synced Source: <code>examples/showcase/showcase_app.jl</code></a><a id="Synced-Source:-examples/showcase/showcase_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/showcase/showcase_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/showcase/showcase_app.jl#L289-L308">View lines 289–308 on GitHub</a></p><pre><code class="language-julia hljs">function step_showcase!(app::ShowcaseAppState, input::InputState, dt::Float32, w::Float32, h::Float32)::Nothing
+    app.sim_steps += Int64(1)
+    if app.live_running
+        app.sim_time += dt
+        t = Float64(app.sim_time) + 9.6
+        va = 1.8 + 1.1 * sin(0.9 * t) + 0.25 * cos(2.1 * t)
+        vb = 1.1 + 0.7 * cos(0.65 * t)
+        strip_push!(app.strip_a, t, va)
+        strip_push!(app.strip_b, t, vb)
+        _copy_strip!(app.xs_view, app.ys_a_view, app.strip_a)
+        _copy_strip!(app.xs_view, app.ys_b_view, app.strip_b)
+        nr, nc = size(app.hm_data)
+        ph = Float64(app.sim_time) * 1.4
+        @inbounds for c in 1:nc, r in 1:nr
+            app.hm_data[r, c] = sin(0.25 * r + ph) * cos(0.25 * c - 0.6 * ph)
+        end
+        update_heatmap!(@inbounds(app.hm_sts[clamp(app.cmap_idx, Int32(1), Int32(4))]), app.hm_data)
+    end
+    return nothing
+end</code></pre><p>... <em>(lines 309–637 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/showcase/showcase_app.jl#L638-L667">View lines 638–667 on GitHub</a></p><pre><code class="language-julia hljs">function _sc_tab6_dock!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    th = ui.theme
+    begin_dock_space!(ui, widget_id(&quot;sc_dock&quot;), app.dock_space; weight = 1.0f0)
+    if begin_dock_pane!(ui, app.dock_space, widget_id(&quot;sc_dock_logs&quot;))
+        ui_text_area!(ui, widget_id(&quot;sc_log_area&quot;), app.log_buf; weight = 1.0f0)
+        end_dock_pane!(ui)
+    end
+    if begin_dock_pane!(ui, app.dock_space, widget_id(&quot;sc_dock_sys&quot;))
+        ui_label!(ui, &quot;HiDPI &amp; Platform Telemetry&quot;; size_px = th.font_md, color = th.text, bold = true)
+        ui_separator!(ui)
+        ui_label!(ui, platform_os_symbol() === :linux ? &quot;OS: Linux&quot; : platform_os_symbol() === :macos ? &quot;OS: macOS&quot; : &quot;OS: Windows&quot;; size_px = th.font_sm, color = th.text)
+        ui_label!(ui, app.os_dark ? &quot;OS Theme: Dark&quot; : &quot;OS Theme: Light&quot;; size_px = th.font_sm, color = th.text_muted)
+        ui_metric!(ui, &quot;DPI Scale ×100&quot;, Float32(round(metrics.dpi_scale * 100.0f0)); is_int = true, value_color = th.accent)
+        ui_metric!(ui, &quot;Alloc (B)&quot;, Float32(metrics.alloc_bytes); is_int = true, value_color = th.success)
+        begin_hstack!(ui; align = ALIGN_START, height = 32.0f0)
+        if ui_button!(ui, widget_id(&quot;sc_dock_rst&quot;), &quot;Save Dock Layout&quot;; min_w = 160.0f0, height = 30.0f0)
+            save_dock_layout!(joinpath(platform_temp_dir(), &quot;strata_showcase_dock.ini&quot;), app.dock_space)
+            push_toast!(app.toasts, &quot;Saved DockLayout INI&quot;; severity = TOAST_INFO)
+        end
+        end_container!(ui)
+        end_dock_pane!(ui)
+    end
+    if begin_dock_pane!(ui, app.dock_space, widget_id(&quot;sc_dock_kpi&quot;))
+        ui_metric!(ui, &quot;Sim Steps&quot;, Float32(app.sim_steps &amp; 0x7fffffff); is_int = true, value_color = th.accent)
+        ui_metric!(ui, &quot;Glyphs Paged&quot;, Float32(ui.atlas.cache.count); is_int = true, value_color = th.accent_alt)
+        end_dock_pane!(ui)
+    end
+    end_dock_space!(ui)
+    return nothing
+end</code></pre><p>... <em>(lines 668–734 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/showcase/showcase_app.jl#L735-L785">View lines 735–785 on GitHub</a></p><pre><code class="language-julia hljs">function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UIContext,
+                              w::Float32, h::Float32, metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, scale_theme(_sc_base_theme(app.theme_idx), app.ui_scale))
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+
+    begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
+    _sc_menu_bar!(app, ui, metrics)
+
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+    _sc_header!(app, ui)
+    app.active_tab = ui_tab_bar!(ui, widget_id(&quot;sc_tabs&quot;), app.active_tab, app.tab_labels;
+                                 height = 32.0f0, reorderable = true)
+    s_from, s_to = ui_tab_reorder_swap(ui)
+    if s_from &gt; Int32(0) &amp;&amp; s_to &gt; Int32(0)
+        ui_tab_reorder_apply!(app.tab_labels, s_from, s_to)
+        ui_tab_reorder_apply!(app.tab_order, s_from, s_to)
+    end
+
+    active_tab_id = @inbounds app.tab_order[clamp(Int(app.active_tab), 1, length(app.tab_order))]
+    if active_tab_id == Int32(1)
+        _sc_tab1_controls!(app, ui)
+    elseif active_tab_id == Int32(2)
+        _sc_tab2_plots!(app, ui)
+    elseif active_tab_id == Int32(3)
+        _sc_tab3_data!(app, ui)
+    elseif active_tab_id == Int32(4)
+        _sc_tab4_canvas_icons!(app, ui)
+    elseif active_tab_id == Int32(5)
+        _sc_tab5_editor_unicode!(app, ui)
+    else
+        _sc_tab6_dock!(app, ui, metrics)
+    end
+    end_container!(ui)
+
+    begin_status_bar!(ui)
+    ui_status_item!(ui, _sc_cursor_str(ui_cursor(ui)); mono = true)
+    ui_status_item!(ui, app.status_msg; weight = 1.0f0)
+    end_status_bar!(ui)
+    end_container!(ui)
+
+    _sc_overlays!(app, ui)
+    end_base!(ui, list)
+    if active_tab_id == Int32(4)
+        cr, c_int = begin_canvas!(ui, list, widget_id(&quot;sc_canvas&quot;))
+        cr.w &gt; 0.0f0 &amp;&amp; cr.h &gt; 0.0f0 &amp;&amp; _sc_draw_canvas!(list, app, ui, cr, c_int)
+        end_canvas!(ui, list)
+    end
+    end_overlays!(ui, list)
+    return nothing
+end</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../live-streaming-plot/">« Live Streaming Plot &amp; Telemetry</a><a class="docs-footer-nextpage" href="../sortable-table/">Sortable Table &amp; Regime Plots »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 12 December 2026 14:06">Saturday 12 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

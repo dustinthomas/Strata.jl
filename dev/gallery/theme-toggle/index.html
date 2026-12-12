@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Live Themes &amp; UI Scaling · Strata.jl</title><meta name="title" content="Live Themes &amp; UI Scaling · Strata.jl"/><meta property="og:title" content="Live Themes &amp; UI Scaling · Strata.jl"/><meta property="twitter:title" content="Live Themes &amp; UI Scaling · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/theme-toggle/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/theme-toggle/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/theme-toggle/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li class="is-active"><a class="tocitem" href>Live Themes &amp; UI Scaling</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/gallery/gallery_app.jl"><span>Synced Source: <code>examples/gallery/gallery_app.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Live Themes &amp; UI Scaling</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Live Themes &amp; UI Scaling</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/theme-toggle.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Live-Themes-and-UI-Scaling"><a class="docs-heading-anchor" href="#Live-Themes-and-UI-Scaling">Live Themes &amp; UI Scaling</a><a id="Live-Themes-and-UI-Scaling-1"></a><a class="docs-heading-anchor-permalink" href="#Live-Themes-and-UI-Scaling" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Instant switching across Dark, Light, Compact (Dense), and High-Contrast AAA themes with live UI zoom scaling and disabled scopes.</p><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="1920" height="1200" style="aspect-ratio: 1920 / 1200;" poster="../../assets/gallery/theme_toggle.webp">
+  <source src="../../assets/gallery/theme_toggle.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/gallery/gallery_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/gallery/gallery_app.jl">Synced Source: <code>examples/gallery/gallery_app.jl</code></a><a id="Synced-Source:-examples/gallery/gallery_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/gallery/gallery_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/gallery/gallery_app.jl#L153-L223">View lines 153–223 on GitHub</a></p><pre><code class="language-julia hljs">function _gallery_base_theme(idx::Int32)::Theme
+    idx == Int32(2) &amp;&amp; return light_theme()
+    idx == Int32(3) &amp;&amp; return compact_theme()
+    idx == Int32(4) &amp;&amp; return high_contrast_theme()
+    return dark_theme()
+end
+
+function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    th = ui.theme
+    begin_menu_bar!(ui)
+    if begin_menu!(ui, widget_id(&quot;gal_m_file&quot;), &quot;File&quot;)
+        if ui_menu_item!(ui, widget_id(&quot;gal_mi_save_th&quot;), &quot;Save Theme INI&quot;)
+            p = joinpath(platform_temp_dir(), &quot;strata_gallery_theme.ini&quot;)
+            ok = save_theme_ini(p, th)
+            app.status_msg = ok ? &quot;Saved theme INI to temp dir&quot; : &quot;Theme INI save failed&quot;
+            push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;gal_mi_load_th&quot;), &quot;Load Theme INI&quot;)
+            p = joinpath(platform_temp_dir(), &quot;strata_gallery_theme.ini&quot;)
+            loaded = load_theme_ini(p; base = th)
+            set_theme!(ui, loaded)
+            app.status_msg = &quot;Loaded theme INI (or base fallback)&quot;
+            push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;gal_mi_exp_png&quot;), &quot;Export Plot PNG&quot;)
+            p = joinpath(platform_temp_dir(), &quot;strata_gallery_plot.png&quot;)
+            svec = app.show_err_band ? app.series_err : app.series_plain
+            cfg = @inbounds app.plot_cfgs[clamp(app.plot_kind_idx, Int32(1), Int32(5))]
+            ok = export_plot_png(p, svec, cfg, app.plot_state, ui.atlas; width = 960, height = 540, theme = th)
+            app.status_msg = ok ? &quot;Exported Plot PNG to temp dir&quot; : &quot;Plot PNG export failed&quot;
+            push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
+        end
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id(&quot;gal_m_view&quot;), &quot;Theme&quot;)
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_dark&quot;), &quot;Dark&quot;) &amp;&amp; (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_light&quot;), &quot;Light&quot;) &amp;&amp; (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_comp&quot;), &quot;Compact&quot;) &amp;&amp; (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_hc&quot;), &quot;High Contrast&quot;) &amp;&amp; (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_rstz&quot;), &quot;Reset Zoom (100%)&quot;) &amp;&amp; (app.ui_scale = 1.0f0)
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id(&quot;gal_m_help&quot;), &quot;Help&quot;)
+        ui_menu_item!(ui, widget_id(&quot;gal_mi_about&quot;), &quot;About Gallery&quot;) &amp;&amp; (app.show_about = true)
+        end_menu!(ui)
+    end
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_app_metrics!(ui, metrics; size_px = 13.5f0)
+    end_menu_bar!(ui)
+    return nothing
+end
+
+function _gallery_header!(app::GalleryAppState, ui::UIContext)::Nothing
+    th = ui.theme
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 36.0f0)
+    ui_icon!(ui, ICON_SETTINGS; size = 18.0f0, color = th.accent)
+    ui_label!(ui, &quot;Strata Widget Gallery&quot;; size_px = th.font_md, color = th.text, bold = true)
+    ui_badge!(ui, &quot;M11&quot;; color = th.accent)
+    ui_badge!(ui, app.locked ? &quot;LOCKED&quot; : &quot;INTERACTIVE&quot;; color = app.locked ? th.warning : th.success)
+    ui_spacer!(ui; weight = 1.0f0)
+    app.theme_idx = ui_segmented!(ui, widget_id(&quot;gal_th_seg&quot;), app.theme_labels, app.theme_idx; height = 28.0f0)
+    if ui_button!(ui, widget_id(&quot;gal_zm_dn&quot;), &quot;-&quot;; min_w = 32.0f0, height = 28.0f0)
+        app.ui_scale = clamp(app.ui_scale - 0.1f0, 0.75f0, 1.5f0)
+    end
+    if ui_button!(ui, widget_id(&quot;gal_zm_up&quot;), &quot;+&quot;; min_w = 32.0f0, height = 28.0f0)
+        app.ui_scale = clamp(app.ui_scale + 0.1f0, 0.75f0, 1.5f0)
+    end
+    app.locked = ui_toggle!(ui, widget_id(&quot;gal_lock_tog&quot;), &quot;Disable Lock&quot;, app.locked)
+    end_container!(ui)
+    return nothing
+end</code></pre><p>... <em>(lines 224–426 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/gallery/gallery_app.jl#L427-L460">View lines 427–460 on GitHub</a></p><pre><code class="language-julia hljs">function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
+                              w::Float32, h::Float32, metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+
+    begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
+    _gallery_menu_bar!(app, ui, metrics)
+
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+    _gallery_header!(app, ui)
+    app.active_tab = ui_tab_bar!(ui, widget_id(&quot;gal_tabs&quot;), app.active_tab, app.tab_labels; height = 32.0f0)
+
+    if app.active_tab == Int32(1)
+        _gallery_tab_controls!(app, ui)
+    elseif app.active_tab == Int32(2)
+        _gallery_tab_plots!(app, ui)
+    elseif app.active_tab == Int32(3)
+        _gallery_tab_data!(app, ui)
+    else
+        _gallery_tab_editor!(app, ui)
+    end
+    end_container!(ui)
+
+    begin_status_bar!(ui)
+    ui_status_item!(ui, _gallery_cursor_label(ui_cursor(ui)); mono = true)
+    ui_status_item!(ui, app.status_msg; weight = 1.0f0)
+    end_status_bar!(ui)
+    end_container!(ui)
+
+    _gallery_overlays!(app, ui)
+    end_frame!(ui, list)
+    return nothing
+end</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../sortable-table/">« Sortable Table &amp; Regime Plots</a><a class="docs-footer-nextpage" href="../process-hmi/">Vacuum &amp; Thermal Process HMI »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 12 December 2026 14:06">Saturday 12 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

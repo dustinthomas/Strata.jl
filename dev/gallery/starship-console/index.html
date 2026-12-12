@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Glassmorphism Starship Console · Strata.jl</title><meta name="title" content="Glassmorphism Starship Console · Strata.jl"/><meta property="og:title" content="Glassmorphism Starship Console · Strata.jl"/><meta property="twitter:title" content="Glassmorphism Starship Console · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/starship-console/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/starship-console/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/starship-console/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li class="is-active"><a class="tocitem" href>Glassmorphism Starship Console</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/starship_console/console_app.jl"><span>Synced Source: <code>examples/starship_console/console_app.jl</code></span></a></li></ul></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Glassmorphism Starship Console</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Glassmorphism Starship Console</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/starship-console.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Glassmorphism-Starship-Console"><a class="docs-heading-anchor" href="#Glassmorphism-Starship-Console">Glassmorphism Starship Console</a><a id="Glassmorphism-Starship-Console-1"></a><a class="docs-heading-anchor-permalink" href="#Glassmorphism-Starship-Console" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Sci-fi bridge console with frosted GlassStyle panels over an animated parallax starfield and ringed planet, budget-constrained power matrix, tactical radar sweep, and alert-state lighting.</p><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="1920" height="1200" style="aspect-ratio: 1920 / 1200;" poster="../../assets/gallery/starship_console.webp">
+  <source src="../../assets/gallery/starship_console.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/starship_console/console_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/starship_console/console_app.jl">Synced Source: <code>examples/starship_console/console_app.jl</code></a><a id="Synced-Source:-examples/starship_console/console_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/starship_console/console_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/starship_console/console_app.jl#L216-L285">View lines 216–285 on GitHub</a></p><pre><code class="language-julia hljs">function step_starship_console!(app::StarshipConsoleState, input::InputState, dt::Float32,
+                                w::Float32, h::Float32)::Nothing
+    dt_c = clamp(dt, 0.004f0, 0.05f0)
+    app.sim_time += dt_c
+    app.step_count += Int64(1)
+
+    if input.last_key == KEY_1
+        app.alert_level = STARSHIP_ALERT_GREEN
+    elseif input.last_key == KEY_2
+        app.alert_level = STARSHIP_ALERT_YELLOW
+    elseif input.last_key == KEY_3
+        app.alert_level = STARSHIP_ALERT_RED
+    end
+
+    # Stream parallax starfield leftwards (speed scales with warp factor)
+    speed_base = (0.018f0 + 0.022f0 * app.warp_factor) * dt_c
+    sx = app.star_x; sy = app.star_y; sz = app.star_z
+    @inbounds for i in 1:STARSHIP_STARS
+        nx = sx[i] - speed_base * sz[i]
+        if nx &lt; 0.0f0
+            nx += 1.0f0
+        end
+        sx[i] = nx
+    end
+
+    # Advance radar sweep and ping contacts
+    prev_ang = app.radar_angle
+    next_ang = prev_ang + 1.85f0 * dt_c
+    wrapped = false
+    if next_ang &gt;= 6.283185f0
+        next_ang -= 6.283185f0
+        wrapped = true
+    end
+    app.radar_angle = next_ang
+
+    ca = app.contact_angle; cv = app.contact_ang_vel; cp = app.contact_ping
+    @inbounds for i in 1:STARSHIP_CONTACTS
+        ang = ca[i] + cv[i] * dt_c
+        ang &lt; 0.0f0 &amp;&amp; (ang += 6.283185f0)
+        ang &gt;= 6.283185f0 &amp;&amp; (ang -= 6.283185f0)
+        ca[i] = ang
+        crossed = wrapped ? (ang &gt;= prev_ang || ang &lt;= next_ang) : (ang &gt;= prev_ang &amp;&amp; ang &lt;= next_ang)
+        if crossed
+            cp[i] = 1.0f0
+        else
+            cp[i] = max(0.18f0, cp[i] - 0.55f0 * dt_c)
+        end
+    end
+
+    # Update scrolling telemetry waveforms
+    app.wave_accum += dt_c
+    if app.wave_accum &gt;= 0.035f0
+        app.wave_accum = 0.0f0
+        hd = Int(app.wave_head) + 1
+        hd &gt; STARSHIP_WAVE_LEN &amp;&amp; (hd = 1)
+        app.wave_head = Int32(hd)
+        t = app.sim_time
+        w_amp = 0.14f0 + 0.028f0 * app.warp_factor + 0.002f0 * app.power_engines
+        s_amp = 0.12f0 + 0.003f0 * app.power_shields + (app.alert_level == STARSHIP_ALERT_RED ? 0.10f0 : 0.0f0)
+        @inbounds app.wave_warp[hd] = clamp(0.50f0 + w_amp * sin(t * 4.4f0) + 0.08f0 * cos(t * 9.7f0), 0.06f0, 0.94f0)
+        @inbounds app.wave_shield[hd] = clamp(0.50f0 + s_amp * cos(t * 3.1f0) + 0.07f0 * sin(t * 7.8f0), 0.06f0, 0.94f0)
+    end
+
+    # Derived live telemetry
+    app.reactor_mw = clamp(120.0f0 + app.warp_factor * 52.0f0 + app.thruster_pct * 1.4f0 + app.power_reactor * 3.1f0, 50.0f0, 999.0f0)
+    app.core_temp_k = clamp(520.0f0 + app.warp_factor * 38.0f0 + (app.alert_level == STARSHIP_ALERT_RED ? 95.0f0 : 0.0f0) - app.power_reactor * 1.2f0, 380.0f0, 1250.0f0)
+    app.shield_integrity = clamp(58.0f0 + app.power_shields * 1.15f0 + 2.0f0 * sin(app.sim_time * 1.6f0), 0.0f0, 100.0f0)
+    app.heading_deg = mod(142.5f0 + 6.0f0 * sin(app.sim_time * 0.25f0), 360.0f0)
+    return nothing
+end</code></pre><p>... <em>(lines 286–708 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/starship_console/console_app.jl#L709-L862">View lines 709–862 on GitHub</a></p><pre><code class="language-julia hljs">function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UIContext,
+                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, dark_theme())
+
+    # 1. Animated space backdrop emitted BEFORE glass panels so OpenGL Dual Kawase blurs it
+    _draw_space_backdrop!(list, app, w, h)
+
+    acc = _alert_accent(app.alert_level)
+    glass_hdr = _starship_glass_style(app.alert_level, app.sim_time; glow_scale = 0.7f0)
+    glass_main = _starship_glass_style(app.alert_level, app.sim_time; glow_scale = 1.0f0)
+    glass_sub = _starship_glass_style(app.alert_level, app.sim_time; reuse_backdrop = true, glow_scale = 0.8f0)
+
+    gauges_id = widget_id(&quot;sc_gauges_cvs&quot;)
+    prop_id = widget_id(&quot;sc_prop_cvs&quot;)
+    radar_id = widget_id(&quot;sc_radar_cvs&quot;)
+    wave_id = widget_id(&quot;sc_wave_cvs&quot;)
+    pbars_id = widget_id(&quot;sc_pwr_bars_cvs&quot;)
+
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 10.0f0, padding = Edges(12.0f0), weight = 1.0f0)
+
+    # Top Glass Header Bar
+    begin_glass_panel!(ui, glass_hdr; padding = Edges(14.0f0, 8.0f0, 14.0f0, 8.0f0), height = 50.0f0)
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER)
+    ui_label!(ui, &quot;USS STRATA  NCC-2026&quot;; size_px = 18.0f0, color = rgba(241, 245, 249), bold = true)
+    ui_label!(ui, &quot;BRIDGE&quot;; size_px = 12.0f0, color = acc)
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_led!(ui, &quot;CORE&quot;, app.alert_level == STARSHIP_ALERT_RED ? STATUS_WARN : STATUS_OK; size = 12.0f0)
+    ui_spacer!(ui; min_px = 36.0f0)
+    ui_led!(ui, &quot;SHIELDS&quot;, app.shield_integrity &gt; 70.0f0 ? STATUS_OK : STATUS_WARN; size = 12.0f0)
+    ui_spacer!(ui; min_px = 48.0f0)
+    ui_label!(ui, &quot;ALERT:&quot;; size_px = 12.0f0, color = rgba(148, 163, 184))
+    app.alert_level = ui_segmented!(ui, widget_id(&quot;sc_alert_seg&quot;), app.alert_labels, app.alert_level; height = 28.0f0)
+    ui_metric!(ui, &quot;HDG:&quot;, app.heading_deg; is_int = false, size_px = 13.0f0, label_color = rgba(148, 163, 184), value_color = acc)
+    ui_app_metrics!(ui, metrics; size_px = 12.0f0)
+    end_container!(ui)
+    end_container!(ui)
+
+    # Main 3-Column Bridge Deck
+    begin_hstack!(ui; gap = 12.0f0, weight = 1.0f0)
+
+    # Left Glass Panel: Propulsion &amp; Helm
+    begin_glass_panel!(ui, glass_main; gap = 8.0f0, padding = Edges(14.0f0), width = 308.0f0)
+    ui_label!(ui, &quot;PROPULSION &amp; HELM&quot;; size_px = 14.0f0, color = acc, bold = true)
+    app.warp_factor = ui_slider!(ui, widget_id(&quot;sc_warp_sld&quot;), &quot;Warp Factor&quot;, app.warp_factor, 0.0f0, 9.9f0; width = 260.0f0, height = 38.0f0)
+    app.thruster_pct = ui_slider!(ui, widget_id(&quot;sc_thrust_sld&quot;), &quot;Impulse Thrusters (%)&quot;, app.thruster_pct, 0.0f0, 100.0f0; width = 260.0f0, height = 38.0f0)
+    ui_canvas!(ui, gauges_id; width = 260.0f0, height = 136.0f0)
+    ui_canvas!(ui, prop_id; width = 260.0f0, height = 176.0f0, weight = 1.0f0)
+
+    begin_hstack!(ui; gap = 10.0f0)
+    ui_metric!(ui, &quot;SHIELD %&quot;, app.shield_integrity; is_int = false, size_px = 13.0f0, label_color = rgba(148, 163, 184), value_color = rgba(56, 189, 248), weight = 1.0f0)
+    ui_metric!(ui, &quot;HULL %&quot;, app.hull_integrity; is_int = false, size_px = 13.0f0, label_color = rgba(148, 163, 184), value_color = rgba(52, 211, 153), weight = 1.0f0)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 10.0f0)
+    ui_led!(ui, &quot;NAV LOCK&quot;, STATUS_OK; size = 12.0f0)
+    ui_led!(ui, &quot;WARP COIL&quot;, app.warp_factor &gt; 7.5f0 ? STATUS_WARN : STATUS_OK; size = 12.0f0)
+    end_container!(ui)
+    end_container!(ui)
+
+    # Center Column: Panoramic Space Viewport + Tactical Radar + Waveforms
+    begin_vstack!(ui; gap = 10.0f0, weight = 1.0f0)
+    # Open space viewport (no glass panel here so planet &amp; stars shine cleanly)
+    begin_vstack!(ui; padding = Edges(8.0f0), height = 172.0f0)
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+    ui_label!(ui, &quot;SECTOR 047  //  KEPLER-186 ORBITAL APPROACH&quot;; size_px = 12.0f0, color = rgba(186, 230, 253, 210), weight = 1.0f0)
+    alert_str = app.alert_level == STARSHIP_ALERT_RED ? &quot;RED ALERT&quot; :
+                (app.alert_level == STARSHIP_ALERT_YELLOW ? &quot;YELLOW ALERT&quot; : &quot;CONDITION GREEN&quot;)
+    ui_badge!(ui, alert_str; color = acc, text_color = rgba(10, 14, 24))
+    end_container!(ui)
+    ui_spacer!(ui; weight = 1.0f0)
+    end_container!(ui)
+
+    # Tactical Radar Glass Panel
+    begin_glass_panel!(ui, glass_main; gap = 6.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+    ui_canvas!(ui, radar_id; width = 280.0f0, height = 220.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    # Telemetry Waveforms Glass Panel (reuses backdrop blur)
+    begin_glass_panel!(ui, glass_sub; gap = 4.0f0, padding = Edges(10.0f0), height = 148.0f0)
+    ui_canvas!(ui, wave_id; width = 280.0f0, height = 120.0f0, weight = 1.0f0)
+    end_container!(ui)
+    end_container!(ui)
+
+    # Right Glass Panel: Budget-Constrained Power Allocation
+    begin_glass_panel!(ui, glass_main; gap = 8.0f0, padding = Edges(14.0f0), width = 326.0f0)
+    ui_label!(ui, &quot;POWER ALLOCATION MATRIX&quot;; size_px = 14.0f0, color = acc, bold = true)
+
+    begin_hstack!(ui; gap = 6.0f0)
+    if ui_button!(ui, widget_id(&quot;sc_pwr_bal&quot;), &quot;Balanced&quot;; min_w = 72.0f0, height = 26.0f0, weight = 1.0f0)
+        apply_starship_power_preset!(app, 1)
+    end
+    if ui_button!(ui, widget_id(&quot;sc_pwr_cbt&quot;), &quot;Combat&quot;; min_w = 72.0f0, height = 26.0f0, weight = 1.0f0)
+        apply_starship_power_preset!(app, 2)
+    end
+    if ui_button!(ui, widget_id(&quot;sc_pwr_wrp&quot;), &quot;Max Warp&quot;; min_w = 72.0f0, height = 26.0f0, weight = 1.0f0)
+        apply_starship_power_preset!(app, 3)
+    end
+    end_container!(ui)
+
+    ns = ui_slider!(ui, widget_id(&quot;sc_pwr_shields&quot;), &quot;Deflector Shields (%)&quot;, app.power_shields, 0.0f0, 100.0f0; width = 270.0f0, height = 36.0f0)
+    ns != app.power_shields &amp;&amp; set_starship_power!(app, 1, ns)
+
+    nr = ui_slider!(ui, widget_id(&quot;sc_pwr_reactor&quot;), &quot;Reactor Cooling (%)&quot;, app.power_reactor, 0.0f0, 100.0f0; width = 270.0f0, height = 36.0f0)
+    nr != app.power_reactor &amp;&amp; set_starship_power!(app, 2, nr)
+
+    nw = ui_slider!(ui, widget_id(&quot;sc_pwr_weapons&quot;), &quot;Phaser Array (%)&quot;, app.power_weapons, 0.0f0, 100.0f0; width = 270.0f0, height = 36.0f0)
+    nw != app.power_weapons &amp;&amp; set_starship_power!(app, 3, nw)
+
+    ne = ui_slider!(ui, widget_id(&quot;sc_pwr_engines&quot;), &quot;Warp Engines (%)&quot;, app.power_engines, 0.0f0, 100.0f0; width = 270.0f0, height = 36.0f0)
+    ne != app.power_engines &amp;&amp; set_starship_power!(app, 4, ne)
+
+    ui_canvas!(ui, pbars_id; width = 270.0f0, height = 112.0f0, weight = 1.0f0)
+
+    ui_spacer!(ui; weight = 1.0f0)
+    begin_hstack!(ui; gap = 10.0f0)
+    ui_led!(ui, &quot;DEFLECTOR&quot;, app.power_shields &gt;= 15.0f0 ? STATUS_OK : STATUS_WARN; size = 12.0f0)
+    ui_led!(ui, &quot;PHASERS&quot;, app.power_weapons &gt;= 25.0f0 ? STATUS_FAULT : STATUS_OK; size = 12.0f0)
+    end_container!(ui)
+    end_container!(ui)
+
+    end_container!(ui)
+    end_container!(ui)
+
+    end_base!(ui, list)
+
+    gr, _ = begin_canvas!(ui, list, gauges_id)
+    _draw_helm_gauges!(list, ui.atlas, app, gr)
+    end_canvas!(ui, list)
+
+    ppr, _ = begin_canvas!(ui, list, prop_id)
+    _draw_propulsion_telemetry!(list, ui.atlas, app, ppr)
+    end_canvas!(ui, list)
+
+    rr, _ = begin_canvas!(ui, list, radar_id)
+    _draw_tactical_radar!(list, ui.atlas, app, rr)
+    end_canvas!(ui, list)
+
+    wr, _ = begin_canvas!(ui, list, wave_id)
+    _draw_telemetry_waves!(list, ui.atlas, app, wr)
+    end_canvas!(ui, list)
+
+    pr, _ = begin_canvas!(ui, list, pbars_id)
+    _draw_power_bars!(list, ui.atlas, app, pr)
+    end_canvas!(ui, list)
+
+    end_overlays!(ui, list)
+    return nothing
+end
+
+build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UIContext,
+                      w::Float32, h::Float32)::Nothing =
+    build_starship_frame!(list, app, ui, w, h, app.default_metrics)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../particle-life/">« Particle Life 2D Simulation</a><a class="docs-footer-nextpage" href="../../getting_started/">Getting Started »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 12 December 2026 14:06">Saturday 12 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
