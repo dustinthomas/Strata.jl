@@ -209,7 +209,11 @@ switch ($Subcommand) {
     }
     "build-apps" {
         Invoke-Julia @("--startup-file=no", "--project=scripts/apps", "-e", "using Pkg; Pkg.instantiate()")
-        Invoke-Julia (@("--startup-file=no", "--project=scripts/apps", "scripts/build_apps.jl") + $RestArgs)
+        $appArgs = @("--startup-file=no", "--project=scripts/apps", "scripts/build_apps.jl")
+        if ($RestArgs) {
+            $appArgs += @($RestArgs | Where-Object { -not [string]::IsNullOrEmpty($_) })
+        }
+        Invoke-Julia $appArgs
     }
     "bench" {
         Invoke-Julia @("--startup-file=no", "--project=.", "scripts/benchmark.jl")

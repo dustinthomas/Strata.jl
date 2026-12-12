@@ -96,6 +96,16 @@ end
         @test cfg_one.no_zip
         @test cfg_one.cpu_target == "generic"
 
+        cfg_empty = Base.invokelatest(parse_fn, String[""])
+        @test cfg_empty.names == ["gallery", "studio", "hmi", "demo", "rga", "vacuum", "vtools", "plife"]
+        cfg_empty2 = Base.invokelatest(parse_fn, String["", ""])
+        @test cfg_empty2.names == ["gallery", "studio", "hmi", "demo", "rga", "vacuum", "vtools", "plife"]
+        cfg_empty_gal = Base.invokelatest(parse_fn, String["", "gallery"])
+        @test cfg_empty_gal.names == ["gallery"]
+        cfg_empty_dry = Base.invokelatest(parse_fn, String["--dry-run", ""])
+        @test cfg_empty_dry.dry_run
+        @test cfg_empty_dry.names == ["gallery", "studio", "hmi", "demo", "rga", "vacuum", "vtools", "plife"]
+
         @test_throws ErrorException Base.invokelatest(parse_fn, String["nonexistent_demo"])
         @test_throws ErrorException Base.invokelatest(parse_fn, String["--unknown-flag"])
         @test_throws ErrorException Base.invokelatest(parse_fn, String["--cpu-target="])
@@ -223,6 +233,8 @@ end
         @test occursin("\"build-apps\" {", ps1_txt)
         @test occursin("scripts/apps", ps1_txt)
         @test occursin("scripts/build_apps.jl", ps1_txt)
+        @test occursin("IsNullOrEmpty", ps1_txt)
+        @test !occursin("scripts/build_apps.jl\") + \$RestArgs", ps1_txt)
         for trim_target in ("trim", "gallery-trim", "studio-trim", "hmi-trim", "rga-trim", "vacuum-trim", "vtools-trim", "plife-trim")
             @test occursin("\"$trim_target\"", ps1_txt)
         end

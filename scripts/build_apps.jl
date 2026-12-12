@@ -160,6 +160,7 @@ function parse_build_apps_args(args::Vector{String}; root::String = ROOT)::Build
     cpu_target = ""
 
     for a in args
+        isempty(a) && continue
         if a == "--list"
             list_only = true
         elseif a == "--dry-run"
