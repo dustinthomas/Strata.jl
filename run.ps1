@@ -161,6 +161,7 @@ Subcommands:
   bench           Run AOT vs Stock Julia TTFF & throughput benchmark
   bench-backends  Run CPU vs Tiled CPU vs OpenGL 3.3 GPU backend benchmark
   trim            Build juliac --trim=safe standalone binary and smoke-check it
+  build-apps      Build standalone PackageCompiler demo apps + zip (all or <name>)
   gallery-trim / rga-trim / vacuum-trim / vtools-trim / plife-trim / hmi-trim / studio-trim / shm-lab-trim / starship-trim
   demo / gallery / rga / vacuum / vtools / plife / hmi / studio / shm-lab / starship
   help            Show this help message
@@ -205,6 +206,10 @@ switch ($Subcommand) {
     "docs" {
         Invoke-Julia @("--startup-file=no", "--project=docs", "-e", "using Pkg; Pkg.develop(PackageSpec(path = pwd())); Pkg.instantiate()")
         Invoke-Julia (@("--startup-file=no", "--project=docs", "docs/make.jl") + $RestArgs)
+    }
+    "build-apps" {
+        Invoke-Julia @("--startup-file=no", "--project=scripts/apps", "-e", "using Pkg; Pkg.instantiate()")
+        Invoke-Julia (@("--startup-file=no", "--project=scripts/apps", "scripts/build_apps.jl") + $RestArgs)
     }
     "bench" {
         Invoke-Julia @("--startup-file=no", "--project=.", "scripts/benchmark.jl")
