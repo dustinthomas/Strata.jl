@@ -298,3 +298,72 @@ end
         end
     end
 end
+
+@testset "SDF font atlas HiDPI small-text invariants (#46)" begin
+    atlas = load_sdf_font(default_system_font_path(); use_cache = false)
+    @test atlas.loaded
+    @test atlas.base_px == 40.0f0
+    @test atlas.spread_px == 8.0f0
+    @test atlas.width == Int32(1536)
+    @test atlas.height == Int32(1536)
+    @test length(atlas.pixels) == 1536 * 1536
+
+    # Packing & dynamic headroom: zero non-space glyphs dropped and <50% vertical usage.
+    dropped = count(m -> !m.valid && m.advance == 0.0f0, atlas.metrics)
+    @test dropped == 0
+    used_y = Int(atlas.cache.pen_y) + Int(atlas.cache.row_h)
+    @test used_y > 0 && used_y < Int(atlas.height) ÷ 2
+
+    # Outer-border isolation: no bilinear bleed across pad=3 between adjacent glyphs.
+    aw = Int(atlas.width)
+    max_border = 0
+    for m in atlas.metrics
+        m.valid || continue
+        x0 = Int(m.px); y0 = Int(m.py); x1 = x0 + Int(m.pw) - 1; y1 = y0 + Int(m.ph) - 1
+        for x in x0:x1
+            max_border = max(max_border, Int(atlas.pixels[y0 * aw + x + 1]), Int(atlas.pixels[y1 * aw + x + 1]))
+        end
+        for y in y0:y1
+            max_border = max(max_border, Int(atlas.pixels[y * aw + x0 + 1]), Int(atlas.pixels[y * aw + x1 + 1]))
+        end
+    end
+    @test max_border < 64
+
+    # HiDPI small-text rendering sharpness across 12-16 px logical @ 125%-200% (15-32 px physical).
+    fb = Framebuffer(200, 48)
+    list = DrawList(256)
+    bg = rgba(0, 0, 0)
+    fg = rgba(255, 255, 255)
+    for sz in (15.0f0, 18.0f0, 21.0f0, 24.0f0, 32.0f0)
+        reset!(list)
+        draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", sz, fg)
+        clear!(fb, bg)
+        execute!(fb, list, atlas)
+        lum = [Int(p & 0xff) for p in fb.pixels]
+        @test count(>=(240), lum) > 0
+        @test count(v -> 0 < v < 240, lum) > 0
+    end
+    reset!(list)
+    draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", 18.0f0, fg)
+    clear!(fb, bg)
+    execute!(fb, list, atlas)
+    @test (@allocated execute!(fb, list, atlas)) == 0
+
+    gl = gl_create_backend("SDF HiDPI #46", 200, 48, atlas; vsync = false, hidden = true)
+    try
+        gl_pix = Vector{UInt32}(undef, Int(gl.drawable_width) * Int(gl.drawable_height))
+        for sz in (15.0f0, 32.0f0)
+            reset!(list)
+            draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", sz, fg)
+            execute!(gl, list, bg)
+            gl_finish!(gl)
+            @test gl_read_framebuffer!(gl, gl_pix)
+            lum = [Int(p & 0xff) for p in gl_pix]
+            @test count(>=(240), lum) > 0
+            @test count(v -> 0 < v < 240, lum) > 0
+        end
+        @test (@allocated execute!(gl, list, bg)) == 0
+    finally
+        gl_destroy!(gl)
+    end
+end
