@@ -231,86 +231,94 @@ end
         @test Strata._frame_wait_ms(; idle_wait = true, vsync = true, hidden = true, req_now = true, dev_cap_ms = Int32(8)) == Int32(8)
     end
 
+    @testset "0. Exported struct fields unchanged from origin/master" begin
+        @test !(:window_hidden in fieldnames(InputState))
+        @test !(:window_minimized in fieldnames(InputState))
+        @test !(:frame_req_now in fieldnames(UIContext))
+        @test !(:frame_req_after_ms in fieldnames(UIContext))
+        @test !(:skipped_frames in fieldnames(AppMetrics))
+    end
+
     @testset "2. UIContext frame request helpers & begin_frame! reset" begin
         ui = UIContext(empty_sdf_atlas(), InputState())
         @test !ui_needs_redraw(ui)
-        @test ui.frame_req_after_ms == Int32(-1)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(-1)
 
         Strata.ui_request_frame!(ui)
-        @test ui.frame_req_now
+        @test Strata._ui_frame_req_now(ui)
         @test ui_needs_redraw(ui)
 
         begin_frame!(ui, Rect(0f0, 0f0, 320f0, 240f0), 0.016f0)
-        @test !ui.frame_req_now
-        @test ui.frame_req_after_ms == Int32(-1)
+        @test !Strata._ui_frame_req_now(ui)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(-1)
         @test !ui_needs_redraw(ui)
 
         # Min-reduction and clamping on ui_request_frame_after!
         Strata.ui_request_frame_after!(ui, 50)
-        @test ui.frame_req_after_ms == Int32(50)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(50)
         @test !ui_needs_redraw(ui)
         Strata.ui_request_frame_after!(ui, 12)
-        @test ui.frame_req_after_ms == Int32(12) # min-reduced, not max
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(12) # min-reduced, not max
         Strata.ui_request_frame_after!(ui, 80)
-        @test ui.frame_req_after_ms == Int32(12)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(12)
         Strata.ui_request_frame_after!(ui, 0)
-        @test ui.frame_req_after_ms == Int32(0)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(0)
         @test ui_needs_redraw(ui)
 
         begin_frame!(ui, Rect(0f0, 0f0, 320f0, 240f0), 0.016f0)
         Strata.ui_request_frame_after!(ui, -5)
-        @test ui.frame_req_after_ms == Int32(0)
+        @test Strata._ui_frame_req_after_ms(ui) == Int32(0)
         @test ui_needs_redraw(ui)
 
         begin_frame!(ui, Rect(0f0, 0f0, 320f0, 240f0), 0.016f0)
         Strata.ui_request_frame_after!(ui, Int64(typemax(Int32)) + 100)
-        @test ui.frame_req_after_ms == typemax(Int32)
+        @test Strata._ui_frame_req_after_ms(ui) == typemax(Int32)
     end
 
     @testset "3. Synthetic SDL window visibility decode, persistence & two-window routing" begin
         inp = InputState()
-        @test !inp.window_hidden
-        @test !inp.window_minimized
+        @test !Strata._input_window_hidden(inp)
+        @test !Strata._input_window_minimized(inp)
         @test !Strata._input_window_obscured(inp)
 
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp)
-        @test inp.window_minimized
+        @test Strata._input_window_minimized(inp)
         @test Strata._input_window_obscured(inp)
 
         # reset_frame_input! must NOT clear visibility flags (M10)
         reset_frame_input!(inp)
-        @test inp.window_minimized
+        @test Strata._input_window_minimized(inp)
         @test Strata._input_window_obscured(inp)
 
         # FOCUS_LOST only clears window_focused, never throttles visibility (M4)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_RESTORED), inp)
-        @test !inp.window_minimized
+        @test !Strata._input_window_minimized(inp)
         @test !Strata._input_window_obscured(inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_FOCUS_LOST), inp)
         @test !inp.window_focused
-        @test !inp.window_hidden && !inp.window_minimized
+        @test !Strata._input_window_hidden(inp) && !Strata._input_window_minimized(inp)
         @test !Strata._input_window_obscured(inp)
 
         # HIDDEN / SHOWN
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_HIDDEN), inp)
-        @test inp.window_hidden && Strata._input_window_obscured(inp)
+        @test Strata._input_window_hidden(inp) && Strata._input_window_obscured(inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_SHOWN), inp)
-        @test !inp.window_hidden && !Strata._input_window_obscured(inp)
+        @test !Strata._input_window_hidden(inp) && !Strata._input_window_obscured(inp)
 
         # X11 HIDDEN + MINIMIZED pair, then EXPOSED clears both
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_HIDDEN), inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp)
-        @test inp.window_hidden && inp.window_minimized
+        @test Strata._input_window_hidden(inp) && Strata._input_window_minimized(inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_EXPOSED), inp)
-        @test !inp.window_hidden && !inp.window_minimized && !Strata._input_window_obscured(inp)
+        @test !Strata._input_window_hidden(inp) && !Strata._input_window_minimized(inp) && !Strata._input_window_obscured(inp)
 
         # X11 RESTORED + SHOWN pair
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_HIDDEN), inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_RESTORED), inp)
-        @test inp.window_hidden && !inp.window_minimized
+        @test Strata._input_window_hidden(inp) && !Strata._input_window_minimized(inp)
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_SHOWN), inp)
-        @test !inp.window_hidden && !inp.window_minimized
+        @test !Strata._input_window_hidden(inp) && !Strata._input_window_minimized(inp)
 
         # Two-window isolation via wm_route_event!
         wm = WindowManager(empty_sdf_atlas(); backend = BACKEND_CPU, vsync = true, headless = true)
@@ -319,8 +327,8 @@ end
         w1 = wm.windows[i1]
         w2 = wm.windows[i2]
         wm_route_event!(wm, _synth_win_event(w1.win_id, Strata.SDL_WINDOWEVENT_MINIMIZED))
-        @test w1.input.window_minimized
-        @test !w2.input.window_minimized
+        @test Strata._input_window_minimized(w1.input)
+        @test !Strata._input_window_minimized(w2.input)
         wm_destroy!(wm)
     end
 
@@ -346,7 +354,7 @@ end
         @test st_live.step_count == 5
         @test st_live.render_count == 5
         @test m_live.frame_count == Int64(5)
-        @test m_live.skipped_frames == Int64(0)
+        @test Strata._metrics_skipped_frames(m_live) == Int64(0)
         wm_destroy!(wm_live)
 
         # 4b: Static UI under --idle-wait waits 100 ms after frame 1 (M5)
@@ -393,14 +401,14 @@ end
         @test st_min.step_count == 6
         @test st_min.render_count == 4 # iters 1, 2, 5, 6 (3 & 4 skipped)
         @test m_min.frame_count == Int64(4)
-        @test m_min.skipped_frames == Int64(2)
+        @test Strata._metrics_skipped_frames(m_min) == Int64(2)
         wm_destroy!(wm_min)
 
         # 4d: Multi-window: primary minimized, inspector visible with frame request -> wait_ms == 0, only inspector renders
         wm_mw = WindowManager(atlas; backend = BACKEND_CPU, vsync = true, headless = true)
         p_mw = wm_open_window!(wm_mw, "Main", 320, 240; tag = widget_id("app_main"), primary = true)
         i_mw = wm_open_window!(wm_mw, "Insp", 360, 480; tag = insp_tag, primary = false)
-        wm_mw.windows[p_mw].input.window_minimized = true
+        Strata._input_set_window_minimized!(wm_mw.windows[p_mw].input, true)
         Strata.ui_request_frame!(wm_mw.windows[i_mw].ui)
         @test Strata._wm_frame_wait_ms(wm_mw, true) == Int32(0)
 
@@ -416,14 +424,14 @@ end
         )
         @test st_mw.step_count == 2
         @test st_mw.render_count == 0
-        @test m_mw.skipped_frames == Int64(2)
+        @test Strata._metrics_skipped_frames(m_mw) == Int64(2)
         @test length(wm_mw.windows[i_mw].list) > 0
         wm_destroy!(wm_mw)
 
         # 4e: Hidden + dev server cap -> 16 ms listening, 8 ms with client; hidden capture replies ERR(503) (M9)
         wm_dev = WindowManager(atlas; backend = BACKEND_CPU, vsync = true, headless = true)
         p_dev = wm_open_window!(wm_dev, "DevHidden", 320, 240; tag = widget_id("app_main"), primary = true)
-        wm_dev.windows[p_dev].input.window_hidden = true
+        Strata._input_set_window_hidden!(wm_dev.windows[p_dev].input, true)
         srv = Strata.DevServer()
         srv.active = true
         @test Strata._wm_frame_wait_ms(wm_dev, true; dev_cap_ms = Strata._dev_server_cap_ms(srv)) == Int32(16)
@@ -464,6 +472,18 @@ end
         @test (@allocated Strata.ui_request_frame_after!(ui, 16)) == 0
         ui_needs_redraw(ui)
         @test (@allocated ui_needs_redraw(ui)) == 0
+        Strata._input_set_window_hidden!(ui.input, true)
+        @test (@allocated Strata._input_set_window_hidden!(ui.input, true)) == 0
+        @test (@allocated Strata._input_window_obscured(ui.input)) == 0
+        m_alloc = AppMetrics()
+        Strata._metrics_inc_skipped!(m_alloc)
+        @test (@allocated Strata._metrics_inc_skipped!(m_alloc)) == 0
+        @test (@allocated Strata._metrics_skipped_frames(m_alloc)) == 0
+        assert_zero_dynamic_dispatch(Strata._input_window_obscured, (InputState,))
+        assert_zero_dynamic_dispatch(Strata._input_set_window_hidden!, (InputState, Bool))
+        assert_zero_dynamic_dispatch(Strata.ui_request_frame!, (UIContext,))
+        assert_zero_dynamic_dispatch(Strata.ui_request_frame_after!, (UIContext, Int))
+        assert_zero_dynamic_dispatch(Strata._metrics_inc_skipped!, (AppMetrics,))
         wm_destroy!(wm)
 
         for iw in (false, true)
@@ -488,10 +508,10 @@ end
         # M2: MINIMIZED not decoded
         inp_m = InputState()
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_MINIMIZED), inp_m)
-        @test inp_m.window_minimized
+        @test Strata._input_window_minimized(inp_m)
         # M3: RESTORED doesn't clear minimized
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_RESTORED), inp_m)
-        @test !inp_m.window_minimized
+        @test !Strata._input_window_minimized(inp_m)
         # M4: FOCUS_LOST treated as hidden
         decode_sdl_event!(_synth_win_event(UInt32(1), Strata.SDL_WINDOWEVENT_FOCUS_LOST), inp_m)
         @test !Strata._input_window_obscured(inp_m)
@@ -500,20 +520,20 @@ end
         Strata.ui_request_frame!(ui_m)
         Strata.ui_request_frame_after!(ui_m, 10)
         begin_frame!(ui_m, Rect(0f0, 0f0, 100f0, 100f0), 0.016f0)
-        @test !ui_m.frame_req_now && ui_m.frame_req_after_ms == Int32(-1)
+        @test !Strata._ui_frame_req_now(ui_m) && Strata._ui_frame_req_after_ms(ui_m) == Int32(-1)
         # M8: 16 ms vsync clamp kept
         @test Strata._frame_wait_ms(; idle_wait = true, vsync = true, hidden = false, req_now = false, req_after_ms = Int32(0)) == Int32(0)
         @test Strata._frame_wait_ms(; idle_wait = true, vsync = true, hidden = false, req_now = false, req_after_ms = Int32(5)) == Int32(5)
         # M9: dev cap applied before hidden wait
         @test Strata._frame_wait_ms(; idle_wait = true, vsync = true, hidden = true, req_now = false, dev_cap_ms = Int32(16)) == Int32(16)
         # M10: reset_frame_input! clears visibility
-        inp_m.window_hidden = true
-        inp_m.window_minimized = true
+        Strata._input_set_window_hidden!(inp_m, true)
+        Strata._input_set_window_minimized!(inp_m, true)
         reset_frame_input!(inp_m)
-        @test inp_m.window_hidden && inp_m.window_minimized
+        @test Strata._input_window_hidden(inp_m) && Strata._input_window_minimized(inp_m)
         # M11: req_after_ms max-reduced instead of min-reduced
         Strata.ui_request_frame_after!(ui_m, 40)
         Strata.ui_request_frame_after!(ui_m, 10)
-        @test ui_m.frame_req_after_ms == Int32(10)
+        @test Strata._ui_frame_req_after_ms(ui_m) == Int32(10)
     end
 end

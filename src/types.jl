@@ -1156,23 +1156,127 @@ mutable struct InputState
     close_requested::Bool
     window_focused::Bool
     display_changed::Bool
-    window_hidden::Bool
-    window_minimized::Bool
+end
+
+const _SIDE_TABLE_CAP    = 256
+const _SIDE_TABLE_MASK   = UInt(255)
+const _SIDE_TABLE_PROBES = 8
+
+@inline function _side_key(x)::UInt
+    k = objectid(x)
+    return k == UInt(0) ? UInt(1) : k
+end
+
+mutable struct _InputVisTable
+    keys::Vector{UInt}
+    hidden::Vector{Bool}
+    minimized::Vector{Bool}
+    evict::Int
+end
+
+const _INPUT_VIS_TABLE = _InputVisTable(
+    zeros(UInt, _SIDE_TABLE_CAP),
+    fill(false, _SIDE_TABLE_CAP),
+    fill(false, _SIDE_TABLE_CAP),
+    0,
+)
+
+@inline function _input_vis_find(k::UInt)::Int
+    t = _INPUT_VIS_TABLE
+    base = Int(k & _SIDE_TABLE_MASK)
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        t.keys[idx] == k && return idx
+    end
+    return 0
+end
+
+function _input_vis_slot!(k::UInt)::Int
+    t = _INPUT_VIS_TABLE
+    base = Int(k & _SIDE_TABLE_MASK)
+    free_idx = 0
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        tk = t.keys[idx]
+        tk == k && return idx
+        if free_idx == 0 && (tk == UInt(0) || (!t.hidden[idx] && !t.minimized[idx]))
+            free_idx = idx
+        end
+    end
+    idx = free_idx > 0 ? free_idx : ((t.evict = (t.evict & (_SIDE_TABLE_CAP - 1)) + 1))
+    @inbounds begin
+        t.keys[idx] = k
+        t.hidden[idx] = false
+        t.minimized[idx] = false
+    end
+    return idx
+end
+
+@inline function _input_vis_clear!(inp::InputState)::Nothing
+    idx = _input_vis_find(_side_key(inp))
+    if idx > 0
+        t = _INPUT_VIS_TABLE
+        @inbounds begin
+            t.keys[idx] = UInt(0)
+            t.hidden[idx] = false
+            t.minimized[idx] = false
+        end
+    end
+    return nothing
 end
 
 function InputState()
-    return InputState(
+    inp = InputState(
         false, 0.0f0, 0.0f0, false, false, Int32(0), false, Int32(0), Int32(0),
         UInt16(0), 0.0f0, 0.0f0,
         zeros(UInt8, 64), Int32(0),
         zeros(UInt8, 256), Int32(0), false,
         false, false, false, false,
         zeros(UInt8, 512), Int32(0), 1.0f0,
-        false, true, false, false, false
+        false, true, false
     )
+    _input_vis_clear!(inp)
+    return inp
 end
 
-@inline _input_window_obscured(input::InputState)::Bool = input.window_hidden || input.window_minimized
+@inline function _input_window_hidden(input::InputState)::Bool
+    idx = _input_vis_find(_side_key(input))
+    return idx > 0 ? (@inbounds _INPUT_VIS_TABLE.hidden[idx]) : false
+end
+
+@inline function _input_window_minimized(input::InputState)::Bool
+    idx = _input_vis_find(_side_key(input))
+    return idx > 0 ? (@inbounds _INPUT_VIS_TABLE.minimized[idx]) : false
+end
+
+@inline function _input_window_obscured(input::InputState)::Bool
+    idx = _input_vis_find(_side_key(input))
+    return idx > 0 ? (@inbounds (_INPUT_VIS_TABLE.hidden[idx] || _INPUT_VIS_TABLE.minimized[idx])) : false
+end
+
+@inline function _input_set_window_hidden!(input::InputState, v::Bool)::Nothing
+    k = _side_key(input)
+    if !v
+        idx = _input_vis_find(k)
+        idx > 0 && (@inbounds _INPUT_VIS_TABLE.hidden[idx] = false)
+        return nothing
+    end
+    idx = _input_vis_slot!(k)
+    @inbounds _INPUT_VIS_TABLE.hidden[idx] = true
+    return nothing
+end
+
+@inline function _input_set_window_minimized!(input::InputState, v::Bool)::Nothing
+    k = _side_key(input)
+    if !v
+        idx = _input_vis_find(k)
+        idx > 0 && (@inbounds _INPUT_VIS_TABLE.minimized[idx] = false)
+        return nothing
+    end
+    idx = _input_vis_slot!(k)
+    @inbounds _INPUT_VIS_TABLE.minimized[idx] = true
+    return nothing
+end
 
 """
     reset_frame_input!(input::InputState)

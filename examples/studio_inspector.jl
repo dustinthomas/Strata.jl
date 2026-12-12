@@ -80,7 +80,7 @@ function run_studio_multiwindow!(app::StudioInspectorAppState, cfg::AppConfig)::
             end
         end
         if all_obscured
-            metrics.skipped_frames += Int64(1)
+            Strata._metrics_inc_skipped!(metrics)
             hidden_streak += Int32(1)
             if hidden_streak >= Strata._VISIBILITY_RESYNC_EVERY
                 Strata.wm_sync_visibility!(wm)

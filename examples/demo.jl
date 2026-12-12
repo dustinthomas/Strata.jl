@@ -226,7 +226,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
             vsync = vsync,
             hidden = Strata._input_window_obscured(input),
             req_now = !st.paused || ui_needs_redraw(ctx),
-            req_after_ms = ctx.frame_req_after_ms,
+            req_after_ms = Strata._ui_frame_req_after_ms(ctx),
             idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
         )
         sdl_wait_or_poll_events!(sw, input, wait_ms)
@@ -285,7 +285,7 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
             vsync = vsync,
             hidden = Strata._input_window_obscured(input),
             req_now = !st.paused || ui_needs_redraw(ctx),
-            req_after_ms = ctx.frame_req_after_ms,
+            req_after_ms = Strata._ui_frame_req_after_ms(ctx),
             idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
         )
         sdl_wait_or_poll_events!(gl, input, wait_ms)

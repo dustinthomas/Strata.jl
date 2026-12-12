@@ -84,14 +84,80 @@ mutable struct AppMetrics
     rss_mib::Float32
     dpi_scale::Float32
     frame_count::Int64
-    skipped_frames::Int64
     rss_acc::Float32
     statm_buf::Vector{UInt8}
 end
 
+mutable struct _AppMetricsExtTable
+    keys::Vector{UInt}
+    skipped_frames::Vector{Int64}
+    evict::Int
+end
+
+const _APP_METRICS_EXT = _AppMetricsExtTable(
+    zeros(UInt, _SIDE_TABLE_CAP),
+    zeros(Int64, _SIDE_TABLE_CAP),
+    0,
+)
+
+@inline function _metrics_ext_find(k::UInt)::Int
+    t = _APP_METRICS_EXT
+    base = Int(k & _SIDE_TABLE_MASK)
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        t.keys[idx] == k && return idx
+    end
+    return 0
+end
+
+function _metrics_ext_slot!(k::UInt)::Int
+    t = _APP_METRICS_EXT
+    base = Int(k & _SIDE_TABLE_MASK)
+    free_idx = 0
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        tk = t.keys[idx]
+        tk == k && return idx
+        if free_idx == 0 && (tk == UInt(0) || t.skipped_frames[idx] == Int64(0))
+            free_idx = idx
+        end
+    end
+    idx = free_idx > 0 ? free_idx : ((t.evict = (t.evict & (_SIDE_TABLE_CAP - 1)) + 1))
+    @inbounds begin
+        t.keys[idx] = k
+        t.skipped_frames[idx] = Int64(0)
+    end
+    return idx
+end
+
+@inline function _metrics_ext_reset!(m::AppMetrics)::Nothing
+    idx = _metrics_ext_find(_side_key(m))
+    if idx > 0
+        t = _APP_METRICS_EXT
+        @inbounds begin
+            t.keys[idx] = UInt(0)
+            t.skipped_frames[idx] = Int64(0)
+        end
+    end
+    return nothing
+end
+
+@inline function _metrics_skipped_frames(m::AppMetrics)::Int64
+    idx = _metrics_ext_find(_side_key(m))
+    return idx > 0 ? (@inbounds _APP_METRICS_EXT.skipped_frames[idx]) : Int64(0)
+end
+
+@inline function _metrics_inc_skipped!(m::AppMetrics)::Nothing
+    idx = _metrics_ext_slot!(_side_key(m))
+    @inbounds _APP_METRICS_EXT.skipped_frames[idx] += Int64(1)
+    return nothing
+end
+
 function AppMetrics()
     buf = zeros(UInt8, 64)
-    return AppMetrics(60.0f0, 0.0f0, Int32(0), app_sample_rss_mib!(buf), 1.0f0, Int64(0), Int64(0), 0.0f0, buf)
+    m = AppMetrics(60.0f0, 0.0f0, Int32(0), app_sample_rss_mib!(buf), 1.0f0, Int64(0), 0.0f0, buf)
+    _metrics_ext_reset!(m)
+    return m
 end
 
 """
@@ -594,7 +660,7 @@ function _wm_frame_wait_ms(wm::WindowManager, idle_wait::Bool;
         _input_window_obscured(w.input) && continue
         any_visible = true
         ui_needs_redraw(w.ui) && (any_req_now = true)
-        req_ms = w.ui.frame_req_after_ms
+        req_ms = _ui_frame_req_after_ms(w.ui)
         if req_ms >= Int32(0) && (min_after_ms < Int32(0) || req_ms < min_after_ms)
             min_after_ms = req_ms
         end
@@ -682,7 +748,7 @@ function _run_app_wm_loop!(wm::WindowManager, pidx::Int32, state::S, render_fn::
                 dev_server_post_frame!(srv, DEV_MSG_ERR, srv.capture_req_id, srv.tmp_payload, 2)
             end
             metrics.alloc_bytes = Int32(b)
-            metrics.skipped_frames += Int64(1)
+            _metrics_inc_skipped!(metrics)
             hidden_streak += Int32(1)
             if hidden_streak >= _VISIBILITY_RESYNC_EVERY
                 wm_sync_visibility!(wm)

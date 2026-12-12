@@ -711,8 +711,6 @@ mutable struct UIContext
     disabled_len::Int32
     disabled_depth::Int32
     animating::Bool
-    frame_req_now::Bool
-    frame_req_after_ms::Int32
     tooltip_hover_id::WidgetID
     tooltip_hover_s::Float32
     ui_scale::Float32
@@ -726,7 +724,7 @@ end
 
 function UIContext(atlas::SDFFontAtlas, input::InputState;
                    theme::Theme = default_theme(), node_cap::Int = 512)
-    return UIContext(
+    ui = UIContext(
         atlas, input, theme,
         LayoutBuffer(node_cap, node_cap, 64),
         WidgetStateStore(max(node_cap, 512)),
@@ -742,10 +740,80 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         DevState(),
         CURSOR_ARROW,
         fill(false, 32), Int32(0), Int32(0),
-        false, false, Int32(-1), WIDGET_ID_NONE, 0.0f0, 1.0f0,
+        false, WIDGET_ID_NONE, 0.0f0, 1.0f0,
         _empty_drag_payload(), "",
         0.0, Int32(0), Int32(0), Int32(0)
     )
+    _ui_frame_req_reset!(ui)
+    return ui
+end
+
+mutable struct _UIFrameReqTable
+    keys::Vector{UInt}
+    req_now::Vector{Bool}
+    req_after_ms::Vector{Int32}
+    evict::Int
+end
+
+const _UI_FRAME_REQ_TABLE = _UIFrameReqTable(
+    zeros(UInt, _SIDE_TABLE_CAP),
+    fill(false, _SIDE_TABLE_CAP),
+    fill(Int32(-1), _SIDE_TABLE_CAP),
+    0,
+)
+
+@inline function _ui_frame_req_find(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    base = Int(k & _SIDE_TABLE_MASK)
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        t.keys[idx] == k && return idx
+    end
+    return 0
+end
+
+function _ui_frame_req_slot!(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    base = Int(k & _SIDE_TABLE_MASK)
+    free_idx = 0
+    @inbounds for p in 0:(_SIDE_TABLE_PROBES - 1)
+        idx = ((base + p) & (_SIDE_TABLE_CAP - 1)) + 1
+        tk = t.keys[idx]
+        tk == k && return idx
+        if free_idx == 0 && (tk == UInt(0) || (!t.req_now[idx] && t.req_after_ms[idx] < Int32(0)))
+            free_idx = idx
+        end
+    end
+    idx = free_idx > 0 ? free_idx : ((t.evict = (t.evict & (_SIDE_TABLE_CAP - 1)) + 1))
+    @inbounds begin
+        t.keys[idx] = k
+        t.req_now[idx] = false
+        t.req_after_ms[idx] = Int32(-1)
+    end
+    return idx
+end
+
+@inline function _ui_frame_req_reset!(ui::UIContext)::Nothing
+    idx = _ui_frame_req_find(_side_key(ui))
+    if idx > 0
+        t = _UI_FRAME_REQ_TABLE
+        @inbounds begin
+            t.keys[idx] = UInt(0)
+            t.req_now[idx] = false
+            t.req_after_ms[idx] = Int32(-1)
+        end
+    end
+    return nothing
+end
+
+@inline function _ui_frame_req_now(ui::UIContext)::Bool
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_now[idx]) : false
+end
+
+@inline function _ui_frame_req_after_ms(ui::UIContext)::Int32
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_after_ms[idx]) : Int32(-1)
 end
 
 @inline function _inset_rect(r::Rect, e::Edges)::Rect

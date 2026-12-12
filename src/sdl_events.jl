@@ -119,16 +119,16 @@ function _decode_window_event!(ptr::Ptr{UInt8}, input::InputState)::Nothing
     elseif wev == SDL_WINDOWEVENT_MOVED || wev == SDL_WINDOWEVENT_DISPLAY_CHANGED
         input.display_changed = true
     elseif wev == SDL_WINDOWEVENT_SHOWN
-        input.window_hidden = false
+        _input_set_window_hidden!(input, false)
     elseif wev == SDL_WINDOWEVENT_HIDDEN
-        input.window_hidden = true
+        _input_set_window_hidden!(input, true)
     elseif wev == SDL_WINDOWEVENT_EXPOSED
-        input.window_hidden = false
-        input.window_minimized = false
+        _input_set_window_hidden!(input, false)
+        _input_set_window_minimized!(input, false)
     elseif wev == SDL_WINDOWEVENT_MINIMIZED
-        input.window_minimized = true
+        _input_set_window_minimized!(input, true)
     elseif wev == SDL_WINDOWEVENT_RESTORED
-        input.window_minimized = false
+        _input_set_window_minimized!(input, false)
     elseif wev == SDL_WINDOWEVENT_CLOSE
         input.close_requested = true
     elseif wev == SDL_WINDOWEVENT_FOCUS_GAINED

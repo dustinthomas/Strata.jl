@@ -174,7 +174,8 @@ end
 Request an immediate next frame under `--idle-wait` (for example from a live-plot render path) (`0 B` allocation).
 """
 @inline function ui_request_frame!(ui::UIContext)::Nothing
-    ui.frame_req_now = true
+    idx = _ui_frame_req_slot!(_side_key(ui))
+    @inbounds _UI_FRAME_REQ_TABLE.req_now[idx] = true
     return nothing
 end
 
@@ -186,8 +187,12 @@ Multiple calls within a frame keep the minimum requested delay; values `<= 0` re
 """
 @inline function ui_request_frame_after!(ui::UIContext, ms::Integer)::Nothing
     clamped = ms <= 0 ? Int32(0) : (ms > Int(typemax(Int32)) ? typemax(Int32) : Int32(ms))
-    cur = ui.frame_req_after_ms
-    ui.frame_req_after_ms = (cur < Int32(0) || clamped < cur) ? clamped : cur
+    idx = _ui_frame_req_slot!(_side_key(ui))
+    t = _UI_FRAME_REQ_TABLE
+    @inbounds begin
+        cur = t.req_after_ms[idx]
+        t.req_after_ms[idx] = (cur < Int32(0) || clamped < cur) ? clamped : cur
+    end
     return nothing
 end
 
@@ -198,7 +203,7 @@ Return `true` when active hover/press transitions, tooltip dwell timers, or fram
 under `--idle-wait` (`0 B` allocation).
 """
 @inline function ui_needs_redraw(ui::UIContext)::Bool
-    return ui.animating || ui.frame_req_now || ui.frame_req_after_ms == Int32(0)
+    return ui.animating || _ui_frame_req_now(ui) || _ui_frame_req_after_ms(ui) == Int32(0)
 end
 
 """
@@ -291,8 +296,7 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     ui.disabled_len = Int32(0)
     ui.disabled_depth = Int32(0)
     ui.animating = false
-    ui.frame_req_now = false
-    ui.frame_req_after_ms = Int32(-1)
+    _ui_frame_req_reset!(ui)
     ui.frame_index += UInt32(1)
     sdt = _sanitize_dt(dt)
     ui.dt = sdt

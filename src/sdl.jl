@@ -204,8 +204,8 @@ end
 @inline function _sdl_sync_window_visibility!(sdl_win::Ptr{Cvoid}, input::InputState)::Nothing
     sdl_win == C_NULL && return nothing
     flags = @_sdl_ccall(:SDL_GetWindowFlags, UInt32, (Ptr{Cvoid},), sdl_win)
-    input.window_hidden = (flags & SDL_WINDOW_HIDDEN) != UInt32(0)
-    input.window_minimized = (flags & SDL_WINDOW_MINIMIZED) != UInt32(0)
+    _input_set_window_hidden!(input, (flags & SDL_WINDOW_HIDDEN) != UInt32(0))
+    _input_set_window_minimized!(input, (flags & SDL_WINDOW_MINIMIZED) != UInt32(0))
     return nothing
 end
 
