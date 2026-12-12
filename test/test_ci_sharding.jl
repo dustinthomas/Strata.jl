@@ -95,6 +95,7 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_gpu_export.jl",
     "test_layer_cache.jl",
     "test_gallery.jl",
+    "test_api_freeze.jl",
 ]
 
 function _o7_has_parse_error(ex)::Bool

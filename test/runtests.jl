@@ -1,5 +1,12 @@
 using Test
 using Strata
+# Names kept on the module but removed from `export`. Tests call them unqualified.
+using Strata: Glyph, draw_text!, draw_int!, draw_fixed2!, sdl_key_down, NodeKind,
+    SDL_WINDOWEVENT_DISPLAY_CHANGED,
+    platform_build_file_dialog_cmd, platform_parse_ipv4_be, platform_pack_sockaddr_in!,
+    state_find_slot, state_update_rect!, state_update_split!,
+    NODE_HSTACK, NODE_ZSTACK, NODE_LABEL, NODE_BUTTON, NODE_TEXT_INPUT, NODE_RECT,
+    NODE_MODAL, NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL
 
 function is_builtin_or_intrinsic(callee)
     callee isa Core.Builtin && return true
@@ -100,6 +107,7 @@ const _RUNTEST_FILES_PART2 = String[
     "test_gpu_export.jl",
     "test_layer_cache.jl",
     "test_gallery.jl",
+    "test_api_freeze.jl",
 ]
 
 const _RUNTEST_WEIGHTS = Dict{String, Float64}(
@@ -415,10 +423,10 @@ end
         assert_zero_dynamic_dispatch(draw!, (DrawList, Triangle, Fill))
         assert_zero_dynamic_dispatch(draw!, (DrawList, Triangle, Stroke))
         assert_zero_dynamic_dispatch(draw!, (DrawList, SDFGlyph, Fill))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Panel, PanelStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Button, ButtonStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, ProgressBar, ProgressBarStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Crosshair, Stroke))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawPanel, DrawPanelStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawButton, DrawButtonStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawProgressBar, DrawProgressBarStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawCrosshair, Stroke))
         assert_zero_dynamic_dispatch(execute!, (Framebuffer, DrawList, SDFFontAtlas))
         assert_zero_dynamic_dispatch(execute!, (GLBackend, DrawList, ColorRGBA))
         assert_zero_dynamic_dispatch(Strata.step_demo!, (Strata.DemoState, InputState, Float32, Float32, Float32))

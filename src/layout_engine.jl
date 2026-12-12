@@ -2078,8 +2078,8 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_PROGRESS
         dis = _node_disabled(n)
-        draw!(list, ProgressBar(n.rect, n.value),
-              ProgressBarStyle(_dim_disabled(n.color_bg, dis), _dim_disabled(n.color_text, dis), _dim_disabled(n.color_border, dis), n.radius))
+        draw!(list, DrawProgressBar(n.rect, n.value),
+              DrawProgressBarStyle(_dim_disabled(n.color_bg, dis), _dim_disabled(n.color_text, dis), _dim_disabled(n.color_border, dis), n.radius))
     elseif k == NODE_RECT
         _emit_rect!(list, n)
     elseif k == NODE_METRIC

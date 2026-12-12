@@ -45,7 +45,7 @@ run_app!(nothing, render_glass!; config = AppConfig(; title = "Glassmorphism", w
 ```
 
 **Key Takeaways:**
-- [`NODE_GLASS_PANEL`](@ref) stores each panel's [`GlassStyle`](@ref) in a preallocated [`LayoutBuffer`](@ref) table (`0 B/frame`).
+- `NODE_GLASS_PANEL` stores each panel's [`GlassStyle`](@ref) in a preallocated [`LayoutBuffer`](@ref) table (`0 B/frame`).
 - Set `clip = true` on [`begin_glass_panel!`](@ref) to scissor children to the panel rectangle.
 
 ---

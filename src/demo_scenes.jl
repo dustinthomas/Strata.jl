@@ -220,21 +220,21 @@ function step_demo!(st::DemoState, input::InputState, dt::Float32, w::Float32, h
     # Handle keyboard shortcuts (suppressed while a TextInput or Modal has focus)
     k = input.last_key
     if !st.text_input_focused && !st.show_modal
-        if k == SDLK_1
+        if k == KEY_1
             st.scene = Int32(1)
-        elseif k == SDLK_2
+        elseif k == KEY_2
             st.scene = Int32(2)
-        elseif k == SDLK_3
+        elseif k == KEY_3
             st.scene = Int32(3)
-        elseif k == SDLK_4
+        elseif k == KEY_4
             st.scene = Int32(4)
-        elseif k == SDLK_SPACE && !st.any_widget_focused
+        elseif k == KEY_SPACE && !st.any_widget_focused
             st.paused = !st.paused
-        elseif k == SDLK_PLUS
+        elseif k == KEY_PLUS
             st.stress_count = min(st.stress_count + Int32(500), Int32(length(st.particles)))
-        elseif k == SDLK_MINUS
+        elseif k == KEY_MINUS
             st.stress_count = max(st.stress_count - Int32(500), Int32(250))
-        elseif k == SDLK_R
+        elseif k == KEY_R
             st.click_counter = Int32(0)
             st.time = 0.0f0
         end
@@ -392,14 +392,14 @@ function _render_hud!(list::DrawList, st::DemoState, w::Float32)::Nothing
 end
 
 function _render_scene_ui!(list::DrawList, st::DemoState, input::InputState, w::Float32, h::Float32)::Nothing
-    panel_style = PanelStyle(
+    panel_style = DrawPanelStyle(
         rgba(30, 41, 59, 235),
         rgba(71, 85, 105, 255),
         rgba(226, 232, 240),
         1.5f0,
         12.0f0
     )
-    btn_style = ButtonStyle(
+    btn_style = DrawButtonStyle(
         rgba(37, 99, 235, 230),
         rgba(59, 130, 246, 255),
         rgba(29, 78, 216, 255),
@@ -407,14 +407,14 @@ function _render_scene_ui!(list::DrawList, st::DemoState, input::InputState, w::
         rgba(248, 250, 252),
         8.0f0
     )
-    pb_blue = ProgressBarStyle(rgba(15, 23, 42, 255), rgba(56, 189, 248, 255), rgba(71, 85, 105, 220), 7.0f0)
-    pb_green = ProgressBarStyle(rgba(15, 23, 42, 255), rgba(52, 211, 153, 255), rgba(71, 85, 105, 220), 7.0f0)
-    pb_pink = ProgressBarStyle(rgba(15, 23, 42, 255), rgba(244, 114, 182, 255), rgba(71, 85, 105, 220), 7.0f0)
+    pb_blue = DrawProgressBarStyle(rgba(15, 23, 42, 255), rgba(56, 189, 248, 255), rgba(71, 85, 105, 220), 7.0f0)
+    pb_green = DrawProgressBarStyle(rgba(15, 23, 42, 255), rgba(52, 211, 153, 255), rgba(71, 85, 105, 220), 7.0f0)
+    pb_pink = DrawProgressBarStyle(rgba(15, 23, 42, 255), rgba(244, 114, 182, 255), rgba(71, 85, 105, 220), 7.0f0)
 
     mp = Vec2(input.mouse_x, input.mouse_y)
 
     # Left panel: Interactive Controls
-    draw!(list, Panel(Rect(28.0f0, 72.0f0, 412.0f0, 390.0f0), "INTERACTIVE WIDGETS (DISPATCH)"), panel_style)
+    draw!(list, DrawPanel(Rect(28.0f0, 72.0f0, 412.0f0, 390.0f0), "INTERACTIVE WIDGETS (DISPATCH)"), panel_style)
 
     draw_text!(list, 52.0f0, 120.0f0, "CLICKS:", 2.0f0, rgba(148, 163, 184))
     draw_int!(list, 144.0f0, 120.0f0, st.click_counter, 2.0f0, rgba(52, 211, 153))
@@ -423,14 +423,14 @@ function _render_scene_ui!(list::DrawList, st::DemoState, input::InputState, w::
     b2 = Rect(240.0f0, 148.0f0, 175.0f0, 44.0f0)
     b3 = Rect(52.0f0, 206.0f0, 363.0f0, 44.0f0)
 
-    draw!(list, Button(b1, "INCREMENT", hit_test(b1, mp), input.mouse_down && hit_test(b1, mp)), btn_style)
-    draw!(list, Button(b2, st.paused ? "RESUME" : "PAUSE", hit_test(b2, mp), input.mouse_down && hit_test(b2, mp)), btn_style)
-    draw!(list, Button(b3, "LAUNCH STRESS TEST", hit_test(b3, mp), input.mouse_down && hit_test(b3, mp)), btn_style)
+    draw!(list, DrawButton(b1, "INCREMENT", hit_test(b1, mp), input.mouse_down && hit_test(b1, mp)), btn_style)
+    draw!(list, DrawButton(b2, st.paused ? "RESUME" : "PAUSE", hit_test(b2, mp), input.mouse_down && hit_test(b2, mp)), btn_style)
+    draw!(list, DrawButton(b3, "LAUNCH STRESS TEST", hit_test(b3, mp), input.mouse_down && hit_test(b3, mp)), btn_style)
 
     # Interactive slider
     draw_text!(list, 52.0f0, 282.0f0, "SLIDER VALUE:", 2.0f0, rgba(148, 163, 184))
     draw_fixed2!(list, 220.0f0, 282.0f0, st.slider_val, 2.0f0, rgba(56, 189, 248))
-    draw!(list, ProgressBar(Rect(52.0f0, 314.0f0, 363.0f0, 22.0f0), st.slider_val), pb_blue)
+    draw!(list, DrawProgressBar(Rect(52.0f0, 314.0f0, 363.0f0, 22.0f0), st.slider_val), pb_blue)
     knob_x = 52.0f0 + 363.0f0 * st.slider_val
     draw!(list, Circle(knob_x, 325.0f0, 13.0f0), Fill(rgba(248, 250, 252)))
     draw!(list, Circle(knob_x, 325.0f0, 13.0f0), Stroke(rgba(56, 189, 248), 2.5f0))
@@ -439,14 +439,14 @@ function _render_scene_ui!(list::DrawList, st::DemoState, input::InputState, w::
     p1 = 0.5f0 + 0.45f0 * sin(st.time * 1.4f0)
     p2 = 0.5f0 + 0.45f0 * cos(st.time * 0.9f0)
     draw_text!(list, 52.0f0, 362.0f0, "FRAME BUDGET", 1.0f0, rgba(148, 163, 184))
-    draw!(list, ProgressBar(Rect(52.0f0, 378.0f0, 363.0f0, 18.0f0), p1), pb_green)
+    draw!(list, DrawProgressBar(Rect(52.0f0, 378.0f0, 363.0f0, 18.0f0), p1), pb_green)
     draw_text!(list, 52.0f0, 414.0f0, "DISPATCH COVERAGE (100% AOT)", 1.0f0, rgba(148, 163, 184))
-    draw!(list, ProgressBar(Rect(52.0f0, 430.0f0, 363.0f0, 18.0f0), p2), pb_pink)
+    draw!(list, DrawProgressBar(Rect(52.0f0, 430.0f0, 363.0f0, 18.0f0), p2), pb_pink)
 
     # Right top panel: Anti-Aliased Primitives + Scissor Clipping Demo
     rx = 468.0f0
     rw = max(w - rx - 28.0f0, 400.0f0)
-    draw!(list, Panel(Rect(rx, 72.0f0, rw, 390.0f0), "PRIMITIVES + SDF AA + SCISSOR CLIPPING"), panel_style)
+    draw!(list, DrawPanel(Rect(rx, 72.0f0, rw, 390.0f0), "PRIMITIVES + SDF AA + SCISSOR CLIPPING"), panel_style)
 
     # Scissor-clip inside the panel canvas
     set_clip!(list, rx + 14.0f0, 114.0f0, rw - 28.0f0, 332.0f0)
@@ -499,7 +499,7 @@ function _render_scene_ui!(list::DrawList, st::DemoState, input::InputState, w::
     by = 486.0f0
     bh = max(h - by - 24.0f0, 160.0f0)
     bw = w - 56.0f0
-    draw!(list, Panel(Rect(28.0f0, by, bw, bh), "FRAME RENDER TIME SPARKLINE (MS, 0 ALLOCATIONS/FRAME)"), panel_style)
+    draw!(list, DrawPanel(Rect(28.0f0, by, bw, bh), "FRAME RENDER TIME SPARKLINE (MS, 0 ALLOCATIONS/FRAME)"), panel_style)
 
     gx0 = 48.0f0
     gy0 = by + 48.0f0
@@ -600,7 +600,7 @@ function _render_scene_sandbox!(list::DrawList, st::DemoState, input::InputState
     end
 
     # Composite Crosshair widget at cursor
-    draw!(list, Crosshair(Vec2(input.mouse_x, input.mouse_y), 26.0f0, 8.0f0), Stroke(rgba(248, 250, 252, 230), 2.0f0))
+    draw!(list, DrawCrosshair(Vec2(input.mouse_x, input.mouse_y), 26.0f0, 8.0f0), Stroke(rgba(248, 250, 252, 230), 2.0f0))
 
     draw!(list, RoundedRect(16.0f0, h - 46.0f0, 420.0f0, 32.0f0, 8.0f0), Fill(rgba(15, 23, 42, 220)))
     draw_text!(list, 28.0f0, h - 36.0f0, "MOVE CURSOR & CLICK FOR RIPPLES", 1.5f0, rgba(226, 232, 240))

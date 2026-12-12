@@ -6,6 +6,7 @@
 #   - 0 B/frame steady-state rendering across CPU, Tiled CPU, and OpenGL 3.3 Core
 
 using Strata
+using Strata: NODE_RECT
 
 include("rga_core.jl")
 include("rga_plot.jl")

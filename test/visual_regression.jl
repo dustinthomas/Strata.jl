@@ -1,5 +1,6 @@
 using Test
 using Strata
+using Strata: draw_text!, draw_int!, draw_fixed2!
 
 const GOLDEN_PATH = joinpath(@__DIR__, "golden", "primitives_v1.txt")
 const GOLDEN_W = 320
@@ -37,14 +38,14 @@ function build_golden_scene!(list::DrawList)::Nothing
     draw_fixed2!(list, 68.0f0, 132.0f0, 3.14f0, 2.0f0, rgba(56, 189, 248))
 
     # Row 3: Composite widgets via multiple dispatch
-    pstyle = PanelStyle(rgba(30, 41, 59, 235), rgba(71, 85, 105), rgba(226, 232, 240), 1.5f0, 8.0f0)
-    bstyle = ButtonStyle(rgba(37, 99, 235), rgba(59, 130, 246), rgba(29, 78, 216), rgba(147, 197, 253), rgba(248, 250, 252), 6.0f0)
-    pbstyle = ProgressBarStyle(rgba(15, 23, 42), rgba(52, 211, 153), rgba(71, 85, 105), 5.0f0)
+    pstyle = DrawPanelStyle(rgba(30, 41, 59, 235), rgba(71, 85, 105), rgba(226, 232, 240), 1.5f0, 8.0f0)
+    bstyle = DrawButtonStyle(rgba(37, 99, 235), rgba(59, 130, 246), rgba(29, 78, 216), rgba(147, 197, 253), rgba(248, 250, 252), 6.0f0)
+    pbstyle = DrawProgressBarStyle(rgba(15, 23, 42), rgba(52, 211, 153), rgba(71, 85, 105), 5.0f0)
 
-    draw!(list, Panel(Rect(12.0f0, 154.0f0, 140.0f0, 38.0f0), "PANEL"), pstyle)
-    draw!(list, Button(Rect(160.0f0, 154.0f0, 66.0f0, 38.0f0), "GO", true, false), bstyle)
-    draw!(list, ProgressBar(Rect(234.0f0, 158.0f0, 74.0f0, 14.0f0), 0.65f0), pbstyle)
-    draw!(list, Crosshair(Vec2(272.0f0, 184.0f0), 12.0f0, 4.0f0), Stroke(rgba(56, 189, 248), 1.5f0))
+    draw!(list, DrawPanel(Rect(12.0f0, 154.0f0, 140.0f0, 38.0f0), "PANEL"), pstyle)
+    draw!(list, DrawButton(Rect(160.0f0, 154.0f0, 66.0f0, 38.0f0), "GO", true, false), bstyle)
+    draw!(list, DrawProgressBar(Rect(234.0f0, 158.0f0, 74.0f0, 14.0f0), 0.65f0), pbstyle)
+    draw!(list, DrawCrosshair(Vec2(272.0f0, 184.0f0), 12.0f0, 4.0f0), Stroke(rgba(56, 189, 248), 1.5f0))
     return nothing
 end
 
