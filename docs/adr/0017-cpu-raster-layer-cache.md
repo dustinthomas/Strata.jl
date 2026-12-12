@@ -11,7 +11,7 @@
 When rendering UI frames on the CPU software rasterizer (`execute!`), many consecutive frames either do not change at all or only mutate a small subset of widgets over a static backdrop. Re-rasterizing the full framebuffer on every frame wastes CPU cycles—especially in downstream WebAssembly (WasmGC) targets where software rasterization runs on the main thread, as well as in native desktop applications using `BACKEND_CPU`.
 
 Hard constraints:
-- Bit-exact pixel parity (`0`-pixel mismatch) with `execute!(fb, list, atlas)` across all 21 `CmdKind`s, clip commands, textures, and `SDFFontAtlas` states.
+- Bit-exact pixel parity (`0`-pixel mismatch) with `execute!(fb, list, atlas)` across all 21 `CmdKind`s, clip commands, textures, and `SDFFontAtlas` states, under the preconditions that `fb.clip` starts as the full framebuffer (`execute_cached!` ignores incoming sub-rect scissors on `fb` and resets `fb.clip` on return, matching `execute_tiled!`) and in-place `Texture2D` pixel writes call `texture_mark_dirty!` (matching the OpenGL backend contract).
 - Zero steady-state heap allocations (`@allocated == 0`) across all cache modes.
 - Zero dynamic dispatch on hot paths (`code_typed` clean) and full `juliac --experimental --trim=safe` compatibility.
 - Existing goldens and `execute!` / `execute_tiled!` behavior remain untouched.
@@ -30,7 +30,7 @@ Hard constraints:
 
 ### D2. Prefix Snapshot Invariant
 
-A prefix snapshot is captured after the detected full-viewport opaque cover and any contiguous full-viewport backdrop commands (or after `backdrop_cmds` when explicitly configured), stopping before any clip command. Whenever the common prefix with the previous frame shrinks below `prefix_len`, or the framebuffer/atlas/clear state changes, `prefix_valid` is invalidated immediately before saving the new frame state so stale backdrop pixels are never replayed.
+A prefix snapshot is captured after the detected full-viewport opaque cover and any contiguous full-viewport backdrop commands (the automatic detector stops before any clip command), or after `backdrop_cmds` when explicitly configured (which may include clip commands because `prefix_rect_clip`, `prefix_rclip`, and `prefix_has_rclip` are captured with the snapshot and restored before replaying the suffix). Whenever the common prefix with the previous frame shrinks below `prefix_len`, or the framebuffer/atlas/clear state changes, `prefix_valid` is invalidated immediately before saving the new frame state so stale backdrop pixels are never replayed.
 
 ### D3. Bitwise Command Equivalence (`===`)
 
