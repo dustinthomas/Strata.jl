@@ -14,6 +14,8 @@ using Strata
 
     atlas = empty_sdf_atlas()
     wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+    @test wm.gl isa GLBackend
+    @test wm.gl.window == C_NULL
     t1 = widget_id("win_main")
     t2 = widget_id("win_inspector")
     i1 = wm_open_window!(wm, "Main", 800, 600; tag = t1, primary = true)
@@ -90,11 +92,28 @@ using Strata
 
     wm_destroy!(wm)
     @test wm_open_count(wm) == 0
+    @test wm.gl isa GLBackend
+    @test wm.gl.window == C_NULL
+
+    # Regression: `_gl_inactive` must not splat `ntuple` via `Core._apply_iterate` (fails `--trim=safe`).
+    let cts = code_typed(Strata._gl_inactive, (SDFFontAtlas,); optimize = true)
+        @test length(cts) == 1
+        ir, rt = cts[1]
+        @test rt === GLBackend
+        has_apply_iter = any(ir.code) do stmt
+            stmt isa Expr && stmt.head === :call && (
+                stmt.args[1] === Core._apply_iterate ||
+                (stmt.args[1] isa GlobalRef && stmt.args[1].name === :_apply_iterate)
+            )
+        end
+        @test !has_apply_iter
+    end
 
     if @isdefined(assert_zero_dynamic_dispatch)
         assert_zero_dynamic_dispatch(sdl_event_window_id, (Vector{UInt8},))
         assert_zero_dynamic_dispatch(wm_begin_frame_inputs!, (WindowManager,))
         assert_zero_dynamic_dispatch(wm_route_event!, (WindowManager, Vector{UInt8}))
         assert_zero_dynamic_dispatch(wm_present_window!, (WindowManager, Int32, ColorRGBA))
+        assert_zero_dynamic_dispatch(Strata._gl_inactive, (SDFFontAtlas,))
     end
 end

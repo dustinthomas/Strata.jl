@@ -613,7 +613,7 @@ function build_rga_frame!(list::DrawList, app::RGAAppState, ui::UIContext, w::Fl
         end
         if ui_menu_item!(ui, widget_id("rga_ctx_png"), "Export PNG")
             p = joinpath(platform_temp_dir(), "rga_plot.png")
-            ok = export_plot_png!(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
+            ok = export_plot_png(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
             app.status_msg = ok ? "Exported rga_plot.png" : "PNG export failed"
             push_log_line!(app.log_buf, app.status_msg)
         end

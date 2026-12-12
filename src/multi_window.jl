@@ -47,7 +47,7 @@ across primary and secondary windows.
 
 # Stable fields
 
-`backend`, `vsync`, and `headless` are the supported reads. `gl` is the OpenGL backend, or `nothing` in CPU mode. Prefer [`wm_open_window!`](@ref) and [`wm_close_window!`](@ref) over field writes.
+`backend`, `vsync`, and `headless` are the supported reads. `gl` is always a [`GLBackend`](@ref). CPU mode keeps an inactive backend that owns no window or GL context. Prefer [`wm_open_window!`](@ref) and [`wm_close_window!`](@ref) over field writes.
 
 # Do not read or construct positionally
 
@@ -56,7 +56,7 @@ The window vector and the event buffer are shell state. Do not build a `WindowMa
 mutable struct WindowManager
     backend::Int32
     atlas::SDFFontAtlas
-    gl::Union{Nothing, GLBackend}
+    gl::GLBackend
     windows::Vector{ManagedWindow}
     event_buf::Vector{UInt8}
     vsync::Bool
@@ -71,7 +71,7 @@ function WindowManager(atlas::SDFFontAtlas;
                        vsync::Bool = true,
                        headless::Bool = false)
     return WindowManager(
-        backend, atlas, nothing, ManagedWindow[], zeros(UInt8, 64),
+        backend, atlas, _gl_inactive(atlas), ManagedWindow[], zeros(UInt8, 64),
         vsync, headless, UInt32(1), false, Int32(-1)
     )
 end
@@ -152,7 +152,7 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
         win_id = wm.next_synth_id
         wm.next_synth_id += UInt32(1)
     elseif wm.backend == BACKEND_GL
-        if wm.gl === nothing
+        if !_gl_is_live(wm.gl)
             gl = gl_create_backend(title, Int(w32), Int(h32), wm.atlas; vsync = wm.vsync)
             wm.gl = gl
             sdl_win = gl.window
@@ -404,7 +404,7 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
         end
     else
         gl = wm.gl
-        gl === nothing && return nothing
+        _gl_is_live(gl) || return nothing
         gl_make_current!(gl, w.sdl_win, w.width, w.height)
         execute!(gl, w.list, clear_color)
         gl_swap_window!(w.sdl_win)
@@ -428,9 +428,9 @@ function wm_destroy!(wm::WindowManager)::Nothing
             wm_close_window!(wm, Int32(i))
         end
     end
-    if wm.gl !== nothing
+    # A null window is the CPU sentinel. `gl_destroy!` always calls `SDL_Quit`.
+    if _gl_is_live(wm.gl)
         gl_destroy!(wm.gl)
-        wm.gl = nothing
     end
     empty!(wm.windows)
     _platform_reap_pending!()

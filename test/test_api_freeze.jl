@@ -13,7 +13,7 @@ using Strata
         :KEY_ESCAPE, :KEY_R, :CmdKind, :CMD_IMAGE_QUAD, :CMD_SPRITE_QUAD,
         :dark_theme, :dev_knob!, :dev_command!, :SHM_MAGIC, :SHM_VERSION, :DEV_PROTO_MAGIC,
         :run_live!, :stop_live!, :LiveHandle, :GlassStyle, :draw_glass!,
-        :begin_glass_panel!, :ui_button!, :begin_panel!,
+        :begin_glass_panel!, :ui_button!, :begin_panel!, :export_plot_png, :export_plot_png!,
     )
         @test n in public_names
         @test Base.isexported(Strata, n)
@@ -90,7 +90,7 @@ using Strata
 
     pin = Module(:APIFreezeUsing)
     Core.eval(pin, :(using Strata))
-    for n in (:DrawPanel, :KEY_R, :CMD_IMAGE_QUAD, :CmdKind, :dev_knob!, :dev_command!, :SHM_VERSION, :dark_theme, :LiveHandle)
+    for n in (:DrawPanel, :KEY_R, :CMD_IMAGE_QUAD, :CmdKind, :dev_knob!, :dev_command!, :SHM_VERSION, :dark_theme, :LiveHandle, :export_plot_png, :export_plot_png!)
         @test isdefined(pin, n)
     end
     for n in (:Panel, :PanelStyle, :Button, :ButtonStyle, :ProgressBar, :ProgressBarStyle, :Crosshair,

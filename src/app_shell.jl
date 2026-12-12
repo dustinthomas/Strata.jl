@@ -622,7 +622,7 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
             end
         end
         if use_srv && srv.capture_requested
-            if cfg.backend == BACKEND_GL && wm.gl !== nothing
+            if cfg.backend == BACKEND_GL && _gl_is_live(wm.gl)
                 _app_handle_capture_gl!(srv, wm.gl, cap_pix)
             else
                 _app_handle_capture!(srv, mw.fb)

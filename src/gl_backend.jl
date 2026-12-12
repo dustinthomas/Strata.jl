@@ -1429,6 +1429,24 @@ mutable struct GLBackend
     event_buf::Vector{UInt8}
 end
 
+const _NULL_GL_PROCS = GLProcs(ntuple(_ -> C_NULL, fieldcount(GLProcs))...)
+
+# CPU-mode sentinel. `window` and `context` are `C_NULL`, GL names are zero, and no SDL or
+# GL entry point runs. `gl_destroy!` always calls `SDL_Quit`, so skip it when `window` is `C_NULL`.
+function _gl_inactive(atlas::SDFFontAtlas)::GLBackend
+    return GLBackend(
+        C_NULL, C_NULL, _NULL_GL_PROCS,
+        UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0), UInt32(0),
+        Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1), Cint(-1),
+        UInt32[], Int32[], Int32[], UInt64[], UInt[],
+        Int32(0), Int32(0), Int32(0), Int32(0), 1.0f0,
+        MeshBuffer(4, 4, 1, 0),
+        atlas, UInt32(0), _EMPTY_GLASS_POOL, zeros(UInt8, 64),
+    )
+end
+
+@inline _gl_is_live(gl::GLBackend)::Bool = gl.window != C_NULL
+
 const _GL_WINDOW_ALLOW_HIGHDPI = UInt32(0x00002000)
 
 function _gl_sync_drawable_size!(win::Ptr{Cvoid}, width::Int32, height::Int32)::Tuple{Int32, Int32, Float32}

@@ -143,14 +143,14 @@ export_png(path::String, tex::Texture2D)::Bool =
     export_png(path, tex.pixels, Int(tex.width), Int(tex.height))
 
 """
-    export_plot_png!(path::String, series::Vector{PlotSeriesView}, cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas; width = 960, height = 540, theme = dark_theme()) -> Bool
+    export_plot_png(path::String, series::Vector{PlotSeriesView}, cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas; width = 960, height = 540, theme = dark_theme()) -> Bool
 
 Render a Plot v4 chart offscreen at `width × height` into a temporary [`Framebuffer`](@ref) and save it as a PNG at `path` (`--trim=safe`).
 """
-function export_plot_png!(path::String, series::Vector{PlotSeriesView},
-                          cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas;
-                          width::Int = 960, height::Int = 540,
-                          theme::Theme = dark_theme())::Bool
+function export_plot_png(path::String, series::Vector{PlotSeriesView},
+                         cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas;
+                         width::Int = 960, height::Int = 540,
+                         theme::Theme = dark_theme())::Bool
     (isempty(path) || width <= 0 || height <= 0) && return false
     fb = Framebuffer(width, height)
     list = DrawList(16384)
@@ -160,4 +160,17 @@ function export_plot_png!(path::String, series::Vector{PlotSeriesView},
     _emit_plot!(list, buf, atlas, theme, Rect(0.0f0, 0.0f0, Float32(width), Float32(height)), req)
     execute!(fb, list, atlas)
     return export_png(path, fb)
+end
+
+"""
+    export_plot_png!(path::String, series::Vector{PlotSeriesView}, cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas; width = 960, height = 540, theme = dark_theme()) -> Bool
+
+Deprecated name for [`export_plot_png`](@ref). Forwards the same arguments and emits one deprecation warning.
+"""
+function export_plot_png!(path::String, series::Vector{PlotSeriesView},
+                          cfg::PlotConfig, state::PlotState, atlas::SDFFontAtlas;
+                          width::Int = 960, height::Int = 540,
+                          theme::Theme = dark_theme())::Bool
+    Base.depwarn("`export_plot_png!` is deprecated, use `export_plot_png` instead.", :export_plot_png!)
+    return export_plot_png(path, series, cfg, state, atlas; width, height, theme)
 end
