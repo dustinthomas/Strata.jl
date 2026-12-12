@@ -10,8 +10,8 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Julia 1.12+](https://img.shields.io/badge/Julia-1.12+-9558B2.svg)](https://julialang.org/)
 
-> [!WARNING]
-> **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
+> [!NOTE]
+> **API stability (1.0+).** Strata follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its public API—names exported by `using Strata`, names marked `public`, and the exports of `Strata.Dev` and `Strata.Shm`. Unexported internals may change in any release. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
 Strata is a Julia 1.12+ library for immediate-mode windows and 2D drawing. You describe widgets and shapes each frame; Strata lays them out, keeps widget state, and draws the same command list with a software rasterizer or with OpenGL 3.3. It includes real OpenGL 3.3 frosted glass (Dual Kawase backdrop blur, analytic SDF drop shadow/glow, gradient fills and specular rims, and rounded clipping) with deterministic CPU/Tiled tint fallback, `0 B/frame` steady-state rendering, and `juliac --experimental --trim=safe` native compilation. SDL2 and FreeType 2 binaries are provided automatically via `SDL2_jll` and `FreeType2_jll` (with no other package dependencies).
 
@@ -78,7 +78,7 @@ set_preferences!(Strata.SDL2_jll, "libsdl2_path" => "/path/to/libSDL2-2.0.so.0";
 
 ### macOS
 
-macOS is **not yet fully supported**. macOS CI ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `macos-15`) runs `Pkg.test()` (`macos-tests`) and `./run.sh trim` + `./run.sh gallery-trim` (`macos-trim`). A failing macOS job fails the macOS CI workflow. A job cancelled because no hosted runner was acquired is re-run automatically, up to three attempts, by [`.github/workflows/macos-retry.yml`](.github/workflows/macos-retry.yml). Test failures, timeouts, and concurrency cancellations are not re-run. `Pkg` installs load `SDL2_jll` and `FreeType2_jll`; `--trim=safe` builds look for `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`; native file dialogs use `osascript`.
+macOS is **not yet fully supported** and has so far been tested only in CI on GitHub-hosted `macos-15` runners, not on real Mac hardware (real Mac hardware testing is coming). macOS CI ([`.github/workflows/macos.yml`](.github/workflows/macos.yml), `macos-15`) runs `Pkg.test()` (`macos-tests`) and `./run.sh trim` + `./run.sh gallery-trim` (`macos-trim`). A failing macOS job fails the macOS CI workflow. A job cancelled because no hosted runner was acquired is re-run automatically, up to three attempts, by [`.github/workflows/macos-retry.yml`](.github/workflows/macos-retry.yml). Test failures, timeouts, and concurrency cancellations are not re-run. `Pkg` installs load `SDL2_jll` and `FreeType2_jll`; `--trim=safe` builds look for `libSDL2-2.0.0.dylib` and `libfreetype.6.dylib`; native file dialogs use `osascript`.
 
 ## Quick start
 
@@ -164,7 +164,7 @@ That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other
 
 - **Linux:** Required CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on `ubuntu-24.04` with Julia 1.12 (`unit-tests`, `examples-and-app`, `trim-matrix`, `crap`, aggregated by `gauntlet`), plus allowed-to-fail `julia-1-13` and `coverage` jobs. Docs deploy via [`.github/workflows/docs.yml`](.github/workflows/docs.yml). The six-distro matrix ([`.github/workflows/linux-matrix.yml`](.github/workflows/linux-matrix.yml)) runs on `workflow_dispatch` or `v*` tags.
 - **Windows:** Use `.\run.ps1` from a clone (`.\run.ps1 setup-deps` stages `build\win-deps` and sets `STRATA_LIBFREETYPE` for trim builds; `run.ps1` prepends Julia 1.12's `Sys.BINDIR` to `PATH` when launching `build\*.exe`). CI runs on `windows-latest` ([`.github/workflows/windows.yml`](.github/workflows/windows.yml)) without `continue-on-error`. A failing Windows job fails the Windows CI workflow. See [docs/src/windows_setup.md](docs/src/windows_setup.md).
-- **macOS:** Not yet fully supported. CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml)) without `continue-on-error`. A failing macOS job fails the macOS CI workflow. Jobs cancelled because no hosted runner was acquired are re-run automatically, up to three attempts ([`.github/workflows/macos-retry.yml`](.github/workflows/macos-retry.yml)). Test failures, timeouts, and concurrency cancellations are not re-run.
+- **macOS:** Not yet fully supported; tested so far only in CI on GitHub-hosted `macos-15` runners, not on real Mac hardware (real Mac hardware testing is coming). CI runs on `macos-15` ([`.github/workflows/macos.yml`](.github/workflows/macos.yml)) without `continue-on-error`. A failing macOS job fails the macOS CI workflow. Jobs cancelled because no hosted runner was acquired are re-run automatically, up to three attempts ([`.github/workflows/macos-retry.yml`](.github/workflows/macos-retry.yml)). Test failures, timeouts, and concurrency cancellations are not re-run.
 
 ## More to read
 
