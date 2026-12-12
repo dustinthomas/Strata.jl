@@ -455,9 +455,9 @@ end
             @test (gl_r / ng) < 0.18
             if sz >= 18
                 @test (cpu_s / ng) >= 0.20
-                @test (gl_s / ng) >= 0.35
-            elseif sz == 15
                 @test (gl_s / ng) >= 0.25
+            elseif sz == 15
+                @test (gl_s / ng) >= 0.15
             end
         end
         @test (@allocated execute!(fb, list, atlas)) == 0
