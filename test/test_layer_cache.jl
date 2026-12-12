@@ -1,0 +1,511 @@
+using Test
+using Strata
+
+@testset "CPU Raster Layer Cache (execute_cached!)" begin
+    @testset "Public API exports & internal visibility" begin
+        exported = Set(names(Strata))
+        for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!)
+            @test sym in exported
+            @test isdefined(Strata, sym)
+        end
+        @test isbitstype(LayerCacheStats)
+
+        for sym in (:_LAYER_CACHE_MERGE_GAP, :_LAYER_CACHE_MAX_DIRTY,
+                    :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!,
+                    :_cmd_bounds, :_add_dirty_rect!, :_diff_to_dirty_rects!,
+                    :_execute_range_clipped!, :_execute_range_with_snapshot!,
+                    :_dispatch_tri_fill_clipped!, :_execute_cached_impl!)
+            @test !(sym in exported)
+            @test isdefined(Strata, sym)
+        end
+
+        c1 = LayerCache()
+        @test c1.fb_width == Int32(0)
+        @test c1.fb_height == Int32(0)
+        @test length(c1.dirty_rects) == Int(Strata._LAYER_CACHE_MAX_DIRTY)
+        c2 = LayerCache(120, 80; backdrop_cmds = 2)
+        @test c2.fb_width == Int32(120)
+        @test c2.fb_height == Int32(80)
+        @test c2.backdrop_cmds == Int32(2)
+        fb0 = Framebuffer(160, 90)
+        c3 = LayerCache(fb0)
+        @test c3.fb_width == Int32(160)
+        @test c3.fb_height == Int32(90)
+    end
+
+    @testset "_cmd_bounds across all 21 CmdKinds & edge cases" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_w = Int32(320)
+        fb_h = Int32(240)
+        tex = Texture2D(16, 16)
+
+        list = DrawList(64)
+        draw!(list, Rect(10.0f0, 12.0f0, 40.0f0, 20.0f0), Fill(rgba(255, 0, 0)))
+        draw!(list, Rect(15.0f0, 18.0f0, 30.0f0, 22.0f0), Stroke(rgba(0, 255, 0), 2.0f0))
+        draw!(list, RoundedRect(20.0f0, 25.0f0, 50.0f0, 30.0f0, 6.0f0), Fill(rgba(0, 0, 255)))
+        draw!(list, RoundedRect(24.0f0, 28.0f0, 46.0f0, 28.0f0, 6.0f0), Stroke(rgba(255, 255, 0), 3.0f0))
+        draw!(list, Circle(100.0f0, 80.0f0, 18.0f0), Fill(rgba(255, 0, 255)))
+        draw!(list, Circle(140.0f0, 80.0f0, 16.0f0), Stroke(rgba(0, 255, 255), 3.0f0))
+        draw!(list, Line(Vec2(10.0f0, 120.0f0), Vec2(90.0f0, 150.0f0)), Stroke(rgba(200, 200, 200), 2.5f0))
+        draw!(list, Triangle(Vec2(120.0f0, 120.0f0), Vec2(180.0f0, 130.0f0), Vec2(145.0f0, 175.0f0)), Fill(rgba(100, 200, 50)))
+        draw!(list, Triangle(Vec2(190.0f0, 120.0f0), Vec2(240.0f0, 125.0f0), Vec2(215.0f0, 170.0f0)), Stroke(rgba(50, 150, 250), 2.0f0))
+        draw!(list, Glyph(30.0f0, 190.0f0, 2.0f0, UInt8('A')), Fill(rgba(255, 255, 255)))
+        draw!(list, SDFGlyph(60.0f0, 210.0f0, 24.0f0, UInt8('W')), Fill(rgba(255, 255, 255)))
+        draw!(list, Rect(200.0f0, 20.0f0, 24.0f0, 24.0f0), tex)
+        draw!(list, Rect(235.0f0, 20.0f0, 28.0f0, 20.0f0), tex, 0.0f0, 0.0f0, 1.0f0, 1.0f0; angle = 0.6f0)
+        draw!(list, RoundedRect(200.0f0, 60.0f0, 60.0f0, 30.0f0, 8.0f0), GradientFill(rgba(255, 10, 20), rgba(220, 40, 80), 0.4f0, true))
+        draw!(list, RoundedRect(200.0f0, 100.0f0, 60.0f0, 30.0f0, 8.0f0), GradientStroke(rgba(255, 255, 255, 180), rgba(160, 180, 255, 40), 2.0f0, 0.7f0))
+        draw!(list, DropShadow(10.0f0, 180.0f0, 60.0f0, 30.0f0, 6.0f0, 12.0f0, 2.0f0, 3.0f0, 4.0f0, true), Fill(rgba(0, 0, 0, 120)))
+        draw!(list, GlowRect(90.0f0, 180.0f0, 60.0f0, 30.0f0, 6.0f0, 10.0f0, 1.0f0, true), Fill(rgba(80, 180, 255, 140)))
+        draw!(list, BackdropBlur(170.0f0, 180.0f0, 60.0f0, 30.0f0, 6.0f0, 8.0f0, 0.01f0, 1.0f0, 0xb0, 0x00, false), Fill(rgba(24, 34, 56, 120)))
+
+        @test Int(list.count) == 18
+        for i in 1:Int(list.count)
+            has_b, r = Strata._cmd_bounds(list.commands[i], atlas, fb_w, fb_h)
+            @test has_b
+            @test 0 <= r.x0 <= r.x1 <= fb_w
+            @test 0 <= r.y0 <= r.y1 <= fb_h
+            @test r.x1 > r.x0 && r.y1 > r.y0
+        end
+
+        # Clip commands have no standalone dirty bounds
+        for ccmd in (
+            DrawCommand(0f0, 0f0, 50f0, 50f0, 0f0, 0f0, 0f0, ColorRGBA(0), Strata.CMD_SET_CLIP, 0x00, 0x00, 0x00),
+            DrawCommand(0f0, 0f0, 50f0, 50f0, 0f0, 0f0, 4f0, ColorRGBA(0), Strata.CMD_SET_ROUNDED_CLIP, 0x00, 0x00, 0x00),
+            DrawCommand(0f0, 0f0, 0f0, 0f0, 0f0, 0f0, 0f0, ColorRGBA(0), Strata.CMD_RESET_CLIP, 0x00, 0x00, 0x00),
+        )
+            has_b, _ = Strata._cmd_bounds(ccmd, atlas, fb_w, fb_h)
+            @test !has_b
+        end
+
+        # Non-finite coordinates fall back to unbounded (false)
+        nan_cmd = DrawCommand(NaN32, 0f0, 20f0, 20f0, 0f0, 0f0, 0f0, rgba(255, 0, 0), Strata.CMD_FILL_RECT, 0x00, 0x00, 0x00)
+        @test !Strata._cmd_bounds(nan_cmd, atlas, fb_w, fb_h)[1]
+        inf_cmd = DrawCommand(0f0, 0f0, Inf32, 20f0, 0f0, 0f0, 0f0, rgba(255, 0, 0), Strata.CMD_FILL_RECT, 0x00, 0x00, 0x00)
+        @test !Strata._cmd_bounds(inf_cmd, atlas, fb_w, fb_h)[1]
+
+        # Huge blur on DropShadow clamps cleanly to viewport without Int32 overflow
+        huge_sh = DrawCommand(20f0, 20f0, 40f0, 40f0, 1.0f38, 0f0, 4f0, rgba(0, 0, 0, 128), Strata.CMD_DROP_SHADOW, 0x00, 0x00, 0x00)
+        hb_huge, r_huge = Strata._cmd_bounds(huge_sh, atlas, fb_w, fb_h)
+        @test hb_huge
+        @test r_huge == ClipRect(Int32(0), Int32(0), fb_w, fb_h)
+    end
+
+    @testset "Dirty-rect 16 px merge & 24-rect union cap" begin
+        rects = Vector{ClipRect}(undef, Int(Strata._LAYER_CACHE_MAX_DIRTY))
+
+        # 16 px gap merges
+        cnt = Int32(0)
+        col = false
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(10, 10, 20, 20))
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(36, 10, 46, 20))
+        @test cnt == Int32(1)
+        @test !col
+        @test rects[1] == ClipRect(10, 10, 46, 20)
+
+        # 17 px gap stays separate
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(63, 10, 73, 20))
+        @test cnt == Int32(2)
+        @test !col
+
+        # Transitive bridging A -- B -- C merges all three into 1 rect
+        cnt = Int32(0)
+        col = false
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(10, 10, 20, 20))
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(50, 10, 60, 20))
+        @test cnt == Int32(2)
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(25, 10, 45, 20))
+        @test cnt == Int32(1)
+        @test rects[1] == ClipRect(10, 10, 60, 20)
+
+        # 24 disjoint rects stay 24; 25th collapses to 1 union rect; 26th stays 1 union
+        cnt = Int32(0)
+        col = false
+        for i in 0:23
+            x0 = Int32(i * 30)
+            cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(x0, Int32(0), x0 + Int32(10), Int32(10)))
+        end
+        @test cnt == Int32(24)
+        @test !col
+
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(Int32(24 * 30), Int32(0), Int32(24 * 30 + 10), Int32(10)))
+        @test cnt == Int32(1)
+        @test col
+        @test rects[1] == ClipRect(Int32(0), Int32(0), Int32(24 * 30 + 10), Int32(10))
+
+        cnt, col = Strata._add_dirty_rect!(rects, cnt, col, ClipRect(Int32(800), Int32(40), Int32(810), Int32(50)))
+        @test cnt == Int32(1)
+        @test col
+        @test rects[1] == ClipRect(Int32(0), Int32(0), Int32(810), Int32(50))
+    end
+
+    @testset "4-mode hierarchy, index pairing, and fallbacks" begin
+        atlas = empty_sdf_atlas()
+        fb_c = Framebuffer(640, 200)
+        fb_r = Framebuffer(640, 200)
+        cache = LayerCache(fb_c)
+        list = DrawList(128)
+
+        function build_grid!(dl::DrawList, c1::ColorRGBA, c2::ColorRGBA, extra::Int = 0;
+                             clip_override::Bool = false, nan_item::Bool = false)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 640f0, 200f0), Fill(rgba(15, 20, 35)))
+            for i in 1:20
+                x = Float32((i - 1) * 30 + 5)
+                col = (i == 3) ? c1 : (i == 18 ? c2 : rgba(60, 80, 120))
+                if clip_override && i == 10
+                    set_clip!(dl, x, 20f0, 20f0, 40f0)
+                end
+                if nan_item && i == 10
+                    push_cmd!(dl, DrawCommand(NaN32, 20f0, 20f0, 20f0, 0f0, 0f0, 0f0, col, Strata.CMD_FILL_RECT, 0x00, 0x00, 0x00))
+                else
+                    draw!(dl, Rect(x, 20f0, 20f0, 20f0), Fill(col))
+                end
+                if clip_override && i == 10
+                    reset_clip!(dl)
+                end
+            end
+            for j in 1:extra
+                draw!(dl, Circle(Float32(30 + j * 40), 120f0, 12f0), Fill(rgba(220, 180, 60)))
+            end
+        end
+
+        # Frame 1: FULL
+        build_grid!(list, rgba(255, 0, 0), rgba(0, 255, 0))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        st = layer_cache_stats(cache)
+        @test st.full_frames == 1 && st.prefix_len == 1
+
+        # Frame 2: UNCHANGED
+        execute_cached!(fb_c, list, atlas, cache)
+        st = layer_cache_stats(cache)
+        @test st.unchanged_frames == 1
+        @test fb_c.pixels == fb_r.pixels
+
+        # Frame 3: DIRTY (equal length, 2 distant indices changed -> 2 dirty rects)
+        build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        st = layer_cache_stats(cache)
+        @test st.dirty_frames == 1
+        @test st.last_dirty_rects == 2
+
+        # Frame 4: DIRTY (grow unequal length)
+        build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255), 2)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == 2
+
+        # Frame 5: DIRTY (shrink unequal length)
+        build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255), 0)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == 3
+
+        # Frame 6: PREFIX fallback when clip command is introduced
+        build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); clip_override = true)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).prefix_frames == 1
+
+        # Frame 7: PREFIX fallback when unbounded (NaN) command is introduced
+        build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); nan_item = true)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).prefix_frames == 2
+
+        # Frame 8: Changing backdrop invalidates prefix -> FULL
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 640f0, 200f0), Fill(rgba(40, 10, 20)))
+        draw!(list, Rect(10f0, 20f0, 20f0, 20f0), Fill(rgba(255, 255, 255)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).full_frames == 2
+    end
+
+    @testset "Subtle edge cases: Triangle left-clip, Glass NaN bits, Texture, Atlas, Resize" begin
+        # 1. CMD_FILL_TRIANGLE partially clipped on the left by a dirty rect
+        fb_c = Framebuffer(160, 120)
+        fb_r = Framebuffer(160, 120)
+        cache = LayerCache(fb_c)
+        list = DrawList(32)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 160f0, 120f0), Fill(rgba(10, 14, 24)))
+        draw!(list, Triangle(Vec2(20f0, 20f0), Vec2(120f0, 35f0), Vec2(55f0, 100f0)), Fill(rgba(240, 120, 40, 220)))
+        draw!(list, Rect(80f0, 10f0, 30f0, 90f0), Fill(rgba(40, 180, 240, 180)))
+        execute_cached!(fb_c, list, cache)
+
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 160f0, 120f0), Fill(rgba(10, 14, 24)))
+        draw!(list, Triangle(Vec2(20f0, 20f0), Vec2(120f0, 35f0), Vec2(55f0, 100f0)), Fill(rgba(240, 120, 40, 220)))
+        draw!(list, Rect(80f0, 10f0, 30f0, 90f0), Fill(rgba(120, 240, 80, 180)))
+        execute_cached!(fb_c, list, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list)
+        @test layer_cache_stats(cache).dirty_frames == 1
+        @test fb_c.pixels == fb_r.pixels
+
+        # 2. Gradient stop colors with r >= 128 (IEEE-754 NaN bit patterns in cmd.p5)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 160f0, 120f0), Fill(rgba(10, 14, 24)))
+        draw!(list, RoundedRect(20f0, 20f0, 100f0, 60f0, 8f0), GradientFill(rgba(255, 10, 20), rgba(192, 16, 32), 0.5f0, true))
+        execute_cached!(fb_c, list, cache)
+        execute_cached!(fb_c, list, cache)
+        @test layer_cache_stats(cache).unchanged_frames == 1
+
+        # Change stop color by 1 LSB (0xffc01020 -> 0xffc01021; both are NaN payloads!)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 160f0, 120f0), Fill(rgba(10, 14, 24)))
+        draw!(list, RoundedRect(20f0, 20f0, 100f0, 60f0, 8f0), GradientFill(rgba(255, 10, 20), rgba(192, 16, 33), 0.5f0, true))
+        execute_cached!(fb_c, list, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list)
+        @test layer_cache_stats(cache).dirty_frames == 3
+        @test fb_c.pixels == fb_r.pixels
+
+        # 3. Texture2D pixel mutation + texture_mark_dirty!
+        tex = Texture2D(8, 8)
+        texture_set_pixel!(tex, 2, 2, rgba(255, 0, 0))
+        texture_mark_dirty!(tex)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 160f0, 120f0), Fill(rgba(10, 14, 24)))
+        draw!(list, Rect(30f0, 30f0, 32f0, 32f0), tex)
+        execute_cached!(fb_c, list, cache)
+        texture_set_pixel!(tex, 4, 4, rgba(0, 255, 0))
+        texture_mark_dirty!(tex)
+        execute_cached!(fb_c, list, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 4. Framebuffer resize invalidates cleanly
+        resize_framebuffer!(fb_c, 200, 140)
+        resize_framebuffer!(fb_r, 200, 140)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 200f0, 140f0), Fill(rgba(10, 14, 24)))
+        draw!(list, Rect(20f0, 20f0, 50f0, 50f0), Fill(rgba(200, 100, 50)))
+        execute_cached!(fb_c, list, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 5. Non-self-clearing DrawList without clear_color falls back safely
+        reset!(list)
+        draw!(list, Rect(10f0, 10f0, 40f0, 40f0), Fill(rgba(255, 255, 255)))
+        clear!(fb_c, rgba(5, 5, 5)); clear!(fb_r, rgba(5, 5, 5))
+        execute_cached!(fb_c, list, cache)
+        execute!(fb_r, list)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 6. 5-arg clear_color overload + real Strata build_demo_list!
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_d1 = Framebuffer(320, 200)
+        fb_d2 = Framebuffer(320, 200)
+        dcache = LayerCache(fb_d1)
+        dlist = DrawList(4096)
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        st = Strata.DemoState(320, 200; scene = 1, stress_count = 64)
+        bg = rgba(11, 17, 32)
+        for frame in 1:6
+            if frame in (1, 4, 5, 6)
+                Strata.step_demo!(st, inp, 0.016f0, 320f0, 200f0)
+            end
+            Strata.build_demo_list!(dlist, st, inp, ui, 320f0, 200f0)
+            execute_cached!(fb_d1, dlist, atlas, dcache, bg)
+            clear!(fb_d2, bg); execute!(fb_d2, dlist, atlas)
+            @test fb_d1.pixels == fb_d2.pixels
+        end
+        @test layer_cache_stats(dcache).unchanged_frames >= 2
+        # Changing clear_color invalidates & matches
+        execute_cached!(fb_d1, dlist, atlas, dcache, rgba(25, 30, 45))
+        clear!(fb_d2, rgba(25, 30, 45)); execute!(fb_d2, dlist, atlas)
+        @test fb_d1.pixels == fb_d2.pixels
+    end
+
+    @testset "320-frame multi-mode stress sequence (0-pixel mismatch)" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_c = Framebuffer(320, 240)
+        fb_r = Framebuffer(320, 240)
+        cache = LayerCache(fb_c)
+        list = DrawList(512)
+        tex1 = Texture2D(16, 16)
+        tex2 = Texture2D(16, 16)
+        for y in 1:16, x in 1:16
+            texture_set_pixel!(tex1, x, y, rgba(x * 15, y * 15, 180, 220))
+            texture_set_pixel!(tex2, x, y, rgba(200, x * 12, y * 12, 240))
+        end
+        texture_mark_dirty!(tex1)
+        texture_mark_dirty!(tex2)
+
+        for frame in 1:320
+            if frame == 250
+                resize_framebuffer!(fb_c, 360, 260)
+                resize_framebuffer!(fb_r, 360, 260)
+            end
+            w = Float32(fb_c.width)
+            h = Float32(fb_c.height)
+            use_clear = (frame % 7 == 0)
+
+            # Hold identical commands for 3-frame bursts to exercise UNCHANGED
+            eff = div(frame - 1, 3) * 3 + 1
+            reset!(list)
+            bg_col = (eff % 97 == 1) ? rgba(22, 16, 36) : rgba(12, 18, 32)
+            draw!(list, Rect(0f0, 0f0, w, h), Fill(bg_col))
+            draw!(list, RoundedRect(8f0, 8f0, w - 16f0, h - 16f0, 10f0), Stroke(rgba(60, 90, 140), 1.5f0))
+
+            # Equal-length & unequal-length dynamic region
+            n_boxes = 4 + (eff % 5)
+            for k in 1:n_boxes
+                bx = Float32(16 + ((k * 37 + eff * 3) % 220))
+                by = Float32(20 + (k * 29) % 120)
+                col = rgba(50 + ((k * 40 + eff * 7) % 200), 120, 220, 210)
+                draw!(list, Rect(bx, by, 26f0, 18f0), Fill(col))
+            end
+
+            # Glass, triangle, circle, line, SDF text, bitmap text, textures
+            tx = Float32(24 + (eff % 80))
+            draw!(list, Triangle(Vec2(tx, 140f0), Vec2(tx + 70f0, 150f0), Vec2(tx + 25f0, 210f0)), Fill(rgba(235, 110, 45, 210)))
+            draw!(list, Circle(240f0, 60f0 + Float32(eff % 25), 14f0), Fill(rgba(80, 210, 140, 200)))
+            draw!(list, Line(Vec2(20f0, 200f0), Vec2(160f0, 185f0 + Float32(eff % 20))), Stroke(rgba(255, 220, 90), 2.0f0))
+            draw!(list, RoundedRect(180f0, 100f0, 90f0, 44f0, 8f0), GradientFill(rgba(255, 60, 80, 200), rgba(195, 25, 140, 220), 0.3f0, true))
+            draw!(list, DropShadow(180f0, 100f0, 90f0, 44f0, 8f0, 8f0, 0f0, 2f0, 3f0, true), Fill(rgba(0, 0, 0, 110)))
+            draw_sdf_text!(list, atlas, 20f0, 48f0, "Cache", 20f0, rgba(240, 244, 250))
+            draw_text!(list, 20f0, 70f0, "F", 2.0f0, rgba(180, 220, 255))
+
+            if eff % 11 == 1
+                texture_set_pixel!(tex1, (eff % 16) + 1, (eff % 8) + 1, rgba(255, 255, 0))
+                texture_mark_dirty!(tex1)
+            end
+            draw!(list, Rect(260f0, 160f0, 24f0, 24f0), (eff % 13 == 0) ? tex2 : tex1)
+
+            # Periodic clip command (triggers PREFIX mode)
+            if eff % 19 == 1
+                set_clip!(list, 140f0, 90f0, 100f0, 80f0)
+                draw!(list, Circle(190f0, 130f0, 35f0), Fill(rgba(120, 200, 255, 160)))
+                reset_clip!(list)
+            end
+
+            # Periodic >24 disjoint dirty rects (triggers 24-rect union cap)
+            if eff % 29 == 1
+                for m in 0:27
+                    mx = Float32((m % 10) * 30 + 5)
+                    my = Float32(div(m, 10) * 30 + 145)
+                    draw!(list, Rect(mx, my, 8f0, 8f0), Fill(rgba(250, 90 + eff % 100, 120)))
+                end
+            end
+
+            if use_clear
+                execute_cached!(fb_c, list, atlas, cache, rgba(8, 12, 20))
+                clear!(fb_r, rgba(8, 12, 20)); execute!(fb_r, list, atlas)
+            else
+                execute_cached!(fb_c, list, atlas, cache)
+                clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+            end
+            @test fb_c.pixels == fb_r.pixels
+        end
+
+        st = layer_cache_stats(cache)
+        @test st.total_frames == UInt64(320)
+        @test st.unchanged_frames > UInt64(0)
+        @test st.dirty_frames > UInt64(0)
+        @test st.prefix_frames > UInt64(0)
+        @test st.full_frames > UInt64(0)
+    end
+
+    @testset "0 B/frame steady-state allocations & zero dynamic dispatch" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb = Framebuffer(320, 240)
+        cache = LayerCache(fb)
+        list = DrawList(128)
+        list_clip = DrawList(128)
+        bg = rgba(12, 18, 32)
+
+        function fill_scene!(dl::DrawList, x::Float32)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+            draw!(dl, Rect(x, 40f0, 40f0, 30f0), Fill(rgba(255, 100, 50)))
+            draw_sdf_text!(dl, atlas, 20f0, 120f0, "ZeroAlloc", 20f0, rgba(240, 240, 240))
+        end
+
+        function fill_clip_scene!(dl::DrawList, x::Float32)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+            set_clip!(dl, x, 30f0, 80f0, 80f0)
+            draw!(dl, Circle(x + 40f0, 70f0, 30f0), Fill(rgba(80, 180, 255)))
+            reset_clip!(dl)
+        end
+
+        # Warmup all 4 modes + reset! + layer_cache_stats
+        fill_scene!(list, 20f0)
+        execute_cached!(fb, list, atlas, cache)            # FULL
+        execute_cached!(fb, list, atlas, cache)            # UNCHANGED
+        fill_scene!(list, 30f0)
+        execute_cached!(fb, list, atlas, cache)            # DIRTY
+        fill_clip_scene!(list_clip, 40f0)
+        execute_cached!(fb, list_clip, atlas, cache)       # PREFIX
+        execute_cached!(fb, list, atlas, cache, bg)        # FULL with clear_color
+        execute_cached!(fb, list, atlas, cache, bg)        # UNCHANGED with clear_color
+        fill_scene!(list, 50f0)
+        execute_cached!(fb, list, atlas, cache, bg)        # DIRTY with clear_color
+        _ = layer_cache_stats(cache)
+        reset!(cache)
+
+        # Measure UNCHANGED (0 B)
+        fill_scene!(list, 20f0)
+        execute_cached!(fb, list, atlas, cache)
+        @test (@allocated execute_cached!(fb, list, atlas, cache)) == 0
+        @test (@allocated layer_cache_stats(cache)) == 0
+
+        # Measure DIRTY (0 B)
+        fill_scene!(list, 36f0)
+        @test (@allocated execute_cached!(fb, list, atlas, cache)) == 0
+
+        # Measure PREFIX (0 B)
+        fill_clip_scene!(list_clip, 50f0)
+        @test (@allocated execute_cached!(fb, list_clip, atlas, cache)) == 0
+
+        # Measure FULL (0 B) via backdrop change
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(30, 20, 40)))
+        draw!(list, Rect(20f0, 40f0, 40f0, 30f0), Fill(rgba(255, 100, 50)))
+        @test (@allocated execute_cached!(fb, list, atlas, cache)) == 0
+
+        # Measure 5-arg clear_color & reset!(cache) (0 B)
+        execute_cached!(fb, list, atlas, cache, bg)
+        @test (@allocated execute_cached!(fb, list, atlas, cache, bg)) == 0
+        @test (@allocated reset!(cache)) == 0
+
+        # Static dispatch audit (code_typed)
+        _check_dispatch = if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch
+        else
+            function (f, argtypes)
+                cts = code_typed(f, argtypes; optimize = true)
+                @test length(cts) == 1
+                ir, rettype = cts[1]
+                @test isconcretetype(rettype) || rettype === Nothing
+                has_dyn = any(ir.code) do stmt
+                    stmt isa Expr && stmt.head === :call && !(
+                        stmt.args[1] isa Core.Builtin ||
+                        stmt.args[1] isa Core.IntrinsicFunction ||
+                        (stmt.args[1] isa GlobalRef && isdefined(stmt.args[1].mod, stmt.args[1].name) &&
+                         (getfield(stmt.args[1].mod, stmt.args[1].name) isa Core.Builtin ||
+                          getfield(stmt.args[1].mod, stmt.args[1].name) isa Core.IntrinsicFunction))
+                    )
+                end
+                @test !has_dyn
+            end
+        end
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, SDFFontAtlas, LayerCache, ColorRGBA))
+        _check_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache, ColorRGBA))
+        _check_dispatch(layer_cache_stats, (LayerCache,))
+        _check_dispatch(reset!, (LayerCache,))
+    end
+end

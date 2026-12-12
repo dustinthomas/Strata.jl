@@ -214,6 +214,7 @@ export Vec2, dot2, len2,
        table_col_visible, table_set_col_visible!,
        Framebuffer, resize_framebuffer!, clear!, rasterize!, execute!, write_ppm, export_png, export_plot_png!, load_png,
        TileWork, execute_tiled!,
+       LayerCache, LayerCacheStats, layer_cache_stats, execute_cached!,
        Vertex, BatchCmd, MeshBuffer, reset_mesh!, tessellate!,
        GLProcs, GLBackend, gl_create_backend, gl_create_secondary_window, gl_make_current!, gl_swap_window!,
        gl_resize!, gl_finish!, gl_present!,
@@ -276,6 +277,7 @@ include("platform.jl")
 include("ttf_atlas.jl")
 include("rasterizer.jl")
 include("tiled_rasterizer.jl")
+include("layer_cache.jl")
 include("gpu_shaders.jl")
 include("gl_backend.jl")
 include("gpu_export.jl")
@@ -323,6 +325,11 @@ let
     gbuf = GpuExportBuffer(; vcap = 1024, icap = 3072, bcap = 16, byte_cap = 32768)
     gpu_export_frame!(gbuf, list, atlas, Int32(64), Int32(64))
     gpu_validate_buffer(gpu_export_bytes(gbuf))
+    lcache = LayerCache(fb)
+    execute_cached!(fb, list, atlas, lcache, rgba(11, 17, 32))
+    execute_cached!(fb, list, atlas, lcache, rgba(11, 17, 32))
+    _ = layer_cache_stats(lcache)
+    reset!(lcache)
 end
 
 function __init__()
