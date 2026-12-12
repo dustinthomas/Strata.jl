@@ -102,6 +102,11 @@ using Strata
 
     @test Strata.Dev isa Module
     @test Strata.Shm isa Module
+    for modname in (:Dev, :Shm)
+        @test modname in public_names
+        @test Base.ispublic(Strata, modname)
+        @test !Base.isexported(Strata, modname)
+    end
     for n in (:SHM_MAGIC, :compute_shm_layout, :shm_validate_header, :shm_is_alive,
               :ShmLayout, :ShmSlotMeta, :ShmCommand, :ShmRpcState)
         @test !Base.isexported(Strata, n)
@@ -110,16 +115,19 @@ using Strata
         @test Base.isexported(Strata.Shm, n)
         @test getproperty(Strata.Shm, n) === getproperty(Strata, n)
     end
-    for n in (:DevServer, :DevClient, :DesignScene, :DevState, :dev_capture_frame_png!,
-              :dev_put_u16!, :DEV_PROTO_MAGIC, :dev_enable!, :ui_design_canvas!)
-        @test !Base.isexported(Strata, n)
-        @test Base.ispublic(Strata, n)
+    dev_names = Symbol[n for n in names(Strata.Dev) if n !== :Dev]
+    @test length(dev_names) >= 100
+    for n in dev_names
         @test Base.isexported(Strata.Dev, n)
+        @test Base.ispublic(Strata, n)
+        @test n in public_names
+        if n in (:dev_knob!, :dev_command!)
+            @test Base.isexported(Strata, n)
+        else
+            @test !Base.isexported(Strata, n)
+        end
         @test getproperty(Strata.Dev, n) === getproperty(Strata, n)
     end
-    @test Base.isexported(Strata.Dev, :dev_knob!)
-    @test Base.isexported(Strata.Dev, :dev_command!)
-    @test Strata.Dev.dev_knob! === dev_knob!
     @test Strata.dev_capture_frame_png! isa Function
 
     devpin = Module(:APIFreezeDev)

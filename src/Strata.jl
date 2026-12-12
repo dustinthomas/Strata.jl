@@ -322,6 +322,7 @@ Base.@deprecate_binding SDLK_R KEY_R false
 
 include("Shm.jl")
 include("Dev.jl")
+public Dev, Shm
 
 # ---------------------------------------------------------------------------
 # Built-in Precompile Workload (native code cached in Julia's pkgimage!)
