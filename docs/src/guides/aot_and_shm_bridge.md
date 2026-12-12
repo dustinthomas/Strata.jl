@@ -63,6 +63,7 @@ end_dock_space!(ui)
 - Run `./run.sh shm-lab` to launch the interactive dual-process workbench locally.
 - Use `./run.sh shm-sysimage` to build a precompiled Model 2 worker sysimage (`--check-only` to validate without `PackageCompiler`).
 - `ShmBridge v2` adds `shm_publish_table!`/`shm_reader_table_cell`, async RPC (`shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`), and worker crash supervision (`shm_check_and_restart!`).
+- When supervising via [`ShmWorkerProcess`](@ref) and [`shm_check_and_restart!`](@ref), POSIX commands run under `/bin/sh -c` (shell-quote paths/arguments, and use `exec <program> ...` so `wp.pid` tracks the worker rather than a subshell; compound commands track the subshell PID). Log lines are capped at 512 bytes, log truncation/rotation resets `log_offset`, and consecutive restarts use exponential backoff (`backoff_base_s` .. `backoff_max_s`) with budget reset after `reset_window_s`.
 
 ---
 
