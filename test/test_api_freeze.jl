@@ -98,4 +98,27 @@ using Strata
               :SDLK_R, :NODE_HSTACK, :CMD_FILL_RECT, :GLProcs, :state_find_slot)
         @test !isdefined(pin, n)
     end
+
+    # Layer cache (PRs #103/#104): product names stay exported. The scroll-hint
+    # command and its payload bytes stay defined and unexported.
+    for n in (
+        :LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!,
+        :RetainedLayer, :render_layer!, :resize_layer!, :layer_texture, :composite_layer!,
+        :begin_scroll_hint!, :end_scroll_hint!,
+    )
+        @test n in public_names
+        @test Base.isexported(Strata, n)
+        @test isdefined(pin, n)
+    end
+    for n in (:CMD_SCROLL_HINT, :SCROLL_HINT_BEGIN, :SCROLL_HINT_END)
+        @test !(n in public_names)
+        @test !Base.isexported(Strata, n)
+        @test !Base.ispublic(Strata, n)
+        @test isdefined(Strata, n)
+        @test !isdefined(pin, n)
+    end
+    @test Strata.CMD_SCROLL_HINT isa CmdKind
+    @test Integer(Strata.CMD_SCROLL_HINT) == 0x16
+    @test Strata.SCROLL_HINT_BEGIN == 0x01
+    @test Strata.SCROLL_HINT_END == 0x02
 end
