@@ -7,6 +7,14 @@
 
 Single OS window entry managed by [`WindowManager`](@ref), holding its own [`UIContext`](@ref),
 [`InputState`](@ref), [`DrawList`](@ref), and optional [`Framebuffer`](@ref) or OpenGL handle.
+
+# Stable fields
+
+`width`, `height`, `dpi_scale`, `open`, `is_primary`, and `tag` are the supported reads. Resize through [`wm_set_size_limits!`](@ref) and [`wm_refresh_dpi!`](@ref).
+
+# Do not read or construct positionally
+
+SDL pointers and the per-window `ui` / `list` are shell state. Do not build a `ManagedWindow` by field position.
 """
 mutable struct ManagedWindow
     win_id::UInt32
@@ -36,6 +44,14 @@ end
 
 Multi-window OS shell manager sharing one [`SDFFontAtlas`](@ref) and OpenGL 3.3 context
 across primary and secondary windows.
+
+# Stable fields
+
+`backend`, `vsync`, and `headless` are the supported reads. `gl` is the OpenGL backend, or `nothing` in CPU mode. Prefer [`wm_open_window!`](@ref) and [`wm_close_window!`](@ref) over field writes.
+
+# Do not read or construct positionally
+
+The window vector and the event buffer are shell state. Do not build a `WindowManager` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct WindowManager
     backend::Int32

@@ -5,6 +5,14 @@
     SpinBoxState(initial::Float64 = 0.0; cap = 32, scientific = false)
 
 Retained edit buffer and commit state for [`ui_spinbox!`](@ref).
+
+# Stable fields
+
+`editing` and `last_val` are the supported reads. The widget owns the draft buffer.
+
+# Do not read or construct positionally
+
+`tb` and `draft_dirty` are editor scratch. Do not build a `SpinBoxState` by field position.
 """
 mutable struct SpinBoxState
     tb::TextBuffer
@@ -280,9 +288,10 @@ function _spinbox_handle_keys!(st::SpinBoxState, ui::UIContext, out_val::Float64
 end
 
 """
-    ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64, min_v::Float64, max_v::Float64, step::Float64; live = false, scientific = st.scientific, width = 0.0f0, height = 28.0f0, weight = 0.0f0) -> Float64
+    ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64, min_v::Float64, max_v::Float64; step = 1.0, units = "", scientific = false, live = false, width = 180.0f0, height = 28.0f0, weight = 0.0f0) -> Tuple{Float64, Bool}
 
 Emit a numeric spinbox with `+/-` steppers and keyboard editing (`0 B/frame`).
+`step` is a keyword, not a positional argument. The return is `(value, committed)`.
 When `live = false`, edits commit on Enter/focus-loss (`Escape` cancels); when `live = true`, changes commit immediately.
 """
 function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64,

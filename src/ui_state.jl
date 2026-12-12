@@ -7,6 +7,14 @@
     Edges(v::Float32, h::Float32)
 
 Concrete `isbits` padding/margin inset values in logical pixels.
+
+# Stable fields
+
+`top`, `right`, `bottom`, and `left` are the supported surface.
+
+# Do not read or construct positionally
+
+Use `Edges(all)`, `Edges(v, h)`, or `Edges(top, right, bottom, left)`. Field order is not a constructor contract beyond that.
 """
 struct Edges
     top::Float32
@@ -40,6 +48,14 @@ Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH
 
 Concrete `isbits` 64-bit FNV-1a widget identifier for retained state lookup in [`WidgetStateStore`](@ref).
 Construct via [`widget_id`](@ref).
+
+# Stable fields
+
+`raw` is the supported surface.
+
+# Do not read or construct positionally
+
+Construct with [`widget_id`](@ref) or `WidgetID(raw)`.
 """
 struct WidgetID
     raw::UInt64
@@ -99,6 +115,14 @@ end
 Concrete `isbits` color palette and typography/spacing metrics used by [`UIContext`](@ref).
 Construct presets with [`default_theme`](@ref), [`dark_theme`](@ref), or [`light_theme`](@ref),
 and apply via [`set_theme!`](@ref) or [`push_style!`](@ref).
+
+# Stable fields
+
+Every field is the supported surface: `bg`, `surface`, `surface_alt`, `border`, `border_focus`, `accent`, `accent_hover`, `accent_active`, `accent_alt`, `accent_alt_hover`, `accent_alt_active`, `text`, `text_muted`, `success`, `warning`, `danger`, `radius_sm`, `radius_md`, `border_width`, `font_sm`, `font_md`, `font_lg`, and `panel_header_h`.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Build a theme with [`default_theme`](@ref), [`dark_theme`](@ref), [`light_theme`](@ref), or the other preset constructors.
 """
 struct Theme
     bg::ColorRGBA
@@ -376,6 +400,14 @@ end
 
 Open-addressing hash table mapping [`WidgetID`](@ref) to [`WidgetEntry`](@ref) across frames
 with `0 B` steady-state allocations.
+
+# Stable fields
+
+None. Widget authors use [`state_get_or_insert!`](@ref) and the widget functions.
+
+# Do not read or construct positionally
+
+`entries`, `capacity`, and `count` are the hash table. Do not build a `WidgetStateStore` by field position.
 """
 mutable struct WidgetStateStore
     entries::Vector{WidgetEntry}
@@ -622,6 +654,14 @@ end
     FocusState(cap::Int = 256)
 
 Tracks the currently focused [`WidgetID`](@ref) and the per-frame Tab-order focusable widget ring.
+
+# Stable fields
+
+`focused_id` is the supported read. Move focus with the focus helpers.
+
+# Do not read or construct positionally
+
+The order rings and counters are frame encoding. Do not build a `FocusState` by field position.
 """
 mutable struct FocusState
     focused_id::WidgetID
@@ -666,6 +706,14 @@ end
 Preallocated zero-allocation Undo/Redo op-ring and fixed-size byte slab (`64 KiB` default for
 [`CodeBuffer`](@ref), `8 KiB` for [`TextBuffer`](@ref)). Oversized edits or multi-op groups
 that cannot fit in the slab clear undo/redo history instead of leaving stale ops.
+
+# Stable fields
+
+None. Undo and redo go through [`text_buffer_undo!`](@ref) and [`text_buffer_redo!`](@ref).
+
+# Do not read or construct positionally
+
+`ops`, `slab`, and the cursors are the undo slab. Do not build an `EditHistory` by field position.
 """
 mutable struct EditHistory
     ops::Vector{EditOp}
@@ -821,6 +869,14 @@ Preallocated UTF-8 byte buffer with cursor, selection anchor, horizontal scroll 
 fixed-size [`EditHistory`](@ref) undo slab (`8 KiB` default; `EditHistory` defaults to `64 KiB`,
 and oversized edits clear undo history) for [`ui_text_input!`](@ref) and [`ui_spinbox!`](@ref)
 (`0 B/frame` steady-state editing).
+
+# Stable fields
+
+`len`, `cursor`, and `sel_anchor` are the cursor surface. `sel_anchor == -1` means no selection. Edit with `text_buffer_insert_bytes!`, `text_buffer_backspace!`, `text_buffer_delete!`, and `text_buffer_handle_input!`.
+
+# Do not read or construct positionally
+
+`bytes` is the UTF-8 slab. `history`, `blink_t`, and `dragging_sel` are editor bookkeeping. Construct with `TextBuffer`.
 """
 mutable struct TextBuffer
     bytes::Vector{UInt8}
@@ -846,6 +902,14 @@ end
     LogBuffer(capacity::Int = 512)
 
 Ring buffer of log lines with scroll/follow-tail state used by [`ui_text_area!`](@ref).
+
+# Stable fields
+
+None. Use [`push_log_line!`](@ref), [`clear_log!`](@ref), [`log_line_count`](@ref), and [`log_get_line`](@ref).
+
+# Do not read or construct positionally
+
+`lines`, `head`, and `count` are the ring. Do not build a `LogBuffer` by field position.
 """
 mutable struct LogBuffer
     lines::Vector{String}
@@ -918,6 +982,14 @@ end
     ComboBoxState(; capacity::Int = 64)
 
 Retained filter [`TextBuffer`](@ref) and match cache for [`ui_combobox!`](@ref).
+
+# Stable fields
+
+`is_open` is the supported read. The combobox widget owns the filter and the match cache.
+
+# Do not read or construct positionally
+
+`filter`, `matched_idx`, `matched_labels`, and `match_count` are widget scratch. Do not build a `ComboBoxState` by field position.
 """
 mutable struct ComboBoxState
     filter::TextBuffer
@@ -936,6 +1008,14 @@ end
     ColorPickerState(initial::ColorRGBA = rgba(59, 130, 246))
 
 Retained HSV + alpha state and backing [`Texture2D`](@ref) SV/Hue gradients for [`ui_color_picker!`](@ref).
+
+# Stable fields
+
+`h`, `s`, `v`, and `alpha` are the supported color. Convert with [`rgba_to_hsv`](@ref) and [`hsv_to_rgba`](@ref).
+
+# Do not read or construct positionally
+
+`sv_tex`, `hue_tex`, and the drag flags are picker scratch. Do not build a `ColorPickerState` by field position.
 """
 mutable struct ColorPickerState
     h::Float32
@@ -1011,6 +1091,14 @@ end
     CommandItem(id::Int32, label::String, category::String, shortcut::String)
 
 Entry descriptor displayed inside [`ui_command_palette!`](@ref).
+
+# Stable fields
+
+`id`, `label`, `category`, and `shortcut` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `CommandItem(id, label, category, shortcut)`.
 """
 struct CommandItem
     id::Int32
@@ -1023,6 +1111,14 @@ end
     CommandPaletteState(; capacity::Int = 64)
 
 Retained open/closed state, query [`TextBuffer`](@ref), and selection index for [`ui_command_palette!`](@ref).
+
+# Stable fields
+
+`is_open` and `selected_idx` are the supported reads. Open and close with [`open_command_palette!`](@ref) and [`close_command_palette!`](@ref).
+
+# Do not read or construct positionally
+
+`query`, `matched_idx`, and `match_count` are palette scratch. Do not build a `CommandPaletteState` by field position.
 """
 mutable struct CommandPaletteState
     is_open::Bool
@@ -1058,6 +1154,14 @@ SyntaxMode, SYNTAX_NONE, SYNTAX_JULIA, SYNTAX_INI
 Preallocated multi-line UTF-8 text buffer with line-start index table, selection anchor,
 scroll state, and a fixed `64 KiB` [`EditHistory`](@ref) slab (oversized edits clear undo
 history) for [`ui_code_editor!`](@ref).
+
+# Stable fields
+
+`len`, `cursor`, and `sel_anchor` are the cursor surface. Edit through [`ui_code_editor!`](@ref).
+
+# Do not read or construct positionally
+
+`bytes`, `line_starts`, `history`, and the find buffers are editor storage. Do not build a `CodeBuffer` by field position.
 """
 mutable struct CodeBuffer
     bytes::Vector{UInt8}

@@ -567,10 +567,12 @@ end
 
 # mode: 0x00 = open file, 0x01 = save file, 0x02 = open folder
 """
-    platform_build_file_dialog_cmd(os::Symbol, title::String, start_dir::String, mode::FileDialogMode, default_name::String) -> String
+    platform_build_file_dialog_cmd(os::Symbol, title::String, start_dir::String, filter_ext::String, mode::UInt8; default_name::String = "") -> String
 
 Build the OS-native shell command for [`native_open_file`](@ref), [`native_save_file`](@ref),
 or [`native_open_folder`](@ref).
+
+`filter_ext` is positional. `mode` is a `UInt8`: `0x00` open file, `0x01` save file, `0x02` open folder. `default_name` is a keyword. Application code calls the `native_*` helpers or [`ui_file_dialog!`](@ref).
 """
 function platform_build_file_dialog_cmd(os::Symbol, title::String, start_dir::String,
                                         filter_ext::String, mode::UInt8;

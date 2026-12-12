@@ -355,6 +355,14 @@ end
     MeshBuffer(vcap = 65536, icap = 196608, bcap = 128, sdf_cap = 4096)
 
 Reusable flat vertex/index/batch buffer for zero-allocation OpenGL tessellation via [`tessellate!`](@ref).
+
+# Stable fields
+
+None. [`tessellate!`](@ref) fills the mesh and [`reset_mesh!`](@ref) clears it.
+
+# Do not read or construct positionally
+
+Vertex, index, and batch storage are tessellator scratch. Do not build a `MeshBuffer` by field position.
 """
 mutable struct MeshBuffer
     vertices::Vector{Vertex}
@@ -1240,6 +1248,14 @@ end
     GLProcs
 
 `isbits` table of OpenGL 3.3 Core function pointers loaded dynamically via `SDL_GL_GetProcAddress`.
+
+# Stable fields
+
+None. The backend loads this table. Application code does not call through it.
+
+# Do not read or construct positionally
+
+Every field is a raw function pointer. Do not build a `GLProcs` by field position.
 """
 struct GLProcs
     glViewport::Ptr{Cvoid}
@@ -1370,6 +1386,14 @@ const _GL_KAWASE_FRAG_SRC = gpu_shader_source(GPU_SHADER_KAWASE_FRAG, GPU_SHADER
 OpenGL 3.3 Core rendering backend (SDL2 GL context, shader program, VAO/VBO/EBO,
 SDF font atlas texture, and [`MeshBuffer`](@ref)). Create via [`gl_create_backend`](@ref)
 and destroy via [`gl_destroy!`](@ref).
+
+# Stable fields
+
+None. Create with [`gl_create_backend`](@ref), draw with [`tessellate!`](@ref) and [`execute!`](@ref), and destroy with [`gl_destroy!`](@ref).
+
+# Do not read or construct positionally
+
+Window pointers, GL object names, uniform locations, and scratch buffers are driver state. Do not read them and do not build a `GLBackend` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct GLBackend
     window::Ptr{Cvoid}

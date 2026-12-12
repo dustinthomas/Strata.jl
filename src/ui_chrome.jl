@@ -23,6 +23,14 @@ ToastSeverity, TOAST_INFO, TOAST_SUCCESS, TOAST_WARN, TOAST_ERROR
     ToastItem(message::String, severity::ToastSeverity, remaining_s::Float32)
 
 Single timed toast notification stored in [`ToastQueue`](@ref).
+
+# Stable fields
+
+`message`, `severity`, and `remaining_s` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `ToastItem(message, severity, remaining_s)`.
 """
 struct ToastItem
     message::String
@@ -34,6 +42,14 @@ end
     ToastQueue(cap::Int = 8)
 
 Fixed-capacity queue of active toast notifications rendered on `Z_POPUP` via [`ui_toasts!`](@ref).
+
+# Stable fields
+
+None. Push with [`push_toast!`](@ref) and draw with [`ui_toasts!`](@ref).
+
+# Do not read or construct positionally
+
+`items` and `count` are the queue. Do not build a `ToastQueue` by field position.
 """
 mutable struct ToastQueue
     items::Vector{ToastItem}

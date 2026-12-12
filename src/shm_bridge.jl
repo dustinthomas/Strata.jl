@@ -85,6 +85,14 @@ end
 
 Zero-copy OS shared-memory triple-buffered IPC bridge (`shm_open` + `mmap` on POSIX, or in-memory
 for tests) connecting a `--trim=safe` UI host with a stock-Julia worker process (`0 B/frame`).
+
+# Stable fields
+
+None. Open with `shm_create`, `shm_attach`, or `shm_create_inmemory`. Publish and acquire with `shm_publish!` and `shm_acquire!`, and use the `shm_writer_*` / `shm_reader_*` accessors. `spec` is an input to those constructors, not a field to poke after open.
+
+# Do not read or construct positionally
+
+`fd`, `base_ptr`, Win32 handles, `rpc_lock`, and the slot vectors are not a stable API. Do not read them and do not build a `ShmBridge` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct ShmBridge
     name::String
@@ -1580,6 +1588,14 @@ const _SHM_WORKER_LOG_LINE_MAX = 512
 Trim-safe supervised worker process descriptor tracking OS `pid`, shell `cmd`,
 stderr/stdout `log_path` byte offset, restart count, Windows process/job handles,
 and a bounded (`512` B) partial-line buffer for [`shm_check_and_restart!`](@ref).
+
+# Stable fields
+
+`pid`, `cmd`, `log_path`, and `restarts` are the supported reads. Supervise with [`shm_check_and_restart!`](@ref).
+
+# Do not read or construct positionally
+
+Process handles and the partial-line buffer are supervisor scratch. Do not build a `ShmWorkerProcess` by field position.
 """
 mutable struct ShmWorkerProcess
     pid::Int32

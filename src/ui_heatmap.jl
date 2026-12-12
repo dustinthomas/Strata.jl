@@ -65,6 +65,14 @@ end
     HeatmapState(rows = 8, cols = 8; cmap = CMAP_VIRIDIS)
 
 Retained [`Texture2D`](@ref) buffer, value range, and hover readout state for [`ui_heatmap!`](@ref).
+
+# Stable fields
+
+`vmin`, `vmax`, `cmap`, `hover_valid`, `hover_row`, `hover_col`, and `hover_val` are the supported reads. Fill pixels with [`update_heatmap!`](@ref).
+
+# Do not read or construct positionally
+
+`tex` and the hover pixel fields are widget scratch. Do not build a `HeatmapState` by field position.
 """
 mutable struct HeatmapState
     tex::Texture2D

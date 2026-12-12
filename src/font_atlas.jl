@@ -54,6 +54,14 @@ end
 
 Fixed-capacity open-addressing glyph cache (`DYN_GLYPH_CAP = 512`) inside [`SDFFontAtlas`](@ref)
 for on-demand non-ASCII UTF-8 SDF glyphs (`0 B/frame` on cache hit).
+
+# Stable fields
+
+None. Page glyphs with [`ensure_glyph!`](@ref).
+
+# Do not read or construct positionally
+
+The open-addressing table and the pen are atlas scratch. Do not build a `DynamicGlyphCache` by field position.
 """
 mutable struct DynamicGlyphCache
     keys::Vector{UInt64}

@@ -150,6 +150,11 @@ const SDL_MOUSEBUTTONUP   = UInt32(0x402)
 const SDL_WINDOWEVENT_MOVED           = UInt8(4)
 const SDL_WINDOWEVENT_RESIZED         = UInt8(5)
 const SDL_WINDOWEVENT_SIZE_CHANGED    = UInt8(6)
+"""
+    SDL_WINDOWEVENT_DISPLAY_CHANGED
+
+SDL2 window-event code (`UInt8` 18) delivered with `SDL_WINDOWEVENT`. It is not a `KEY_*` value and it is not stored in [`InputState`](@ref) `.last_key`. The shell copies a display change into `InputState.display_changed`.
+"""
 const SDL_WINDOWEVENT_DISPLAY_CHANGED = UInt8(18)
 
 const SDLK_ESCAPE = KEY_ESCAPE
@@ -181,6 +186,14 @@ SDLK_ESCAPE, SDLK_SPACE, SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_PLUS, SDLK_MINUS, 
 
 SDL2 software-rendered window, renderer, streaming ARGB8888 texture, and reusable 56-byte event buffer.
 Create via [`sdl_create_window`](@ref) and destroy via [`sdl_destroy!`](@ref).
+
+# Stable fields
+
+`width`, `height`, and `dpi_scale` are the supported reads.
+
+# Do not read or construct positionally
+
+SDL pointers and the event buffer are shell state. Do not build an `SDLWindow` by field position.
 """
 mutable struct SDLWindow
     window::Ptr{Cvoid}
@@ -439,11 +452,33 @@ const SDL_SCANCODE_RIGHT = Int32(79)
 const SDL_SCANCODE_LEFT  = Int32(80)
 const SDL_SCANCODE_DOWN  = Int32(81)
 const SDL_SCANCODE_UP    = Int32(82)
+"""
+    SDL_SCANCODE_A
+    SDL_SCANCODE_D
+    SDL_SCANCODE_R
+    SDL_SCANCODE_S
+    SDL_SCANCODE_W
+    SDL_SCANCODE_1
+    SDL_SCANCODE_2
+    SDL_SCANCODE_3
+    SDL_SCANCODE_SPACE
+    SDL_SCANCODE_F9
+    SDL_SCANCODE_RIGHT
+    SDL_SCANCODE_LEFT
+    SDL_SCANCODE_DOWN
+    SDL_SCANCODE_UP
+
+SDL scancodes (`Int32`), not `KEY_*` keycodes. Do not compare these values to [`InputState`](@ref) `.last_key`. `last_key` holds a `KEY_*` value. [`sdl_key_down`](@ref) takes one of these scancodes.
+"""
+SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_R, SDL_SCANCODE_S, SDL_SCANCODE_W,
+SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_F9,
+SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP
 
 """
     sdl_key_down(scancode::Int32) -> Bool
 
-Query SDL2's live keyboard state (`SDL_GetKeyboardState`) for `scancode` (`0 B` allocation).
+Query SDL2's live keyboard state (`SDL_GetKeyboardState`) for an `SDL_SCANCODE_*` value (`0 B` allocation).
+This is a scancode, not a `KEY_*` value stored in [`InputState`](@ref) `.last_key`.
 Returns `false` safely when `scancode` is out of range or SDL video is uninitialized.
 """
 function sdl_key_down(scancode::Int32)::Bool

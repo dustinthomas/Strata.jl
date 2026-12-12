@@ -122,6 +122,14 @@ end
 
 Preallocated pool of widget states (`TextBuffer`, `SpinBoxState`, `PlotState`, etc.)
 backing Play Mode inside [`render_design_scene!`](@ref) (`0 B/frame`).
+
+# Stable fields
+
+None. Play mode reads the pool through [`render_design_scene!`](@ref).
+
+# Do not read or construct positionally
+
+The vectors are preallocated widget slots. Do not build a `DesignRuntimePool` by field position.
 """
 mutable struct DesignRuntimePool
     floats::Vector{Float32}
@@ -172,6 +180,14 @@ end
 
 Pure-Core visual UI builder scene holding [`DesignNode`](@ref)s, undo/redo history,
 Edit/Play mode state, and [`DesignRuntimePool`](@ref).
+
+# Stable fields
+
+`name`, `theme_name`, `grid_px`, `snap_grid`, `play_mode`, and `selected_id` are the supported surface. Mutate the scene with `design_*` and `sgui_*`.
+
+# Do not read or construct positionally
+
+Node vectors, undo history, and drag scratch are builder encoding. Do not read them and do not build a `DesignScene` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct DesignScene
     name::String
@@ -609,10 +625,10 @@ function _design_update_edit!(ui::UIContext, scene::DesignScene, canvas_r::Rect)
 end
 
 """
-    ui_design_canvas!(ui::UIContext, list::DrawList, id::WidgetID, scene::DesignScene; width = 0.0f0, height = 0.0f0, weight = 1.0f0) -> Int32
+    ui_design_canvas!(ui::UIContext, list::DrawList, id::WidgetID, scene::DesignScene; width = 420.0f0, height = 320.0f0, weight = 1.0f0) -> Nothing
 
-Render an interactive [`DesignScene`](@ref) canvas (Edit Mode selection/drag/grid or Play Mode live UI),
-returning `scene.selected_id`.
+Render an interactive [`DesignScene`](@ref) canvas (Edit Mode selection/drag/grid or Play Mode live UI).
+Returns `nothing`. The selected id stays on `scene.selected_id`.
 """
 function ui_design_canvas!(ui::UIContext, list::DrawList, id::WidgetID, scene::DesignScene;
                            width::Float32 = 420.0f0, height::Float32 = 320.0f0, weight::Float32 = 1.0f0)::Nothing

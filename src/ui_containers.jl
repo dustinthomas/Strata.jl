@@ -492,9 +492,10 @@ Close the innermost open layout container (`0 B` allocation).
 end
 
 """
-    begin_grid!(ui::UIContext, cols::Int; gap = 8.0f0, padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0, bg = ColorRGBA(0x00000000), border = ColorRGBA(0x00000000))
+    begin_grid!(ui::UIContext, cols::Int; gap = 8.0f0, padding = Edges(0.0f0), row_height = 0.0f0, weight = 0.0f0, width = 0.0f0, height = 0.0f0, id = WIDGET_ID_NONE)
 
 Open a uniform `cols`-column grid layout container. Must be closed with [`end_container!`](@ref).
+There is no `bg` or `border` keyword. `row_height` and `id` are keywords. `cols` is positional.
 """
 function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
                      row_height::Float32 = 0.0f0, weight::Float32 = 0.0f0,
@@ -509,9 +510,10 @@ function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = 8.0f0, padding::Ed
 end
 
 """
-    begin_form!(ui::UIContext; label_width = 130.0f0, gap = 6.0f0, padding = Edges(0.0f0), weight = 0.0f0, width = 0.0f0, height = 0.0f0)
+    begin_form!(ui::UIContext; label_width = 130.0f0, gap = 6.0f0, padding = Edges(4.0f0), weight = 0.0f0, id = WIDGET_ID_NONE)
 
 Open a two-column key/value form container with fixed `label_width`. Must be closed with [`end_form!`](@ref).
+There is no `width` or `height` keyword. `id` is a keyword. `padding` defaults to `Edges(4.0f0)`.
 """
 function begin_form!(ui::UIContext; label_width::Float32 = 130.0f0, gap::Float32 = 6.0f0,
                      padding::Edges = Edges(4.0f0), weight::Float32 = 0.0f0,

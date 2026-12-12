@@ -5,6 +5,14 @@
     TableColumn(header::String; width = 120.0f0, weight = 0.0f0, align = ALIGN_START, sortable = true, mono = false)
 
 Column specification for [`begin_table!`](@ref).
+
+# Stable fields
+
+`header`, `width`, `weight`, `align`, `sortable`, and `mono` are the supported surface.
+
+# Do not read or construct positionally
+
+Use the keyword constructor `TableColumn(header; ...)`.
 """
 struct TableColumn
     header::String
@@ -68,6 +76,14 @@ end
     TableState(; sort_col = Int32(0), sort_asc = true)
 
 Retained sort column, sort direction, selection/hover row indices, and row-identity inline-edit state for [`begin_table!`](@ref).
+
+# Stable fields
+
+`sort_col`, `sort_asc`, and `selected_row` are the supported read surface. Change sort and selection through the table widgets.
+
+# Do not read or construct positionally
+
+Masks, edit buffers, and visibility scratch are frame encoding. Do not read them and do not build a `TableState` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct TableState
     sort_col::Int32
