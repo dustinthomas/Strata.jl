@@ -709,6 +709,25 @@ function rasterize!(fb::Framebuffer, r::Rect, tex::Texture2D, tint::ColorRGBA)::
     tg = color_g(tint)
     tb = color_b(tint)
 
+    if no_tint && r.w == Float32(tw) && r.h == Float32(th) &&
+       isfinite(r.x) && isfinite(r.y) && floor(r.x) == r.x && floor(r.y) == r.y &&
+       abs(r.x) <= 1.0f6 && abs(r.y) <= 1.0f6 && tw <= 16384 && th <= 16384
+        rx = Int(r.x)
+        ry = Int(r.y)
+        @inbounds for y in Int(y0):(Int(y1) - 1)
+            src_row = clamp(y - ry, 0, th - 1) * tw
+            dst_row = y * fb_w
+            for x in Int(x0):(Int(x1) - 1)
+                sp = tpix[src_row + clamp(x - rx, 0, tw - 1) + 1]
+                sa = (sp >> 24) & 0x000000ff
+                sa == 0x00000000 && continue
+                idx = dst_row + x + 1
+                pixels[idx] = sa == 0x000000ff ? sp : blend_argb(pixels[idx], sp, sa)
+            end
+        end
+        return nothing
+    end
+
     @inbounds for y in Int(y0):(Int(y1) - 1)
         sy = clamp(unsafe_trunc(Int, floor((Float32(y) + 0.5f0 - r.y) * inv_h)), 0, th - 1)
         src_row = sy * tw
@@ -1013,6 +1032,16 @@ end
 # Glassmorphism analytic SDF shadows & glows (ADR-0015 D3/D7; unexported)
 # ---------------------------------------------------------------------------
 
+@inline function _shadow_knockout_hole(x::Float32, y::Float32, w::Float32, h::Float32, rc::Float32,
+                                       x0::Int32, y0::Int32, x1::Int32, y1::Int32)::ClipRect
+    inset = rc * 0.30f0 + 0.5f0
+    hx0 = _clamp_i32_ceil_inf(x + inset, x0, x1)
+    hy0 = _clamp_i32_ceil_inf(y + inset, y0, y1)
+    hx1 = _clamp_i32_floor_inf(x + w - inset, hx0, x1)
+    hy1 = _clamp_i32_floor_inf(y + h - inset, hy0, y1)
+    return ClipRect(hx0, hy0, hx1, hy1)
+end
+
 function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32, h::Float32,
                             radius::Float32, blur::Float32, spread::Float32,
                             dx::Float32, dy::Float32, color::ColorRGBA, knockout::Bool)::Nothing
@@ -1049,6 +1078,9 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
     y1 = _clamp_i32_ceil_inf(scy + shy + pad, y0, c.y1)
     (x0 >= x1 || y0 >= y1) && return nothing
 
+    hole = knockout ? _shadow_knockout_hole(x, y, w, h, rc, x0, y0, x1, y1) : ClipRect(Int32(0), Int32(0), Int32(0), Int32(0))
+    has_hole = knockout && hole.x0 < hole.x1 && hole.y0 < hole.y1
+
     fb_w = Int(fb.width)
     pixels = fb.pixels
     src = color.argb
@@ -1057,17 +1089,26 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
     @inbounds for py_i in Int(y0):(Int(y1) - 1)
         row_off = py_i * fb_w
         py = Float32(py_i) + 0.5f0
-        for px_i in Int(x0):(Int(x1) - 1)
+        in_hole_y = has_hole && py_i >= Int(hole.y0) && py_i < Int(hole.y1)
+        px_i = Int(x0)
+        x_end = Int(x1)
+        while px_i < x_end
+            if in_hole_y && px_i == Int(hole.x0)
+                px_i = Int(hole.x1)
+                continue
+            end
             px = Float32(px_i) + 0.5f0
             knock = knockout ? _shadow_knockout(px, py, ccx, ccy, chx, chy, rc) : 1.0f0
-            knock <= 0.0f0 && continue
-            d = _glass_rounded_box_sdf(px, py, scx, scy, shx, shy, rs)
-            cov = _shadow_coverage(d, sigma)
-            eff_a = _quant_u8(fa * cov * knock + _glass_dither(px_i, py_i))
-            if eff_a > 0x00000000
-                idx = row_off + px_i + 1
-                pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+            if knock > 0.0f0
+                d = _glass_rounded_box_sdf(px, py, scx, scy, shx, shy, rs)
+                cov = _shadow_coverage(d, sigma)
+                eff_a = _quant_u8(fa * cov * knock + _glass_dither(px_i, py_i))
+                if eff_a > 0x00000000
+                    idx = row_off + px_i + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
             end
+            px_i += 1
         end
     end
     return nothing
