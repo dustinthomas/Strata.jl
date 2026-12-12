@@ -82,9 +82,8 @@ end
         resethint()
     end
 
-    # The OpenGL window arms the hint before the first SDL_Init, and passes
-    # its hidden flag. The CPU window path stays out until its framebuffer is
-    # drawable-sized (RenderCopy would otherwise nearest-neighbor stretch it).
+    # Both the OpenGL window and the CPU window arm the hint before the first SDL_Init:
+    # OpenGL passes `hidden`, and CPU passes `quiet` (so quiet/hidden test windows stay unaware).
     gl_body = ""
     for n in names(Strata; all = true)
         startswith(string(n), "#gl_create_backend#") || continue
@@ -107,7 +106,11 @@ end
         cpu_body = string(code_lowered(fn)[1])
         break
     end
-    @test !isempty(cpu_body) && !occursin("_sdl_arm_dpi_scaling!", cpu_body)
+    @test !isempty(cpu_body)
+    cpu_arm_at = findfirst("_sdl_arm_dpi_scaling!", cpu_body)
+    cpu_init_at = findfirst("SDL_Init", cpu_body)
+    @test cpu_arm_at !== nothing && cpu_init_at !== nothing && last(cpu_arm_at) < first(cpu_init_at)
+    @test occursin(r"_sdl_arm_dpi_scaling!\n[^\n]*= quiet\n[^\n]*\(%\d+\)\(%\d+\)", cpu_body)
 end
 
 @testset "GL SDF text smoothing ramp (~1 px)" begin
@@ -365,5 +368,134 @@ end
         @test (@allocated execute!(gl, list, bg)) == 0
     finally
         gl_destroy!(gl)
+    end
+end
+
+@testset "CPU & Tiled HiDPI scaling (#47)" begin
+    atlas = load_sdf_font(default_system_font_path(); use_cache = false)
+    @test atlas.loaded
+
+    function build_rich_hidpi_scene!(list::DrawList, tex::Texture2D)
+        reset!(list)
+        draw!(list, Rect(10.0f0, 20.0f0, 30.0f0, 10.0f0), Fill(rgba(220, 60, 60)))
+        draw!(list, Rect(50.0f0, 12.0f0, 40.0f0, 24.0f0), Stroke(rgba(255, 220, 180), 2.0f0))
+        draw!(list, RoundedRect(10.0f0, 40.0f0, 60.0f0, 24.0f0, 6.0f0), Fill(rgba(40, 180, 110)))
+        draw!(list, Circle(110.0f0, 30.0f0, 12.0f0), Fill(rgba(56, 189, 248)))
+        draw!(list, Line(Vec2(12.0f0, 72.0f0), Vec2(96.0f0, 88.0f0)), Stroke(rgba(250, 204, 21), 2.0f0))
+        draw!(list, Triangle(Vec2(130.0f0, 14.0f0), Vec2(165.0f0, 20.0f0), Vec2(145.0f0, 50.0f0)), Fill(rgba(167, 139, 250, 200)))
+        set_clip!(list, 10.0f0, 90.0f0, 40.0f0, 20.0f0)
+        draw!(list, Rect(0.0f0, 80.0f0, 80.0f0, 40.0f0), Fill(rgba(251, 146, 60)))
+        reset_clip!(list)
+        Strata.set_rounded_clip!(list, 120.0f0, 60.0f0, 50.0f0, 30.0f0, 6.0f0)
+        draw!(list, Rect(110.0f0, 55.0f0, 70.0f0, 40.0f0), Fill(rgba(52, 211, 153)))
+        reset_clip!(list)
+        draw!(list, Strata.DropShadow(180.0f0, 20.0f0, 40.0f0, 24.0f0, 4.0f0, 6.0f0, 4.0f0, 2.0f0, 4.0f0, false), Fill(rgba(0, 0, 0, 160)))
+        draw!(list, RoundedRect(180.0f0, 55.0f0, 40.0f0, 24.0f0, 4.0f0), Strata.GradientFill(rgba(30, 64, 175), rgba(56, 189, 248)))
+        draw!(list, Rect(180.0f0, 90.0f0, 16.0f0, 16.0f0), tex)
+        draw_sdf_text!(list, atlas, 12.0f0, 118.0f0, "HiDPI 1.5x", 14.0f0, rgba(248, 250, 252))
+        return nothing
+    end
+
+    tex = Texture2D(fill(rgba(244, 114, 182).argb, 16), Int32(4), Int32(4), UInt64(1))
+    list = DrawList(512)
+    build_rich_hidpi_scene!(list, tex)
+
+    LW = 240; LH = 140
+    bg = rgba(12, 18, 32)
+
+    # 1. Byte-identical 1.0x fast path (CPU and Tiled CPU).
+    fb_a = Framebuffer(LW, LH); fb_b = Framebuffer(LW, LH)
+    clear!(fb_a, bg); clear!(fb_b, bg)
+    execute!(fb_a, list, atlas)
+    execute!(fb_b, list, atlas, 1.0f0, 1.0f0)
+    @test fb_a.pixels == fb_b.pixels
+
+    work_a = TileWork(fb_a; ntiles = 4); work_b = TileWork(fb_b; ntiles = 4)
+    clear!(fb_a, bg); clear!(fb_b, bg)
+    execute_tiled!(fb_a, list, atlas, work_a)
+    execute_tiled!(fb_b, list, atlas, work_b, 1.0f0, 1.0f0)
+    @test fb_a.pixels == fb_b.pixels
+
+    # 2. Degenerate scale guards fall back to 1.0f0 on the invalid axis.
+    for (sx, sy) in ((0.0f0, 0.0f0), (-1.5f0, -2.0f0), (NaN32, NaN32), (Inf32, Inf32))
+        clear!(fb_b, bg)
+        execute!(fb_b, list, atlas, sx, sy)
+        @test fb_b.pixels == fb_a.pixels
+    end
+
+    # 3. Exact physical pixel geometry at 2.0x and 1.5x clip.
+    geom = DrawList(16)
+    draw!(geom, Rect(10.0f0, 20.0f0, 30.0f0, 10.0f0), Fill(rgba(255, 0, 0)))
+    fb2 = Framebuffer(160, 100)
+    clear!(fb2, bg)
+    execute!(fb2, geom, atlas, 2.0f0, 2.0f0)
+    red = rgba(255, 0, 0).argb
+    bg_px = bg.argb
+    @test fb2.pixels[40 * 160 + 20 + 1] == red
+    @test fb2.pixels[59 * 160 + 79 + 1] == red
+    @test fb2.pixels[40 * 160 + 19 + 1] == bg_px
+    @test fb2.pixels[40 * 160 + 80 + 1] == bg_px
+    @test fb2.pixels[39 * 160 + 20 + 1] == bg_px
+    @test fb2.pixels[60 * 160 + 20 + 1] == bg_px
+
+    clip_l = DrawList(16)
+    set_clip!(clip_l, 10.0f0, 10.0f0, 20.0f0, 20.0f0)
+    draw!(clip_l, Rect(0.0f0, 0.0f0, 100.0f0, 100.0f0), Fill(rgba(0, 255, 0)))
+    reset_clip!(clip_l)
+    clear!(fb2, bg)
+    execute!(fb2, clip_l, atlas, 1.5f0, 1.5f0)
+    green = rgba(0, 255, 0).argb
+    @test fb2.pixels[15 * 160 + 15 + 1] == green
+    @test fb2.pixels[44 * 160 + 44 + 1] == green
+    @test fb2.pixels[14 * 160 + 15 + 1] == bg_px
+    @test fb2.pixels[45 * 160 + 15 + 1] == bg_px
+    @test fb2.pixels[15 * 160 + 45 + 1] == bg_px
+
+    # 4. CPU vs Tiled CPU exact parity + 0 B/frame across fractional/integer/anisotropic scales.
+    for (sx, sy) in ((1.25f0, 1.25f0), (1.5f0, 1.5f0), (2.0f0, 2.0f0), (2.0f0, 1.5f0))
+        pw = round(Int, LW * sx); ph = round(Int, LH * sy)
+        fc = Framebuffer(pw, ph)
+        ft = Framebuffer(pw, ph)
+        wt = TileWork(ft; ntiles = 4)
+        clear!(fc, bg); clear!(ft, bg)
+        execute!(fc, list, atlas, sx, sy)
+        execute_tiled!(ft, list, atlas, wt, sx, sy)
+        @test fc.pixels == ft.pixels
+        @test (@allocated execute!(fc, list, atlas, sx, sy)) == 0
+        if Threads.nthreads() == 1
+            @test (@allocated execute_tiled!(ft, list, atlas, wt, sx, sy)) == 0
+        end
+    end
+
+    # 5. WindowManager HiDPI present path: logical (100, 80) -> physical fb (200, 160) at 0 B/frame.
+    wm = WindowManager(atlas; headless = true)
+    try
+        idx = wm_open_window!(wm, "CPU HiDPI #47", 100, 80; tag = widget_id("cpu_hidpi"))
+        mw = wm.windows[idx]
+        resize_framebuffer!(mw.fb, 200, 160)
+        mw.drawable_width = Int32(200)
+        mw.drawable_height = Int32(160)
+        wm_set_dpi_scale!(mw, 2.0f0)
+        reset!(mw.list)
+        draw!(mw.list, Rect(10.0f0, 10.0f0, 20.0f0, 20.0f0), Fill(rgba(0, 0, 255)))
+        wm_present_window!(wm, idx, bg)
+        blue = rgba(0, 0, 255).argb
+        @test mw.fb.pixels[20 * 200 + 20 + 1] == blue
+        @test mw.fb.pixels[59 * 200 + 59 + 1] == blue
+        @test mw.fb.pixels[19 * 200 + 20 + 1] == bg_px
+        @test mw.fb.pixels[60 * 200 + 20 + 1] == bg_px
+        @test (@allocated wm_present_window!(wm, idx, bg)) == 0
+    finally
+        wm_destroy!(wm)
+    end
+
+    # 6. Static dispatch audit (zero dynamic calls on scaled execute! and execute_tiled!).
+    for (fn, argtypes) in (
+        (execute!, (Framebuffer, DrawList, SDFFontAtlas, Float32, Float32)),
+        (execute_tiled!, (Framebuffer, DrawList, SDFFontAtlas, TileWork, Float32, Float32)),
+    )
+        ci = code_typed(fn, argtypes)[1][1]
+        has_dyn = any(stmt -> Meta.isexpr(stmt, :call) && stmt.args[1] == GlobalRef(Core, :_apply_iterate), ci.code)
+        @test !has_dyn
     end
 end
