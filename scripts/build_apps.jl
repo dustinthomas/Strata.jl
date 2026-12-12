@@ -382,7 +382,7 @@ function _isolated_smoke_env(
         out["PATH"] = "$(sysroot)\\System32;$(sysroot)"
     else
         raw_path = String(get(base_env, "PATH", "/usr/bin:/bin"))
-        win_deps = _norm_path_entry(joinpath(root, "build", "win-deps"); is_windows = false)
+        win_deps = _norm_path_entry(string(rstrip(replace(root, '\\' => '/'), '/'), "/build/win-deps"); is_windows = false)
         jbin = _norm_path_entry(julia_bindir; is_windows = false)
         kept = String[]
         for seg in split(raw_path, ':'; keepempty = false)

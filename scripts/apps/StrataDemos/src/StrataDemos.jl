@@ -8,8 +8,6 @@ lives cleanly alongside the others without modifying `examples/*.jl`.
 """
 module StrataDemos
 
-const _EXAMPLES_DIR = normpath(joinpath(@__DIR__, "..", "..", "..", "..", "examples"))
-
 module GalleryApp
     include(joinpath(@__DIR__, "..", "..", "..", "..", "examples", "widget_gallery.jl"))
 end

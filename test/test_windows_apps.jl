@@ -145,9 +145,10 @@ end
             @test !haskey(win_env, k)
         end
 
-        posix_env = Base.invokelatest(iso_env_fn, _WA_ROOT;
+        posix_root = "/opt/strata"
+        posix_env = Base.invokelatest(iso_env_fn, posix_root;
             base_env = Dict(
-                "PATH" => "/opt/julia/bin:" * joinpath(_WA_ROOT, "build", "win-deps") * ":/usr/bin:/bin",
+                "PATH" => "/opt/julia/bin:/opt/strata/build/win-deps:/usr/bin:/bin",
                 "STRATA_LIBFREETYPE" => "/tmp/libfreetype.so",
                 "LD_LIBRARY_PATH" => "/opt/julia/lib",
                 "JULIA_DEPOT_PATH" => "/tmp/depot",
