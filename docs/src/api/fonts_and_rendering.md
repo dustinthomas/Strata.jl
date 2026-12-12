@@ -1,6 +1,6 @@
 # Fonts & Rendering Backends
 
-Signed-distance-field font atlases ([`SDFFontAtlas`](@ref), [`load_sdf_font`](@ref)), CPU [`Framebuffer`](@ref), cached CPU [`LayerCache`](@ref) / [`execute_cached!`](@ref), multi-threaded [`TileWork`](@ref), OpenGL 3.3 Core [`GLBackend`](@ref), and [`export_png`](@ref).
+Signed-distance-field font atlases ([`SDFFontAtlas`](@ref), [`load_sdf_font`](@ref)), CPU [`Framebuffer`](@ref), cached CPU [`LayerCache`](@ref) / [`execute_cached!`](@ref) / [`RetainedLayer`](@ref), multi-threaded [`TileWork`](@ref), OpenGL 3.3 Core [`GLBackend`](@ref), and [`export_png`](@ref).
 
 ```@autodocs
 Modules = [Strata]

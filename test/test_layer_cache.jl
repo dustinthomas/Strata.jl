@@ -4,7 +4,9 @@ using Strata
 @testset "CPU Raster Layer Cache (execute_cached!)" begin
     @testset "Public API exports & internal visibility" begin
         exported = Set(names(Strata))
-        for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!)
+        for sym in (:LayerCache, :LayerCacheStats, :layer_cache_stats, :execute_cached!, :reset!,
+                    :begin_scroll_hint!, :end_scroll_hint!,
+                    :RetainedLayer, :render_layer!, :resize_layer!, :layer_texture, :composite_layer!)
             @test sym in exported
             @test isdefined(Strata, sym)
         end
@@ -12,9 +14,11 @@ using Strata
 
         for sym in (:_LAYER_CACHE_MERGE_GAP, :_LAYER_CACHE_MAX_DIRTY,
                     :_layer_copy_full!, :_layer_copy_rect!, :_layer_fill_rect!,
+                    :_layer_scroll_blit!, :_layer_blit_opaque!, :_layer_blit_alpha!,
                     :_cmd_bounds, :_add_dirty_rect!, :_diff_to_dirty_rects!,
                     :_execute_range_clipped!, :_execute_range_with_snapshot!,
-                    :_dispatch_tri_fill_clipped!, :_execute_cached_impl!)
+                    :_dispatch_tri_fill_clipped!, :_execute_cached_impl!,
+                    :CMD_SCROLL_HINT, :SCROLL_HINT_BEGIN, :SCROLL_HINT_END)
             @test !(sym in exported)
             @test isdefined(Strata, sym)
         end
@@ -207,19 +211,19 @@ using Strata
         @test fb_c.pixels == fb_r.pixels
         @test layer_cache_stats(cache).dirty_frames == 3
 
-        # Frame 6: PREFIX fallback when clip command is introduced
+        # Frame 6: DIRTY when clip command is introduced (clip-aware diff)
         build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); clip_override = true)
         execute_cached!(fb_c, list, atlas, cache)
         clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
         @test fb_c.pixels == fb_r.pixels
-        @test layer_cache_stats(cache).prefix_frames == 1
+        @test layer_cache_stats(cache).dirty_frames == 4
 
         # Frame 7: PREFIX fallback when unbounded (NaN) command is introduced
         build_grid!(list, rgba(255, 200, 0), rgba(0, 180, 255); nan_item = true)
         execute_cached!(fb_c, list, atlas, cache)
         clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
         @test fb_c.pixels == fb_r.pixels
-        @test layer_cache_stats(cache).prefix_frames == 2
+        @test layer_cache_stats(cache).prefix_frames == 1
 
         # Frame 8: Changing backdrop invalidates prefix -> FULL
         reset!(list)
@@ -383,11 +387,16 @@ using Strata
             end
             draw!(list, Rect(260f0, 160f0, 24f0, 24f0), (eff % 13 == 0) ? tex2 : tex1)
 
-            # Periodic clip command (triggers PREFIX mode)
+            # Periodic clip command (stays in DIRTY mode via clip-aware diff)
             if eff % 19 == 1
                 set_clip!(list, 140f0, 90f0, 100f0, 80f0)
                 draw!(list, Circle(190f0, 130f0, 35f0), Fill(rgba(120, 200, 255, 160)))
                 reset_clip!(list)
+            end
+
+            # Periodic full-viewport translucent tint (triggers PREFIX mode)
+            if eff % 37 == 1
+                draw!(list, Rect(0f0, 0f0, w, h), Fill(rgba(20, 40, 80, 16)))
             end
 
             # Periodic >24 disjoint dirty rects (triggers 24-rect union cap)
@@ -447,6 +456,12 @@ using Strata
         fill_scene!(list, 30f0)
         execute_cached!(fb, list, atlas, cache)            # DIRTY
         fill_clip_scene!(list_clip, 40f0)
+        execute_cached!(fb, list_clip, atlas, cache)       # DIRTY (clipped)
+        fill_clip_scene!(list_clip, 50f0)
+        execute_cached!(fb, list_clip, atlas, cache)       # DIRTY (clipped)
+        reset!(list_clip)
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(20, 40, 80, 16)))
         execute_cached!(fb, list_clip, atlas, cache)       # PREFIX
         execute_cached!(fb, list, atlas, cache, bg)        # FULL with clear_color
         execute_cached!(fb, list, atlas, cache, bg)        # UNCHANGED with clear_color
@@ -465,9 +480,16 @@ using Strata
         fill_scene!(list, 36f0)
         @test (@allocated execute_cached!(fb, list, atlas, cache)) == 0
 
-        # Measure PREFIX (0 B)
+        # Measure DIRTY with clip (0 B)
         fill_clip_scene!(list_clip, 50f0)
         @test (@allocated execute_cached!(fb, list_clip, atlas, cache)) == 0
+
+        # Measure PREFIX (0 B)
+        reset!(list_clip)
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(12, 18, 32)))
+        draw!(list_clip, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(20, 40, 80, 16)))
+        @test (@allocated execute_cached!(fb, list_clip, atlas, cache)) == 0
+        @test layer_cache_stats(cache).prefix_frames == UInt64(1)
 
         # Measure FULL (0 B) via backdrop change
         reset!(list)
@@ -507,5 +529,450 @@ using Strata
         _check_dispatch(execute_cached!, (Framebuffer, DrawList, LayerCache, ColorRGBA))
         _check_dispatch(layer_cache_stats, (LayerCache,))
         _check_dispatch(reset!, (LayerCache,))
+    end
+
+    @testset "Clip-aware dirty diff (SET_CLIP, SET_ROUNDED_CLIP, RESET_CLIP)" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_c = Framebuffer(320, 240)
+        fb_r = Framebuffer(320, 240)
+        cache = LayerCache(fb_c)
+        list = DrawList(64)
+
+        # 1. Clip resized on unchanged commands in common suffix (suffix-divergence case)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 40f0, 100f0, 100f0)
+        draw!(list, Rect(30f0, 30f0, 140f0, 140f0), Fill(rgba(220, 80, 60)))
+        draw_sdf_text!(list, atlas, 44f0, 90f0, "Clipped", 18f0, rgba(255, 255, 255))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 60f0, 50f0, 90f0, 90f0)
+        draw!(list, Rect(30f0, 30f0, 140f0, 140f0), Fill(rgba(220, 80, 60)))
+        draw_sdf_text!(list, atlas, 44f0, 90f0, "Clipped", 18f0, rgba(255, 255, 255))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == UInt64(1)
+
+        # 2. Adding/removing set_clip! and set_rounded_clip! + reset_clip! (unequal lengths)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 40f0, 120f0, 120f0)
+        set_rounded_clip!(list, 50f0, 50f0, 100f0, 100f0, 12f0)
+        draw!(list, Circle(100f0, 100f0, 70f0), Fill(rgba(80, 180, 255)))
+        reset_clip!(list)
+        draw!(list, Rect(260f0, 180f0, 40f0, 40f0), Fill(rgba(60, 180, 120)))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).dirty_frames == UInt64(2)
+
+        # 3. Editing a command completely outside its active clip -> DIRTY with 0 dirty rects
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 20f0, 20f0, 80f0, 80f0)
+        draw!(list, Rect(200f0, 20f0, 40f0, 40f0), Fill(rgba(255, 0, 0)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 20f0, 20f0, 80f0, 80f0)
+        draw!(list, Rect(200f0, 20f0, 40f0, 40f0), Fill(rgba(0, 255, 0)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).last_dirty_rects == Int32(0)
+
+        # 4. CMD_FILL_TRIANGLE whose left CMD_SET_CLIP edge changes
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 40f0, 20f0, 140f0, 160f0)
+        draw!(list, Triangle(Vec2(20f0, 30f0), Vec2(160f0, 50f0), Vec2(70f0, 150f0)), Fill(rgba(240, 140, 50, 220)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, 55f0, 20f0, 125f0, 160f0)
+        draw!(list, Triangle(Vec2(20f0, 30f0), Vec2(160f0, 50f0), Vec2(70f0, 150f0)), Fill(rgba(240, 140, 50, 220)))
+        reset_clip!(list)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 5. Non-finite CMD_SET_CLIP falls back cleanly to PREFIX
+        reset!(list)
+        draw!(list, Rect(0f0, 0f0, 320f0, 240f0), Fill(rgba(10, 14, 24)))
+        set_clip!(list, NaN32, 20f0, 100f0, 100f0)
+        draw!(list, Rect(20f0, 20f0, 40f0, 40f0), Fill(rgba(255, 255, 0)))
+        reset_clip!(list)
+        prev_pref = layer_cache_stats(cache).prefix_frames
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).prefix_frames == prev_pref + UInt64(1)
+    end
+
+    @testset "Scroll blit (CMD_SCROLL_HINT, SDF Sterbenz exactness, overlays, UI scroll/table)" begin
+        @test sizeof(DrawCommand) == 36
+        @test Integer(Strata.CMD_SCROLL_HINT) == 0x16
+
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        fb_c = Framebuffer(480, 360)
+        fb_r = Framebuffer(480, 360)
+        cache = LayerCache(fb_c)
+        list = DrawList(2048)
+
+        function build_scroll_scene!(dl::DrawList, sy::Float32; with_glass_and_overlay::Bool = true)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 480f0, 360f0), Fill(rgba(12, 18, 32)))
+            draw!(dl, RoundedRect(20f0, 20f0, 440f0, 320f0, 8f0), Fill(rgba(22, 30, 48)))
+            draw!(dl, RoundedRect(20f0, 20f0, 440f0, 320f0, 8f0), Stroke(rgba(60, 90, 140), 1f0))
+            set_clip!(dl, 21f0, 21f0, 438f0, 318f0)
+            begin_scroll_hint!(dl, UInt32(101), Rect(21f0, 21f0, 438f0, 318f0), 0f0, sy)
+            for row in 0:39
+                ry = 24f0 + Float32(row) * 28f0 - sy
+                (ry + 28f0 < 20f0 || ry > 345f0) && continue
+                bg_r = (row % 2 == 0) ? rgba(28, 38, 60) : rgba(24, 34, 52)
+                draw!(dl, Rect(26f0, ry, 428f0, 24f0), Fill(bg_r))
+                draw_sdf_text!(dl, atlas, 34f0, ry + 18f0, "Row 0123456789 ABC", 14f0, rgba(235, 240, 250))
+                if with_glass_and_overlay && row % 5 == 0
+                    draw!(dl, RoundedRect(280f0, ry + 2f0, 120f0, 20f0, 4f0),
+                          GradientFill(rgba(60, 100, 180, 200), rgba(30, 50, 100, 200), 0.4f0, true))
+                    draw!(dl, DropShadow(280f0, ry + 2f0, 120f0, 20f0, 4f0, 4f0, 0f0, 1f0, 1f0, true),
+                          Fill(rgba(0, 0, 0, 100)))
+                end
+            end
+            end_scroll_hint!(dl, UInt32(101))
+            reset_clip!(dl)
+            if with_glass_and_overlay
+                # Overlay badge overlapping scroll region
+                draw!(dl, RoundedRect(300f0, 140f0, 120f0, 48f0, 6f0), Fill(rgba(20, 120, 200, 210)))
+            end
+        end
+
+        # Cold frame -> FULL
+        build_scroll_scene!(list, 0f0)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # Scroll down & up across power-of-2 boundaries -> SCROLL_BLIT, 0-pixel mismatch
+        for sy in (12f0, 24f0, 36f0, 60f0, 96f0, 132f0, 168f0, 144f0, 108f0, 72f0, 36f0, 0f0)
+            build_scroll_scene!(list, sy)
+            execute_cached!(fb_c, list, atlas, cache)
+            clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+            @test fb_c.pixels == fb_r.pixels
+        end
+        @test layer_cache_stats(cache).scroll_blit_frames == UInt64(12)
+
+        # Non-integer dy falls back safely with 0-pixel mismatch
+        build_scroll_scene!(list, 12.5f0)
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # Full Strata UI begin_scroll! / end_scroll! and begin_table! / table_row! / end_table!
+        fb_ui_c = Framebuffer(640, 400)
+        fb_ui_r = Framebuffer(640, 400)
+        ui_cache = LayerCache(fb_ui_c)
+        ui_list = DrawList(4096)
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        cols = [TableColumn("ID"; width = 80f0), TableColumn("Name"; width = 180f0), TableColumn("Value"; width = 120f0)]
+        tbl_st = TableState()
+        tbl_id = widget_id("scroll_tbl")
+        row_cells = ["R", "Item", "1.23"]
+
+        function run_ui_table_frame!(dl::DrawList, wy::Float32)
+            inp.mouse_x = 200f0; inp.mouse_y = 200f0
+            inp.wheel_y = wy
+            reset!(dl)
+            begin_frame!(ui, Rect(0f0, 0f0, 640f0, 400f0), 0.016f0)
+            begin_vstack!(ui; padding = Edges(12f0), gap = 8f0, weight = 1f0)
+            ui_label!(ui, "Scrollable Table"; bold = true)
+            vis = begin_table!(ui, tbl_id, tbl_st, cols, 200)
+            for r in vis
+                table_row!(ui, tbl_id, tbl_st, r, row_cells, cols)
+            end
+            end_table!(ui, 200, vis)
+            end_container!(ui)
+            end_frame!(ui, dl)
+        end
+
+        run_ui_table_frame!(ui_list, 0f0)
+        execute_cached!(fb_ui_c, ui_list, atlas, ui_cache, rgba(12, 18, 32))
+        clear!(fb_ui_r, rgba(12, 18, 32)); execute!(fb_ui_r, ui_list, atlas)
+        @test fb_ui_c.pixels == fb_ui_r.pixels
+
+        for wy in (-1f0, -1f0, -1f0, 1f0, 1f0)
+            run_ui_table_frame!(ui_list, wy)
+            execute_cached!(fb_ui_c, ui_list, atlas, ui_cache, rgba(12, 18, 32))
+            clear!(fb_ui_r, rgba(12, 18, 32)); execute!(fb_ui_r, ui_list, atlas)
+            @test fb_ui_c.pixels == fb_ui_r.pixels
+        end
+        @test layer_cache_stats(ui_cache).scroll_blit_frames >= UInt64(4)
+
+        # 0 B/frame steady-state allocation & zero dynamic dispatch for scroll blit
+        build_scroll_scene!(list, 40f0; with_glass_and_overlay = false)
+        execute_cached!(fb_c, list, atlas, cache)
+        build_scroll_scene!(list, 64f0; with_glass_and_overlay = false)
+        @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(begin_scroll_hint!, (DrawList, UInt32, Rect, Float32, Float32))
+            assert_zero_dynamic_dispatch(end_scroll_hint!, (DrawList, UInt32))
+        end
+    end
+
+    @testset "RetainedLayer: offscreen caching, compositing & 240-frame multi-scenario parity" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        layer = RetainedLayer(180, 240)
+        @test layer_texture(layer).pixels === layer.fb.pixels
+        v0 = layer_texture(layer).version
+
+        llist = DrawList(512)
+        reset!(llist)
+        draw!(llist, Rect(0f0, 0f0, 180f0, 240f0), Fill(rgba(22, 28, 44)))
+        draw!(llist, RoundedRect(10f0, 10f0, 160f0, 44f0, 6f0), Fill(rgba(40, 80, 140, 200)))
+        draw_sdf_text!(llist, atlas, 18f0, 38f0, "Drawer", 16f0, rgba(240, 244, 250))
+
+        # Cold render -> true, version bumped
+        @test render_layer!(layer, llist, atlas) == true
+        v1 = layer_texture(layer).version
+        @test v1 > v0
+        @test layer.renders == UInt64(1) && layer.hits == UInt64(0)
+
+        # Unchanged hit -> false, version unchanged
+        @test render_layer!(layer, llist, atlas) == false
+        @test layer_texture(layer).version == v1
+        @test layer.hits == UInt64(1)
+
+        # composite_layer! opaque & translucent bit-exact parity vs execute!
+        fb_comp = Framebuffer(320, 240)
+        fb_ref = Framebuffer(320, 240)
+        clear!(fb_comp, rgba(12, 18, 32))
+        clear!(fb_ref, rgba(12, 18, 32))
+        composite_layer!(fb_comp, layer, Int32(140), Int32(0))
+        comp_list = DrawList(16)
+        draw!(comp_list, Rect(140f0, 0f0, 180f0, 240f0), layer_texture(layer))
+        execute!(fb_ref, comp_list, atlas)
+        @test fb_comp.pixels == fb_ref.pixels
+
+        clear!(fb_comp, rgba(12, 18, 32))
+        clear!(fb_ref, rgba(12, 18, 32))
+        composite_layer!(fb_comp, layer, Int32(140), Int32(10); alpha = 0x80)
+        reset!(comp_list)
+        draw!(comp_list, Rect(140f0, 10f0, 180f0, 240f0), layer_texture(layer); tint = rgba(255, 255, 255, 128))
+        execute!(fb_ref, comp_list, atlas)
+        @test fb_comp.pixels == fb_ref.pixels
+
+        # resize_layer! no-op (0 B) and actual resize invalidation
+        @test (@allocated resize_layer!(layer, 180, 240)) == 0
+        resize_layer!(layer, 200, 240)
+        @test layer.fb.width == Int32(200) && layer_texture(layer).width == Int32(200)
+        @test layer.dirty == true
+        reset!(layer)
+        @test layer.hits == UInt64(0) && layer.renders == UInt64(0)
+
+        # 240-frame multi-scenario sequence: table scroll + search re-filter + drawer slide
+        W, H = 480, 320
+        table_layer = RetainedLayer(W, H)
+        drawer_layer = RetainedLayer(160, H)
+        main_cache = LayerCache(W, H)
+        fb_main = Framebuffer(W, H)
+        fb_ref_main = Framebuffer(W, H)
+        fb_ref_tbl = Framebuffer(W, H)
+        fb_ref_drw = Framebuffer(160, H)
+        tbl_ref_tex = Texture2D(W, H)
+        drw_ref_tex = Texture2D(160, H)
+        tbl_list = DrawList(2048)
+        drw_list = DrawList(512)
+        main_list = DrawList(32)
+        ref_main_list = DrawList(32)
+
+        function build_table_layer!(dl::DrawList, nrows::Int, sy::Float32)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, Float32(W), Float32(H)), Fill(rgba(12, 18, 32)))
+            draw!(dl, Rect(12f0, 12f0, Float32(W - 24), 28f0), Fill(rgba(22, 32, 54)))
+            draw_sdf_text!(dl, atlas, 20f0, 24f0, "Telemetry Table", 14f0, rgba(230, 236, 248))
+            set_clip!(dl, 12f0, 44f0, Float32(W - 24), Float32(H - 56))
+            begin_scroll_hint!(dl, UInt32(55), Rect(12f0, 44f0, Float32(W - 24), Float32(H - 56)), 0f0, sy)
+            for r in 0:(nrows - 1)
+                ry = 48f0 + Float32(r) * 24f0 - sy
+                (ry + 24f0 < 40f0 || ry > Float32(H)) && continue
+                col = (r % 2 == 0) ? rgba(24, 34, 56) : rgba(20, 28, 46)
+                draw!(dl, Rect(16f0, ry, Float32(W - 32), 20f0), Fill(col))
+                draw_sdf_text!(dl, atlas, 24f0, ry + 15f0, "Signal Row", 13f0, rgba(210, 224, 245))
+            end
+            end_scroll_hint!(dl, UInt32(55))
+            reset_clip!(dl)
+        end
+
+        function build_drawer_layer!(dl::DrawList, tag::Int)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 160f0, Float32(H)), Fill(rgba(26, 36, 58)))
+            draw!(dl, Rect(0f0, 0f0, 2f0, Float32(H)), Fill(rgba(80, 150, 230)))
+            draw_sdf_text!(dl, atlas, 14f0, 30f0, "Inspector", 16f0, rgba(245, 248, 255))
+            c = tag % 2 == 0 ? rgba(70, 140, 220) : rgba(220, 130, 60)
+            draw!(dl, RoundedRect(14f0, 56f0, 132f0, 40f0, 6f0), Fill(c))
+        end
+
+        sy = 0f0
+        nrows = 60
+        drawer_x = Float32(W)
+        for f in 1:240
+            if f <= 80
+                # Phase 1: Scroll down & up while drawer closed
+                sy = f <= 40 ? Float32(f * 8) : Float32((80 - f) * 8)
+            elseif f <= 160
+                # Phase 2: Drawer slides in (81..110), pauses (111..130), slides out (131..160)
+                if f <= 110
+                    drawer_x = Float32(W - (f - 80) * 5)
+                elseif f <= 130
+                    drawer_x = Float32(W - 150)
+                else
+                    drawer_x = Float32(W - (160 - f) * 5)
+                end
+            else
+                # Phase 3: Re-filter row count while drawer open & scrolling
+                drawer_x = Float32(W - 150)
+                if f % 20 == 1
+                    nrows = (nrows == 60) ? 18 : ((nrows == 18) ? 40 : 60)
+                    sy = 0f0
+                elseif f % 2 == 0
+                    sy = min(sy + 12f0, 180f0)
+                end
+            end
+            drw_tag = div(f - 1, 25)
+
+            build_table_layer!(tbl_list, nrows, sy)
+            build_drawer_layer!(drw_list, drw_tag)
+
+            render_layer!(table_layer, tbl_list, atlas)
+            render_layer!(drawer_layer, drw_list, atlas)
+
+            reset!(main_list)
+            draw!(main_list, Rect(0f0, 0f0, Float32(W), Float32(H)), layer_texture(table_layer))
+            if drawer_x < Float32(W)
+                draw!(main_list, Rect(drawer_x, 0f0, 160f0, Float32(H)), layer_texture(drawer_layer))
+            end
+            execute_cached!(fb_main, main_list, atlas, main_cache)
+
+            # Reference uncached render from scratch
+            execute!(fb_ref_tbl, tbl_list, atlas)
+            copyto!(tbl_ref_tex.pixels, fb_ref_tbl.pixels); texture_mark_dirty!(tbl_ref_tex)
+            execute!(fb_ref_drw, drw_list, atlas)
+            copyto!(drw_ref_tex.pixels, fb_ref_drw.pixels); texture_mark_dirty!(drw_ref_tex)
+            reset!(ref_main_list)
+            draw!(ref_main_list, Rect(0f0, 0f0, Float32(W), Float32(H)), tbl_ref_tex)
+            if drawer_x < Float32(W)
+                draw!(ref_main_list, Rect(drawer_x, 0f0, 160f0, Float32(H)), drw_ref_tex)
+            end
+            clear!(fb_ref_main, rgba(0, 0, 0))
+            execute!(fb_ref_main, ref_main_list, atlas)
+            @test fb_main.pixels == fb_ref_main.pixels
+        end
+        @test table_layer.cache.scroll_blit_frames > UInt64(0)
+        @test drawer_layer.hits > UInt64(100)
+
+        # 0 B/frame steady-state allocation & zero dynamic dispatch for RetainedLayer
+        build_drawer_layer!(drw_list, 0)
+        render_layer!(drawer_layer, drw_list, atlas)
+        @test (@allocated render_layer!(drawer_layer, drw_list, atlas)) == 0
+        @test (@allocated composite_layer!(fb_main, drawer_layer, Int32(320), Int32(0))) == 0
+        @test (@allocated reset!(drawer_layer)) == 0
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, SDFFontAtlas, ColorRGBA))
+            assert_zero_dynamic_dispatch(render_layer!, (RetainedLayer, DrawList, ColorRGBA))
+            assert_zero_dynamic_dispatch(composite_layer!, (Framebuffer, RetainedLayer, Int32, Int32))
+            assert_zero_dynamic_dispatch(resize_layer!, (RetainedLayer, Int, Int))
+            assert_zero_dynamic_dispatch(layer_texture, (RetainedLayer,))
+            assert_zero_dynamic_dispatch(reset!, (RetainedLayer,))
+        end
+    end
+
+    @testset "Tighter shadow & glow bounds (knockout hole, per-side trim, zero-blur)" begin
+        atlas = empty_sdf_atlas()
+        fb_w = Int32(400)
+        fb_h = Int32(300)
+
+        # 1. Zero-blur shadow/glow bounds strictly tighter than 3*sigma+1
+        sh0 = DrawCommand(100f0, 80f0, 80f0, 50f0, 0f0, 0f0, 4f0, rgba(0, 0, 0, 180), Strata.CMD_DROP_SHADOW, 0x00, 0x00, 0x00)
+        ok0, r0 = Strata._cmd_bounds(sh0, atlas, fb_w, fb_h)
+        @test ok0 && r0 == ClipRect(99, 79, 181, 131)
+
+        # 2. Fully-occluded knockout shadow (negative spread) returns _EMPTY_CLIP
+        sh_occ = DrawCommand(100f0, 80f0, 120f0, 80f0, 0f0, -4f0, 4f0, rgba(0, 0, 0, 180),
+                             Strata.CMD_DROP_SHADOW, Strata.GLASS_FLAG_KNOCKOUT, 0x00, 0x00)
+        ok_occ, r_occ = Strata._cmd_bounds(sh_occ, atlas, fb_w, fb_h)
+        @test ok_occ && r_occ == Strata._EMPTY_CLIP
+
+        # 3. Directional knockout DropShadow trims top edge against hole
+        sh_dir = DrawCommand(100f0, 80f0, 120f0, 80f0, 4f0, -2f0, 4f0, rgba(0, 0, 0, 160),
+                             Strata.CMD_DROP_SHADOW, Strata.GLASS_FLAG_KNOCKOUT,
+                             Strata._pack_i8_px(0f0), Strata._pack_i8_px(8f0))
+        ok_dir, r_dir = Strata._cmd_bounds(sh_dir, atlas, fb_w, fb_h)
+        @test ok_dir
+        @test r_dir.y0 >= Int32(82) # trimmed below top of caster!
+
+        # 4. Large GlowRect toggle produces 4 perimeter dirty rects excluding interior pixels
+        fb_c = Framebuffer(400, 300)
+        fb_r = Framebuffer(400, 300)
+        cache = LayerCache(fb_c)
+        list = DrawList(64)
+
+        function build_card!(dl::DrawList, focused::Bool, inner_col::ColorRGBA)
+            reset!(dl)
+            draw!(dl, Rect(0f0, 0f0, 400f0, 300f0), Fill(rgba(12, 18, 32)))
+            if focused
+                draw!(dl, GlowRect(80f0, 60f0, 200f0, 160f0, 8f0, 10f0, 2f0, true), Fill(rgba(80, 180, 255, 160)))
+            end
+            draw!(dl, RoundedRect(80f0, 60f0, 200f0, 160f0, 8f0), Fill(rgba(28, 38, 58, 220)))
+            draw!(dl, Rect(130f0, 110f0, 100f0, 40f0), Fill(inner_col))
+        end
+
+        build_card!(list, false, rgba(200, 80, 60))
+        execute_cached!(fb_c, list, atlas, cache)
+        build_card!(list, true, rgba(200, 80, 60))
+        execute_cached!(fb_c, list, atlas, cache)
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+        @test layer_cache_stats(cache).last_dirty_rects == Int32(4)
+
+        # Interior widget update inside shadowed/glowing card stays bit-exact and 0 B/frame
+        build_card!(list, true, rgba(60, 200, 120))
+        @test (@allocated execute_cached!(fb_c, list, atlas, cache)) == 0
+        clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+        @test fb_c.pixels == fb_r.pixels
+
+        # 5. Randomized fuzz across DropShadow & GlowRect (0-pixel mismatch vs execute!)
+        for seed in 1:40
+            ko = (seed % 2 == 0)
+            rad = Float32((seed * 7) % 36)
+            blur = Float32((seed % 5 == 0) ? 0 : ((seed * 3) % 24))
+            spread = Float32(((seed * 5) % 13) - 6)
+            dx = Float32(((seed * 3) % 17) - 8)
+            dy = Float32(((seed * 7) % 17) - 8)
+
+            reset!(list)
+            draw!(list, Rect(0f0, 0f0, 400f0, 300f0), Fill(rgba(10, 14, 24)))
+            draw!(list, DropShadow(100f0, 70f0, 160f0, 120f0, rad, blur, spread, dx, dy, ko),
+                  Fill(rgba(0, 0, 0, 140)))
+            draw!(list, GlowRect(110f0, 80f0, 140f0, 100f0, rad * 0.5f0, blur, spread * 0.5f0, ko),
+                  Fill(rgba(90, 190, 255, 110)))
+            execute_cached!(fb_c, list, atlas, cache)
+            clear!(fb_r, rgba(0, 0, 0)); execute!(fb_r, list, atlas)
+            @test fb_c.pixels == fb_r.pixels
+        end
     end
 end

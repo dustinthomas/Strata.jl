@@ -1082,6 +1082,7 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
     @inbounds for i in 1:n
         cmd = cmds[i]
         k = cmd.kind
+        k == CMD_SCROLL_HINT && continue
         col = cmd.color.argb
         if k == CMD_IMAGE_QUAD
             color_a(cmd.color) == 0x00000000 && continue
