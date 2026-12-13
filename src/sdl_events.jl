@@ -2,8 +2,10 @@
 # Shared by both SDLWindow (CPU / Tiled CPU) and GLBackend (OpenGL 3.3 Core).
 # Linux x86_64 SDL2 2.x offsets verified against <SDL2/SDL_events.h>.
 
-const SDL_TEXTINPUT  = UInt32(0x303)
-const SDL_MOUSEWHEEL = UInt32(0x403)
+const SDL_TEXTEDITING     = UInt32(0x302)
+const SDL_TEXTINPUT       = UInt32(0x303)
+const SDL_TEXTEDITING_EXT = UInt32(0x305)
+const SDL_MOUSEWHEEL      = UInt32(0x403)
 const SDL_DROPFILE   = UInt32(0x1000)
 const SDL_MOUSEWHEEL_FLIPPED = UInt32(1)
 const SDL_BUTTON_LEFT  = UInt8(1)
@@ -24,6 +26,18 @@ Enable SDL2 UTF-8 text input events (`SDL_StartTextInput`).
 """
 @inline function sdl_start_text_input!()::Nothing
     @_sdl_ccall(:SDL_StartTextInput, Cvoid, ())
+    return nothing
+end
+
+"""
+    sdl_set_text_input_rect!(x::Int32, y::Int32, w::Int32, h::Int32)
+
+Notify SDL2 of the active text input caret rectangle (`SDL_SetTextInputRect`) in
+window/logical pixels so the OS IME candidate window is positioned near the caret (`0 B`).
+"""
+@inline function sdl_set_text_input_rect!(x::Int32, y::Int32, w::Int32, h::Int32)::Nothing
+    rect = (Cint(x), Cint(y), Cint(w), Cint(h))
+    @_sdl_ccall(:SDL_SetTextInputRect, Cvoid, (Ref{NTuple{4, Cint}},), rect)
     return nothing
 end
 
@@ -103,6 +117,69 @@ function _decode_text_event!(ptr::Ptr{UInt8}, input::InputState)::Nothing
         input.text_buf[off + i] = unsafe_load(text_ptr + (i - 1))
     end
     input.text_len = Int32(need)
+    input.text_edit_updated = false
+    input.text_edit_len = Int32(0)
+    input.text_edit_cursor = Int32(0)
+    input.text_edit_sel_len = Int32(0)
+    return nothing
+end
+
+function _cp_index_to_utf8_byte(buf::Vector{UInt8}, len::Int, cp_idx::Int32)::Int32
+    cp_idx <= Int32(0) && return Int32(0)
+    cnt = Int32(0)
+    i = 1
+    @inbounds while i <= len && cnt < cp_idx
+        b = buf[i]
+        step = b < 0x80 ? 1 : (b < 0xe0 ? 2 : (b < 0xf0 ? 3 : 4))
+        i += min(step, len - i + 1)
+        cnt += Int32(1)
+    end
+    return Int32(i - 1)
+end
+
+function _decode_text_edit_ptr!(tptr::Ptr{UInt8}, max_scan::Int, start_cp::Int32, sel_cp::Int32, input::InputState)::Nothing
+    cap = length(input.text_edit_buf)
+    n = 0
+    while n < max_scan
+        b = unsafe_load(tptr + n)
+        b == UInt8(0) && break
+        n += 1
+    end
+    copy_n = min(n, cap)
+    if n > cap
+        while copy_n > 0 && (unsafe_load(tptr + copy_n) & 0xc0) == 0x80
+            copy_n -= 1
+        end
+    end
+    @inbounds for i in 1:copy_n
+        input.text_edit_buf[i] = unsafe_load(tptr + (i - 1))
+    end
+    c = _cp_index_to_utf8_byte(input.text_edit_buf, copy_n, start_cp)
+    e = _cp_index_to_utf8_byte(input.text_edit_buf, copy_n, start_cp + max(sel_cp, Int32(0)))
+    input.text_edit_len = Int32(copy_n)
+    input.text_edit_cursor = c
+    input.text_edit_sel_len = max(e - c, Int32(0))
+    input.text_edit_updated = true
+    return nothing
+end
+
+function _decode_text_edit_event!(ptr::Ptr{UInt8}, input::InputState)::Nothing
+    text_ptr = ptr + 12
+    start_cp = unsafe_load(Ptr{Int32}(ptr + 44))
+    sel_cp = unsafe_load(Ptr{Int32}(ptr + 48))
+    return _decode_text_edit_ptr!(text_ptr, 32, start_cp, sel_cp, input)
+end
+
+function _decode_text_edit_ext_event!(ptr::Ptr{UInt8}, input::InputState, free_drop::Bool)::Nothing
+    text_off = sizeof(Ptr{Cvoid}) == 8 ? 16 : 12
+    tptr = unsafe_load(Ptr{Ptr{UInt8}}(ptr + text_off))
+    tptr == C_NULL && return nothing
+    start_cp = unsafe_load(Ptr{Int32}(ptr + text_off + sizeof(Ptr{Cvoid})))
+    sel_cp = unsafe_load(Ptr{Int32}(ptr + text_off + sizeof(Ptr{Cvoid}) + 4))
+    _decode_text_edit_ptr!(tptr, length(input.text_edit_buf) + 4, start_cp, sel_cp, input)
+    if free_drop
+        @_sdl_ccall(:SDL_free, Cvoid, (Ptr{Cvoid},), tptr)
+    end
     return nothing
 end
 
@@ -150,8 +227,8 @@ function sdl_event_window_id(event_buf::Vector{UInt8})::UInt32
         ptr = pointer(event_buf)
         ev_type = unsafe_load(Ptr{UInt32}(ptr))
         if ev_type == SDL_WINDOWEVENT || ev_type == SDL_KEYDOWN || ev_type == SDL_KEYUP ||
-           ev_type == SDL_TEXTINPUT || ev_type == SDL_MOUSEMOTION ||
-           ev_type == SDL_MOUSEBUTTONDOWN || ev_type == SDL_MOUSEBUTTONUP || ev_type == SDL_MOUSEWHEEL
+           ev_type == SDL_TEXTEDITING || ev_type == SDL_TEXTINPUT || ev_type == SDL_TEXTEDITING_EXT ||
+           ev_type == SDL_MOUSEMOTION || ev_type == SDL_MOUSEBUTTONDOWN || ev_type == SDL_MOUSEBUTTONUP || ev_type == SDL_MOUSEWHEEL
             return unsafe_load(Ptr{UInt32}(ptr + 8))
         elseif ev_type == SDL_DROPFILE
             return unsafe_load(Ptr{UInt32}(ptr + 16))
@@ -197,8 +274,12 @@ function decode_sdl_event!(event_buf::Vector{UInt8}, input::InputState; free_dro
             _decode_mouse_event!(ptr, ev_type, input)
         elseif ev_type == SDL_MOUSEWHEEL
             _decode_wheel_event!(ptr, input)
+        elseif ev_type == SDL_TEXTEDITING
+            _decode_text_edit_event!(ptr, input)
         elseif ev_type == SDL_TEXTINPUT
             _decode_text_event!(ptr, input)
+        elseif ev_type == SDL_TEXTEDITING_EXT
+            _decode_text_edit_ext_event!(ptr, input, free_drop)
         elseif ev_type == SDL_WINDOWEVENT
             _decode_window_event!(ptr, input)
         elseif ev_type == SDL_DROPFILE

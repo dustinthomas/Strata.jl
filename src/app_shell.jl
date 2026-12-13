@@ -830,6 +830,7 @@ function _run_app_wm_loop!(wm::WindowManager, pidx::Int32, state::S, render_fn::
             end
             wm_present_window!(wm, pidx, mw.ui.theme.bg)
             !wm.headless && sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
+            !wm.headless && sdl_sync_text_input_rect!(ime_cache, mw.ui)
             metrics.alloc_bytes = Int32(b)
             metrics.frame_count += Int64(1)
         end
@@ -862,6 +863,7 @@ function _run_app_interactive_wm!(state::S, render_fn::F, step_fn::G, cfg::AppCo
     use_srv, srv = _app_start_dev_server(cfg)
     cap_pix = use_srv ? Vector{UInt32}(undef, max(cfg.width * cfg.height, 1)) : UInt32[]
     cursor_cache = SDLCursorCache()
+    ime_cache = SDLTextInputCache()
     insp_tag = widget_id("app_dev_insp")
 
     _run_app_wm_loop!(wm, pidx, state, render_fn, step_fn, cfg, metrics, base_theme, dev_ui,

@@ -414,6 +414,37 @@ function sdl_destroy_cursors!(cc::SDLCursorCache)::Nothing
     return nothing
 end
 
+mutable struct SDLTextInputCache
+    valid::Bool
+    x::Int32
+    y::Int32
+    w::Int32
+    h::Int32
+end
+
+SDLTextInputCache() = SDLTextInputCache(false, Int32(0), Int32(0), Int32(0), Int32(0))
+
+function sdl_sync_text_input_rect!(cache::SDLTextInputCache, ui::UIContext)::Nothing
+    rect, focused = ui_caret_rect(ui)
+    if !focused || !isfinite(rect.x) || !isfinite(rect.y) || !isfinite(rect.w) || !isfinite(rect.h)
+        cache.valid = false
+        return nothing
+    end
+    ix = unsafe_trunc(Int32, floor(rect.x + 0.5f0))
+    iy = unsafe_trunc(Int32, floor(rect.y + 0.5f0))
+    iw = max(unsafe_trunc(Int32, floor(rect.w + 0.5f0)), Int32(1))
+    ih = max(unsafe_trunc(Int32, floor(rect.h + 0.5f0)), Int32(1))
+    if !cache.valid || cache.x != ix || cache.y != iy || cache.w != iw || cache.h != ih
+        cache.valid = true
+        cache.x = ix
+        cache.y = iy
+        cache.w = iw
+        cache.h = ih
+        sdl_set_text_input_rect!(ix, iy, iw, ih)
+    end
+    return nothing
+end
+
 """
     sdl_set_window_icon!(win::Ptr{Cvoid}, tex::Texture2D) -> Bool
 
