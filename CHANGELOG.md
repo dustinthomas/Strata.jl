@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-13
+
+### Added
+- UTF-8 grapheme-cluster text editing and IME preedit in `UIContext` text fields: caret movement, Backspace/Delete and selection move by grapheme cluster, and a `text_edit` (composition) event renders underlined at the caret without changing the committed buffer. Native SDL `SDL_TEXTEDITING` / `SDL_TEXTEDITING_EXT` decoding and `SDL_SetTextInputRect` positioning are wired in, and `input_text_edit!`, `ui_caret_rect` and `sdl_set_text_input_rect!` give non-SDL hosts (for example a web host) the same seam. Changes to `InputState` and `UIContext` are additive and the existing positional constructors still work; existing output and goldens are unchanged [#118](https://github.com/dustinthomas/Strata.jl/pull/118); fixes [#83](https://github.com/dustinthomas/Strata.jl/issues/83).
+
 ## [1.0.0] - 2026-12-12
 
 **Stable 1.0 release.** Starting with `1.0.0`, Strata follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its public API—names exported by `using Strata`, names marked `public`, and the exports of the `Strata.Dev` and `Strata.Shm` submodules. Breaking changes to the public API will only ship in a major release; unexported internal symbols may change in any release.
@@ -173,7 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...v0.3.0
