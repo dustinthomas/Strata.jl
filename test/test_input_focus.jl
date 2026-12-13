@@ -728,6 +728,19 @@
         # Second call with unchanged rect is also 0 B and skips ccall
         @test (@allocated Strata.sdl_sync_text_input_rect!(ime_cache, ui)) == 0
 
+        # Static check: every GlobalRef in _run_app_wm_loop! resolves in its module (catches UndefVarError in non-headless branch)
+        for ci in code_lowered(Strata._run_app_wm_loop!)
+            for stmt in ci.code
+                if stmt isa GlobalRef
+                    @test isdefined(stmt.mod, stmt.name)
+                elseif stmt isa Expr
+                    for arg in stmt.args
+                        arg isa GlobalRef && @test isdefined(arg.mod, arg.name)
+                    end
+                end
+            end
+        end
+
         # Backward-compatible positional constructors
         inp_legacy = InputState(
             false, 0.0f0, 0.0f0, false, false, Int32(0), false, Int32(0), Int32(0),
