@@ -169,6 +169,50 @@ Request OS mouse cursor `c` for the current frame (`0 B` allocation).
 end
 
 """
+    ui_caret_rect(ui::UIContext) -> Tuple{Rect, Bool}
+
+Return `(rect, focused)` for the currently focused text input in logical/window pixels (`0 B` allocation).
+When no text input is focused in the current frame, returns `(Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false)`.
+"""
+@inline function ui_caret_rect(ui::UIContext)::Tuple{Rect, Bool}
+    return (ui.caret_rect, ui.caret_focused)
+end
+
+@inline function _ui_clear_ime!(ui::UIContext)::Nothing
+    ui.ime_len = Int32(0)
+    ui.ime_cursor = Int32(0)
+    ui.ime_sel_len = Int32(0)
+    ui.ime_owner = WIDGET_ID_NONE
+    return nothing
+end
+
+function _ui_apply_ime!(ui::UIContext, sid::WidgetID, input::InputState)::Nothing
+    n = min(Int(input.text_edit_len), length(ui.ime_buf))
+    if n < Int(input.text_edit_len)
+        @inbounds while n > 0 && (input.text_edit_buf[n + 1] & 0xc0) == 0x80
+            n -= 1
+        end
+    end
+    @inbounds for i in 1:n
+        ui.ime_buf[i] = input.text_edit_buf[i]
+    end
+    n32 = Int32(n)
+    c = clamp(input.text_edit_cursor, Int32(0), n32)
+    @inbounds while c > Int32(0) && c < n32 && (ui.ime_buf[Int(c) + 1] & 0xc0) == 0x80
+        c -= Int32(1)
+    end
+    e = clamp(c + max(input.text_edit_sel_len, Int32(0)), c, n32)
+    @inbounds while e > c && e < n32 && (ui.ime_buf[Int(e) + 1] & 0xc0) == 0x80
+        e -= Int32(1)
+    end
+    ui.ime_len = n32
+    ui.ime_cursor = c
+    ui.ime_sel_len = e - c
+    ui.ime_owner = n32 > Int32(0) ? sid : WIDGET_ID_NONE
+    return nothing
+end
+
+"""
     ui_request_frame!(ui::UIContext)
 
 Request an immediate next frame under `--idle-wait` (for example from a live-plot render path) (`0 B` allocation).
@@ -293,6 +337,8 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     ui.form_depth = Int32(0)
     ui.tree_depth = Int32(0)
     ui.cursor = CURSOR_ARROW
+    ui.caret_focused = false
+    ui.caret_rect = Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
     ui.disabled_len = Int32(0)
     ui.disabled_depth = Int32(0)
     ui.animating = false
@@ -311,6 +357,9 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     end
     overlay_begin_frame!(ui.overlays, Vec2(ui.input.mouse_x, ui.input.mouse_y))
     _step_tab_focus!(ui)
+    if ui.ime_owner != WIDGET_ID_NONE && ui.focus.focused_id != ui.ime_owner
+        _ui_clear_ime!(ui)
+    end
     root = _make_node(NODE_ZSTACK)
     idx = push_node!(ui.layout, root)
     _push_parent!(ui.layout, idx)
@@ -328,6 +377,9 @@ function end_base!(ui::UIContext, list::DrawList)::Nothing
     f = ui.focus
     if ui.input.mouse_clicked && !f.clicked_any_focusable && f.requested_focus == WIDGET_ID_NONE
         f.focused_id = WIDGET_ID_NONE
+    end
+    if ui.ime_owner != WIDGET_ID_NONE && f.focused_id != ui.ime_owner
+        _ui_clear_ime!(ui)
     end
     cnt = Int(f.focus_count)
     if cnt > length(f.prev_focus_order)

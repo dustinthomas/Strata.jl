@@ -844,6 +844,9 @@ function _word_bounds_at(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Tuple{In
     n = Int(len)
     n <= 0 && return (Int32(0), Int32(0))
     p = clamp(Int(pos), 0, n)
+    @inbounds while p > 0 && p < n && (bytes[p + 1] & 0xc0) == 0x80
+        p -= 1
+    end
     idx = (p < n && _is_word_byte(@inbounds bytes[p + 1])) ? (p + 1) :
           (p > 0 && _is_word_byte(@inbounds bytes[p])) ? p : 0
     if idx == 0

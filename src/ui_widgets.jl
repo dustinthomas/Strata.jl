@@ -20,6 +20,90 @@ end
     return Int32(p)
 end
 
+@inline function _utf8_snap_boundary(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Int32
+    p = clamp(Int(pos), 0, Int(len))
+    n = Int(len)
+    @inbounds while p > 0 && p < n && (bytes[p + 1] & 0xc0) == 0x80
+        p -= 1
+    end
+    return Int32(p)
+end
+
+@inline function _decode_char_at(bytes::Vector{UInt8}, i::Int, hi::Int)::Tuple{Char, Int}
+    @inbounds begin
+        b0 = bytes[i]
+        avail = hi - i + 1
+        b1 = avail >= 2 ? bytes[i + 1] : 0x00
+        b2 = avail >= 3 ? bytes[i + 2] : 0x00
+        b3 = avail >= 4 ? bytes[i + 3] : 0x00
+        cp, step = _decode_utf8_cp(b0, b1, b2, b3, avail)
+        return (Char(cp), step)
+    end
+end
+
+function _grapheme_next_boundary(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Int32
+    n = Int(len)
+    p = clamp(Int(pos), 0, n)
+    p >= n && return len
+    @inbounds begin
+        b0 = bytes[p + 1]
+        if b0 < 0x80
+            if p + 1 >= n
+                return len
+            end
+            b1 = bytes[p + 2]
+            if b1 < 0x80 && !(b0 == 0x0d && b1 == 0x0a)
+                return Int32(p + 1)
+            end
+        end
+    end
+    i = p + 1
+    c1, step1 = _decode_char_at(bytes, i, n)
+    i += step1
+    i > n && return Int32(n)
+    st = Ref{Int32}(0)
+    while i <= n
+        c2, step2 = _decode_char_at(bytes, i, n)
+        Base.Unicode.isgraphemebreak!(st, c1, c2) && return Int32(i - 1)
+        c1 = c2
+        i += step2
+    end
+    return Int32(n)
+end
+
+function _grapheme_prev_boundary(bytes::Vector{UInt8}, pos::Int32)::Int32
+    p = Int(pos)
+    p <= 0 && return Int32(0)
+    @inbounds begin
+        b_prev = bytes[p]
+        if b_prev < 0x80 && !(p >= 2 && b_prev == 0x0a && bytes[p - 1] == 0x0d)
+            return Int32(p - 1)
+        end
+    end
+    start = p - 1
+    @inbounds while start > 0 && (bytes[start] >= 0x80 || bytes[start] == 0x0d || bytes[start] == 0x0a)
+        start -= 1
+    end
+    if start > 0
+        # Include the preceding ASCII base byte so combining marks attach to it
+        start -= 1
+    end
+    i = start + 1
+    c1, step1 = _decode_char_at(bytes, i, p)
+    i += step1
+    last_break = start
+    st = Ref{Int32}(0)
+    while i <= p
+        c2, step2 = _decode_char_at(bytes, i, p)
+        if Base.Unicode.isgraphemebreak!(st, c1, c2)
+            last_break = i - 1
+        end
+        c1 = c2
+        i += step2
+    end
+    return Int32(last_break)
+end
+
 """
     text_buffer_has_selection(tb::TextBuffer) -> Bool
 
@@ -104,7 +188,7 @@ function text_buffer_backspace!(tb::TextBuffer; record::Bool = true)::Bool
     text_buffer_delete_selection!(tb; record = record) && return true
     tb.cursor <= Int32(0) && return false
     cb_cur = tb.cursor
-    prev = _utf8_prev_boundary(tb.bytes, tb.cursor)
+    prev = _grapheme_prev_boundary(tb.bytes, tb.cursor)
     del_n = Int(tb.cursor - prev)
     record && edit_history_record!(tb.history, 0x02, prev, tb.bytes, Int(prev), del_n, cb_cur, prev)
     tail_n = Int(tb.len - tb.cursor)
@@ -127,7 +211,7 @@ function text_buffer_delete!(tb::TextBuffer; record::Bool = true)::Bool
     text_buffer_delete_selection!(tb; record = record) && return true
     tb.cursor >= tb.len && return false
     cb_cur = tb.cursor
-    nxt = _utf8_next_boundary(tb.bytes, tb.len, tb.cursor)
+    nxt = _grapheme_next_boundary(tb.bytes, tb.len, tb.cursor)
     del_n = Int(nxt - tb.cursor)
     record && edit_history_record!(tb.history, 0x02, tb.cursor, tb.bytes, Int(tb.cursor), del_n, cb_cur, tb.cursor)
     tail_n = Int(tb.len - nxt)
@@ -209,7 +293,7 @@ end
 Move `tb.cursor` to byte offset `target`, extending or clearing the selection per `extend_sel`.
 """
 function text_buffer_move_cursor!(tb::TextBuffer, target::Int32, extend_sel::Bool)::Nothing
-    clamped = clamp(target, Int32(0), tb.len)
+    clamped = _utf8_snap_boundary(tb.bytes, tb.len, target)
     if extend_sel
         if tb.sel_anchor < Int32(0)
             tb.sel_anchor = tb.cursor
@@ -316,10 +400,10 @@ end
 
 function _tb_handle_nav!(tb::TextBuffer, k::Int32, shift::Bool)::Nothing
     if k == KEY_LEFT
-        tgt = _utf8_prev_boundary(tb.bytes, tb.cursor)
+        tgt = _grapheme_prev_boundary(tb.bytes, tb.cursor)
         text_buffer_move_cursor!(tb, tgt, shift)
     elseif k == KEY_RIGHT
-        tgt = _utf8_next_boundary(tb.bytes, tb.len, tb.cursor)
+        tgt = _grapheme_next_boundary(tb.bytes, tb.len, tb.cursor)
         text_buffer_move_cursor!(tb, tgt, shift)
     elseif k == KEY_HOME
         text_buffer_move_cursor!(tb, Int32(0), shift)
@@ -377,7 +461,7 @@ function _cursor_offset_from_x(atlas::SDFFontAtlas, tb::TextBuffer, rel_x::Float
     pos = Int32(0)
     prev_w = 0.0f0
     while pos < tb.len
-        nxt = _utf8_next_boundary(tb.bytes, tb.len, pos)
+        nxt = _grapheme_next_boundary(tb.bytes, tb.len, pos)
         w = measure_bytes_width(atlas, tb.bytes, nxt, font_size)
         if rel_x < (prev_w + w) * 0.5f0
             return pos
@@ -462,10 +546,20 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
         if ui.input.last_key == KEY_ESCAPE
             ui.focus.focused_id = WIDGET_ID_NONE
             ui.input.quit = false
+            _ui_clear_ime!(ui)
             foc = false
         else
+            if ui.input.mouse_clicked || (ui.input.text_len > Int32(0) && (ui.input.key_mod & MOD_CTRL) == UInt16(0))
+                _ui_clear_ime!(ui)
+            end
             changed = text_buffer_handle_input!(tb, ui.input)
+            if ui.input.text_edit_updated
+                _ui_apply_ime!(ui, sid, ui.input)
+                tb.blink_t = 0.0f0
+            end
         end
+    elseif ui.ime_owner == sid
+        _ui_clear_ime!(ui)
     end
     changed |= _tb_context_menu!(ui, id, tb)
 
