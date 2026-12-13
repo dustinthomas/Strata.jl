@@ -24,14 +24,6 @@ function code_buffer_set!(cb::CodeBuffer, s::String)::Nothing
     return nothing
 end
 
-@inline function _utf8_snap_boundary(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Int32
-    p = clamp(Int(pos), 0, Int(len))
-    @inbounds while p > 0 && p < Int(len) && (bytes[p + 1] & 0xc0) == 0x80
-        p -= 1
-    end
-    return Int32(p)
-end
-
 """
     code_buffer_replace_keep_view!(cb::CodeBuffer, s::String)
 

@@ -767,6 +767,7 @@ function _run_app_wm_loop!(wm::WindowManager, pidx::Int32, state::S, render_fn::
     first_frame = true
     hidden_streak = Int32(0)
     iter = Int64(0)
+    ime_cache = SDLTextInputCache()
 
     while !wm.quit_all && mw.open && !mw.input.quit && !mw.input.close_requested && (max_iters < Int64(0) || iter < max_iters)
         dev_cap = use_srv ? _dev_server_cap_ms(srv) : Int32(-1)
@@ -830,6 +831,7 @@ function _run_app_wm_loop!(wm::WindowManager, pidx::Int32, state::S, render_fn::
             end
             wm_present_window!(wm, pidx, mw.ui.theme.bg)
             !wm.headless && sdl_apply_cursor!(cursor_cache, ui_cursor(mw.ui))
+            !wm.headless && sdl_sync_text_input_rect!(ime_cache, mw.ui)
             metrics.alloc_bytes = Int32(b)
             metrics.frame_count += Int64(1)
         end

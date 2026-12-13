@@ -1156,6 +1156,29 @@ mutable struct InputState
     close_requested::Bool
     window_focused::Bool
     display_changed::Bool
+    text_edit_buf::Vector{UInt8}
+    text_edit_len::Int32
+    text_edit_cursor::Int32
+    text_edit_sel_len::Int32
+    text_edit_updated::Bool
+end
+
+function InputState(
+    quit::Bool, mouse_x::Float32, mouse_y::Float32, mouse_down::Bool, mouse_clicked::Bool,
+    last_key::Int32, resized::Bool, new_width::Int32, new_height::Int32, key_mod::UInt16,
+    wheel_x::Float32, wheel_y::Float32, text_buf::Vector{UInt8}, text_len::Int32,
+    clipboard_buf::Vector{UInt8}, clipboard_len::Int32, clipboard_dirty::Bool,
+    mouse_right_down::Bool, mouse_right_clicked::Bool, mouse_double_clicked::Bool,
+    mouse_triple_clicked::Bool, dropped_path_buf::Vector{UInt8}, dropped_len::Int32,
+    dpi_scale::Float32, close_requested::Bool, window_focused::Bool, display_changed::Bool
+)
+    return InputState(
+        quit, mouse_x, mouse_y, mouse_down, mouse_clicked, last_key, resized, new_width, new_height,
+        key_mod, wheel_x, wheel_y, text_buf, text_len, clipboard_buf, clipboard_len, clipboard_dirty,
+        mouse_right_down, mouse_right_clicked, mouse_double_clicked, mouse_triple_clicked,
+        dropped_path_buf, dropped_len, dpi_scale, close_requested, window_focused, display_changed,
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), false
+    )
 end
 
 const _SIDE_TABLE_INIT_CAP = 256
@@ -1294,7 +1317,8 @@ function InputState()
         zeros(UInt8, 256), Int32(0), false,
         false, false, false, false,
         zeros(UInt8, 512), Int32(0), 1.0f0,
-        false, true, false
+        false, true, false,
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), false
     )
     _input_vis_clear!(inp)
     return inp
@@ -1364,6 +1388,7 @@ and dropped path) at the start of a new frame (`0 B` allocation).
     input.wheel_y = 0.0f0
     input.text_len = Int32(0)
     input.dropped_len = Int32(0)
+    input.text_edit_updated = false
     return nothing
 end
 
@@ -1384,6 +1409,49 @@ function input_push_text!(input::InputState, s::String)::Nothing
         input.text_buf[off + i] = codeunit(s, i)
     end
     input.text_len = Int32(need)
+    input.text_edit_updated = false
+    input.text_edit_len = Int32(0)
+    input.text_edit_cursor = Int32(0)
+    input.text_edit_sel_len = Int32(0)
+    return nothing
+end
+
+@inline function _utf8_snap_str_offset(s::String, limit::Int32, pos::Int32)::Int32
+    p = clamp(Int(pos), 0, Int(limit))
+    @inbounds while p > 0 && p < Int(limit) && (codeunit(s, p + 1) & 0xc0) == 0x80
+        p -= 1
+    end
+    return Int32(p)
+end
+
+"""
+    input_text_edit!(input::InputState, preedit::String, caret::Int32 = Int32(ncodeunits(preedit)), sel_len::Int32 = Int32(0))
+
+Inject an IME preedit (composition) `text_edit` event into `input` (`0 B` allocation).
+`caret` and `sel_len` are UTF-8 byte offsets within `preedit`, clamped and snapped to
+valid codepoint boundaries. Passing an empty `preedit` clears active composition.
+"""
+function input_text_edit!(input::InputState, preedit::String,
+                          caret::Int32 = Int32(ncodeunits(preedit)),
+                          sel_len::Int32 = Int32(0))::Nothing
+    cap = length(input.text_edit_buf)
+    raw_n = ncodeunits(preedit)
+    n = min(raw_n, cap)
+    if raw_n > cap
+        @inbounds while n > 0 && (codeunit(preedit, n + 1) & 0xc0) == 0x80
+            n -= 1
+        end
+    end
+    @inbounds for i in 1:n
+        input.text_edit_buf[i] = codeunit(preedit, i)
+    end
+    n32 = Int32(n)
+    c = _utf8_snap_str_offset(preedit, n32, caret)
+    e = _utf8_snap_str_offset(preedit, n32, c + max(sel_len, Int32(0)))
+    input.text_edit_len = n32
+    input.text_edit_cursor = c
+    input.text_edit_sel_len = max(e - c, Int32(0))
+    input.text_edit_updated = true
     return nothing
 end
 

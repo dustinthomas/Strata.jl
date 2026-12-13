@@ -720,6 +720,41 @@ mutable struct UIContext
     tab_closed_idx::Int32
     tab_swap_from::Int32
     tab_swap_to::Int32
+    ime_buf::Vector{UInt8}
+    ime_len::Int32
+    ime_cursor::Int32
+    ime_sel_len::Int32
+    ime_owner::WidgetID
+    caret_rect::Rect
+    caret_focused::Bool
+end
+
+function UIContext(
+    atlas::SDFFontAtlas, input::InputState, theme::Theme, layout::LayoutBuffer,
+    store::WidgetStateStore, focus::FocusState, overlays::OverlayQueue,
+    id_stack::Vector{WidgetID}, id_depth::Int32,
+    input_clip_stack::Vector{Rect}, input_clip_depth::Int32,
+    frame_index::UInt32, dt::Float32, viewport::Rect,
+    hot_id::WidgetID, active_id::WidgetID, in_modal::Bool,
+    style_stack::Vector{Theme}, style_depth::Int32,
+    form_label_stack::Vector{Float32}, form_depth::Int32, tree_depth::Int32,
+    dev::DevState, cursor::CursorKind,
+    disabled_stack::Vector{Bool}, disabled_len::Int32, disabled_depth::Int32,
+    animating::Bool, tooltip_hover_id::WidgetID, tooltip_hover_s::Float32,
+    ui_scale::Float32, drag::DragPayload, drag_preview::String,
+    time_s::Float64, tab_closed_idx::Int32, tab_swap_from::Int32, tab_swap_to::Int32
+)
+    return UIContext(
+        atlas, input, theme, layout, store, focus, overlays,
+        id_stack, id_depth, input_clip_stack, input_clip_depth,
+        frame_index, dt, viewport, hot_id, active_id, in_modal,
+        style_stack, style_depth, form_label_stack, form_depth, tree_depth,
+        dev, cursor, disabled_stack, disabled_len, disabled_depth,
+        animating, tooltip_hover_id, tooltip_hover_s, ui_scale, drag, drag_preview,
+        time_s, tab_closed_idx, tab_swap_from, tab_swap_to,
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false
+    )
 end
 
 function UIContext(atlas::SDFFontAtlas, input::InputState;
@@ -742,7 +777,9 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         fill(false, 32), Int32(0), Int32(0),
         false, WIDGET_ID_NONE, 0.0f0, 1.0f0,
         _empty_drag_payload(), "",
-        0.0, Int32(0), Int32(0), Int32(0)
+        0.0, Int32(0), Int32(0), Int32(0),
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false
     )
     _ui_frame_req_reset!(ui)
     return ui
@@ -1598,7 +1635,8 @@ function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::
 end
 
 function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb::TextBuffer,
-                           placeholder::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+                           placeholder::String, atlas::SDFFontAtlas, theme::Theme,
+                           ui::Union{UIContext, Nothing} = nothing)::Nothing
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1614,23 +1652,61 @@ function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb:
     clip_w = max(r.w - pad_x * 2.0f0, 0.0f0)
     _push_clip!(list, buf, Rect(tx - 2.0f0, r.y + 2.0f0, clip_w + 4.0f0, max(r.h - 4.0f0, 0.0f0)))
 
-    if tb.len <= Int32(0) && !isempty(placeholder)
-        draw_sdf_text!(list, atlas, tx, ty, placeholder, n.font_size, _dim_disabled(theme.text_muted, dis))
-    else
-        if foc && tb.sel_anchor >= Int32(0) && tb.sel_anchor != tb.cursor
-            s0 = min(tb.sel_anchor, tb.cursor)
-            s1 = max(tb.sel_anchor, tb.cursor)
-            x0 = tx + measure_bytes_width(atlas, tb.bytes, s0, n.font_size)
-            x1 = tx + measure_bytes_width(atlas, tb.bytes, s1, n.font_size)
-            draw!(list, Rect(x0, r.y + 5.0f0, max(x1 - x0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
-                  Fill(with_alpha(theme.accent, 0x70)))
-        end
-        draw_sdf_bytes!(list, atlas, tx, ty, tb.bytes, tb.len, n.font_size, _dim_disabled(n.color_text, dis))
-    end
+    has_ime = ui !== nothing && foc && ui.ime_len > Int32(0) && ui.ime_owner == n.id
+    tcol = _dim_disabled(n.color_text, dis)
+    caret_h = max(r.h - 12.0f0, 4.0f0)
+    caret_y = r.y + 6.0f0
 
-    if foc && mod(tb.blink_t, 1.0f0) < 0.55f0
-        cx = tx + measure_bytes_width(atlas, tb.bytes, tb.cursor, n.font_size)
-        draw!(list, Rect(cx, r.y + 6.0f0, 2.0f0, max(r.h - 12.0f0, 4.0f0)), Fill(theme.border_focus))
+    if has_ime
+        u = ui::UIContext
+        x_pre = tb.cursor > Int32(0) ?
+            draw_sdf_bytes_range!(list, atlas, tx, ty, tb.bytes, 1, Int(tb.cursor), n.font_size, tcol) : tx
+        if u.ime_sel_len > Int32(0)
+            sx0 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor, n.font_size)
+            sx1 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor + u.ime_sel_len, n.font_size)
+            draw!(list, Rect(sx0, r.y + 5.0f0, max(sx1 - sx0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
+                  Fill(with_alpha(theme.accent, 0x55)))
+        end
+        x_post = draw_sdf_bytes!(list, atlas, x_pre, ty, u.ime_buf, u.ime_len, n.font_size, tcol)
+        ul_y = min(ty + n.font_size + 1.0f0, r.y + r.h - 3.0f0)
+        draw!(list, Rect(x_pre, ul_y, max(x_post - x_pre, 2.0f0), 1.5f0), Fill(tcol))
+        if tb.cursor < tb.len
+            draw_sdf_bytes_range!(list, atlas, x_post, ty, tb.bytes, Int(tb.cursor) + 1, Int(tb.len), n.font_size, tcol)
+        end
+        cx = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor, n.font_size)
+        caret_r = Rect(cx, caret_y, 2.0f0, caret_h)
+        u.caret_rect = caret_r
+        u.caret_focused = true
+        if mod(tb.blink_t, 1.0f0) < 0.55f0
+            draw!(list, caret_r, Fill(theme.border_focus))
+        end
+    else
+        if tb.len <= Int32(0) && !isempty(placeholder)
+            draw_sdf_text!(list, atlas, tx, ty, placeholder, n.font_size, _dim_disabled(theme.text_muted, dis))
+        else
+            if foc && tb.sel_anchor >= Int32(0) && tb.sel_anchor != tb.cursor
+                s0 = min(tb.sel_anchor, tb.cursor)
+                s1 = max(tb.sel_anchor, tb.cursor)
+                x0 = tx + measure_bytes_width(atlas, tb.bytes, s0, n.font_size)
+                x1 = tx + measure_bytes_width(atlas, tb.bytes, s1, n.font_size)
+                draw!(list, Rect(x0, r.y + 5.0f0, max(x1 - x0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
+                      Fill(with_alpha(theme.accent, 0x70)))
+            end
+            draw_sdf_bytes!(list, atlas, tx, ty, tb.bytes, tb.len, n.font_size, tcol)
+        end
+
+        if foc
+            cx = tx + measure_bytes_width(atlas, tb.bytes, tb.cursor, n.font_size)
+            caret_r = Rect(cx, caret_y, 2.0f0, caret_h)
+            if ui !== nothing
+                u = ui::UIContext
+                u.caret_rect = caret_r
+                u.caret_focused = true
+            end
+            if mod(tb.blink_t, 1.0f0) < 0.55f0
+                draw!(list, caret_r, Fill(theme.border_focus))
+            end
+        end
     end
     _pop_clip!(list, buf)
     return nothing
@@ -2277,6 +2353,8 @@ end
         (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)
     elseif _needs_rect_clip(n.kind)
         _push_clip!(list, buf, n.rect)
+    elseif n.kind == NODE_TEXT_INPUT
+        n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
     else
         _emit_node!(list, n, buf, ui.atlas, ui.theme)
     end

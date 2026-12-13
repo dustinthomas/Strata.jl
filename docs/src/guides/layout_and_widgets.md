@@ -86,6 +86,26 @@ ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 
 ---
 
+## 2b. UTF-8 Text Editing & IME Preedit
+
+**Concept:** [`TextBuffer`](@ref) and [`ui_text_input!`](@ref) operate on UTF-8 byte offsets that always land on valid codepoint and UAX #29 grapheme-cluster boundaries (`Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `Shift` selection, pointer click/drag, and `Ctrl` word movement). Active IME composition (`text_edit` events) is stored in preallocated fixed-capacity storage (`256` bytes, truncated at a codepoint boundary) and rendered inline at the caret with an underline without mutating the committed buffer.
+
+- **Native SDL2:** [`decode_sdl_event!`](@ref) decodes `SDL_TEXTEDITING` (`0x302`) and `SDL_TEXTEDITING_EXT` (`0x305`) into [`InputState`](@ref) preedit state, and the interactive loop calls [`sdl_set_text_input_rect!`](@ref) when the focused caret rectangle changes so the OS IME candidate window tracks the caret.
+- **Host Injection & Caret Query:** Hosts driving Strata without SDL (for example, a Web/Wasm host) inject composition updates with [`input_text_edit!`](@ref), commit text with [`input_push_text!`](@ref), and query the active caret rectangle in logical window pixels with [`ui_caret_rect`](@ref):
+
+```julia
+# Host frame: inject IME preedit (or committed text via input_push_text!)
+input_text_edit!(input, "测试", Int32(3), Int32(3))
+
+# After end_frame!(ui, list), position the host's IME candidate window / hidden textarea
+caret_r, focused = ui_caret_rect(ui)
+if focused
+    # Place candidate window at (caret_r.x, caret_r.y + caret_r.h)
+end
+```
+
+---
+
 ## 3. Themes & Scoped Styling
 
 **Concept:** Switch globally between [`dark_theme`](@ref) and [`light_theme`](@ref) (or custom [`Theme`](@ref) presets), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref).
