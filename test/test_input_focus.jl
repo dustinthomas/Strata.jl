@@ -728,16 +728,28 @@
         # Second call with unchanged rect is also 0 B and skips ccall
         @test (@allocated Strata.sdl_sync_text_input_rect!(ime_cache, ui)) == 0
 
-        # Static check: every GlobalRef in _run_app_wm_loop! resolves in its module (catches UndefVarError in non-headless branch)
-        for ci in code_lowered(Strata._run_app_wm_loop!)
-            for stmt in ci.code
-                if stmt isa GlobalRef
-                    @test isdefined(stmt.mod, stmt.name)
-                elseif stmt isa Expr
-                    for arg in stmt.args
-                        arg isa GlobalRef && @test isdefined(arg.mod, arg.name)
-                    end
+        # Static check: lower the keyword body method of _run_app_wm_loop!, verify :ime_cache slot
+        # exists, and recursively verify every GlobalRef resolves in its module.
+        body_cis = Core.CodeInfo[]
+        for m in methods(Strata._run_app_wm_loop!)
+            bf = Base.bodyfunction(m)
+            bf === nothing && continue
+            append!(body_cis, code_lowered(bf))
+        end
+        @test !isempty(body_cis)
+        function _walk_globalrefs(x)
+            if x isa GlobalRef
+                @test isdefined(x.mod, x.name)
+            elseif x isa Expr
+                for a in x.args
+                    _walk_globalrefs(a)
                 end
+            end
+        end
+        @test any(ci -> :ime_cache in ci.slotnames, body_cis)
+        for ci in body_cis
+            for stmt in ci.code
+                _walk_globalrefs(stmt)
             end
         end
 
