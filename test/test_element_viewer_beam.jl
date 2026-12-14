@@ -338,7 +338,25 @@ end
             @test st.has_matching_data == true
             @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER LIVE"
 
-            # Backdate worker heartbeat by 5 seconds to simulate stall/death
+            # 0 B/frame while paused on Beam tab
+            ui_b = UIContext(empty_sdf_atlas(), inp)
+            list_b = DrawList(16384)
+            function _step_build_b!(l, s, u, w, h)
+                _TestElementViewerBeam.step_element_viewer_beam!(s, u.input, 0.016f0, w, h)
+                _TestElementViewerBeam.build_element_viewer_beam_frame!(l, s, u, w, h)
+                return Int(l.count)
+            end
+            _TestElementViewerBeam.beam_set_paused!(st, true)
+            for _ in 1:3; _step_build_b!(list_b, st, ui_b, wf, hf); end
+            @test (@allocated _step_build_b!(list_b, st, ui_b, wf, hf)) == 0
+
+            # 0 B/frame on Re-run steady-state frames
+            _TestElementViewerBeam.beam_set_paused!(st, false)
+            st.cmd_gen += Int32(1); st.cmd_dirty = true; st.has_matching_data = false
+            for _ in 1:3; _step_build_b!(list_b, st, ui_b, wf, hf); end
+            @test (@allocated _step_build_b!(list_b, st, ui_b, wf, hf)) == 0
+
+            # Backdate worker heartbeat by 5 seconds to simulate stall/death + check 0 B/frame
             Strata._shm_atomic_store!(host.base_ptr, Strata.SHM_OFF_WORKER_HB_NS,
                                       UInt64(max(Int64(1), Int64(time_ns()) - Int64(5_000_000_000))))
             _TestElementViewerBeam.beam_poll_worker!(st)
@@ -346,6 +364,20 @@ end
             @test !st.has_matching_data
             @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER STALLED / GONE"
             @test occursin("stalled or offline", lowercase(_TestElementViewerBeam.beam_overlay_message(st)))
+            for _ in 1:3; _step_build_b!(list_b, st, ui_b, wf, hf); end
+            @test (@allocated _step_build_b!(list_b, st, ui_b, wf, hf)) == 0
+
+            # NB4/NB7: Density sig-fig formatting and consistent plot unit span
+            @test _TestElementViewerBeam._beam_fmt_density(0.0000824) == "8.24e-5"
+            @test _TestElementViewerBeam._beam_fmt_density(0.001145)  == "1.14e-3"
+            @test _TestElementViewerBeam._beam_fmt_density(0.009074)  == "9.07e-3"
+            @test _TestElementViewerBeam._beam_fmt_density(8.96)      == "8.960"
+            @test _TestElementViewerBeam._beam_fmt_density(19.32)     == "19.32"
+
+            _TestElementViewerBeam.beam_set_selected!(st, Int32(7)) # N2 gas -> mm scale
+            @test _TestElementViewerBeam._beam_plot_span_um(st) >= 1000.0f0
+            _TestElementViewerBeam.beam_set_selected!(st, Int32(29)) # Cu solid -> um scale
+            @test _TestElementViewerBeam._beam_plot_span_um(st) < 1000.0f0
         finally
             shm_close!(worker)
             shm_close!(host)

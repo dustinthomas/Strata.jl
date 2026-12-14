@@ -24,8 +24,12 @@ Useful flags:
 - `--element=29`: initial element atomic number `Z` (default `29`, Cu)
 - `--kev=20.0`: initial beam energy in keV (`1.0..30.0`)
 - `--no-spawn`: do not auto-spawn the worker (shows Kanaya–Okayama fallback)
+- `--with-worker`: in `--headless` mode, spawn the worker and wait for live frames before running
+- `--worker-timeout-s=25`: max seconds `--with-worker` waits for the first live worker frame
 - `--shm=/name`: create (as host) or attach (with `--attach`) to a named shared-memory region
 - `--attach`: attach to an existing `--shm=/name` region instead of creating it (falls back to no-worker UI if missing)
+
+On startup on Linux, the viewer unlinks stale `/dev/shm/strata_evb_<pid>` segments whose owner PID is dead, and automatically respawns a crashed spawned worker (up to 4 retries with exponential backoff).
 
 ### 2. Run Viewer + Worker Standalone (two terminals, matching `--shm=` name)
 ```bash
@@ -70,10 +74,11 @@ Defined in `beam_protocol.jl` (`beam_shm_spec()`):
 - **Monte Carlo physics:** NIST [`NeXLCore.jl`](https://github.com/usnistgov/NeXLCore.jl) (Unlicense) by Nicholas Ritchie (`Liljequist1989` elastic scattering + `JoyLuo` Bethe energy loss).
 - **Atomic masses:** IUPAC / CIAAW *Standard Atomic Weights of the Elements 2021* (Prohaska et al., *Pure Appl. Chem.* 94(5), 573–600, 2022) and AME2020 longest-lived isotope mass numbers.
 - **Densities (298.15 K, 1 atm):** NIST Chemistry WebBook / CRC Handbook (graphite for C; 298 K 1 atm gas densities for gases; theoretical predictions flagged `density_estimated = true` for At, Fr, Fm–Lr, and `Z >= 104`).
-- **Air benchmark reference:** CASINO v2.48 walkthrough (~6.25 mm for 20 keV electrons in air).
+- **Air benchmark reference:** CASINO v2.48 walkthrough (~6.25 mm for 20 keV electrons in air); `validate_worker.jl` models dry air (`N 0.7553 / O 0.2318 / Ar 0.0128 / C 0.0001` by mass, density `0.001204 g/cm^3`).
 
 ## Known Limits
 
 - `NeXLCore.Liljequist1989` spline tables cover `Z = 1..92` and `Berger1982` mean ionization potential covers `Z = 1..100`; the worker falls back to `ScreenedRutherford` for `Z > 92` and `Sternheimer1964` for `Z > 100`.
 - Pure-element targets use standard-state 298.15 K density regardless of the Periodic Table tab's temperature slider.
-- Superheavy elements (`Z >= 104`) use theoretical density predictions and display an `ESTIMATED` warning banner.
+- Superheavy elements (`Z >= 104`) use theoretical density predictions and display a `SUPERHEAVY` warning banner.
+- `beam_app.jl` includes `../element_viewer/element_viewer_app.jl` at top level, so loading both `element_viewer.jl` and `element_viewer_beam.jl` in the same Julia process would redefine `ElementViewer` constants; run them in separate processes.
