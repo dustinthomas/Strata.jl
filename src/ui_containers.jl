@@ -653,12 +653,6 @@ Close the open [`begin_form_row!`](@ref) row (`0 B` allocation).
     return nothing
 end
 
-"""
-    push_style!(ui::UIContext; bg = ..., surface = ..., border = ..., accent = ..., text = ..., font_sm = ..., font_md = ..., font_lg = ...)
-
-Temporarily override selected [`Theme`](@ref) fields on `ui`'s style stack.
-Must be paired with [`pop_style!`](@ref).
-"""
 @inline function _push_style_raw!(ui::UIContext, th::Theme)::Nothing
     d = Int(ui.style_depth) + 1
     if d > length(ui.style_stack)
@@ -682,6 +676,12 @@ Must be paired with [`pop_style!`](@ref).
     return nothing
 end
 
+"""
+    push_style!(ui::UIContext; bg = ..., surface = ..., border = ..., accent = ..., text = ..., font_sm = ..., font_md = ..., font_lg = ...)
+
+Temporarily override selected [`Theme`](@ref) fields on `ui`'s style stack.
+Must be paired with [`pop_style!`](@ref).
+"""
 function push_style!(ui::UIContext;
                      bg::ColorRGBA = ui.theme.bg,
                      surface::ColorRGBA = ui.theme.surface,
