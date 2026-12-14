@@ -63,6 +63,46 @@ function _beam_open_host(shm_arg::String, attach_only::Bool)::Tuple{ShmBridge, B
     end
 end
 
+function _beam_parse_stale_shm_pid(name::String)::Int32
+    startswith(name, "strata_evb_") || return Int32(0)
+    rest = SubString(name, 12)
+    isempty(rest) && return Int32(0)
+    for i in 1:ncodeunits(rest)
+        b = codeunit(rest, i)
+        (b >= UInt8('0') && b <= UInt8('9')) || return Int32(0)
+    end
+    pid = tryparse(Int32, rest)
+    return (pid !== nothing && pid > Int32(0)) ? pid : Int32(0)
+end
+
+function _beam_cleanup_stale_shm!()::Nothing
+    Sys.islinux() || return nothing
+    isdir("/dev/shm") || return nothing
+    self_pid = Int32(getpid())
+    entries = try
+        readdir("/dev/shm")
+    catch
+        return nothing
+    end
+    for entry in entries
+        pid = _beam_parse_stale_shm_pid(entry)
+        (pid > Int32(0) && pid != self_pid) || continue
+        if !Strata._shm_pid_alive(pid)
+            ccall(:shm_unlink, Cint, (Cstring,), "/" * entry)
+        end
+    end
+    return nothing
+end
+
+function _beam_worker_cmd(julia_exe::String, worker_dir::String, worker_script::String, shm_name::String)::String
+    qexe = Strata._platform_shell_quote(julia_exe)
+    qdir = Strata._platform_shell_quote(worker_dir)
+    qscr = Strata._platform_shell_quote(worker_script)
+    qshm = Strata._platform_shell_quote("--shm=" * shm_name)
+    qpid = "--parent-pid=" * string(getpid())
+    return "exec " * qexe * " --startup-file=no --project=" * qdir * " " * qscr * " " * qshm * " " * qpid
+end
+
 function (@main)(args::Vector{String})::Cint
     base = AppConfig(
         title = "Strata — Element Viewer (Electron Beam)",
@@ -79,22 +119,31 @@ function (@main)(args::Vector{String})::Cint
     end
 
     shm_arg, attach_only, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s = _beam_parse_flags(args)
+    _beam_cleanup_stale_shm!()
     shm_name = isempty(shm_arg) ? (attach_only ? "/strata_evb_custom" : ("/strata_evb_" * string(getpid()))) : shm_arg
     host, owns_host = _beam_open_host(shm_arg, attach_only)
+    if owns_host
+        atexit(() -> host.is_open && shm_close!(host))
+    end
 
     app = ElementViewerBeamState(host; owns_host = owns_host, active_tab = start_tab,
                                  selected = element_z, energy_kev = energy_kev)
-    spawned = false
-    worker_proj = isfile(joinpath("examples", "element_viewer_beam", "worker", "Manifest.toml")) ?
-        "examples/element_viewer_beam/worker" : "."
+    worker_dir = normpath(joinpath(@__DIR__, "element_viewer_beam", "worker"))
+    worker_script = joinpath(worker_dir, "beam_worker.jl")
+    manifest_ok = isfile(joinpath(worker_dir, "Manifest.toml"))
     julia_exe = get(ENV, "STRATA_JULIA_EXE", "julia")
+    spawned = false
     if owns_host && !no_spawn && (!cfg.headless || with_worker)
-        spawned = shm_spawn_worker(
-            "examples/element_viewer_beam/worker/beam_worker.jl",
-            shm_name;
-            project_dir = worker_proj,
-            julia_exe = julia_exe,
-        )
+        if !manifest_ok
+            app.worker_missing_manifest = true
+            push_log_line!(app.log_buf, "Worker env not instantiated: run Pkg.instantiate() in " * worker_dir)
+        else
+            cmd = _beam_worker_cmd(julia_exe, worker_dir, worker_script, shm_name)
+            wp = ShmWorkerProcess(cmd)
+            spawned = shm_check_and_restart!(wp, app.log_buf; max_restarts = 4, bridge = host,
+                                             backoff_base_s = 0.25, backoff_max_s = 8.0, reset_window_s = 60.0)
+            app.worker_proc = wp
+        end
     end
 
     try

@@ -75,6 +75,8 @@ mutable struct ElementViewerBeamState
     worker_seen::Bool
     worker_status::ShmStatus
     has_matching_data::Bool
+    worker_proc::Union{Nothing, ShmWorkerProcess}
+    worker_missing_manifest::Bool
     last_stats::BeamSnapshotStats
     log_buf::LogBuffer
     kev_str::String
@@ -99,6 +101,35 @@ function _beam_fmt_range(um::Float64)::String
     end
 end
 
+function _beam_fmt_density(rho::Float64)::String
+    (!isfinite(rho) || rho <= 0.0) && return "N/A"
+    if rho < 0.05
+        exp10 = 0
+        m = rho
+        while m < 1.0 && exp10 > -12
+            m *= 10.0
+            exp10 -= 1
+        end
+        scaled = round(Int64, m * 100.0)
+        if scaled >= Int64(1000)
+            scaled = div(scaled, Int64(10))
+            exp10 += 1
+        end
+        ip = div(scaled, Int64(100))
+        fp = mod(scaled, Int64(100))
+        fstr = fp < Int64(10) ? ("0" * string(fp)) : string(fp)
+        return string(ip) * "." * fstr * "e" * string(exp10)
+    elseif rho < 10.0
+        scaled = round(Int64, rho * 1000.0)
+        ip = div(scaled, Int64(1000))
+        fp = mod(scaled, Int64(1000))
+        fstr = fp < Int64(10) ? ("00" * string(fp)) : (fp < Int64(100) ? ("0" * string(fp)) : string(fp))
+        return string(ip) * "." * fstr
+    else
+        return _ev_fmt_fixed(rho, 2)
+    end
+end
+
 function _beam_refresh_labels!(st::ElementViewerBeamState)::Nothing
     el = st.ev.elements[st.ev.selected]
     bd = BEAM_ELEMENT_DATA[Int(st.ev.selected)]
@@ -107,13 +138,7 @@ function _beam_refresh_labels!(st::ElementViewerBeamState)::Nothing
     mest = bd.mass_estimated ? " (est.)" : ""
     dest = bd.density_estimated ? " (est.)" : ""
     st.mass_str = "Mass:    " * _ev_fmt_fixed(bd.atomic_mass, 2) * " u" * mest
-    rho_dec = bd.density_g_cm3 < 0.05 ? 5 : 3
-    rho_val = bd.density_g_cm3 < 0.05 ?
-        string(round(Int64, bd.density_g_cm3 * 100_000.0)) * "e-5" :
-        _ev_fmt_fixed(bd.density_g_cm3, 2)
-    let _ = rho_dec
-        st.density_str = "Density: " * rho_val * " g/cm3" * dest
-    end
+    st.density_str = "Density: " * _beam_fmt_density(bd.density_g_cm3) * " g/cm3" * dest
     r_ko = beam_kanaya_okayama_um(bd, st.energy_kev)
     st.r_ko_str = _beam_fmt_range(r_ko) * (bd.density_estimated ? " (est.)" : "")
     st.r_ko_label_str = "R_KO = " * st.r_ko_str
@@ -132,6 +157,7 @@ function ElementViewerBeamState(host::ShmBridge;
         clamp(energy_kev, BEAM_MIN_KEV, BEAM_MAX_KEV),
         false, Int32(1), true, false, Int64(0),
         false, false, SHM_STATUS_BOOTING, false,
+        nothing, false,
         BeamSnapshotStats(), LogBuffer(128),
         "", "", "", "", "", "", "",
     )
@@ -206,6 +232,15 @@ function beam_poll_worker!(st::ElementViewerBeamState)::Nothing
     st.worker_alive = shm_worker_alive(st.host; timeout_ms = 2500.0)
     if st.worker_alive || st.frames_received > Int64(0)
         st.worker_seen = true
+    end
+    wp = st.worker_proc
+    if wp !== nothing
+        if shm_check_and_restart!(wp, st.log_buf; max_restarts = 4, bridge = st.host,
+                                  backoff_base_s = 0.25, backoff_max_s = 8.0, reset_window_s = 60.0)
+            st.cmd_dirty = true
+            st.pause_dirty = true
+            st.has_matching_data = false
+        end
     end
     st.has_matching_data = st.worker_alive &&
                            (st.frames_received > Int64(0)) &&
@@ -455,6 +490,9 @@ end
 @inline function beam_overlay_message(st::ElementViewerBeamState)::String
     st.has_matching_data && return ""
     if !st.worker_alive
+        if st.worker_missing_manifest && !st.worker_seen
+            return "Worker env not instantiated - run Pkg.instantiate() in worker/ (showing R_KO)"
+        end
         return st.worker_seen ?
             "Worker stalled or offline (showing Kanaya-Okayama fallback)" :
             "Starting NeXLCore worker... (showing Kanaya-Okayama fallback)"
@@ -463,6 +501,16 @@ end
         return "Beam paused - press Space or Resume Beam to simulate"
     end
     return "Simulating NeXLCore trajectories..."
+end
+
+@inline function _beam_plot_span_um(st::ElementViewerBeamState)::Float32
+    bd = BEAM_ELEMENT_DATA[Int(st.ev.selected)]
+    r_ko = beam_kanaya_okayama_um(bd, st.energy_kev)
+    span_um = Float32(max(0.05, r_ko * 1.25))
+    if st.has_matching_data && isfinite(st.last_stats.max_depth_um) && st.last_stats.max_depth_um > 0.0
+        span_um = max(span_um, Float32(st.last_stats.max_depth_um * 1.15))
+    end
+    return span_um
 end
 
 @inline function beam_worker_badge(st::ElementViewerBeamState)::Tuple{String, ColorRGBA}
@@ -504,10 +552,7 @@ function _beam_render_plot!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     _ev_box!(c, pa, EV_EDGE; radius = 6.0f0, border = true)
 
     r_ko = beam_kanaya_okayama_um(bd, st.energy_kev)
-    span_um = Float32(max(0.05, r_ko * 1.25))
-    if st.has_matching_data && isfinite(st.last_stats.max_depth_um) && st.last_stats.max_depth_um > 0.0
-        span_um = max(span_um, Float32(st.last_stats.max_depth_um * 1.15))
-    end
+    span_um = _beam_plot_span_um(st)
     half_x_um = span_um * 0.72f0
 
     # Surface (z = 0) at 12% down from top of plot area (vacuum above, bulk below)
@@ -634,11 +679,13 @@ function _beam_render_stats!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     px = _beam_draw_fixed!(c, 1276.0f0, 522.0f0, st.has_matching_data ? (s.eta * 100.0) : 0.0, 1, 11.5f0, rgba(110, 226, 192))
     _ev_text!(c, px, 522.0f0, BEAM_PCT, 11.5f0, rgba(110, 226, 192); mono = true)
 
-    _ev_text!(c, 1176.0f0, 544.0f0, "Max Z (um):", 11.0f0, EV_MUTED; mono = true)
-    _beam_draw_fixed!(c, 1276.0f0, 544.0f0, st.has_matching_data ? s.max_depth_um : 0.0, 2, 11.5f0, EV_INK)
+    use_mm = _beam_plot_span_um(st) >= 1000.0f0
+    d_scale = use_mm ? 0.001 : 1.0
+    _ev_text!(c, 1176.0f0, 544.0f0, use_mm ? "Max Z (mm):" : "Max Z (um):", 11.0f0, EV_MUTED; mono = true)
+    _beam_draw_fixed!(c, 1288.0f0, 544.0f0, st.has_matching_data ? (s.max_depth_um * d_scale) : 0.0, 2, 11.5f0, EV_INK)
 
-    _ev_text!(c, 1176.0f0, 566.0f0, "Mean Z (um):", 11.0f0, EV_MUTED; mono = true)
-    _beam_draw_fixed!(c, 1276.0f0, 566.0f0, st.has_matching_data ? s.mean_depth_um : 0.0, 2, 11.5f0, EV_INK)
+    _ev_text!(c, 1176.0f0, 566.0f0, use_mm ? "MeanMaxZ(mm):" : "MeanMaxZ(um):", 11.0f0, EV_MUTED; mono = true)
+    _beam_draw_fixed!(c, 1288.0f0, 566.0f0, st.has_matching_data ? (s.mean_depth_um * d_scale) : 0.0, 2, 11.5f0, EV_INK)
 
     _ev_line!(c, 1176.0f0, 600.0f0, 1404.0f0, 600.0f0, EV_EDGE)
     _ev_text!(c, 1176.0f0, 614.0f0, "WORKER GC TELEMETRY", 10.0f0, EV_MUTED; mono = true)
