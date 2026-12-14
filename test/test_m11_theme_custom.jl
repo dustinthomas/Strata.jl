@@ -119,7 +119,7 @@ using Strata
         set_theme!(ui2, st)
         @test ui2.theme == st
         @test ui2.tokens == theme_tokens(st)
-        custom_tk = ThemeTokens(2.0f0, 4.0f0, 6.0f0, 10.0f0, 16.0f0, 3.0f0)
+        custom_tk = ThemeTokens(2.0f0, 4.0f0, 6.0f0, 10.0f0, 16.0f0, 3.0f0, TEXT_CENTER, TEXT_START)
         set_tokens!(ui2, custom_tk)
         @test ui2.tokens == custom_tk
         @test (@allocated set_tokens!(ui2, custom_tk)) == 0
