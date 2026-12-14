@@ -25,9 +25,9 @@ Strata's **Periodic Table Element Viewer** compiled from Julia `1.12` to **WebAs
 
 ## Controls
 
-- **Click any element** in the 18-column periodic table to inspect its atomic properties, phase diagram state, and Saha ionization fraction.
-- **Temperature slider / presets** (`0 K`, `293.15 K`, `1000 K`, `5000 K`, `12000 K`): scrub or click presets to watch elements transition between solid lattice, flowing liquid, gas, and plasma.
-- **Keyboard:** `Left` / `Right` steps temperature (`±25 K`, hold `Shift` for `±250 K`), `Home` / `End` jumps to `0 K` / `15000 K`, and `Space` pauses/resumes particle animation.
+- **Click any element** in the 118-element periodic table (18 columns, with Lanthanides `57–71` and Actinides `89–103` below) to inspect its name, atomic number (`Z`), category, current phase at 1 atm (`Solid`, `Liquid`, `Gas`, or `Plasma`), melting/sublimation and boiling points, first ionization energy, and (for Gas/Plasma) Saha ionization percentage (`>= 10%` shown as Plasma).
+- **Temperature slider / presets:** the slider spans `0 K` to `30,000 K` (piecewise-scaled around `6,500 K`), and the 5 presets are `77 K Liquid N2` (`77.36 K`), `298 K Room Temp` (`298.15 K`), `1811 K Iron Melts` (`1811 K`), `5772 K Solar` (`5772 K`), and `25000 K Plasma` (`25,000 K`).
+- **Keyboard & Pause button:** `Left` / `Right` steps temperature by `±25 K` (hold `Shift` for `±250 K`), `Home` / `End` jumps to `0 K` / `30,000 K`, and `Space` (or the **Pause Motion** / **Resume Motion** button) pauses/resumes particle animation.
 
 ## Fallback Recording (Non-WasmGC Browsers)
 

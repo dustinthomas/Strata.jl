@@ -79,7 +79,7 @@ A Strata web target pairs a Julia wrapper module with a thin JavaScript host (`e
    FreeType (`libfreetype`) does not run inside WasmGC. At build time, `src/shims/fonts.jl` runs FreeType once on the host to bake a static SDF glyph atlas (`ev_atlas.bin`: Latin-1, app punctuation, all string literals in the app, and `U+25A1` `□`). At startup in the browser, `host.js` copies the atlas blob into linear memory and `atlas_from_linear` reconstructs [`SDFFontAtlas`](@ref) without touching FreeType. A `WasmTarget.@wasm_overlay` on `Strata._page_dynamic_glyph!` substitutes the prebaked `U+25A1` (`□`) metric for any codepoint outside the baked charset so FreeType symbols never enter the `.wasm` binary.
 
 4. **Text & IME input:**
-   `host/ime.mjs` binds a hidden `<textarea>` input sink that captures `beforeinput`, `input`, and `compositionstart`/`compositionupdate`/`compositionend` events and queues UTF-8 bytes and caret/selection state into the Julia input ring (`ev_push_utf8` / `ev_push_edit` / `ev_push_text`).
+   `host/ime.mjs` binds a hidden `<textarea>` input sink that captures `beforeinput`, `input`, and `compositionstart`/`compositionupdate`/`compositionend` events and queues UTF-8 bytes and IME preedit events into the host input queue, forwarded to Wasm via `ev_push_text` (or optional `web_push_utf8` / `web_push_edit` exports if a target defines them).
 
 ---
 
@@ -139,7 +139,7 @@ The bundled Element Viewer (`examples/element_viewer/element_viewer_app.jl` + `e
 | Metric | Value | Notes |
 | :--- | :--- | :--- |
 | `element_viewer.wasm` (raw / brotli) | `365,775` B (`~366 KB`) / `72,157` B (`~72 KB`) | `WasmTarget` `O2` |
-| `ev_atlas.bin` (raw / brotli / gzip) | `1,629,956` B (`~1.6 MB`) / `258,126` B (`~258 KB`) / `397,854` B (`~398 KB`) | Prebaked SDF atlas (`1` file, gzipped in-browser) |
+| `ev_atlas.bin` (raw / brotli / gzip) | `1,629,956` B (`~1.6 MB`) / `258,126` B (`~258 KB`) / `404,092` B (`~395 KiB`, `397,854` B in initial artifact) | Prebaked SDF atlas (`1` file, gzipped in-browser) |
 | Total brotli payload (`wasm + atlas`) | `330,283` B (`~330 KB`) | Checked by `test/check_wasm.mjs` |
 | `WasmTarget` `O2` compile time | `~228 s` | Single-invocation `WasmTarget.compile` |
 | Draw commands per frame | `4,034` | `ev_frame` at `1440×900` |
