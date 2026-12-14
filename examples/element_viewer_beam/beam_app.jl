@@ -229,18 +229,28 @@ function beam_poll_worker!(st::ElementViewerBeamState)::Nothing
     end
     shm_drain_logs!(st.host, st.log_buf)
     st.worker_status = shm_worker_status(st.host)
-    st.worker_alive = shm_worker_alive(st.host; timeout_ms = 2500.0)
-    if st.worker_alive || st.frames_received > Int64(0)
-        st.worker_seen = true
-    end
+
     wp = st.worker_proc
     if wp !== nothing
-        if shm_check_and_restart!(wp, st.log_buf; max_restarts = 4, bridge = st.host,
-                                  backoff_base_s = 0.25, backoff_max_s = 8.0, reset_window_s = 60.0)
+        restarted = shm_check_and_restart!(wp, st.log_buf; max_restarts = 4, bridge = st.host,
+                                           backoff_base_s = 0.25, backoff_max_s = 8.0, reset_window_s = 60.0)
+        if restarted
+            st.frames_received = Int64(0)
+            st.last_stats = BeamSnapshotStats()
+            st.cmd_gen += Int32(1)
             st.cmd_dirty = true
             st.pause_dirty = true
-            st.has_matching_data = false
         end
+        pid_ok = !restarted && (wp.pid > Int32(0)) &&
+                 (shm_worker_pid(st.host) == Int64(wp.pid)) &&
+                 Strata._shm_worker_alive(wp)
+        st.worker_alive = shm_worker_alive(st.host; timeout_ms = 2500.0) && pid_ok
+    else
+        st.worker_alive = shm_worker_alive(st.host; timeout_ms = 2500.0)
+    end
+
+    if st.worker_alive || st.frames_received > Int64(0)
+        st.worker_seen = true
     end
     st.has_matching_data = st.worker_alive &&
                            (st.frames_received > Int64(0)) &&

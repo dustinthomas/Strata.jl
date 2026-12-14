@@ -12,10 +12,11 @@
 #      `shm_worker_heartbeat!` in the worker loop and during `NeXLCore` load via
 #      `Timer(0.4)`). The viewer considers the worker alive when
 #      `shm_worker_alive(host; timeout_ms = 2500.0)` is true.
-#    - When no worker is attached or its heartbeat is stale, the viewer never
-#      blocks: Periodic Table mode works identically, and Electron Beam mode
-#      falls back to the native Kanaya-Okayama range (`beam_kanaya_okayama_um`)
-#      and displays a "Starting NeXLCore worker..." status.
+#    - When no worker is attached yet, Electron Beam mode displays
+#      "Starting NeXLCore worker..." and falls back to the native Kanaya-Okayama
+#      range (`beam_kanaya_okayama_um`). When a previously seen worker's heartbeat
+#      is stale or its supervised PID dies, it drops to the fallback with
+#      "Worker stalled or offline" / `WORKER STALLED / GONE`. The viewer never blocks.
 #
 # 2. Host -> Worker Command Ring (`ShmCmdKind`, 64-byte `ShmCommand`)
 #    - `SHM_CMD_SET_PARAM` with `param_id = BEAM_PARAM_TARGET (1)`:

@@ -67,7 +67,7 @@ Defined in `beam_protocol.jl` (`beam_shm_spec()`):
 - **Worker → Host (triple-buffered `ShmBridge`, 16 `Float64` scalars + 3 `Float64` series × 8192):**
   - Scalars `1..16`: `Z`, `E_kev`, `gen`, `n_sim`, `n_bse`, `eta`, `max_depth_um`, `mean_depth_um`, `r_ko_um`, `n_tracks`, `n_points`, `gc_pct`, `alloc_mbs`, `steps_per_s`, `rss_mib`, `batch_done`
   - Series (`n_points <= 8192`, up to 150 tracks × 50 vertices): `xs = x_um`, `ys[1] = z_um`, `ys[2] = e_norm (E/E0)`, `ys[3] = signed track_id (+ absorbed, - BSE)`
-- **Graceful Fallback:** When no worker is attached or `shm_worker_alive(host; timeout_ms = 2500.0)` is false, the viewer never blocks; Periodic Table mode runs normally and Electron Beam mode displays the native `0 B/frame` Kanaya–Okayama range (`R_KO`) fallback.
+- **Graceful Fallback:** When no worker is attached yet, Electron Beam mode displays `"Starting NeXLCore worker..."` and the native `0 B/frame` Kanaya–Okayama range (`R_KO`) fallback. If a previously connected worker stalls or dies (`shm_worker_alive` false or supervised PID mismatch), it drops back to the `R_KO` fallback with `WORKER STALLED / GONE` until a respawned worker publishes. The viewer never blocks.
 
 ## Credits & References
 
