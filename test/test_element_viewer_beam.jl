@@ -202,6 +202,150 @@ end
             end
             alloc_ingest = @allocated _ingest_and_build!(worker, list, st, ui, wf, hf, 6)
             @test alloc_ingest == 0
+
+            # Full-series 150x50 (7,500 points, 7,350 line cmds) 0 B/frame ingest test
+            function _publish_full_mock_frame!(b::ShmBridge, step::Int, gen::Int32)
+                xs = shm_writer_xs(b)
+                zs = shm_writer_ys(b, 1)
+                es = shm_writer_ys(b, 2)
+                tids = shm_writer_ys(b, 3)
+                @inbounds for tr in 1:150
+                    tid = (tr % 3 == 0) ? -Float64(tr) : Float64(tr)
+                    base = (tr - 1) * 50
+                    for p in 1:50
+                        frac = Float64(p - 1) / 49.0
+                        xs[base + p]   = (tr % 2 == 0 ? 1.0 : -1.0) * 0.4 * frac
+                        zs[base + p]   = 1.1 * frac
+                        es[base + p]   = max(0.05, 1.0 - 0.9 * frac)
+                        tids[base + p] = tid
+                    end
+                end
+                snap = _TestElementViewerBeam.BeamSnapshotStats(
+                    Int32(29), 20.0, gen, Int32(1000), Int32(310), 0.31,
+                    1.20, 0.46, 1.46, Int32(150), Int32(7500),
+                    15.0 + 0.1 * step, 700.0 + step, 420_000.0, 800.0, true,
+                )
+                _TestElementViewerBeam.beam_write_stats!(b, snap)
+                shm_writer_set_meta!(b, 1000.0, Int64(step), Int32(7500), Int32(0))
+                shm_publish!(b)
+                shm_worker_heartbeat!(b, SHM_STATUS_READY)
+            end
+            _publish_full_mock_frame!(worker, 7, st.cmd_gen)
+            _step_build_beam!(list, st, ui, wf, hf)
+            @test Int(list.count) > 7500
+            function _ingest_full_and_build!(b, l, s, u, w, h, step)
+                _publish_full_mock_frame!(b, step, s.cmd_gen)
+                return _step_build_beam!(l, s, u, w, h)
+            end
+            _ingest_full_and_build!(worker, list, st, ui, wf, hf, 8)
+            @test (@allocated _ingest_full_and_build!(worker, list, st, ui, wf, hf, 9)) == 0
+        finally
+            shm_close!(worker)
+            shm_close!(host)
+        end
+    end
+
+    @testset "B1/B2/B3 state machine: pause sync, estimate banners, stale heartbeat" begin
+        data = _TestElementViewerBeam.BEAM_ELEMENT_DATA
+
+        # B2: Banner wording per element category
+        k_cu, t_cu = _TestElementViewerBeam.beam_estimate_banner(data[29]) # Cu: measured
+        @test k_cu == UInt8(0) && isempty(t_cu)
+        for z_iso in (43, 61, 84, 86, 88, 89, 93, 94) # Tc, Pm, Po, Rn, Ra, Ac, Np, Pu: mass-only estimated
+            k_i, t_i = _TestElementViewerBeam.beam_estimate_banner(data[z_iso])
+            @test k_i == UInt8(1)
+            @test occursin("longest-lived isotope", t_i)
+            @test !occursin("unmeasured", lowercase(t_i))
+        end
+        for z_dest in (85, 87, 100, 103) # At, Fr, Fm, Lr: density estimated
+            k_d, t_d = _TestElementViewerBeam.beam_estimate_banner(data[z_dest])
+            @test k_d == UInt8(2)
+            @test occursin("ESTIMATED DENSITY", t_d)
+        end
+        k_og, t_og = _TestElementViewerBeam.beam_estimate_banner(data[118]) # Og: superheavy
+        @test k_og == UInt8(2)
+        @test occursin("SUPERHEAVY", t_og)
+
+        # B1 & B3: Pause sync across tabs/re-run and stale heartbeat handling
+        host, worker = shm_create_inmemory(_TestElementViewerBeam.beam_shm_spec())
+        try
+            st = _TestElementViewerBeam.ElementViewerBeamState(host; owns_host = false)
+            inp = InputState()
+            wf, hf = 1440.0f0, 900.0f0
+
+            # Unseen worker: WORKER STARTING
+            _TestElementViewerBeam.step_element_viewer_beam!(st, inp, 0.016f0, wf, hf)
+            b_txt0, _ = _TestElementViewerBeam.beam_worker_badge(st)
+            @test b_txt0 == "WORKER STARTING"
+            @test occursin("Starting NeXLCore worker", _TestElementViewerBeam.beam_overlay_message(st))
+
+            # Drain initial target cmd, then toggle pause on TABLE tab -> must send BEAM_PARAM_PAUSE=1
+            while shm_poll_cmd!(worker)[1]; end
+            inp.last_key = KEY_SPACE
+            _TestElementViewerBeam.step_element_viewer_beam!(st, inp, 0.016f0, wf, hf)
+            inp.last_key = Int32(0)
+            @test st.ev.paused == true
+            ok_p, cmd_p = shm_poll_cmd!(worker)
+            @test ok_p && cmd_p.kind == SHM_CMD_SET_PARAM &&
+                  cmd_p.param_id == _TestElementViewerBeam.BEAM_PARAM_PAUSE &&
+                  cmd_p.arg_i64 == Int64(1)
+
+            # Switch to Beam tab: worker alive + paused + no matching data -> overlay says Paused, never Simulating
+            shm_worker_heartbeat!(worker, SHM_STATUS_READY)
+            _TestElementViewerBeam.beam_set_tab!(st, _TestElementViewerBeam.BEAM_TAB_BEAM)
+            _TestElementViewerBeam.step_element_viewer_beam!(st, inp, 0.016f0, wf, hf)
+            @test st.worker_alive
+            @test st.worker_seen
+            @test occursin("paused", lowercase(_TestElementViewerBeam.beam_overlay_message(st)))
+            @test !occursin("Simulating", _TestElementViewerBeam.beam_overlay_message(st))
+            b_txt_p, _ = _TestElementViewerBeam.beam_worker_badge(st)
+            @test b_txt_p == "WORKER PAUSED"
+
+            # Click Re-run button while paused -> clears paused, sends pause=0 and new target
+            while shm_poll_cmd!(worker)[1]; end
+            sc, lx, ty = _TestElementViewerBeam.ev_viewport(wf, hf)
+            rb = _TestElementViewerBeam.BEAM_RUN_BTN
+            inp.mouse_x = lx + (rb.x + rb.w * 0.5f0) * sc
+            inp.mouse_y = ty + (rb.y + rb.h * 0.5f0) * sc
+            inp.mouse_clicked = true
+            _TestElementViewerBeam.step_element_viewer_beam!(st, inp, 0.016f0, wf, hf)
+            inp.mouse_clicked = false
+            @test st.ev.paused == false
+            saw_target = false
+            saw_unpause = false
+            while true
+                okc, cc = shm_poll_cmd!(worker)
+                okc || break
+                if cc.param_id == _TestElementViewerBeam.BEAM_PARAM_TARGET
+                    saw_target = true
+                elseif cc.param_id == _TestElementViewerBeam.BEAM_PARAM_PAUSE && cc.arg_i64 == Int64(0)
+                    saw_unpause = true
+                end
+            end
+            @test saw_target && saw_unpause
+            @test occursin("Simulating", _TestElementViewerBeam.beam_overlay_message(st))
+
+            # B3: Stale heartbeat after worker was seen -> drops has_matching_data & shows WORKER STALLED / GONE
+            snap_live = _TestElementViewerBeam.BeamSnapshotStats(
+                Int32(29), 20.0, st.cmd_gen, Int32(100), Int32(30), 0.30,
+                1.10, 0.45, 1.46, Int32(2), Int32(2), 5.0, 100.0, 50_000.0, 300.0, false,
+            )
+            _TestElementViewerBeam.beam_write_stats!(worker, snap_live)
+            shm_writer_set_meta!(worker, 100.0, Int64(1), Int32(2), Int32(0))
+            shm_publish!(worker)
+            shm_worker_heartbeat!(worker, SHM_STATUS_READY)
+            _TestElementViewerBeam.beam_poll_worker!(st)
+            @test st.has_matching_data == true
+            @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER LIVE"
+
+            # Backdate worker heartbeat by 5 seconds to simulate stall/death
+            Strata._shm_atomic_store!(host.base_ptr, Strata.SHM_OFF_WORKER_HB_NS,
+                                      UInt64(max(Int64(1), Int64(time_ns()) - Int64(5_000_000_000))))
+            _TestElementViewerBeam.beam_poll_worker!(st)
+            @test !st.worker_alive
+            @test !st.has_matching_data
+            @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER STALLED / GONE"
+            @test occursin("stalled or offline", lowercase(_TestElementViewerBeam.beam_overlay_message(st)))
         finally
             shm_close!(worker)
             shm_close!(host)
