@@ -172,7 +172,8 @@ const EV_E_CHARGE     = 1.602176634e-19
 function ev_ionized_fraction(el::ElementSpec, kelvin::Float64)::Float64
     (!isfinite(kelvin) || kelvin <= 0.0 || !isfinite(el.ionization_ev) || el.ionization_ev <= 0.0) && return 0.0
     kT = EV_BOLTZMANN * kelvin
-    saha = 2.0 * (2.0 * pi * EV_E_MASS * kT / (EV_PLANCK * EV_PLANCK))^1.5 *
+    base_val = 2.0 * pi * EV_E_MASS * kT / (EV_PLANCK * EV_PLANCK)
+    saha = 2.0 * (base_val * sqrt(base_val)) *
            exp(-el.ionization_ev * EV_E_CHARGE / kT)
     !isfinite(saha) && return (saha > 0.0 ? 1.0 : 0.0)
     denom = saha + EV_ATM_PA / kT
@@ -268,7 +269,7 @@ function _ev_fmt_fixed(val::Float64, decimals::Int)::String
     !isfinite(val) && return "N/A"
     neg = val < 0.0
     av = abs(val)
-    scale = 10.0^decimals
+    scale = decimals == 2 ? 100.0 : (decimals == 1 ? 10.0 : 1.0)
     rounded = round(Int64, av * scale)
     ip = div(rounded, Int64(scale))
     fp = mod(rounded, Int64(scale))
@@ -407,7 +408,7 @@ function ev_update_phases!(st::ElementViewerState)::Nothing
 end
 
 function ev_set_temperature!(st::ElementViewerState, kelvin::Float64)::Nothing
-    t = round(clamp(kelvin, 0.0, EV_MAX_TEMP); digits = 2)
+    t = round(clamp(kelvin, 0.0, EV_MAX_TEMP) * 100.0) * 0.01
     if t != st.temperature
         st.temperature = t
         ev_update_phases!(st)
