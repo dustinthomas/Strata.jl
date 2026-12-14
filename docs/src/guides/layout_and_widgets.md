@@ -108,13 +108,16 @@ end
 
 ## 3. Themes & Scoped Styling
 
-**Concept:** Switch globally between [`dark_theme`](@ref) and [`light_theme`](@ref) (or custom [`Theme`](@ref) presets), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref).
+**Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).
 
 ```julia
 ui_button!(ui, widget_id("gt_b1"), "Default Accent")
 push_style!(ui; accent = ui.theme.danger, accent_hover = ui.theme.danger)
 ui_button!(ui, widget_id("gt_b2"), "Danger Override")
 pop_style!(ui)
+
+# Variant, size, leading icon, and per-element text alignment
+ui_button!(ui, widget_id("gt_b3"), "Deploy"; variant = VARIANT_SUBTLE, size = SIZE_SM, icon = ICON_PLAY, text_align = TEXT_START)
 ```
 
 <div class="sg-grid-2">
@@ -126,7 +129,8 @@ pop_style!(ui)
 </div>
 
 **Key Takeaways:**
-- [`push_style!`](@ref) / [`pop_style!`](@ref) operates on a preallocated stack inside `UIContext` (`0 B/frame`).
+- [`push_style!`](@ref) / [`push_theme!`](@ref) / [`pop_style!`](@ref) operate on preallocated theme and token stacks inside `UIContext` (`0 B/frame`).
+- Use `with_style!(ui, (accent = ...,)) do ... end` or [`@with_style`](@ref) for `0 B` scoped overrides; use `control_size` on [`ui_icon_button!`](@ref) (`size` remains icon pixel size).
 
 ---
 

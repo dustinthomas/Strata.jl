@@ -632,10 +632,12 @@ function _render_scene4_controls!(st::DemoState, ui::UIContext)::Nothing
         st.scene = Int32(2)
     end
     end_container!(ui)
-    if ui_button!(ui, widget_id("btn_modal"), "Inspect Modal"; min_w = 140.0f0, height = 34.0f0,
-                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
-        st.show_modal = true
-        push_log_line!(st.log_buf, "[MODAL] Opened inspector dialog")
+    with_style!(ui, (radius_sm = th.radius_sm,)) do
+        if ui_button!(ui, widget_id("btn_modal"), "Inspect Modal"; min_w = 140.0f0, height = 34.0f0,
+                      variant = VARIANT_SECONDARY)
+            st.show_modal = true
+            push_log_line!(st.log_buf, "[MODAL] Opened inspector dialog")
+        end
     end
     ui_tooltip!(ui, widget_id("btn_modal"), "Open Z_MODAL telemetry inspector")
 
