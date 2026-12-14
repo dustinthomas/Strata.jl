@@ -69,8 +69,10 @@ mutable struct ElementViewerBeamState
     dragging_kev::Bool
     cmd_gen::Int32
     cmd_dirty::Bool
+    pause_dirty::Bool
     frames_received::Int64
     worker_alive::Bool
+    worker_seen::Bool
     worker_status::ShmStatus
     has_matching_data::Bool
     last_stats::BeamSnapshotStats
@@ -128,8 +130,8 @@ function ElementViewerBeamState(host::ShmBridge;
     st = ElementViewerBeamState(
         ev, host, owns_host, active_tab,
         clamp(energy_kev, BEAM_MIN_KEV, BEAM_MAX_KEV),
-        false, Int32(1), true, Int64(0),
-        false, SHM_STATUS_BOOTING, false,
+        false, Int32(1), true, false, Int64(0),
+        false, false, SHM_STATUS_BOOTING, false,
         BeamSnapshotStats(), LogBuffer(128),
         "", "", "", "", "", "", "",
     )
@@ -138,7 +140,16 @@ function ElementViewerBeamState(host::ShmBridge;
 end
 
 function beam_set_tab!(st::ElementViewerBeamState, tab::UInt8)::Nothing
-    st.active_tab = tab
+    if st.active_tab != tab
+        st.active_tab = tab
+        st.pause_dirty = true
+    end
+    return nothing
+end
+
+function beam_set_paused!(st::ElementViewerBeamState, paused::Bool)::Nothing
+    st.ev.paused = paused
+    st.pause_dirty = true
     return nothing
 end
 
@@ -168,11 +179,17 @@ end
 
 function beam_flush_cmds!(st::ElementViewerBeamState)::Nothing
     st.host.is_open || return nothing
-    st.cmd_dirty || return nothing
-    bd = BEAM_ELEMENT_DATA[Int(st.ev.selected)]
-    cmd = beam_cmd_set_target(bd.number, st.cmd_gen, st.energy_kev, bd.density_g_cm3)
-    if shm_send_cmd!(st.host, cmd)
-        st.cmd_dirty = false
+    if st.cmd_dirty
+        bd = BEAM_ELEMENT_DATA[Int(st.ev.selected)]
+        cmd = beam_cmd_set_target(bd.number, st.cmd_gen, st.energy_kev, bd.density_g_cm3)
+        if shm_send_cmd!(st.host, cmd)
+            st.cmd_dirty = false
+        end
+    end
+    if st.pause_dirty
+        if shm_send_cmd!(st.host, beam_cmd_set_pause(st.ev.paused))
+            st.pause_dirty = false
+        end
     end
     return nothing
 end
@@ -187,7 +204,11 @@ function beam_poll_worker!(st::ElementViewerBeamState)::Nothing
     shm_drain_logs!(st.host, st.log_buf)
     st.worker_status = shm_worker_status(st.host)
     st.worker_alive = shm_worker_alive(st.host; timeout_ms = 2500.0)
-    st.has_matching_data = (st.frames_received > Int64(0)) &&
+    if st.worker_alive || st.frames_received > Int64(0)
+        st.worker_seen = true
+    end
+    st.has_matching_data = st.worker_alive &&
+                           (st.frames_received > Int64(0)) &&
                            (st.last_stats.z == st.ev.elements[st.ev.selected].number) &&
                            (st.last_stats.gen == st.cmd_gen) &&
                            (st.last_stats.n_sim > Int32(0))
@@ -227,13 +248,13 @@ function step_element_viewer_beam!(st::ElementViewerBeamState, input::InputState
                 if hit_test(track_hit, mouse)
                     st.dragging_kev = true
                 elseif hit_test(EV_PAUSE_BTN, mouse)
-                    st.ev.paused = !st.ev.paused
-                    st.host.is_open && shm_send_cmd!(st.host, beam_cmd_set_pause(st.ev.paused))
+                    beam_set_paused!(st, !st.ev.paused)
                 elseif hit_test(BEAM_ELEM_PREV_BTN, mouse)
                     beam_set_selected!(st, st.ev.selected > Int32(1) ? st.ev.selected - Int32(1) : Int32(118))
                 elseif hit_test(BEAM_ELEM_NEXT_BTN, mouse)
                     beam_set_selected!(st, st.ev.selected < Int32(118) ? st.ev.selected + Int32(1) : Int32(1))
                 elseif hit_test(BEAM_RUN_BTN, mouse)
+                    beam_set_paused!(st, false)
                     st.cmd_gen += Int32(1)
                     st.cmd_dirty = true
                     st.has_matching_data = false
@@ -273,8 +294,7 @@ function step_element_viewer_beam!(st::ElementViewerBeamState, input::InputState
             elseif key == KEY_END
                 beam_set_energy!(st, BEAM_MAX_KEV)
             elseif key == KEY_SPACE
-                st.ev.paused = !st.ev.paused
-                st.host.is_open && shm_send_cmd!(st.host, beam_cmd_set_pause(st.ev.paused))
+                beam_set_paused!(st, !st.ev.paused)
             end
 
             if !st.ev.paused
@@ -286,14 +306,18 @@ function step_element_viewer_beam!(st::ElementViewerBeamState, input::InputState
     end
 
     prev_sel = st.ev.selected
+    prev_paused = st.ev.paused
     step_element_viewer!(st.ev, input, dt, w, h)
+    if st.ev.paused != prev_paused
+        st.pause_dirty = true
+    end
     if st.ev.selected != prev_sel
         st.cmd_gen += Int32(1)
         st.cmd_dirty = true
         st.has_matching_data = false
         _beam_refresh_labels!(st)
-        beam_flush_cmds!(st)
     end
+    beam_flush_cmds!(st)
     return nothing
 end
 
@@ -417,6 +441,43 @@ function _beam_render_controls!(c::_EVCanvas, st::ElementViewerBeamState)::Nothi
     return nothing
 end
 
+@inline function beam_estimate_banner(bd::BeamElementData)::Tuple{UInt8, String}
+    if bd.number >= Int32(104)
+        return (UInt8(2), "SUPERHEAVY (Z>=104) - estimated density & mass, unmeasured")
+    elseif bd.density_estimated
+        return (UInt8(2), "ESTIMATED DENSITY / MASS - theoretical prediction, unmeasured")
+    elseif bd.mass_estimated
+        return (UInt8(1), "RADIOACTIVE - longest-lived isotope mass number (measured density)")
+    end
+    return (UInt8(0), "")
+end
+
+@inline function beam_overlay_message(st::ElementViewerBeamState)::String
+    st.has_matching_data && return ""
+    if !st.worker_alive
+        return st.worker_seen ?
+            "Worker stalled or offline (showing Kanaya-Okayama fallback)" :
+            "Starting NeXLCore worker... (showing Kanaya-Okayama fallback)"
+    end
+    if st.ev.paused
+        return "Beam paused - press Space or Resume Beam to simulate"
+    end
+    return "Simulating NeXLCore trajectories..."
+end
+
+@inline function beam_worker_badge(st::ElementViewerBeamState)::Tuple{String, ColorRGBA}
+    if !st.worker_alive
+        return st.worker_seen ?
+            ("WORKER STALLED / GONE", rgba(248, 113, 113)) :
+            ("WORKER STARTING", rgba(248, 113, 113))
+    elseif st.ev.paused
+        return ("WORKER PAUSED", rgba(255, 173, 107))
+    elseif st.has_matching_data
+        return ("WORKER LIVE", rgba(110, 226, 192))
+    end
+    return ("WORKER SYNC", rgba(255, 173, 107))
+end
+
 function _beam_render_plot!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     _ev_box!(c, BEAM_PLOT_PANEL, EV_PANEL; radius = 10.0f0)
     _ev_box!(c, BEAM_PLOT_PANEL, EV_EDGE; radius = 10.0f0, border = true)
@@ -427,10 +488,14 @@ function _beam_render_plot!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     _ev_text!(c, 40.0f0, 200.0f0, "Monte Carlo Electron Trajectories (2D Side View: X vs Depth Z)", 16.5f0, EV_INK; bold = true)
     _ev_text!(c, 40.0f0, 224.0f0, "NeXLCore.jl: Liljequist1989 elastic scattering + JoyLuo energy loss (ShmBridge worker)", 11.0f0, EV_MUTED)
 
-    if bd.density_estimated || bd.mass_estimated
-        _ev_box!(c, Rect(680.0f0, 198.0f0, 448.0f0, 28.0f0), rgba(74, 48, 22); radius = 5.0f0)
-        _ev_box!(c, Rect(680.0f0, 198.0f0, 448.0f0, 28.0f0), rgba(245, 158, 11); radius = 5.0f0, border = true)
-        _ev_text!(c, 692.0f0, 205.0f0, "ESTIMATED DENSITY / MASS - theoretical prediction, unmeasured", 11.0f0, rgba(253, 224, 71); bold = true)
+    b_kind, b_txt = beam_estimate_banner(bd)
+    if b_kind != UInt8(0)
+        b_fill = b_kind == UInt8(2) ? rgba(74, 48, 22) : rgba(32, 46, 68)
+        b_edge = b_kind == UInt8(2) ? rgba(245, 158, 11) : rgba(92, 200, 255)
+        b_ink  = b_kind == UInt8(2) ? rgba(253, 224, 71) : rgba(186, 230, 253)
+        _ev_box!(c, Rect(652.0f0, 198.0f0, 476.0f0, 28.0f0), b_fill; radius = 5.0f0)
+        _ev_box!(c, Rect(652.0f0, 198.0f0, 476.0f0, 28.0f0), b_edge; radius = 5.0f0, border = true)
+        _ev_text!(c, 664.0f0, 205.0f0, b_txt, 11.0f0, b_ink; bold = true, max_w = 452.0f0)
     end
 
     # Plot canvas
@@ -516,7 +581,7 @@ function _beam_render_plot!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     reset_clip!(c.list)
 
     if !st.has_matching_data
-        msg = st.worker_alive ? "Simulating NeXLCore trajectories..." : "Starting NeXLCore worker... (showing Kanaya-Okayama fallback)"
+        msg = beam_overlay_message(st)
         _ev_box!(c, Rect(center_x - 240.0f0, surf_y + 120.0f0, 480.0f0, 40.0f0), with_alpha(EV_PANEL, UInt8(230)); radius = 6.0f0)
         _ev_box!(c, Rect(center_x - 240.0f0, surf_y + 120.0f0, 480.0f0, 40.0f0), EV_EDGE; radius = 6.0f0, border = true)
         _ev_text!(c, center_x - 220.0f0, surf_y + 133.0f0, msg, 12.0f0, EV_HEAT; bold = true, max_w = 440.0f0)
@@ -552,8 +617,7 @@ function _beam_render_stats!(c::_EVCanvas, st::ElementViewerBeamState)::Nothing
     _ev_line!(c, 1176.0f0, 398.0f0, 1404.0f0, 398.0f0, EV_EDGE)
     _ev_text!(c, 1176.0f0, 412.0f0, "MONTE CARLO WORKER", 10.0f0, rgba(92, 200, 255); mono = true)
 
-    badge_col = st.worker_alive ? (st.has_matching_data ? rgba(110, 226, 192) : rgba(255, 173, 107)) : rgba(248, 113, 113)
-    badge_txt = st.worker_alive ? (st.has_matching_data ? "WORKER LIVE" : "WORKER SYNC") : "WORKER STARTING"
+    badge_txt, badge_col = beam_worker_badge(st)
     _ev_box!(c, Rect(1176.0f0, 434.0f0, 228.0f0, 26.0f0), rgba(20, 34, 50); radius = 5.0f0)
     _ev_dot!(c, 1190.0f0, 447.0f0, 3.5f0, badge_col)
     _ev_text!(c, 1200.0f0, 440.0f0, badge_txt, 11.0f0, badge_col; bold = true)

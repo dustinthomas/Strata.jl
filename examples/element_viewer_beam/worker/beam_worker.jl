@@ -356,6 +356,7 @@ function run_beam_worker!(shm_name::String; parent_pid::Int32 = Int32(0),
             end
             tick += Int64(1)
 
+            did_reset = false
             while true
                 ok, cmd = shm_poll_cmd!(b)
                 ok || break
@@ -364,22 +365,28 @@ function run_beam_worker!(shm_name::String; parent_pid::Int32 = Int32(0),
                     break
                 elseif cmd.kind == SHM_CMD_RESET
                     _bw_reset_accumulators!(st, st.z, st.energy_kev, st.density_g_cm3, st.gen)
+                    did_reset = true
                 elseif cmd.kind == SHM_CMD_SET_PARAM
                     if cmd.param_id == BEAM_PARAM_TARGET
                         z, gen = beam_unpack_target(cmd.arg_i64)
                         _bw_reset_accumulators!(st, z, cmd.arg_f64, cmd.arg_f64_2, gen)
+                        did_reset = true
                     elseif cmd.param_id == BEAM_PARAM_PAUSE
                         st.paused = cmd.arg_i64 != Int64(0)
                     end
                 end
             end
             running || break
+            if did_reset && st.paused
+                _bw_publish!(st, b)
+            end
 
             if !st.paused && st.n_sim < st.target_n
                 reg, mat = _bw_ensure_region!(st, nexl)
                 todo = min(st.batch_size, st.target_n - st.n_sim)
                 for _ in 1:todo
                     _bw_run_one_electron!(st, nexl, reg, mat)
+                    shm_worker_heartbeat!(b, SHM_STATUS_READY)
                 end
                 st.step_i += Int64(1)
                 _bw_update_gc_stats!(st, statm_buf)
