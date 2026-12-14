@@ -83,7 +83,7 @@ function BeamWorkerState(; target_n::Int32 = BEAM_DEFAULT_TARGET_N,
         zeros(Float64, BEAM_SHM_SERIES_LEN),
         Float64[], Float64[], Float64[],
         nothing, Int32(0), 0.0, 0.0, nothing, nothing,
-        Int64(0), Int64(0), time_ns(), Base.gc_total_bytes(), Int64(Base.gc_num().total_allocd), Int64(0),
+        Int64(0), Int64(0), time_ns(), UInt64(Base.gc_num().total_time), Int64(Base.gc_num().total_allocd), Int64(0),
         0.0, 0.0, 0.0, 0.0,
     )
 end
