@@ -1,0 +1,102 @@
+# Thin `--trim=safe` @main entrypoint for Strata Element Viewer + Electron Beam Variant.
+# Auto-spawns the untrimmed NeXLCore worker (`examples/element_viewer_beam/worker/beam_worker.jl`)
+# unless `--no-spawn` or `--headless` (without `--with-worker`) is passed.
+
+using Strata
+using Strata.Shm
+
+include("element_viewer_beam/beam_app.jl")
+
+function _beam_parse_flags(args::Vector{String})
+    shm_name = ""
+    no_spawn = false
+    with_worker = false
+    start_tab = BEAM_TAB_TABLE
+    element_z = Int32(29)
+    energy_kev = 20.0
+    worker_timeout_s = 25.0
+    for a in args
+        if startswith(a, "--shm=")
+            shm_name = String(SubString(a, 7))
+        elseif a == "--no-spawn"
+            no_spawn = true
+        elseif a == "--with-worker"
+            with_worker = true
+        elseif a == "--tab=beam"
+            start_tab = BEAM_TAB_BEAM
+        elseif a == "--tab=table"
+            start_tab = BEAM_TAB_TABLE
+        elseif startswith(a, "--element=")
+            v = tryparse(Int32, SubString(a, 11))
+            v !== nothing && (element_z = clamp(v, Int32(1), Int32(118)))
+        elseif startswith(a, "--kev=")
+            v = tryparse(Float64, SubString(a, 7))
+            v !== nothing && (energy_kev = clamp(v, BEAM_MIN_KEV, BEAM_MAX_KEV))
+        elseif startswith(a, "--worker-timeout-s=")
+            v = tryparse(Float64, SubString(a, 20))
+            v !== nothing && (worker_timeout_s = max(v, 1.0))
+        end
+    end
+    return (shm_name, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s)
+end
+
+function (@main)(args::Vector{String})::Cint
+    base = AppConfig(
+        title = "Strata — Element Viewer (Electron Beam)",
+        width = 1440,
+        height = 900,
+        vsync = true,
+        idle_wait = false,
+        backend = BACKEND_GL,
+        frames = 20,
+    )
+    cfg = isempty(args) ? base : parse_app_args(base, args)
+    if cfg.show_help
+        return run_app!(nothing, (l, s, u, w, h, m) -> nothing; config = cfg, args = args)
+    end
+
+    shm_arg, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s = _beam_parse_flags(args)
+    owns_host = isempty(shm_arg)
+    shm_name = owns_host ? ("/strata_evb_" * string(getpid())) : shm_arg
+    host = owns_host ? shm_create(shm_name, beam_shm_spec()) : shm_attach(shm_name)
+
+    app = ElementViewerBeamState(host; owns_host = owns_host, active_tab = start_tab,
+                                 selected = element_z, energy_kev = energy_kev)
+    spawned = false
+    worker_proj = isfile(joinpath("examples", "element_viewer_beam", "worker", "Manifest.toml")) ?
+        "examples/element_viewer_beam/worker" : "."
+    julia_exe = get(ENV, "STRATA_JULIA_EXE", "julia")
+    if owns_host && !no_spawn && (!cfg.headless || with_worker)
+        spawned = shm_spawn_worker(
+            "examples/element_viewer_beam/worker/beam_worker.jl",
+            shm_name;
+            project_dir = worker_proj,
+            julia_exe = julia_exe,
+        )
+    end
+
+    try
+        beam_flush_cmds!(app)
+        if cfg.headless && with_worker
+            limit = UInt64(round(worker_timeout_s * 1.0e9))
+            t0 = time_ns()
+            while (time_ns() - t0) < limit
+                beam_poll_worker!(app)
+                app.has_matching_data && app.frames_received >= Int64(2) && break
+                Strata._shm_sleep_us(UInt32(25_000))
+            end
+        end
+        return run_app!(app, build_element_viewer_beam_frame!;
+                        step_fn = step_element_viewer_beam!, config = cfg, args = args)
+    finally
+        if owns_host && spawned
+            shm_send_cmd!(host, ShmCommand(SHM_CMD_SHUTDOWN))
+            t1 = time_ns()
+            while (time_ns() - t1) < UInt64(1_500_000_000)
+                shm_worker_status(host) == SHM_STATUS_STOPPED && break
+                Strata._shm_sleep_us(UInt32(15_000))
+            end
+        end
+        shm_close!(host)
+    end
+end
