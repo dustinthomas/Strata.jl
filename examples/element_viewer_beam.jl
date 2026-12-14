@@ -63,37 +63,6 @@ function _beam_open_host(shm_arg::String, attach_only::Bool)::Tuple{ShmBridge, B
     end
 end
 
-function _beam_parse_stale_shm_pid(name::String)::Int32
-    startswith(name, "strata_evb_") || return Int32(0)
-    rest = SubString(name, 12)
-    isempty(rest) && return Int32(0)
-    for i in 1:ncodeunits(rest)
-        b = codeunit(rest, i)
-        (b >= UInt8('0') && b <= UInt8('9')) || return Int32(0)
-    end
-    pid = tryparse(Int32, rest)
-    return (pid !== nothing && pid > Int32(0)) ? pid : Int32(0)
-end
-
-function _beam_cleanup_stale_shm!()::Nothing
-    Sys.islinux() || return nothing
-    isdir("/dev/shm") || return nothing
-    self_pid = Int32(getpid())
-    entries = try
-        readdir("/dev/shm")
-    catch
-        return nothing
-    end
-    for entry in entries
-        pid = _beam_parse_stale_shm_pid(entry)
-        (pid > Int32(0) && pid != self_pid) || continue
-        if !Strata._shm_pid_alive(pid)
-            ccall(:shm_unlink, Cint, (Cstring,), "/" * entry)
-        end
-    end
-    return nothing
-end
-
 function _beam_worker_cmd(julia_exe::String, worker_dir::String, worker_script::String, shm_name::String)::String
     qexe = Strata._platform_shell_quote(julia_exe)
     qdir = Strata._platform_shell_quote(worker_dir)

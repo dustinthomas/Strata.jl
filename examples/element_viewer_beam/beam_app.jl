@@ -750,3 +750,57 @@ end
 
 build_element_viewer_beam_frame!(list::DrawList, st::ElementViewerBeamState, ui::UIContext, w::Float32, h::Float32)::Nothing =
     build_element_viewer_beam_frame!(list, st, ui, w, h, st.ev.default_metrics)
+
+# ---------------------------------------------------------------------------
+# Stale SHM Cleanup Helpers (safe foreign-PID / EPERM liveness)
+# ---------------------------------------------------------------------------
+
+function _beam_parse_stale_shm_pid(name::String)::Int32
+    startswith(name, "strata_evb_") || return Int32(0)
+    rest = SubString(name, 12)
+    isempty(rest) && return Int32(0)
+    for i in 1:ncodeunits(rest)
+        b = codeunit(rest, i)
+        (b >= UInt8('0') && b <= UInt8('9')) || return Int32(0)
+    end
+    pid = tryparse(Int32, rest)
+    return (pid !== nothing && pid > Int32(0)) ? pid : Int32(0)
+end
+
+function _beam_pid_is_alive(pid::Int32)::Bool
+    pid <= Int32(0) && return false
+    if Sys.islinux()
+        isdir("/proc/" * string(pid)) && return true
+        isdir("/proc") && return false
+    end
+    rc = ccall(:kill, Cint, (Cint, Cint), pid, Cint(0))
+    return rc == Cint(0) || Libc.errno() == Cint(1) # EPERM means live process owned by another user
+end
+
+function _beam_shm_unlink(shm_name::String)::Cint
+    return ccall(:shm_unlink, Cint, (Cstring,), shm_name)
+end
+
+function _beam_cleanup_stale_shm_in!(shm_dir::String, alive_fn::F, unlink_fn::U, self_pid::Int32)::Int where {F, U}
+    isdir(shm_dir) || return 0
+    entries = try
+        readdir(shm_dir)
+    catch
+        return 0
+    end
+    unlinked = 0
+    for entry in entries
+        pid = _beam_parse_stale_shm_pid(entry)
+        (pid > Int32(0) && pid != self_pid) || continue
+        if !alive_fn(pid)
+            unlink_fn("/" * entry)
+            unlinked += 1
+        end
+    end
+    return unlinked
+end
+
+function _beam_cleanup_stale_shm!()::Int
+    Sys.islinux() || return 0
+    return _beam_cleanup_stale_shm_in!("/dev/shm", _beam_pid_is_alive, _beam_shm_unlink, Int32(getpid()))
+end
