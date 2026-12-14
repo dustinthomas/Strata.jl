@@ -173,6 +173,7 @@ using Strata
         :ControlSize, :SIZE_XS, :SIZE_SM, :SIZE_MD, :SIZE_LG,
         :ThemeTokens, :theme_tokens, :set_tokens!,
         :starship_theme, :theme_from_seed, :push_theme!, :with_style!, Symbol("@with_style"),
+        :ICON_NONE,
     )
         @test n in public_names
         @test Base.isexported(Strata, n)

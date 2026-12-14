@@ -668,4 +668,65 @@ end
         _steady_record_evict!(h_alloc, p16)
         @test (@allocated _steady_record_evict!(h_alloc, p16)) == 0
     end
+
+    @testset "P1-B: Button & Badge Variants, Sizes, Leading Icons & Default Visual Identity (0 B)" begin
+        b_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        b_ui = UIContext(b_atlas, InputState())
+        b_list = DrawList(4096)
+
+        # Default visual identity: VARIANT_PRIMARY + SIZE_MD + ICON_NONE matches explicit legacy defaults
+        function _btn_default!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+            ui_button!(u, widget_id("def_btn"), "Apply")
+            ui_badge!(u, "OK")
+            end_frame!(u, l)
+        end
+        function _btn_legacy!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+            ui_button!(u, widget_id("def_btn"), "Apply";
+                       min_w = 96.0f0, height = 36.0f0, font_size = u.theme.font_md,
+                       bg = u.theme.accent, bg_hover = u.theme.accent_hover,
+                       bg_active = u.theme.accent_active, border = u.theme.border_focus)
+            ui_badge!(u, "OK"; color = u.theme.accent, size_px = max(u.theme.font_sm - 2.0f0, 11.0f0))
+            end_frame!(u, l)
+        end
+        b_list2 = DrawList(4096)
+        b_ui2 = UIContext(b_atlas, InputState())
+        _btn_default!(b_ui, b_list)
+        _btn_legacy!(b_ui2, b_list2)
+        @test b_list.count == b_list2.count
+        @test b_list.commands[1:b_list.count] == b_list2.commands[1:b_list2.count]
+
+        # 7 variants x 4 sizes + icons at 0 B
+        function _btn_matrix!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0), 0.016f0)
+            begin_vstack!(u; gap = 4.0f0)
+            for v in instances(ControlVariant)
+                begin_hstack!(u; gap = 6.0f0, align = ALIGN_START)
+                for s in instances(ControlSize)
+                    bid = WidgetID(UInt64(1000) + UInt64(UInt8(v)) * UInt64(10) + UInt64(UInt8(s)))
+                    ui_button!(u, bid, "Btn"; variant = v, size = s, icon = s == SIZE_MD ? ICON_SAVE : ICON_NONE)
+                end
+                ui_badge!(u, "Tag"; variant = v, size = SIZE_SM, icon = ICON_CHECK)
+                end_container!(u)
+            end
+            end_container!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        _btn_matrix!(b_ui, b_list)
+        _btn_matrix!(b_ui, b_list)
+        @test (@allocated _btn_matrix!(b_ui, b_list)) == 0
+        @test b_list.count > Int32(0)
+
+        # Measurement with icon & size heights match _resolve_control_metrics
+        r_no_icon = widget_rect(b_ui, WidgetID(UInt64(1000) + UInt64(UInt8(SIZE_SM))))
+        r_icon = widget_rect(b_ui, WidgetID(UInt64(1000) + UInt64(UInt8(SIZE_MD))))
+        @test r_icon.h == 36.0f0
+        @test r_no_icon.h == 28.0f0
+        @test r_icon.w > r_no_icon.w
+    end
 end

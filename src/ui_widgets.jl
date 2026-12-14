@@ -1355,21 +1355,54 @@ function ui_separator!(ui::UIContext; label::String = "", vertical::Bool = false
     return nothing
 end
 
+@inline function _resolve_badge_size_px(th::Theme, sz::ControlSize)::Float32
+    if sz == SIZE_XS
+        return max(th.font_sm - 4.0f0, 10.0f0)
+    elseif sz == SIZE_MD
+        return th.font_sm
+    elseif sz == SIZE_LG
+        return th.font_md
+    end
+    return max(th.font_sm - 2.0f0, 11.0f0)
+end
+
+@inline function _resolve_badge_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA}
+    # returns (bg, border, text_color)
+    if v == VARIANT_SECONDARY
+        return (th.surface_alt, th.border, th.text)
+    elseif v == VARIANT_OUTLINE
+        return (ColorRGBA(0x00000000), th.border, th.text)
+    elseif v == VARIANT_GHOST
+        return (ColorRGBA(0x00000000), ColorRGBA(0x00000000), th.text_muted)
+    elseif v == VARIANT_DESTRUCTIVE
+        return (th.danger, ColorRGBA(0x00000000), _contrast_on(th.danger, rgba(255, 255, 255)))
+    elseif v == VARIANT_SUBTLE
+        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x60), th.accent_hover)
+    elseif v == VARIANT_GLASS
+        return (with_alpha(th.surface, 0x98), with_alpha(th.text, 0x48), th.text)
+    end
+    return (th.accent, ColorRGBA(0x00000000), _contrast_on(th.accent, rgba(255, 255, 255)))
+end
+
 """
-    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, color = ui.theme.accent, text_color = _contrast_on(color, rgba(255, 255, 255)), size_px = max(ui.theme.font_sm - 2.0f0, 11.0f0))
+    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ...)
 
 Emit a compact rounded status pill auto-sized to `text` (`0 B/frame`).
 """
 function ui_badge!(ui::UIContext, text::String;
                    id::WidgetID = WIDGET_ID_NONE,
-                   color::ColorRGBA = ui.theme.accent,
-                   text_color::ColorRGBA = _contrast_on(color, rgba(255, 255, 255)),
-                   size_px::Float32 = max(ui.theme.font_sm - 2.0f0, 11.0f0))::Nothing
+                   variant::ControlVariant = VARIANT_PRIMARY,
+                   size::ControlSize = SIZE_SM,
+                   icon::IconKind = ICON_NONE,
+                   color::ColorRGBA = _resolve_badge_colors(ui.theme, variant)[1],
+                   text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, variant)[3]) : _resolve_badge_colors(ui.theme, variant)[3],
+                   size_px::Float32 = _resolve_badge_size_px(ui.theme, size))::Nothing
+    bdr = _resolve_badge_colors(ui.theme, variant)[2]
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
         NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START, min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
-        text_idx = tidx, font_size = size_px, radius = size_px * 0.75f0,
-        color_bg = color, color_text = text_color
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = size_px, radius = size_px * 0.75f0,
+        color_bg = color, color_border = bdr, color_text = text_color
     ))
     return nothing
 end

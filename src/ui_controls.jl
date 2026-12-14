@@ -192,14 +192,37 @@ function ui_icon!(ui::UIContext, icon::IconKind; size::Float32 = 16.0f0,
     return nothing
 end
 
+@inline function _resolve_icon_button_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (icon_px, min_w, height, radius)
+    if sz == SIZE_XS
+        return (12.0f0, 26.0f0, 24.0f0, max(th.radius_sm * 0.75f0, 3.0f0))
+    elseif sz == SIZE_SM
+        return (14.0f0, 30.0f0, 28.0f0, th.radius_sm)
+    elseif sz == SIZE_LG
+        return (20.0f0, 42.0f0, 38.0f0, th.radius_md * 0.85f0)
+    end
+    return (16.0f0, 34.0f0, 30.0f0, th.radius_sm)
+end
+
+@inline function _resolve_icon_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    if v == VARIANT_PRIMARY
+        return (th.surface_alt, th.accent_hover, th.accent_active, th.border, th.text)
+    end
+    return _resolve_button_colors(th, v)
+end
+
 """
-    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; size = 16.0f0, height = 28.0f0, width = 0.0f0, weight = 0.0f0, bg = ColorRGBA(0x00000000)) -> Bool
+    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; variant = VARIANT_PRIMARY, control_size = SIZE_MD, size = ..., min_w = ..., height = ..., weight = 0.0f0) -> Bool
 
 Emit a button displaying [`IconKind`](@ref) (with optional `label`) and return `true` on click (`0 B/frame`).
 """
 function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = "";
-                         size::Float32 = 16.0f0, min_w::Float32 = 34.0f0,
-                         height::Float32 = 30.0f0, weight::Float32 = 0.0f0)::Bool
+                         variant::ControlVariant = VARIANT_PRIMARY,
+                         control_size::ControlSize = SIZE_MD,
+                         size::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[1],
+                         min_w::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[2],
+                         height::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[3],
+                         weight::Float32 = 0.0f0)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -224,11 +247,14 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
+    bg, bg_hov, bg_act, bdr, txt = _resolve_icon_button_colors(th, variant)
+    fill = pressed ? bg_act : (hov ? bg_hov : bg)
+    rad = _resolve_icon_button_metrics(th, control_size)[4]
     push_node!(ui.layout, _make_node(
         NODE_ICON_BUTTON; flags = flags, id = sid, min_w = min_w, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)),
-        font_size = size, radius = th.radius_sm,
-        color_bg = th.accent, color_text = th.text
+        font_size = size, radius = rad,
+        color_bg = fill, color_border = bdr, color_text = txt
     ))
     return clicked
 end

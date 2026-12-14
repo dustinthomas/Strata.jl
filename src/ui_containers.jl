@@ -848,19 +848,59 @@ function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font
     return nothing
 end
 
+@inline function _resolve_control_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (height, min_w, font_size, radius)
+    if sz == SIZE_XS
+        return (24.0f0, 64.0f0, max(th.font_sm - 2.0f0, 11.0f0), max(th.radius_sm * 0.75f0, 3.0f0))
+    elseif sz == SIZE_SM
+        return (28.0f0, 80.0f0, th.font_sm, th.radius_sm)
+    elseif sz == SIZE_LG
+        return (44.0f0, 116.0f0, th.font_lg * 0.8f0, th.radius_md * 0.85f0)
+    end
+    return (36.0f0, 96.0f0, th.font_md, th.radius_sm)
+end
+
+@inline function _resolve_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    # returns (bg, bg_hover, bg_active, border, text_color)
+    if v == VARIANT_SECONDARY
+        return (th.surface_alt, th.surface, th.border, th.border, th.text)
+    elseif v == VARIANT_OUTLINE
+        return (ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xb0), th.surface_alt, th.border, th.text)
+    elseif v == VARIANT_GHOST
+        return (ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0x90), th.surface_alt, ColorRGBA(0x00000000), th.text)
+    elseif v == VARIANT_DESTRUCTIVE
+        dh = _lerp_rgba(th.danger, rgba(255, 255, 255), 0.16f0)
+        da = _lerp_rgba(th.danger, rgba(0, 0, 0), 0.18f0)
+        return (th.danger, dh, da, th.danger, _contrast_on(th.danger, th.text))
+    elseif v == VARIANT_SUBTLE
+        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64),
+                with_alpha(th.accent, 0x60), th.accent_hover)
+    elseif v == VARIANT_GLASS
+        return (with_alpha(th.surface, 0x98), with_alpha(th.surface, 0xc8), with_alpha(th.surface_alt, 0xe0),
+                with_alpha(th.text, 0x48), th.text)
+    end
+    return (th.accent, th.accent_hover, th.accent_active, th.border_focus, _contrast_on(th.accent, th.text))
+end
+
 """
-    ui_button!(ui::UIContext, id::WidgetID, label::String; min_w = 96.0f0, height = 36.0f0, weight = 0.0f0, bg = ui.theme.accent, bg_hover = ui.theme.accent_hover, bg_active = ui.theme.accent_active, border = ui.theme.border_focus, text_color = ui.theme.text) -> Bool
+    ui_button!(ui::UIContext, id::WidgetID, label::String; variant = VARIANT_PRIMARY, size = SIZE_MD, icon = ICON_NONE, min_w = ..., fixed_w = 0.0f0, height = ..., weight = 0.0f0, font_size = ..., bg = ..., bg_hover = ..., bg_active = ..., border = ..., text_color = ...) -> Bool
 
 Emit an interactive push button identified by `id` and return `true` on click (`0 B/frame`).
 """
 function ui_button!(ui::UIContext, id::WidgetID, label::String;
-                    min_w::Float32 = 96.0f0, fixed_w::Float32 = 0.0f0,
-                    height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
-                    font_size::Float32 = ui.theme.font_md,
-                    bg::ColorRGBA = ui.theme.accent, bg_hover::ColorRGBA = ui.theme.accent_hover,
-                    bg_active::ColorRGBA = ui.theme.accent_active,
-                    border::ColorRGBA = ui.theme.border_focus,
-                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, ui.theme.text) : ui.theme.text)::Bool
+                    variant::ControlVariant = VARIANT_PRIMARY,
+                    size::ControlSize = SIZE_MD,
+                    icon::IconKind = ICON_NONE,
+                    min_w::Float32 = _resolve_control_metrics(ui.theme, size)[2],
+                    fixed_w::Float32 = 0.0f0,
+                    height::Float32 = _resolve_control_metrics(ui.theme, size)[1],
+                    weight::Float32 = 0.0f0,
+                    font_size::Float32 = _resolve_control_metrics(ui.theme, size)[3],
+                    bg::ColorRGBA = _resolve_button_colors(ui.theme, variant)[1],
+                    bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, variant)[2],
+                    bg_active::ColorRGBA = _resolve_button_colors(ui.theme, variant)[3],
+                    border::ColorRGBA = _resolve_button_colors(ui.theme, variant)[4],
+                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, variant)[5]) : _resolve_button_colors(ui.theme, variant)[5])::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -886,11 +926,12 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00)
 
+    rad = _resolve_control_metrics(ui.theme, size)[4]
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_BUTTON; flags = flags, id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
-        weight = weight, text_idx = tidx, font_size = font_size,
-        radius = ui.theme.radius_sm, color_bg = fill, color_border = border, color_text = text_color
+        weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = font_size,
+        radius = rad, color_bg = fill, color_border = border, color_text = text_color
     ))
     return clicked
 end

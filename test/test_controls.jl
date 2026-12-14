@@ -34,11 +34,16 @@ end
     fb = Framebuffer(240, 240)
     clear!(fb, rgba(15, 23, 42))
     for k in instances(IconKind)
+        k == ICON_NONE && continue
         idx = Int(UInt8(k)) - 1
         x = Float32((idx % 5) * 44 + 8)
         y = Float32(div(idx, 5) * 44 + 8)
         draw_icon!(list, k, x, y, 24.0f0, rgba(56, 189, 248))
     end
+    cnt_before = list.count
+    draw_icon!(list, ICON_NONE, 10.0f0, 10.0f0, 24.0f0, rgba(56, 189, 248))
+    @test list.count == cnt_before
+    @test (@allocated draw_icon!(list, ICON_NONE, 10.0f0, 10.0f0, 24.0f0, rgba(255, 255, 255))) == 0
     @test list.count >= Int32(22)
     execute!(fb, list, empty_sdf_atlas())
     @test count(p -> p != rgba(15, 23, 42).argb, fb.pixels) > 200
@@ -318,5 +323,28 @@ end
         sb_inp.last_key = KEY_Z; sb_inp.key_mod = MOD_CTRL
         sb_val = _sb14_step!(sb_val)
         @test text_buffer_string(sb_st.tb) == "10"
+    end
+
+    @testset "P1-B: ui_icon_button! variant & control_size (0 B)" begin
+        ib_ui = UIContext(atlas, InputState())
+        ib_list = DrawList(1024)
+        function _ib_frame!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 480.0f0, 240.0f0), 0.016f0)
+            begin_vstack!(u; gap = 6.0f0)
+            for v in instances(ControlVariant)
+                ui_icon_button!(u, widget_id(Int32(UInt8(v))), ICON_PLAY, "Go"; variant = v, control_size = SIZE_SM)
+            end
+            ui_icon_button!(u, widget_id("ib_xs"), ICON_SETTINGS; control_size = SIZE_XS)
+            ui_icon_button!(u, widget_id("ib_lg"), ICON_SAVE, "Save"; control_size = SIZE_LG)
+            end_container!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        _ib_frame!(ib_ui, ib_list)
+        _ib_frame!(ib_ui, ib_list)
+        @test (@allocated _ib_frame!(ib_ui, ib_list)) == 0
+        @test widget_rect(ib_ui, widget_id("ib_xs")).h == 24.0f0
+        @test widget_rect(ib_ui, widget_id("ib_lg")).h == 38.0f0
     end
 end
