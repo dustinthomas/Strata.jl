@@ -1,6 +1,7 @@
 build/
 scripts/sysimage_env/
 Manifest.toml
+!examples/web/element_viewer/Manifest.toml
 *.ppm
 *.png
 !docs/src/assets/**/*.png
