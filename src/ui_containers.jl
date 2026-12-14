@@ -626,16 +626,18 @@ Close the open [`begin_form!`](@ref) container (`0 B` allocation).
 end
 
 """
-    begin_form_row!(ui::UIContext, label::String; height = 0.0f0)
+    begin_form_row!(ui::UIContext, label::String; height = 0.0f0, label_align = ui.tokens.form_label_align)
 
 Open a labeled row inside [`begin_form!`](@ref). Must be closed with [`end_form_row!`](@ref).
 """
-function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0)::Nothing
+function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0,
+                         label_align::TextAlign = ui.tokens.form_label_align)::Nothing
     lw = ui.form_depth > Int32(0) ? (@inbounds ui.form_label_stack[ui.form_depth]) : 130.0f0
     begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = height)
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_LABEL; fixed_w = lw, min_w = lw, text_idx = tidx,
+        text_align = _pack_text_align(label_align),
         font_size = ui.theme.font_sm, color_text = ui.theme.text_muted
     ))
     return nothing
@@ -833,17 +835,19 @@ Replace `ui.tokens` with `tk` (`0 B` allocation).
 end
 
 """
-    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false)
+    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_START)
 
 Emit a text label leaf node (`0 B/frame`).
 """
 function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font_md,
                    color::ColorRGBA = ui.theme.text, weight::Float32 = 0.0f0,
-                   mono::Bool = false, bold::Bool = false)::Nothing
+                   mono::Bool = false, bold::Bool = false,
+                   text_align::TextAlign = TEXT_START)::Nothing
     tidx = push_str!(ui.layout, text)
     flags = (mono ? NODE_FLAG_MONO : 0x00) | (bold ? NODE_FLAG_BOLD : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_LABEL; flags = flags, weight = weight, text_idx = tidx, font_size = size_px, color_text = color
+        NODE_LABEL; flags = flags, text_align = _pack_text_align(text_align),
+        weight = weight, text_idx = tidx, font_size = size_px, color_text = color
     ))
     return nothing
 end
@@ -900,7 +904,8 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
                     bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, variant)[2],
                     bg_active::ColorRGBA = _resolve_button_colors(ui.theme, variant)[3],
                     border::ColorRGBA = _resolve_button_colors(ui.theme, variant)[4],
-                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, variant)[5]) : _resolve_button_colors(ui.theme, variant)[5])::Bool
+                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, variant)[5]) : _resolve_button_colors(ui.theme, variant)[5],
+                    text_align::TextAlign = ui.tokens.button_text_align)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -929,7 +934,8 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     rad = _resolve_control_metrics(ui.theme, size)[4]
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
-        NODE_BUTTON; flags = flags, id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
+        NODE_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = font_size,
         radius = rad, color_bg = fill, color_border = border, color_text = text_color
     ))

@@ -289,7 +289,7 @@ function _combobox_handle_keys!(ui::UIContext, st::ComboBoxState, sel::Int32)::I
 end
 
 """
-    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, options::Vector{String}, selected::Int32; placeholder = "Filter...", width = 220.0f0, height = 30.0f0, weight = 0.0f0) -> Int32
+    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, options::Vector{String}, selected::Int32; placeholder = "Filter...", width = 220.0f0, height = 30.0f0, weight = 0.0f0, text_align = TEXT_START) -> Int32
 
 Emit a searchable dropdown combobox backed by [`ComboBoxState`](@ref) and return the selected 1-based index (`0 B/frame`).
 
@@ -299,7 +299,8 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
                       options::Vector{String}, selected::Int32;
                       placeholder::String = "Filter...",
                       width::Float32 = 220.0f0, height::Float32 = 30.0f0,
-                      weight::Float32 = 0.0f0)::Int32
+                      weight::Float32 = 0.0f0,
+                      text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
     sel = n > 0 ? clamp(selected, Int32(1), Int32(n)) : Int32(0)
     sid = _scoped_id(ui, id)
@@ -337,7 +338,8 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
     th = ui.theme
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (st.is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, id = sid, min_w = width, min_h = height,
+        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
         color_bg = th.surface_alt, color_border = th.border,
         color_text = (st.is_open && st.filter.len == Int32(0)) ? th.text_muted : th.text

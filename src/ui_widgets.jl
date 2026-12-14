@@ -496,18 +496,21 @@ function _tb_context_menu!(ui::UIContext, id::WidgetID, tb::TextBuffer)::Bool
 end
 
 """
-    ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer; width = 200.0f0, height = 30.0f0, weight = 0.0f0, placeholder = "") -> Bool
+    ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer; width = 200.0f0, height = 30.0f0, weight = 0.0f0, placeholder = "", text_align = TEXT_START) -> Bool
 
 Emit a single-line editable text input backed by `tb`, returning `true` when the text changed (`0 B/frame`).
 """
 function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
                         placeholder::String = "", width::Float32 = 220.0f0,
-                        height::Float32 = 38.0f0, weight::Float32 = 0.0f0)::Bool
+                        height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                        text_align::TextAlign = TEXT_START)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = _hit_visible(ui, prev, mp)
+    clip_w = max(prev.w - 20.0f0, 0.0f0)
+    dx = _text_input_dx(ui.atlas, tb, clip_w, ui.theme.font_md, text_align.h)
 
     if hov
         ui.hot_id = sid
@@ -516,7 +519,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
             ui.active_id = sid
             ui.focus.focused_id = sid
             ui.focus.clicked_any_focusable = true
-            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0), ui.theme.font_md)
+            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
             if ui.input.mouse_triple_clicked
                 text_buffer_select_all!(tb)
                 tb.dragging_sel = false
@@ -535,7 +538,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     if !ui.input.mouse_down
         tb.dragging_sel = false
     elseif tb.dragging_sel
-        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0), ui.theme.font_md)
+        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
         text_buffer_move_cursor!(tb, cpos, true)
     end
 
@@ -568,7 +571,8 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     tbidx = push_text_buffer!(ui.layout, tb)
     th = ui.theme
     push_node!(ui.layout, _make_node(
-        NODE_TEXT_INPUT; flags = flags, id = sid, min_w = width, min_h = height,
+        NODE_TEXT_INPUT; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = pidx, tb_idx = tbidx, font_size = th.font_md,
         radius = th.radius_sm, color_bg = th.surface_alt, color_border = th.border,
         color_text = th.text
@@ -954,12 +958,13 @@ function _dropdown_open_step!(ui::UIContext, sid::WidgetID, prev::Rect, width::F
 end
 
 """
-    ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String}; width = 200.0f0, height = 36.0f0, weight = 0.0f0) -> Int32
+    ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String}; width = 200.0f0, height = 36.0f0, weight = 0.0f0, text_align = TEXT_START) -> Int32
 
 Emit a dropdown selector with `Z_POPUP` menu and return the selected 1-based index (`0 B/frame`).
 """
 function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String};
-                      width::Float32 = 200.0f0, height::Float32 = 36.0f0, weight::Float32 = 0.0f0)::Int32
+                      width::Float32 = 200.0f0, height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
+                      text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
@@ -1004,7 +1009,8 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
              (foc ? NODE_FLAG_FOCUSED : 0x00) |
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, id = sid, min_w = width, min_h = height,
+        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
         color_bg = th.surface_alt, color_border = th.border, color_text = th.text
     ))
@@ -1385,7 +1391,7 @@ end
 end
 
 """
-    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ...)
+    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ..., text_align = TEXT_CENTER)
 
 Emit a compact rounded status pill auto-sized to `text` (`0 B/frame`).
 """
@@ -1396,11 +1402,14 @@ function ui_badge!(ui::UIContext, text::String;
                    icon::IconKind = ICON_NONE,
                    color::ColorRGBA = _resolve_badge_colors(ui.theme, variant)[1],
                    text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, variant)[3]) : _resolve_badge_colors(ui.theme, variant)[3],
-                   size_px::Float32 = _resolve_badge_size_px(ui.theme, size))::Nothing
+                   size_px::Float32 = _resolve_badge_size_px(ui.theme, size),
+                   text_align::TextAlign = TEXT_CENTER)::Nothing
     bdr = _resolve_badge_colors(ui.theme, variant)[2]
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
-        NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START, min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
+        NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START,
+        text_align = _pack_text_align(text_align),
+        min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
         text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = size_px, radius = size_px * 0.75f0,
         color_bg = color, color_border = bdr, color_text = text_color
     ))
@@ -1525,7 +1534,7 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
 end
 
 """
-    ui_text_wrapped!(ui::UIContext, text::String; size_px = ui.theme.font_sm, color = ui.theme.text, width = 240.0f0, max_lines = 0, weight = 0.0f0)
+    ui_text_wrapped!(ui::UIContext, text::String; size_px = ui.theme.font_sm, color = ui.theme.text, width = 240.0f0, max_lines = 0, weight = 0.0f0, text_align = TEXT_TOP_START)
 
 Emit greedy word-wrapped SDF text (`0 B/frame`, zero substring allocation).
 """
@@ -1534,10 +1543,12 @@ function ui_text_wrapped!(ui::UIContext, text::String;
                           color::ColorRGBA = ui.theme.text,
                           width::Float32 = 240.0f0,
                           max_lines::Int = 0,
-                          weight::Float32 = 0.0f0)::Nothing
+                          weight::Float32 = 0.0f0,
+                          text_align::TextAlign = TEXT_TOP_START)::Nothing
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
-        NODE_TEXT_WRAPPED; min_w = max(width, 40.0f0), weight = weight,
+        NODE_TEXT_WRAPPED; text_align = _pack_text_align(text_align),
+        min_w = max(width, 40.0f0), weight = weight,
         text_idx = tidx, font_size = size_px, aux = Float32(max_lines), color_text = color
     ))
     return nothing

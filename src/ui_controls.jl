@@ -222,7 +222,8 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
                          size::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[1],
                          min_w::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[2],
                          height::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[3],
-                         weight::Float32 = 0.0f0)::Bool
+                         weight::Float32 = 0.0f0,
+                         text_align::TextAlign = ui.tokens.button_text_align)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -251,7 +252,8 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
     fill = pressed ? bg_act : (hov ? bg_hov : bg)
     rad = _resolve_icon_button_metrics(th, control_size)[4]
     push_node!(ui.layout, _make_node(
-        NODE_ICON_BUTTON; flags = flags, id = sid, min_w = min_w, min_h = height,
+        NODE_ICON_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = min_w, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)),
         font_size = size, radius = rad,
         color_bg = fill, color_border = bdr, color_text = txt

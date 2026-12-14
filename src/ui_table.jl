@@ -420,13 +420,17 @@ end
 
 function _push_table_cell!(ui::UIContext, txt::String, col::TableColumn, cw::Float32,
                            size_px::Float32, color::ColorRGBA;
-                           tip_id::WidgetID = WIDGET_ID_NONE)::Nothing
+                           tip_id::WidgetID = WIDGET_ID_NONE,
+                           text_align::Union{Nothing, TextAlign} = nothing)::Nothing
     tidx = push_str!(ui.layout, txt)
     flags = NODE_FLAG_ELLIPSIS | (col.mono ? NODE_FLAG_MONO : 0x00)
     fw = col.weight > 0.0f0 ? 0.0f0 : cw
+    eff_ta = text_align === nothing ? TextAlign(_align_to_text_align_h(col.align), TEXT_VALIGN_CENTER) : text_align
+    eff_align = text_align === nothing ? col.align : ALIGN_START
     push_node!(ui.layout, _make_node(
-        NODE_LABEL; id = tip_id, align = col.align, flags = flags, min_w = cw,
-        fixed_w = fw, weight = col.weight, text_idx = tidx,
+        NODE_LABEL; id = tip_id, align = eff_align, flags = flags,
+        text_align = _pack_text_align(eff_ta),
+        min_w = cw, fixed_w = fw, weight = col.weight, text_idx = tidx,
         font_size = size_px, color_text = color
     ))
     return nothing
@@ -800,19 +804,21 @@ end
 
 function _table_cell_step!(ui::UIContext, st::TableState, row_idx::Int, ci::Int,
                            txt::String, col::TableColumn, cw::Float32, row_h::Float32,
-                           font_size::Float32, cell_col::ColorRGBA, editable::Bool)::Nothing
+                           font_size::Float32, cell_col::ColorRGBA, editable::Bool,
+                           text_align::Union{Nothing, TextAlign} = nothing)::Nothing
     if editable && row_idx >= 1 && Int(st.editing_row) == row_idx && st.editing_col == Int32(ci)
         ed_id = widget_id("tbl_edit", widget_id(Int32(ci)))
-        ui_text_input!(ui, ed_id, st.edit_buf; width = cw, height = max(row_h - 4.0f0, 22.0f0))
+        ta = text_align === nothing ? TextAlign(_align_to_text_align_h(col.align), TEXT_VALIGN_CENTER) : text_align
+        ui_text_input!(ui, ed_id, st.edit_buf; width = cw, height = max(row_h - 4.0f0, 22.0f0), text_align = ta)
     else
         tip_id = _scoped_id(ui, widget_id("tbl_tip", widget_id(Int32(ci))))
-        _push_table_cell!(ui, txt, col, cw, font_size, cell_col; tip_id = tip_id)
+        _push_table_cell!(ui, txt, col, cw, font_size, cell_col; tip_id = tip_id, text_align = text_align)
     end
     return nothing
 end
 
 """
-    table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int, cells::Vector{String}, cols::Vector{TableColumn}; row_h = 28.0f0, font_size = 14.0f0, editable = false) -> Bool
+    table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int, cells::Vector{String}, cols::Vector{TableColumn}; row_h = 28.0f0, font_size = 14.0f0, editable = false, text_align = nothing) -> Bool
 
 Emit a single virtualized table row at `row_idx` with multi-select (`Shift`/`Ctrl`), ellipsis truncation + tooltip,
 and optional double-click inline cell editing, returning `true` when clicked (`0 B/frame`).
@@ -820,7 +826,8 @@ and optional double-click inline cell editing, returning `true` when clicked (`0
 function table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int,
                     cells::Vector{String}, cols::Vector{TableColumn};
                     row_h::Float32 = 28.0f0, font_size::Float32 = 14.0f0,
-                    editable::Bool = false)::Bool
+                    editable::Bool = false,
+                    text_align::Union{Nothing, TextAlign} = nothing)::Bool
     _table_push_id_u64!(ui, reinterpret(UInt64, Int64(row_idx)))
     _table_verify_editing_row!(ui, st, row_idx, cells, editable)
     sid = _scoped_id(ui, id)
@@ -871,7 +878,7 @@ function table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int,
         txt = cells[ci]
         cell_col = selected ? th.text : (col.mono ? th.accent_hover : th.text)
         cw = ci <= length(st.col_widths) ? st.col_widths[ci] : col.width
-        _table_cell_step!(ui, st, row_idx, ci, txt, col, cw, row_h, font_size, cell_col, editable)
+        _table_cell_step!(ui, st, row_idx, ci, txt, col, cw, row_h, font_size, cell_col, editable, text_align)
         if hov && mp.x >= hx && mp.x <= hx + cw && measure_text_width(ui.atlas, txt, font_size; mono = col.mono) > cw
             ui_tooltip!(ui, widget_id("tbl_tip", widget_id(Int32(ci))), txt)
         end

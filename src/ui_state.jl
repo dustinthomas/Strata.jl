@@ -410,10 +410,82 @@ function theme_from_seed(accent::ColorRGBA; dark::Bool = true, compact::Bool = f
     return with_theme(base; accent = accent, accent_hover = hov, accent_active = act, border_focus = foc)
 end
 
+@enum TextAlignH::UInt8 begin
+    TEXT_ALIGN_START  = 0x00
+    TEXT_ALIGN_CENTER = 0x01
+    TEXT_ALIGN_END    = 0x02
+    # 0x03 reserved for future TEXT_ALIGN_JUSTIFY
+end
+"""
+    TextAlignH
+    TEXT_ALIGN_START
+    TEXT_ALIGN_CENTER
+    TEXT_ALIGN_END
+
+Horizontal text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignH, TEXT_ALIGN_START, TEXT_ALIGN_CENTER, TEXT_ALIGN_END
+
+@enum TextAlignV::UInt8 begin
+    TEXT_VALIGN_TOP    = 0x00
+    TEXT_VALIGN_CENTER = 0x01
+    TEXT_VALIGN_BOTTOM = 0x02
+    # 0x03 reserved for future TEXT_VALIGN_BASELINE
+end
+"""
+    TextAlignV
+    TEXT_VALIGN_TOP
+    TEXT_VALIGN_CENTER
+    TEXT_VALIGN_BOTTOM
+
+Vertical text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignV, TEXT_VALIGN_TOP, TEXT_VALIGN_CENTER, TEXT_VALIGN_BOTTOM
+
+"""
+    TextAlign(h::TextAlignH, v::TextAlignV = TEXT_VALIGN_CENTER)
+
+Concrete 2-byte `isbits` per-element text alignment combining horizontal [`TextAlignH`](@ref) and vertical [`TextAlignV`](@ref).
+"""
+struct TextAlign
+    h::TextAlignH
+    v::TextAlignV
+end
+@inline TextAlign(h::TextAlignH) = TextAlign(h, TEXT_VALIGN_CENTER)
+
+"""
+    TEXT_START
+    TEXT_CENTER
+    TEXT_END
+    TEXT_TOP_START
+    TEXT_TOP_CENTER
+    TEXT_TOP_END
+    TEXT_BOTTOM_START
+    TEXT_BOTTOM_CENTER
+    TEXT_BOTTOM_END
+
+Convenience [`TextAlign`](@ref) constants for common horizontal/vertical text alignments.
+"""
+const TEXT_START         = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_CENTER)
+const TEXT_CENTER        = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_CENTER)
+const TEXT_END           = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_CENTER)
+const TEXT_TOP_START     = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_TOP)
+const TEXT_TOP_CENTER    = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_TOP)
+const TEXT_TOP_END       = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_TOP)
+const TEXT_BOTTOM_START  = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_CENTER = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_END    = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_BOTTOM)
+
+@inline _pack_text_align(ta::TextAlign)::UInt8 = UInt8(ta.h) | (UInt8(ta.v) << 0x02)
+@inline _unpack_text_align_h(b::UInt8)::TextAlignH = TextAlignH(b & 0x03)
+@inline _unpack_text_align_v(b::UInt8)::TextAlignV = TextAlignV((b >> 0x02) & 0x03)
+@inline _align_to_text_align_h(a::Align)::TextAlignH =
+    a == ALIGN_END ? TEXT_ALIGN_END : (a == ALIGN_CENTER ? TEXT_ALIGN_CENTER : TEXT_ALIGN_START)
+
 """
     ThemeTokens
 
-Concrete `isbits` design tokens (spacing, radius, and focus-ring scalars) paired with [`Theme`](@ref) on [`UIContext`](@ref).
+Concrete `isbits` design tokens (spacing, radius, focus-ring, and alignment defaults) paired with [`Theme`](@ref) on [`UIContext`](@ref).
 Construct via [`theme_tokens`](@ref) and apply via [`set_tokens!`](@ref) or [`set_theme!`](@ref).
 """
 struct ThemeTokens
@@ -423,6 +495,8 @@ struct ThemeTokens
     space_lg::Float32
     radius_lg::Float32
     focus_ring_width::Float32
+    button_text_align::TextAlign
+    form_label_align::TextAlign
 end
 
 """
@@ -437,7 +511,9 @@ Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
         8.0f0,
         14.0f0,
         max(th.radius_md * 1.25f0, th.radius_md),
-        max(th.border_width + 0.9f0, 2.4f0)
+        max(th.border_width + 0.9f0, 2.4f0),
+        TEXT_CENTER,
+        TEXT_START
     )
 end
 

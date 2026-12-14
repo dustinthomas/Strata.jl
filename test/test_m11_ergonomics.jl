@@ -729,4 +729,118 @@ end
         @test r_no_icon.h == 28.0f0
         @test r_icon.w > r_no_icon.w
     end
+
+    @testset "P1-D: Per-Element TextAlign Across Widgets & Zero-Alloc" begin
+        @test isbitstype(TextAlign) && sizeof(TextAlign) == 2
+        @test isbitstype(TextAlignH) && sizeof(TextAlignH) == 1
+        @test isbitstype(TextAlignV) && sizeof(TextAlignV) == 1
+
+        ta_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        ta_inp = InputState()
+        ta_ui = UIContext(ta_atlas, ta_inp)
+        ta_list = DrawList(4096)
+
+        # Helper to find min/max glyph x,y in a DrawList
+        function _glyph_bounds(l::DrawList)
+            x0 = Inf32; y0 = Inf32; x1 = -Inf32; y1 = -Inf32; cnt = 0
+            @inbounds for i in 1:Int(l.count)
+                c = l.commands[i]
+                if c.kind == Strata.CMD_SDF_GLYPH
+                    cnt += 1
+                    x0 = min(x0, c.p0); y0 = min(y0, c.p1)
+                    x1 = max(x1, c.p0 + c.p2); y1 = max(y1, c.p1 + c.p3)
+                end
+            end
+            return (cnt, x0, y0, x1, y1)
+        end
+
+        # All 9 H x V combinations on ui_button! verify monotonic glyph coordinates
+        xs = Float32[]
+        ys = Float32[]
+        for v in (TEXT_VALIGN_TOP, TEXT_VALIGN_CENTER, TEXT_VALIGN_BOTTOM)
+            for h in (TEXT_ALIGN_START, TEXT_ALIGN_CENTER, TEXT_ALIGN_END)
+                ta = TextAlign(h, v)
+                reset!(ta_list)
+                begin_frame!(ta_ui, Rect(0.0f0, 0.0f0, 220.0f0, 60.0f0), 0.016f0)
+                ui_button!(ta_ui, widget_id("ta_btn"), "Hi"; min_w = 220.0f0, height = 60.0f0, icon = ICON_PLAY, text_align = ta)
+                end_frame!(ta_ui, ta_list)
+                cnt, gx0, gy0, _, _ = _glyph_bounds(ta_list)
+                @test cnt >= 2
+                v == TEXT_VALIGN_TOP && push!(xs, gx0)
+                h == TEXT_ALIGN_START && push!(ys, gy0)
+            end
+        end
+        @test xs[1] < xs[2] < xs[3]
+        @test ys[1] < ys[2] < ys[3]
+
+        # ui_text_input! right-aligned click-to-cursor and caret offset + overflow fallback
+        tb_ta = TextBuffer("ABCD")
+        function _ti_frame!(u::UIContext, l::DrawList, buf::TextBuffer, ta::TextAlign)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 240.0f0, 44.0f0), 0.016f0)
+            ui_text_input!(u, widget_id("ta_ti"), buf; width = 240.0f0, height = 44.0f0, text_align = ta)
+            end_frame!(u, l)
+        end
+        _ti_frame!(ta_ui, ta_list, tb_ta, TEXT_END)
+        _, ex0, _, _, _ = _glyph_bounds(ta_list)
+        _ti_frame!(ta_ui, ta_list, tb_ta, TEXT_START)
+        _, sx0, _, _, _ = _glyph_bounds(ta_list)
+        @test ex0 > sx0 + 40.0f0
+
+        # Click near start of box in TEXT_END -> cursor moves to 0 (not end)
+        ta_inp.mouse_x = 12.0f0; ta_inp.mouse_y = 20.0f0; ta_inp.mouse_clicked = true
+        _ti_frame!(ta_ui, ta_list, tb_ta, TEXT_END)
+        ta_inp.mouse_clicked = false
+        @test tb_ta.cursor == Int32(0)
+
+        # Click near right edge in TEXT_END -> cursor moves to end (4)
+        ta_inp.mouse_x = 228.0f0; ta_inp.mouse_y = 20.0f0; ta_inp.mouse_clicked = true
+        _ti_frame!(ta_ui, ta_list, tb_ta, TEXT_END)
+        ta_inp.mouse_clicked = false
+        @test tb_ta.cursor == Int32(4)
+
+        # Overflow falls back to START (dx == 0)
+        tb_long = TextBuffer("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        _ti_frame!(ta_ui, ta_list, tb_long, TEXT_END)
+        _, ox0, _, _, _ = _glyph_bounds(ta_list)
+        _ti_frame!(ta_ui, ta_list, tb_long, TEXT_START)
+        _, oxs, _, _, _ = _glyph_bounds(ta_list)
+        @test isapprox(ox0, oxs; atol = 0.5f0)
+
+        # All widgets with text_align at 0 B
+        cb_st = ComboBoxState()
+        dd_opts = ["Alpha", "Beta", "Gamma"]
+        ta_cols = [TableColumn("K"; width = 100.0f0, align = ALIGN_END), TableColumn("V"; width = 100.0f0, align = ALIGN_CENTER)]
+        ta_row = ["100", "OK"]
+        ta_tst = TableState()
+        function _all_ta_frame!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 600.0f0, 480.0f0), 0.016f0)
+            begin_vstack!(u; gap = 4.0f0)
+            ui_label!(u, "Centered"; weight = 1.0f0, text_align = TEXT_CENTER)
+            ui_text_wrapped!(u, "Wrapped right aligned text"; width = 220.0f0, text_align = TEXT_END)
+            ui_button!(u, widget_id("ta_b2"), "Go"; icon = ICON_PLAY, text_align = TEXT_END)
+            ui_icon_button!(u, widget_id("ta_ib2"), ICON_SAVE, "Save"; min_w = 140.0f0, text_align = TEXT_END)
+            ui_badge!(u, "Tag"; icon = ICON_CHECK, text_align = TEXT_START)
+            ui_text_input!(u, widget_id("ta_ti2"), tb_ta; text_align = TEXT_CENTER)
+            ui_dropdown!(u, widget_id("ta_dd"), Int32(1), dd_opts; text_align = TEXT_END)
+            ui_combobox!(u, widget_id("ta_cb"), cb_st, dd_opts, Int32(1); text_align = TEXT_CENTER)
+            begin_form!(u; label_width = 110.0f0)
+            begin_form_row!(u, "Port:"; label_align = TEXT_END)
+            ui_label!(u, "8080")
+            end_form_row!(u)
+            end_form!(u)
+            vis = begin_table!(u, widget_id("ta_tbl"), ta_tst, ta_cols, 1; height = 70.0f0)
+            for r in vis
+                table_row!(u, widget_id("ta_tbl"), ta_tst, r, ta_row, ta_cols; text_align = TEXT_END)
+            end
+            end_table!(u, 1, vis)
+            end_container!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        _all_ta_frame!(ta_ui, ta_list)
+        _all_ta_frame!(ta_ui, ta_list)
+        @test (@allocated _all_ta_frame!(ta_ui, ta_list)) == 0
+    end
 end
