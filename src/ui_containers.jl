@@ -689,7 +689,15 @@ function push_style!(ui::UIContext;
             ui.style_stack[k] = ui.theme
         end
     end
+    if d > length(ui.tokens_stack)
+        old = length(ui.tokens_stack)
+        resize!(ui.tokens_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.tokens_stack)
+            ui.tokens_stack[k] = ui.tokens
+        end
+    end
     @inbounds ui.style_stack[d] = ui.theme
+    @inbounds ui.tokens_stack[d] = ui.tokens
     ui.style_depth = Int32(d)
     ui.theme = Theme(
         bg, surface, surface_alt, border, border_focus,
@@ -703,25 +711,124 @@ function push_style!(ui::UIContext;
 end
 
 """
+    push_theme!(ui::UIContext, th::Theme)
+
+Push the current [`Theme`](@ref) and [`ThemeTokens`](@ref) onto `ui`'s style stack and activate `th` with `theme_tokens(th)`.
+Must be paired with [`pop_style!`](@ref) (`0 B` steady-state allocation).
+"""
+function push_theme!(ui::UIContext, th::Theme)::Nothing
+    d = Int(ui.style_depth) + 1
+    if d > length(ui.style_stack)
+        old = length(ui.style_stack)
+        resize!(ui.style_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.style_stack)
+            ui.style_stack[k] = ui.theme
+        end
+    end
+    if d > length(ui.tokens_stack)
+        old = length(ui.tokens_stack)
+        resize!(ui.tokens_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.tokens_stack)
+            ui.tokens_stack[k] = ui.tokens
+        end
+    end
+    @inbounds ui.style_stack[d] = ui.theme
+    @inbounds ui.tokens_stack[d] = ui.tokens
+    ui.style_depth = Int32(d)
+    ui.theme = th
+    ui.tokens = theme_tokens(th)
+    return nothing
+end
+
+"""
     pop_style!(ui::UIContext)
 
-Restore the previous [`Theme`](@ref) pushed by [`push_style!`](@ref) (`0 B` allocation).
+Restore the previous [`Theme`](@ref) and [`ThemeTokens`](@ref) pushed by [`push_style!`](@ref) or [`push_theme!`](@ref) (`0 B` allocation).
 """
 function pop_style!(ui::UIContext)::Nothing
     if ui.style_depth > Int32(0)
         @inbounds ui.theme = ui.style_stack[ui.style_depth]
+        @inbounds ui.tokens = ui.tokens_stack[ui.style_depth]
         ui.style_depth -= Int32(1)
     end
     return nothing
 end
 
 """
+    with_style!(f::F, ui::UIContext; kwargs...) where {F}
+    with_style!(f::F, ui::UIContext, overrides::NamedTuple) where {F}
+
+Execute `f()` with temporary [`Theme`](@ref) overrides via [`push_style!`](@ref),
+guaranteed to restore via [`pop_style!`](@ref) even on early return.
+The `NamedTuple` form (`with_style!(ui, (accent = ...,)) do ... end`) allocates `0 B` even when nested.
+For closures that mutate local variables (`hits += 1`), prefer [`@with_style`](@ref) or [`push_style!`](@ref)/[`pop_style!`](@ref) to avoid `Core.Box` allocations.
+"""
+@inline function with_style!(f::F, ui::UIContext; kwargs...) where {F}
+    push_style!(ui; kwargs...)
+    try
+        return f()
+    finally
+        pop_style!(ui)
+    end
+end
+
+@inline function with_style!(f::F, ui::UIContext, overrides::NamedTuple) where {F}
+    push_style!(ui; overrides...)
+    try
+        return f()
+    finally
+        pop_style!(ui)
+    end
+end
+
+"""
+    @with_style ui key=val ... body
+
+Execute `body` with temporary [`Theme`](@ref) overrides via [`push_style!`](@ref) and [`pop_style!`](@ref)
+in a `try ... finally` block without creating a closure (`0 B` even with nested blocks, mutated locals, and early `return`).
+"""
+macro with_style(ui, args...)
+    isempty(args) && error("@with_style requires a body expression")
+    blk = args[end]
+    kws = args[1:(end - 1)]
+    kw_exprs = Expr[]
+    for kw in kws
+        if kw isa Expr && (kw.head === :(=) || kw.head === :kw) && kw.args[1] isa Symbol
+            push!(kw_exprs, Expr(:kw, kw.args[1], esc(kw.args[2])))
+        else
+            error("@with_style expects `key = value` overrides before the body, got: $kw")
+        end
+    end
+    u_sym = gensym(:ui)
+    return quote
+        local $u_sym = $(esc(ui))
+        push_style!($u_sym; $(kw_exprs...))
+        try
+            $(esc(blk))
+        finally
+            pop_style!($u_sym)
+        end
+    end
+end
+
+"""
     set_theme!(ui::UIContext, th::Theme)
 
-Replace `ui.theme` with `th` (`0 B` allocation).
+Replace `ui.theme` with `th` and update `ui.tokens` via [`theme_tokens`](@ref) (`0 B` allocation).
 """
 @inline function set_theme!(ui::UIContext, th::Theme)::Nothing
     ui.theme = th
+    ui.tokens = theme_tokens(th)
+    return nothing
+end
+
+"""
+    set_tokens!(ui::UIContext, tk::ThemeTokens)
+
+Replace `ui.tokens` with `tk` (`0 B` allocation).
+"""
+@inline function set_tokens!(ui::UIContext, tk::ThemeTokens)::Nothing
+    ui.tokens = tk
     return nothing
 end
 

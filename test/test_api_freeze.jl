@@ -165,4 +165,17 @@ using Strata
     @test Integer(Strata.CMD_SCROLL_HINT) == 0x16
     @test Strata.SCROLL_HINT_BEGIN == 0x01
     @test Strata.SCROLL_HINT_END == 0x02
+
+    # P1-A styling enums, presets, tokens, and scoped style API
+    for n in (
+        :ControlVariant, :VARIANT_PRIMARY, :VARIANT_SECONDARY, :VARIANT_OUTLINE,
+        :VARIANT_GHOST, :VARIANT_DESTRUCTIVE, :VARIANT_SUBTLE, :VARIANT_GLASS,
+        :ControlSize, :SIZE_XS, :SIZE_SM, :SIZE_MD, :SIZE_LG,
+        :ThemeTokens, :theme_tokens, :set_tokens!,
+        :starship_theme, :theme_from_seed, :push_theme!, :with_style!, Symbol("@with_style"),
+    )
+        @test n in public_names
+        @test Base.isexported(Strata, n)
+        @test isdefined(pin, n)
+    end
 end

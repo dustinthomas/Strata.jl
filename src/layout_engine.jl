@@ -727,6 +727,8 @@ mutable struct UIContext
     ime_owner::WidgetID
     caret_rect::Rect
     caret_focused::Bool
+    tokens::ThemeTokens
+    tokens_stack::Vector{ThemeTokens}
 end
 
 function UIContext(
@@ -744,6 +746,7 @@ function UIContext(
     ui_scale::Float32, drag::DragPayload, drag_preview::String,
     time_s::Float64, tab_closed_idx::Int32, tab_swap_from::Int32, tab_swap_to::Int32
 )
+    tk = theme_tokens(theme)
     return UIContext(
         atlas, input, theme, layout, store, focus, overlays,
         id_stack, id_depth, input_clip_stack, input_clip_depth,
@@ -753,12 +756,14 @@ function UIContext(
         animating, tooltip_hover_id, tooltip_hover_s, ui_scale, drag, drag_preview,
         time_s, tab_closed_idx, tab_swap_from, tab_swap_to,
         zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
-        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false,
+        tk, fill(tk, max(length(style_stack), 16))
     )
 end
 
 function UIContext(atlas::SDFFontAtlas, input::InputState;
                    theme::Theme = default_theme(), node_cap::Int = 512)
+    tk = theme_tokens(theme)
     ui = UIContext(
         atlas, input, theme,
         LayoutBuffer(node_cap, node_cap, 64),
@@ -779,7 +784,8 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         _empty_drag_payload(), "",
         0.0, Int32(0), Int32(0), Int32(0),
         zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
-        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false,
+        tk, fill(tk, 16)
     )
     _ui_frame_req_reset!(ui)
     return ui
