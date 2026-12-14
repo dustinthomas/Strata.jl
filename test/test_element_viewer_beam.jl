@@ -383,4 +383,101 @@ end
             shm_close!(host)
         end
     end
+
+    @testset "CR2 Blocking 1: Supervised PID binding & restart state reset" begin
+        host, worker = shm_create_inmemory(_TestElementViewerBeam.beam_shm_spec())
+        try
+            self_pid = Int32(getpid())
+            wp = ShmWorkerProcess(""; pid = self_pid)
+            st = _TestElementViewerBeam.ElementViewerBeamState(host; owns_host = false)
+            st.worker_proc = wp
+
+            # Live slot published for gen = st.cmd_gen by PID = self_pid
+            snap = _TestElementViewerBeam.BeamSnapshotStats(
+                Int32(29), 20.0, st.cmd_gen, Int32(100), Int32(30), 0.30,
+                1.10, 0.45, 1.46, Int32(2), Int32(2), 5.0, 100.0, 50_000.0, 300.0, false,
+            )
+            _TestElementViewerBeam.beam_write_stats!(worker, snap)
+            shm_writer_set_meta!(worker, 100.0, Int64(1), Int32(2), Int32(0))
+            shm_publish!(worker)
+            shm_worker_heartbeat!(worker, SHM_STATUS_READY)
+            _TestElementViewerBeam.beam_poll_worker!(st)
+            @test st.worker_alive == true
+            @test st.has_matching_data == true
+            @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER LIVE"
+
+            # 0 B/frame steady-state with live supervised worker_proc
+            inp = InputState()
+            ui = UIContext(empty_sdf_atlas(), inp)
+            list = DrawList(16384)
+            _TestElementViewerBeam.beam_set_tab!(st, _TestElementViewerBeam.BEAM_TAB_BEAM)
+            function _sb_sup!(l, s, u)
+                _TestElementViewerBeam.step_element_viewer_beam!(s, u.input, 0.016f0, 1440.0f0, 900.0f0)
+                _TestElementViewerBeam.build_element_viewer_beam_frame!(l, s, u, 1440.0f0, 900.0f0)
+                return Int(l.count)
+            end
+            for _ in 1:3; _sb_sup!(list, st, ui); end
+            @test (@allocated _sb_sup!(list, st, ui)) == 0
+
+            # Simulate worker PID change/death while heartbeat timestamp is still fresh
+            wp.pid = Int32(999_999) # dead/mismatched supervised PID, fresh SHM heartbeat from old PID
+            _TestElementViewerBeam.beam_poll_worker!(st)
+            @test !st.worker_alive
+            @test !st.has_matching_data
+            @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER STALLED / GONE"
+
+            # Simulate restart reset + successor PID heartbeating BEFORE publishing a new slot
+            st.frames_received = Int64(0)
+            st.last_stats = _TestElementViewerBeam.BeamSnapshotStats()
+            st.cmd_gen += Int32(1)
+            wp.pid = self_pid
+            shm_worker_heartbeat!(worker, SHM_STATUS_READY)
+            _TestElementViewerBeam.beam_poll_worker!(st)
+            @test st.worker_alive == true
+            @test !st.has_matching_data
+            @test _TestElementViewerBeam.beam_worker_badge(st)[1] == "WORKER SYNC"
+        finally
+            shm_close!(worker)
+            shm_close!(host)
+        end
+    end
+
+    @testset "CR2 Blocking 2: Stale SHM PID parsing, /proc & EPERM-safe liveness, mock cleanup" begin
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_evb_12345") == Int32(12345)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_wb_123") == Int32(0)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_evb_custom") == Int32(0)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_evb_12abc") == Int32(0)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_evb_") == Int32(0)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("strata_evb_0") == Int32(0)
+        @test _TestElementViewerBeam._beam_parse_stale_shm_pid("../strata_evb_12") == Int32(0)
+
+        self_pid = Int32(getpid())
+        @test _TestElementViewerBeam._beam_pid_is_alive(self_pid) == true
+        @test _TestElementViewerBeam._beam_pid_is_alive(Int32(1)) == true # init / EPERM foreign-user PID
+        @test _TestElementViewerBeam._beam_pid_is_alive(Int32(0)) == false
+        @test _TestElementViewerBeam._beam_pid_is_alive(Int32(-1)) == false
+
+        # Definitely-dead reaped child process
+        if Sys.isunix()
+            proc = run(`sh -c "exit 0"`; wait = false)
+            dead_pid = Int32(getpid(proc))
+            wait(proc)
+            @test _TestElementViewerBeam._beam_pid_is_alive(dead_pid) == false
+        end
+
+        # Mock cleanup in mktempdir (never touches real /dev/shm)
+        mktempdir() do td
+            touch(joinpath(td, "strata_evb_" * string(self_pid)))
+            touch(joinpath(td, "strata_evb_1"))
+            touch(joinpath(td, "strata_evb_99999"))
+            touch(joinpath(td, "strata_evb_custom"))
+            touch(joinpath(td, "strata_wb_99999"))
+            unlinked = String[]
+            alive_fn = pid -> (pid == Int32(1) || pid == self_pid)
+            unlink_fn = name -> (push!(unlinked, name); Cint(0))
+            n = _TestElementViewerBeam._beam_cleanup_stale_shm_in!(td, alive_fn, unlink_fn, self_pid)
+            @test n == 1
+            @test unlinked == ["/strata_evb_99999"]
+        end
+    end
 end
