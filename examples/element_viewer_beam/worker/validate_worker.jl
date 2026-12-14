@@ -1,9 +1,16 @@
 # Worker-side Physics Validation Script (NeXLCore Liljequist1989 + JoyLuo).
-# Validates:
-#   1. C (Z=6), Al (Z=13), Cu (Z=29), Au (Z=79) at 20 keV:
-#      Kanaya-Okayama R_KO vs NeXLCore simulated depth & backscatter coefficient eta.
-#   2. 20 keV electron in Air (78% N / 22% O, rho = 0.001204 g/cm^3):
-#      CASINO 2.48 reference ~6.25 mm (6,256,136 nm) max penetration depth.
+# Validates against stated tolerances and exits non-zero (exit 1) on any failure:
+#   1. C (Z=6), Al (Z=13), Cu (Z=29), Au (Z=79) at 20 keV (N = 2000 each):
+#      - Monotonic backscatter: eta(C) < eta(Al) < eta(Cu) < eta(Au)
+#      - Backscatter coefficient eta vs experimental/CASINO reference:
+#          C: 0.06 +/- 0.025, Al: 0.15 +/- 0.03, Cu: 0.30 +/- 0.04, Au: 0.50 +/- 0.05
+#      - Penetration depth vs Kanaya-Okayama R_KO:
+#          0.40 * R_KO <= p95_z <= 1.15 * R_KO and 0.60 * R_KO <= max_z <= 1.25 * R_KO
+#   2. 20 keV electron in Air (78% N / 22% O, rho = 0.001204 g/cm^3, N = 1000):
+#      - Practical-range proxy: 95th-percentile penetration depth (p95_z) compared
+#        like-for-like against CASINO v2.48 (~6.25 mm, 200-electron plot max)
+#        within +/- 15% ([5.31, 7.19] mm). `max_z` of 1000 electrons is also printed
+#        (extreme tail is expectedly larger than CASINO's 200-electron plot max).
 #
 # Usage:
 #   julia --startup-file=no --project=examples/element_viewer_beam/worker \
@@ -11,6 +18,7 @@
 
 using NeXLCore
 using Printf
+using Random
 using Statistics
 
 include(joinpath(@__DIR__, "..", "beam_elements.jl"))
@@ -62,27 +70,56 @@ function _sim_material(mat::Material, r_ko_um::Float64, energy_kev::Float64, n_e
     )
 end
 
+function _check!(counts::Vector{Int}, ok::Bool, label::String, detail::String)
+    if ok
+        counts[1] += 1
+        @printf("  [PASS] %-36s %s\n", label, detail)
+    else
+        counts[2] += 1
+        @printf("  [FAIL] %-36s %s\n", label, detail)
+    end
+end
+
 function main()
+    Random.seed!(42)
+    counts = [0, 0] # [pass, fail]
+
     println("=== NeXLCore Worker Validation (Liljequist1989 + JoyLuo @ 20 keV) ===")
     @printf("%-4s %8s %10s %10s %10s %10s %8s %8s\n",
             "Elem", "rho", "R_KO(um)", "mean_z", "p95_z", "max_z", "eta", "ref_eta")
     targets = [
-        (6,  "C",  0.06),
-        (13, "Al", 0.15),
-        (29, "Cu", 0.30),
-        (79, "Au", 0.50),
+        (6,  "C",  0.06, 0.025),
+        (13, "Al", 0.15, 0.030),
+        (29, "Cu", 0.30, 0.040),
+        (79, "Au", 0.50, 0.050),
     ]
-    for (z, sym, ref_eta) in targets
+    etas = Float64[]
+    for (z, sym, ref_eta, eta_tol) in targets
         d = BEAM_ELEMENT_DATA[z]
         elm = NeXLCore.elements[z]
         mat = NeXLCore.Material(sym, Dict(elm => 1.0), Dict(elm => d.atomic_mass),
                                 Dict{Symbol, Any}(:Density => d.density_g_cm3))
         r_ko = beam_kanaya_okayama_um(d, 20.0)
         res = _sim_material(mat, r_ko, 20.0, 2000)
+        push!(etas, res.eta)
         @printf("%-4s %8.3f %10.3f %10.3f %10.3f %10.3f %8.3f %8.2f\n",
                 sym, d.density_g_cm3, r_ko, res.mean_depth_um, res.p95_depth_um,
                 res.max_depth_um, res.eta, ref_eta)
+
+        _check!(counts, abs(res.eta - ref_eta) <= eta_tol,
+                "$(sym) eta @ 20 keV",
+                @sprintf("eta=%.3f vs %.2f +/- %.3f", res.eta, ref_eta, eta_tol))
+        _check!(counts, 0.40 * r_ko <= res.p95_depth_um <= 1.15 * r_ko,
+                "$(sym) p95_z vs R_KO",
+                @sprintf("p95_z=%.3f um vs [%.3f, %.3f] um", res.p95_depth_um, 0.40 * r_ko, 1.15 * r_ko))
+        _check!(counts, 0.60 * r_ko <= res.max_depth_um <= 1.25 * r_ko,
+                "$(sym) max_z vs R_KO",
+                @sprintf("max_z=%.3f um vs [%.3f, %.3f] um", res.max_depth_um, 0.60 * r_ko, 1.25 * r_ko))
     end
+
+    _check!(counts, etas[1] < etas[2] < etas[3] < etas[4],
+            "eta monotonic C < Al < Cu < Au",
+            @sprintf("%.3f < %.3f < %.3f < %.3f", etas[1], etas[2], etas[3], etas[4]))
 
     # Air benchmark: 78% N / 22% O, rho = 0.001204 g/cm^3, 20 keV (CASINO 2.48 ref ~6.25 mm)
     air_mat = NeXLCore.Material(
@@ -92,14 +129,27 @@ function main()
              NeXLCore.elements[8] => BEAM_ELEMENT_DATA[8].atomic_mass),
         Dict{Symbol, Any}(:Density => 0.001204),
     )
-    # Approximate R_KO for air (effective Z~7.22, A~14.44, rho=0.001204)
     air_r_ko_um = beam_kanaya_okayama_um(Int32(7), 14.44, 0.001204, 20.0)
     air_res = _sim_material(air_mat, air_r_ko_um, 20.0, 1000)
+    p95_mm = air_res.p95_depth_um / 1000.0
+    max_mm = air_res.max_depth_um / 1000.0
+    mean_mm = air_res.mean_depth_um / 1000.0
+    casino_mm = 6.25
+    rel_diff = (p95_mm - casino_mm) / casino_mm
+
     println("\n=== 20 keV Electron in Air (N=1000, rho=0.001204 g/cm^3, 78% N / 22% O) ===")
-    @printf("  Definition: max penetration depth (max z) = %.3f mm (p95 = %.3f mm, mean = %.3f mm)\n",
-            air_res.max_depth_um / 1000.0, air_res.p95_depth_um / 1000.0, air_res.mean_depth_um / 1000.0)
-    @printf("  Max 3D radial distance from origin      = %.3f mm\n", air_res.max_radius_um / 1000.0)
-    @printf("  CASINO 2.48 reference max range         = ~6.25 mm (6,256,136 nm)\n")
+    @printf("  Practical-range proxy (p95_z) = %.3f mm (%+.1f%% vs CASINO 2.48 %.2f mm)\n",
+            p95_mm, 100.0 * rel_diff, casino_mm)
+    @printf("  Mean max-depth (mean_z)       = %.3f mm\n", mean_mm)
+    @printf("  Extreme tail (max_z, N=1000)  = %.3f mm (max 3D radius = %.3f mm)\n",
+            max_mm, air_res.max_radius_um / 1000.0)
+    _check!(counts, abs(rel_diff) <= 0.15,
+            "Air p95_z vs CASINO 6.25 mm",
+            @sprintf("%.3f mm vs %.2f mm +/- 15%% ([5.31, 7.19] mm)", p95_mm, casino_mm))
+
+    println("\nValidation summary: $(counts[1]) passed, $(counts[2]) failed")
+    counts[2] > 0 && exit(1)
+    return nothing
 end
 
 main()
