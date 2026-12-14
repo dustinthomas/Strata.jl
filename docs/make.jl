@@ -30,6 +30,7 @@ makedocs(
         "Home" => "index.md",
         "Gallery" => [
             "Showcase Gallery" => "gallery/index.md",
+            "Live Element Viewer (WebAssembly)" => "demos/element_viewer/index.md",
             GALLERY_PAGES...,
         ],
         "User Manual" => [
@@ -44,6 +45,7 @@ makedocs(
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
+            "Compiling to WebAssembly" => "guides/wasm.md",
             "Engineer Dev Mode & Studio" => "guides/dev_mode_and_studio.md",
             "Bundled Examples" => "examples.md",
             "Feature Catalog" => "reference.md",
