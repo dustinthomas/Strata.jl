@@ -843,4 +843,134 @@ end
         _all_ta_frame!(ta_ui, ta_list)
         @test (@allocated _all_ta_frame!(ta_ui, ta_list)) == 0
     end
+
+    @testset "CR Blocking Fixes: Default-Arg Regression Pinning (Explicit Numbers)" begin
+        reg_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        reg_inp = InputState()
+        reg_ui = UIContext(reg_atlas, reg_inp)
+        reg_list = DrawList(4096)
+
+        # 1. Menu-bar button stays centered (x = r.x + 14, not r.x + 4)
+        reset!(reg_list)
+        begin_frame!(reg_ui, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+        begin_menu_bar!(reg_ui)
+        begin_menu!(reg_ui, widget_id("reg_m"), "File") && end_menu!(reg_ui)
+        end_menu_bar!(reg_ui)
+        end_frame!(reg_ui, reg_list)
+        mr = widget_rect(reg_ui, widget_id("reg_m"))
+        tw_file = measure_text_width(reg_atlas, "File", reg_ui.theme.font_sm)
+        m_gx0 = Inf32
+        @inbounds for i in 1:Int(reg_list.count)
+            c = reg_list.commands[i]
+            c.kind == Strata.CMD_SDF_GLYPH && (m_gx0 = min(m_gx0, c.p0))
+        end
+        expected_gx = mr.x + max((mr.w - tw_file) * 0.5f0, 4.0f0)
+        @test abs(m_gx0 - expected_gx) < 2.0f0
+        @test m_gx0 > mr.x + 8.0f0
+
+        # 2. Default ui_label! in stretched HStack beside 36px button stays top-aligned (y at r.y, not +6.125px)
+        reset!(reg_list)
+        begin_frame!(reg_ui, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+        begin_hstack!(reg_ui; gap = 8.0f0)
+        ui_label!(reg_ui, "Top")
+        ui_button!(reg_ui, widget_id("reg_hb"), "Go")
+        end_container!(reg_ui)
+        end_frame!(reg_ui, reg_list)
+        # First glyph of "Top" vs a lone label at same y=0
+        top_gy0 = Inf32
+        @inbounds for i in 1:Int(reg_list.count)
+            c = reg_list.commands[i]
+            if c.kind == Strata.CMD_SDF_GLYPH
+                top_gy0 = c.p1
+                break
+            end
+        end
+        reset!(reg_list)
+        begin_frame!(reg_ui, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+        ui_label!(reg_ui, "Top")
+        end_frame!(reg_ui, reg_list)
+        lone_gy0 = Inf32
+        @inbounds for i in 1:Int(reg_list.count)
+            c = reg_list.commands[i]
+            if c.kind == Strata.CMD_SDF_GLYPH
+                lone_gy0 = c.p1
+                break
+            end
+        end
+        @test isapprox(top_gy0, lone_gy0; atol = 0.01f0)
+
+        # 3. Slider settled radii (rest=7, hover=8, focus=8) & stroke (accent vs border_focus) + RangeSlider radius=7
+        function _sld_step!(u::UIContext, l::DrawList, dt::Float32)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), dt)
+            ui_slider!(u, widget_id("reg_sld"), "S", 0.5f0, 0.0f0, 1.0f0)
+            ui_range_slider!(u, widget_id("reg_rsld"), 0.2f0, 0.8f0, 0.0f0, 1.0f0)
+            end_frame!(u, l)
+        end
+        function _circle_radii_and_strokes(l::DrawList)
+            out = Tuple{Float32, ColorRGBA}[]
+            @inbounds for i in 1:Int(l.count)
+                c = l.commands[i]
+                if c.kind == Strata.CMD_STROKE_CIRCLE
+                    push!(out, (c.p2, c.color))
+                end
+            end
+            return out
+        end
+        reset_frame_input!(reg_inp)
+        reg_inp.mouse_x = -10.0f0; reg_inp.mouse_y = -10.0f0
+        clear_focus!(reg_ui)
+        for _ in 1:40; _sld_step!(reg_ui, reg_list, 0.05f0); end
+        cs_rest = _circle_radii_and_strokes(reg_list)
+        @test cs_rest[1] == (7.0f0, reg_ui.theme.accent)
+        @test cs_rest[2][1] == 7.0f0 && cs_rest[3][1] == 7.0f0
+
+        sr = widget_rect(reg_ui, widget_id("reg_sld"))
+        reg_inp.mouse_x = sr.x + sr.w * 0.5f0; reg_inp.mouse_y = sr.y + sr.h * 0.5f0
+        for _ in 1:40; _sld_step!(reg_ui, reg_list, 0.05f0); end
+        cs_hov = _circle_radii_and_strokes(reg_list)
+        @test cs_hov[1] == (8.0f0, reg_ui.theme.accent)
+
+        # Range slider hovered stays radius 7
+        rsr = widget_rect(reg_ui, widget_id("reg_rsld"))
+        reg_inp.mouse_x = rsr.x + rsr.w * 0.5f0; reg_inp.mouse_y = rsr.y + rsr.h * 0.5f0
+        for _ in 1:40; _sld_step!(reg_ui, reg_list, 0.05f0); end
+        cs_rhov = _circle_radii_and_strokes(reg_list)
+        @test cs_rhov[2][1] == 7.0f0 && cs_rhov[3][1] == 7.0f0
+
+        # Slider focused without hover: radius 8 and stroke border_focus
+        reg_inp.mouse_x = -10.0f0; reg_inp.mouse_y = -10.0f0
+        request_focus!(reg_ui, widget_id("reg_sld"))
+        for _ in 1:40; _sld_step!(reg_ui, reg_list, 0.05f0); end
+        cs_foc = _circle_radii_and_strokes(reg_list)
+        @test cs_foc[1] == (8.0f0, reg_ui.theme.border_focus)
+
+        # 4. Empty+placeholder text_input with TEXT_END hit-test & TEXT_TOP_START caret y
+        tb_empty = TextBuffer("")
+        reset_frame_input!(reg_inp)
+        reg_inp.mouse_x = -10.0f0; reg_inp.mouse_y = -10.0f0
+        clear_focus!(reg_ui)
+        function _ti_empty!(u::UIContext, l::DrawList, ta::TextAlign)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 240.0f0, 60.0f0), 0.016f0)
+            ui_text_input!(u, widget_id("reg_ti_e"), tb_empty; placeholder = "Search...", width = 240.0f0, height = 60.0f0, text_align = ta)
+            end_frame!(u, l)
+        end
+        _ti_empty!(reg_ui, reg_list, TEXT_END)
+        @test reg_ui.hot_id == WIDGET_ID_NONE
+        # Check placeholder dx matches _text_input_dx
+        pw = measure_text_width(reg_atlas, "Search...", reg_ui.theme.font_md)
+        dx_exp = (240.0f0 - 20.0f0) - pw
+        @test isapprox(Strata._text_input_dx(reg_atlas, tb_empty, "Search...", 220.0f0, reg_ui.theme.font_md, TEXT_ALIGN_END), dx_exp; atol = 0.01f0)
+
+        # TEXT_TOP_START caret y follows top alignment (y < r.y + 6)
+        tb_top = TextBuffer("Hi")
+        request_focus!(reg_ui, widget_id("reg_ti_t"))
+        reset!(reg_list)
+        begin_frame!(reg_ui, Rect(0.0f0, 0.0f0, 240.0f0, 60.0f0), 0.016f0)
+        ui_text_input!(reg_ui, widget_id("reg_ti_t"), tb_top; width = 240.0f0, height = 60.0f0, text_align = TEXT_TOP_START)
+        end_frame!(reg_ui, reg_list)
+        cr, foc_c = ui_caret_rect(reg_ui)
+        @test foc_c && cr.y < 6.0f0
+    end
 end

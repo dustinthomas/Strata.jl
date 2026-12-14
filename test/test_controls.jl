@@ -346,5 +346,20 @@ end
         @test (@allocated _ib_frame!(ib_ui, ib_list)) == 0
         @test widget_rect(ib_ui, widget_id("ib_xs")).h == 24.0f0
         @test widget_rect(ib_ui, widget_id("ib_lg")).h == 38.0f0
+
+        # Default labeled ui_icon_button! packs icon at r.x + 8 even when min_w is wide;
+        # default icon-only ui_icon_button! centers icon at r.x + (r.w - isz) * 0.5
+        reset!(ib_list)
+        begin_frame!(ib_ui, Rect(0.0f0, 0.0f0, 480.0f0, 240.0f0), 0.016f0)
+        ui_icon_button!(ib_ui, widget_id("ib_lbl_wide"), ICON_PLAY, "Run"; min_w = 200.0f0)
+        end_frame!(ib_ui, ib_list)
+        r_lbl = widget_rect(ib_ui, widget_id("ib_lbl_wide"))
+        lbl_gx0 = Inf32
+        @inbounds for i in 1:Int(ib_list.count)
+            c = ib_list.commands[i]
+            c.kind == Strata.CMD_SDF_GLYPH && (lbl_gx0 = min(lbl_gx0, c.p0))
+        end
+        # icon is at r.x + 8, isz=16, gap=6 -> label starts at r.x + 30
+        @test isapprox(lbl_gx0, r_lbl.x + 8.0f0 + 16.0f0 + 6.0f0; atol = 2.0f0)
     end
 end

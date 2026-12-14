@@ -154,6 +154,18 @@ using Strata
         @test Int(ui2.style_depth) == 0
         @test (@allocated _ws_nocap!(ui2)) == 0
 
+        function _ws_kw_nested!(u::UIContext)
+            return with_style!(u; accent = rgba(10, 200, 100)) do
+                with_style!(u; radius_sm = 4.0f0) do
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0
+                end
+            end
+        end
+        @test _ws_kw_nested!(ui2) == true
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_kw_nested!(ui2)) == 0
+
         function _ws_nt_nested!(u::UIContext)
             return with_style!(u, (accent = rgba(10, 200, 100),)) do
                 with_style!(u, (radius_sm = 4.0f0,)) do
@@ -165,6 +177,32 @@ using Strata
         @test ui2.theme == st
         @test Int(ui2.style_depth) == 0
         @test (@allocated _ws_nt_nested!(ui2)) == 0
+
+        # Mutated captured local boxes identically to a hand-written try/finally closure (Core.Box = 16 B)
+        @noinline function _hand_try(f::F) where {F}
+            try
+                return f()
+            finally
+            end
+        end
+        function _mutcap_hand()
+            hits = 0
+            _hand_try() do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        function _mutcap_ws(u::UIContext)
+            hits = 0
+            with_style!(u; accent = rgba(10, 200, 100)) do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        _mutcap_hand(); _mutcap_ws(ui2)
+        @test (@allocated _mutcap_ws(ui2)) == (@allocated _mutcap_hand())
 
         function _ws_macro_mutcap!(u::UIContext)
             hits = 0
@@ -180,6 +218,21 @@ using Strata
         @test ui2.theme == st
         @test Int(ui2.style_depth) == 0
         @test (@allocated _ws_macro_mutcap!(ui2)) == 0
+
+        # Exception-path restoration for both with_style! (kwargs) and @with_style
+        @test_throws ErrorException with_style!(ui2; accent = rgba(255, 0, 0)) do
+            error("boom_kw")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        @test_throws ErrorException @with_style ui2 accent = rgba(255, 0, 0) begin
+            error("boom_macro")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
 
         function _ws_early!(u::UIContext)
             with_style!(u; accent = rgba(1, 2, 3)) do

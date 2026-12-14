@@ -659,6 +659,29 @@ end
 Temporarily override selected [`Theme`](@ref) fields on `ui`'s style stack.
 Must be paired with [`pop_style!`](@ref).
 """
+@inline function _push_style_raw!(ui::UIContext, th::Theme)::Nothing
+    d = Int(ui.style_depth) + 1
+    if d > length(ui.style_stack)
+        old = length(ui.style_stack)
+        resize!(ui.style_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.style_stack)
+            ui.style_stack[k] = ui.theme
+        end
+    end
+    if d > length(ui.tokens_stack)
+        old = length(ui.tokens_stack)
+        resize!(ui.tokens_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.tokens_stack)
+            ui.tokens_stack[k] = ui.tokens
+        end
+    end
+    @inbounds ui.style_stack[d] = ui.theme
+    @inbounds ui.tokens_stack[d] = ui.tokens
+    ui.style_depth = Int32(d)
+    ui.theme = th
+    return nothing
+end
+
 function push_style!(ui::UIContext;
                      bg::ColorRGBA = ui.theme.bg,
                      surface::ColorRGBA = ui.theme.surface,
@@ -683,33 +706,14 @@ function push_style!(ui::UIContext;
                      font_md::Float32 = ui.theme.font_md,
                      font_lg::Float32 = ui.theme.font_lg,
                      panel_header_h::Float32 = ui.theme.panel_header_h)::Nothing
-    d = Int(ui.style_depth) + 1
-    if d > length(ui.style_stack)
-        old = length(ui.style_stack)
-        resize!(ui.style_stack, max(d, old * 2))
-        @inbounds for k in (old + 1):length(ui.style_stack)
-            ui.style_stack[k] = ui.theme
-        end
-    end
-    if d > length(ui.tokens_stack)
-        old = length(ui.tokens_stack)
-        resize!(ui.tokens_stack, max(d, old * 2))
-        @inbounds for k in (old + 1):length(ui.tokens_stack)
-            ui.tokens_stack[k] = ui.tokens
-        end
-    end
-    @inbounds ui.style_stack[d] = ui.theme
-    @inbounds ui.tokens_stack[d] = ui.tokens
-    ui.style_depth = Int32(d)
-    ui.theme = Theme(
+    return _push_style_raw!(ui, Theme(
         bg, surface, surface_alt, border, border_focus,
         accent, accent_hover, accent_active,
         accent_alt, accent_alt_hover, accent_alt_active,
         text, text_muted, success, warning, danger,
         radius_sm, radius_md, border_width,
         font_sm, font_md, font_lg, panel_header_h
-    )
-    return nothing
+    ))
 end
 
 """
@@ -761,12 +765,42 @@ end
     with_style!(f::F, ui::UIContext, overrides::NamedTuple) where {F}
 
 Execute `f()` with temporary [`Theme`](@ref) overrides via [`push_style!`](@ref),
-guaranteed to restore via [`pop_style!`](@ref) even on early return.
-The `NamedTuple` form (`with_style!(ui, (accent = ...,)) do ... end`) allocates `0 B` even when nested.
-For closures that mutate local variables (`hits += 1`), prefer [`@with_style`](@ref) or [`push_style!`](@ref)/[`pop_style!`](@ref) to avoid `Core.Box` allocations.
+guaranteed to restore via [`pop_style!`](@ref) even on early return or exception (`0 B` single, nested, and early return).
+For closures that mutate local variables (`hits += 1`, which Julia lowers to `Core.Box` across `try ... finally`),
+prefer [`@with_style`](@ref) or [`push_style!`](@ref)/[`pop_style!`](@ref) for `0 B`.
 """
-@inline function with_style!(f::F, ui::UIContext; kwargs...) where {F}
-    push_style!(ui; kwargs...)
+@inline function with_style!(f::F, ui::UIContext;
+                             bg::ColorRGBA = ui.theme.bg,
+                             surface::ColorRGBA = ui.theme.surface,
+                             surface_alt::ColorRGBA = ui.theme.surface_alt,
+                             border::ColorRGBA = ui.theme.border,
+                             border_focus::ColorRGBA = ui.theme.border_focus,
+                             accent::ColorRGBA = ui.theme.accent,
+                             accent_hover::ColorRGBA = ui.theme.accent_hover,
+                             accent_active::ColorRGBA = ui.theme.accent_active,
+                             accent_alt::ColorRGBA = ui.theme.accent_alt,
+                             accent_alt_hover::ColorRGBA = ui.theme.accent_alt_hover,
+                             accent_alt_active::ColorRGBA = ui.theme.accent_alt_active,
+                             text::ColorRGBA = ui.theme.text,
+                             text_muted::ColorRGBA = ui.theme.text_muted,
+                             success::ColorRGBA = ui.theme.success,
+                             warning::ColorRGBA = ui.theme.warning,
+                             danger::ColorRGBA = ui.theme.danger,
+                             radius_sm::Float32 = ui.theme.radius_sm,
+                             radius_md::Float32 = ui.theme.radius_md,
+                             border_width::Float32 = ui.theme.border_width,
+                             font_sm::Float32 = ui.theme.font_sm,
+                             font_md::Float32 = ui.theme.font_md,
+                             font_lg::Float32 = ui.theme.font_lg,
+                             panel_header_h::Float32 = ui.theme.panel_header_h) where {F}
+    _push_style_raw!(ui, Theme(
+        bg, surface, surface_alt, border, border_focus,
+        accent, accent_hover, accent_active,
+        accent_alt, accent_alt_hover, accent_alt_active,
+        text, text_muted, success, warning, danger,
+        radius_sm, radius_md, border_width,
+        font_sm, font_md, font_lg, panel_header_h
+    ))
     try
         return f()
     finally
@@ -835,14 +869,14 @@ Replace `ui.tokens` with `tk` (`0 B` allocation).
 end
 
 """
-    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_START)
+    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_TOP_START)
 
 Emit a text label leaf node (`0 B/frame`).
 """
 function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font_md,
                    color::ColorRGBA = ui.theme.text, weight::Float32 = 0.0f0,
                    mono::Bool = false, bold::Bool = false,
-                   text_align::TextAlign = TEXT_START)::Nothing
+                   text_align::TextAlign = TEXT_TOP_START)::Nothing
     tidx = push_str!(ui.layout, text)
     flags = (mono ? NODE_FLAG_MONO : 0x00) | (bold ? NODE_FLAG_BOLD : 0x00)
     push_node!(ui.layout, _make_node(

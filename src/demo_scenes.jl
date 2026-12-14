@@ -624,12 +624,16 @@ function _render_scene4_controls!(st::DemoState, ui::UIContext)::Nothing
     end
     end_container!(ui)
     begin_hstack!(ui; gap = 8.0f0)
-    if ui_button!(ui, widget_id("btn_pause"), st.paused ? "Resume Anim" : "Pause Anim"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0)
-        st.paused = !st.paused
+    with_style!(ui; radius_sm = th.radius_sm) do
+        if ui_button!(ui, widget_id("btn_pause"), st.paused ? "Resume Anim" : "Pause Anim"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0)
+            st.paused = !st.paused
+        end
     end
-    if ui_button!(ui, widget_id("btn_stress"), "Stress Scene"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0,
-                  bg = th.accent_alt, bg_hover = th.accent_alt_hover, bg_active = th.accent_alt_active)
-        st.scene = Int32(2)
+    @with_style ui radius_sm = th.radius_sm begin
+        if ui_button!(ui, widget_id("btn_stress"), "Stress Scene"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0,
+                      bg = th.accent_alt, bg_hover = th.accent_alt_hover, bg_active = th.accent_alt_active)
+            st.scene = Int32(2)
+        end
     end
     end_container!(ui)
     with_style!(ui, (radius_sm = th.radius_sm,)) do

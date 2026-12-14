@@ -425,7 +425,7 @@ function _push_table_cell!(ui::UIContext, txt::String, col::TableColumn, cw::Flo
     tidx = push_str!(ui.layout, txt)
     flags = NODE_FLAG_ELLIPSIS | (col.mono ? NODE_FLAG_MONO : 0x00)
     fw = col.weight > 0.0f0 ? 0.0f0 : cw
-    eff_ta = text_align === nothing ? TextAlign(_align_to_text_align_h(col.align), TEXT_VALIGN_CENTER) : text_align
+    eff_ta = text_align === nothing ? TextAlign(_align_to_text_align_h(col.align), TEXT_VALIGN_TOP) : text_align
     eff_align = text_align === nothing ? col.align : ALIGN_START
     push_node!(ui.layout, _make_node(
         NODE_LABEL; id = tip_id, align = eff_align, flags = flags,

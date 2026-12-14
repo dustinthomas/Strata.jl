@@ -236,7 +236,8 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
     bdr = _lerp_rgba(ColorRGBA(0x00000000), th.border_focus, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_BUTTON; flags = flags, id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
+        NODE_BUTTON; flags = flags, text_align = _pack_text_align(TEXT_CENTER),
+        id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
         text_idx = tidx, font_size = th.font_sm, radius = 4.0f0,
         color_bg = bg, color_border = bdr,
         color_text = th.text

@@ -212,7 +212,7 @@ end
 end
 
 """
-    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; variant = VARIANT_PRIMARY, control_size = SIZE_MD, size = ..., min_w = ..., height = ..., weight = 0.0f0) -> Bool
+    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; variant = VARIANT_PRIMARY, control_size = SIZE_MD, size = ..., min_w = ..., height = ..., weight = 0.0f0, text_align = isempty(label) ? TEXT_CENTER : TEXT_START) -> Bool
 
 Emit a button displaying [`IconKind`](@ref) (with optional `label`) and return `true` on click (`0 B/frame`).
 """
@@ -223,7 +223,7 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
                          min_w::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[2],
                          height::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[3],
                          weight::Float32 = 0.0f0,
-                         text_align::TextAlign = ui.tokens.button_text_align)::Bool
+                         text_align::TextAlign = isempty(label) ? TEXT_CENTER : TEXT_START)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)

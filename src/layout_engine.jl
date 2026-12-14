@@ -957,9 +957,12 @@ end
     return y0
 end
 
-@inline function _text_input_dx(atlas::SDFFontAtlas, tb::TextBuffer, clip_w::Float32, font_size::Float32, ta_h::TextAlignH)::Float32
+@inline function _text_input_dx(atlas::SDFFontAtlas, tb::TextBuffer, placeholder::String,
+                                clip_w::Float32, font_size::Float32, ta_h::TextAlignH)::Float32
     ta_h == TEXT_ALIGN_START && return 0.0f0
-    cw = measure_bytes_width(atlas, tb.bytes, tb.len, font_size)
+    cw = (tb.len <= Int32(0) && !isempty(placeholder)) ?
+         measure_text_width(atlas, placeholder, font_size) :
+         measure_bytes_width(atlas, tb.bytes, tb.len, font_size)
     cw >= clip_w && return 0.0f0
     avail = clip_w - cw
     return ta_h == TEXT_ALIGN_END ? avail : avail * 0.5f0
@@ -1703,20 +1706,24 @@ function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb:
     clip_w = max(r.w - pad_x * 2.0f0, 0.0f0)
     ta_h = _unpack_text_align_h(n.text_align)
     ta_v = _unpack_text_align_v(n.text_align)
-    dx = if tb.len <= Int32(0) && !isempty(placeholder) && ta_h != TEXT_ALIGN_START
-        pw = measure_text_width(atlas, placeholder, n.font_size)
-        pw < clip_w ? (ta_h == TEXT_ALIGN_END ? (clip_w - pw) : (clip_w - pw) * 0.5f0) : 0.0f0
-    else
-        _text_input_dx(atlas, tb, clip_w, n.font_size, ta_h)
-    end
+    dx = _text_input_dx(atlas, tb, placeholder, clip_w, n.font_size, ta_h)
     tx = r.x + pad_x + dx
     ty = _text_align_y(r.y, r.h, n.font_size, ta_v)
     _push_clip!(list, buf, Rect(r.x + pad_x - 2.0f0, r.y + 2.0f0, clip_w + 4.0f0, max(r.h - 4.0f0, 0.0f0)))
 
     has_ime = ui !== nothing && foc && ui.ime_len > Int32(0) && ui.ime_owner == n.id
     tcol = _dim_disabled(n.color_text, dis)
-    caret_h = max(r.h - 12.0f0, 4.0f0)
-    caret_y = r.y + 6.0f0
+    if ta_v == TEXT_VALIGN_CENTER
+        caret_h = max(r.h - 12.0f0, 4.0f0)
+        caret_y = r.y + 6.0f0
+        sel_h = max(r.h - 10.0f0, 4.0f0)
+        sel_y = r.y + 5.0f0
+    else
+        caret_h = min(max(n.font_size, 4.0f0), max(r.h - 4.0f0, 4.0f0))
+        caret_y = clamp(ty, r.y + 2.0f0, max(r.y + r.h - caret_h - 2.0f0, r.y + 2.0f0))
+        sel_h = min(n.font_size + 2.0f0, max(r.h - 4.0f0, 4.0f0))
+        sel_y = clamp(ty - 1.0f0, r.y + 2.0f0, max(r.y + r.h - sel_h - 2.0f0, r.y + 2.0f0))
+    end
 
     if has_ime
         u = ui::UIContext
@@ -1725,7 +1732,7 @@ function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb:
         if u.ime_sel_len > Int32(0)
             sx0 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor, n.font_size)
             sx1 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor + u.ime_sel_len, n.font_size)
-            draw!(list, Rect(sx0, r.y + 5.0f0, max(sx1 - sx0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
+            draw!(list, Rect(sx0, sel_y, max(sx1 - sx0, 2.0f0), sel_h),
                   Fill(with_alpha(theme.accent, 0x55)))
         end
         x_post = draw_sdf_bytes!(list, atlas, x_pre, ty, u.ime_buf, u.ime_len, n.font_size, tcol)
@@ -1750,7 +1757,7 @@ function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb:
                 s1 = max(tb.sel_anchor, tb.cursor)
                 x0 = tx + measure_bytes_width(atlas, tb.bytes, s0, n.font_size)
                 x1 = tx + measure_bytes_width(atlas, tb.bytes, s1, n.font_size)
-                draw!(list, Rect(x0, r.y + 5.0f0, max(x1 - x0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
+                draw!(list, Rect(x0, sel_y, max(x1 - x0, 2.0f0), sel_h),
                       Fill(with_alpha(theme.accent, 0x70)))
             end
             draw_sdf_bytes!(list, atlas, tx, ty, tb.bytes, tb.len, n.font_size, tcol)

@@ -510,7 +510,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = _hit_visible(ui, prev, mp)
     clip_w = max(prev.w - 20.0f0, 0.0f0)
-    dx = _text_input_dx(ui.atlas, tb, clip_w, ui.theme.font_md, text_align.h)
+    dx = _text_input_dx(ui.atlas, tb, placeholder, clip_w, ui.theme.font_md, text_align.h)
 
     if hov
         ui.hot_id = sid
@@ -687,7 +687,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
     dragging = (ui.active_id == sid && ui.input.mouse_down)
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, dragging, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
@@ -695,8 +695,8 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     anim_t = max(ht, at)
-    thumb_r = 7.0f0 + anim_t * 1.5f0
-    bcol = foc ? th.border_focus : _lerp_rgba(th.accent, th.border_focus, anim_t)
+    thumb_r = 7.0f0 + anim_t * 1.0f0
+    bcol = foc ? th.border_focus : th.accent
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm,
@@ -1549,7 +1549,7 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     push_node!(ui.layout, _make_node(
         NODE_RANGE_SLIDER; flags = nflags, id = sid, min_w = 160.0f0, min_h = height,
         fixed_h = height, weight = weight, text_idx = tidx,
-        radius = 7.0f0 + anim_t * 1.5f0, value = t0, aux = t1,
+        radius = 7.0f0, value = t0, aux = t1,
         color_bg = _lerp_rgba(th.accent, th.accent_hover, anim_t)
     ))
     return (min_v + t0 * span, min_v + t1 * span)
