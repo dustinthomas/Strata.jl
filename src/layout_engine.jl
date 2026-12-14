@@ -1806,11 +1806,12 @@ function _emit_checkbox!(list::DrawList, n::LayoutNode, label::String, atlas::SD
     chk = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
     bs = 20.0f0
     by = r.y + (r.h - bs) * 0.5f0
     box = RoundedRect(r.x, by, bs, bs, 4.0f0)
-    fill = chk ? theme.accent : theme.surface_alt
-    bcol = foc ? theme.border_focus : (hov ? with_alpha(theme.border_focus, 0xff) : theme.border)
+    fill = _lerp_rgba(theme.surface_alt, theme.accent, clamp(n.value, 0.0f0, 1.0f0))
+    bcol = foc ? theme.border_focus : _lerp_rgba(theme.border, with_alpha(theme.border_focus, 0xff), ht)
     draw!(list, box, Fill(_dim_disabled(fill, dis)))
     draw!(list, box, Stroke(_dim_disabled(bcol, dis), foc ? 2.2f0 : 1.4f0))
     if chk
@@ -1829,12 +1830,13 @@ function _emit_toggle!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     on  = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
     tw = 42.0f0
     th = 22.0f0
     ty = r.y + (r.h - th) * 0.5f0
     track = RoundedRect(r.x, ty, tw, th, th * 0.5f0)
     draw!(list, track, Fill(_dim_disabled(_lerp_rgba(theme.surface_alt, theme.accent_alt, clamp(n.value, 0.0f0, 1.0f0)), dis)))
-    bcol = foc ? theme.border_focus : (hov ? with_alpha(theme.border_focus, 0xff) : theme.border)
+    bcol = foc ? theme.border_focus : _lerp_rgba(theme.border, with_alpha(theme.border_focus, 0xff), ht)
     draw!(list, track, Stroke(_dim_disabled(bcol, dis), foc ? 2.2f0 : 1.2f0))
     knob_x = r.x + 11.0f0 + clamp(n.value, 0.0f0, 1.0f0) * (tw - 22.0f0)
     kcol = _dim_disabled(_contrast_on(theme.accent_alt, theme.text), dis)
@@ -1876,8 +1878,10 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     kx = r.x + r.w * frac
     ky = track_y + 3.0f0
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
-    draw!(list, Circle(kx, ky, (hov || foc) ? 8.0f0 : 7.0f0), Fill(kcol))
-    draw!(list, Circle(kx, ky, (hov || foc) ? 8.0f0 : 7.0f0), Stroke(_dim_disabled(foc ? theme.border_focus : theme.accent, dis), 2.0f0))
+    kr = n.radius > 0.0f0 ? n.radius : ((hov || foc) ? 8.0f0 : 7.0f0)
+    sbdr = color_a(n.color_border) > 0x00 ? n.color_border : (foc ? theme.border_focus : theme.accent)
+    draw!(list, Circle(kx, ky, kr), Fill(kcol))
+    draw!(list, Circle(kx, ky, kr), Stroke(_dim_disabled(sbdr, dis), 2.0f0))
     return nothing
 end
 
@@ -1932,7 +1936,8 @@ function _emit_tab_bar!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, atlas:
         tab_r = RoundedRect(x, r.y, tw, r.h, theme.radius_sm)
         is_act = (i == active_i)
         is_hov = !dis && (i == hov_i)
-        fill = is_act ? theme.accent : (is_hov ? theme.surface : theme.surface_alt)
+        hov_fill = color_a(n.color_bg) > 0x00 ? n.color_bg : theme.surface
+        fill = is_act ? theme.accent : (is_hov ? hov_fill : theme.surface_alt)
         draw!(list, tab_r, Fill(_dim_disabled(fill, dis)))
         bcol = (foc && is_act) ? theme.border_focus : (is_act ? theme.accent_hover : theme.border)
         draw!(list, tab_r, Stroke(_dim_disabled(bcol, dis), (foc && is_act) ? 2.0f0 : 1.0f0))
@@ -2234,14 +2239,17 @@ function _emit_radio!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFont
     chk = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
+    at = clamp(n.value, 0.0f0, 1.0f0)
     rad = 8.0f0
     cx = r.x + rad + 2.0f0
     cy = r.y + r.h * 0.5f0
-    bcol = dis ? _dim_disabled(theme.border, true) : (foc ? theme.border_focus : (hov || chk ? theme.accent : theme.border))
+    bcol = dis ? _dim_disabled(theme.border, true) : (foc ? theme.border_focus : _lerp_rgba(theme.border, theme.accent, max(ht, chk ? 1.0f0 : 0.0f0)))
     draw!(list, Circle(cx, cy, rad), Fill(_dim_disabled(theme.surface_alt, dis)))
     draw!(list, Circle(cx, cy, rad), Stroke(bcol, foc ? 2.0f0 : 1.5f0))
-    if chk
-        draw!(list, Circle(cx, cy, 4.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if chk || at > 0.02f0
+        dot_r = chk ? max(4.0f0 * at, 1.5f0) : 4.0f0 * at
+        draw!(list, Circle(cx, cy, dot_r), Fill(_dim_disabled(theme.accent, dis)))
     end
     ty = r.y + (r.h - n.font_size * 1.15f0) * 0.5f0
     draw_sdf_text!(list, atlas, cx + rad + 8.0f0, ty, lbl, n.font_size, _dim_disabled(n.color_text, dis))
@@ -2265,13 +2273,14 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     draw!(list, RoundedRect(tx0, ty - 3.0f0, tw, 6.0f0, 3.0f0), Fill(_dim_disabled(theme.surface_alt, dis)))
     x_lo = tx0 + tw * t0
     x_hi = tx0 + tw * t1
-    fill_col = dis ? _dim_disabled(theme.accent, true) : (hov ? theme.accent_hover : theme.accent)
+    fill_col = dis ? _dim_disabled(theme.accent, true) : (color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.accent_hover : theme.accent))
     draw!(list, RoundedRect(x_lo, ty - 3.0f0, max(x_hi - x_lo, 2.0f0), 6.0f0, 3.0f0), Fill(fill_col))
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
-    draw!(list, Circle(x_lo, ty, 7.0f0), Fill(kcol))
-    draw!(list, Circle(x_lo, ty, 7.0f0), Stroke(fill_col, 1.5f0))
-    draw!(list, Circle(x_hi, ty, 7.0f0), Fill(kcol))
-    draw!(list, Circle(x_hi, ty, 7.0f0), Stroke(fill_col, 1.5f0))
+    kr = n.radius > 0.0f0 ? n.radius : 7.0f0
+    draw!(list, Circle(x_lo, ty, kr), Fill(kcol))
+    draw!(list, Circle(x_lo, ty, kr), Stroke(fill_col, 1.5f0))
+    draw!(list, Circle(x_hi, ty, kr), Fill(kcol))
+    draw!(list, Circle(x_hi, ty, kr), Stroke(fill_col, 1.5f0))
     return nothing
 end
 

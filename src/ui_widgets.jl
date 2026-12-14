@@ -607,8 +607,8 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
         toggled = true
     end
     new_val = toggled ? !state_val : state_val
-    _, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index)
-    moving && kind == NODE_TOGGLE && (ui.animating = true)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
             (new_val ? NODE_FLAG_CHECKED : 0x00)
@@ -616,7 +616,7 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
     th = ui.theme
     push_node!(ui.layout, _make_node(
         kind; flags = flags, id = sid, min_h = height, weight = weight,
-        text_idx = tidx, font_size = th.font_sm, value = at, color_text = th.text
+        text_idx = tidx, font_size = th.font_sm, value = at, aux = ht, color_text = th.text
     ))
     return new_val
 end
@@ -686,15 +686,21 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
+    dragging = (ui.active_id == sid && ui.input.mouse_down)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, dragging, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
             (is_int ? NODE_FLAG_IS_INT : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
+    anim_t = max(ht, at)
+    thumb_r = 7.0f0 + anim_t * 1.5f0
+    bcol = foc ? th.border_focus : _lerp_rgba(th.accent, th.border_focus, anim_t)
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm,
-        value = frac_out, aux = v, color_text = th.text
+        radius = thumb_r, value = frac_out, aux = v, color_border = bcol, color_text = th.text
     ))
     return v
 end
@@ -905,11 +911,14 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     if _tab_bar_push_labels!(ui.layout, labels, n, Int(ui.tab_swap_from), Int(ui.tab_swap_to))
         hov_tab = ui.tab_swap_to
     end
+    ht, _, moving = state_step_anim!(ui.store, sid, hov_tab > Int32(0), act > Int32(0), ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TAB_BAR; flags = flags, id = sid, min_h = height, weight = weight,
         text_idx = start_idx, tb_idx = Int32(n), font_size = th.font_sm,
-        value = Float32(act), aux = Float32(hov_tab)
+        value = Float32(act), aux = Float32(hov_tab),
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht)
     ))
     return act
 end
@@ -1003,6 +1012,8 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     disp = (sel >= Int32(1) && sel <= Int32(n)) ? (@inbounds options[sel]) : ""
     tidx = push_str!(ui.layout, disp)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) |
@@ -1012,7 +1023,9 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
         NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
         id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
-        color_bg = th.surface_alt, color_border = th.border, color_text = th.text
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.6f0),
+        color_border = _lerp_rgba(th.border, th.border_focus, max(ht * 0.5f0, at)),
+        color_text = th.text
     ))
     return sel
 end
@@ -1456,13 +1469,16 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
                 out = Int32(i)
             end
         end
-        nflags = (out == Int32(i) ? NODE_FLAG_CHECKED : 0x00) |
+        is_sel = out == Int32(i)
+        ht, at, moving = state_step_anim!(ui.store, oid, hov, is_sel, ui.dt, ui.frame_index)
+        moving && (ui.animating = true)
+        nflags = (is_sel ? NODE_FLAG_CHECKED : 0x00) |
                  (hov ? NODE_FLAG_HOVERED : 0x00) |
                  (foc ? NODE_FLAG_FOCUSED : 0x00)
         tidx = push_str!(ui.layout, options[i])
         push_node!(ui.layout, _make_node(
             NODE_RADIO; flags = nflags, id = oid, min_h = 26.0f0, fixed_h = 26.0f0,
-            text_idx = tidx, font_size = ui.theme.font_sm, color_text = ui.theme.text
+            text_idx = tidx, font_size = ui.theme.font_sm, value = at, aux = ht, color_text = ui.theme.text
         ))
     end
     end_container!(ui)
@@ -1524,11 +1540,17 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     new_flags = (drag_lo ? ENTRY_FLAG_DRAGGING : UInt32(0)) | (drag_hi ? ENTRY_FLAG_OPEN : UInt32(0))
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, drag_lo || drag_hi, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00)
     tidx = ncodeunits(label) > 0 ? push_str!(ui.layout, label) : Int32(0)
+    th = ui.theme
+    anim_t = max(ht, at)
     push_node!(ui.layout, _make_node(
         NODE_RANGE_SLIDER; flags = nflags, id = sid, min_w = 160.0f0, min_h = height,
-        fixed_h = height, weight = weight, text_idx = tidx, value = t0, aux = t1
+        fixed_h = height, weight = weight, text_idx = tidx,
+        radius = 7.0f0 + anim_t * 1.5f0, value = t0, aux = t1,
+        color_bg = _lerp_rgba(th.accent, th.accent_hover, anim_t)
     ))
     return (min_v + t0 * span, min_v + t1 * span)
 end

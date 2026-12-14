@@ -924,9 +924,9 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
     key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
     moving && (ui.animating = true)
-    fill = pressed ? bg_active : _lerp_rgba(bg, bg_hover, ht)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00)
