@@ -1,0 +1,16 @@
+name = "ElementViewerBeamWorker"
+uuid = "c3d9a812-4b6e-4f19-9a42-7e1b3c5d8011"
+version = "0.1.0"
+authors = ["dustinthomas <7032297+dustinthomas@users.noreply.github.com>"]
+
+[deps]
+NeXLCore = "93a0284f-3680-435e-8d39-dd6e52a1dbc8"
+Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+
+[sources]
+Strata = {path = "../../.."}
+
+[compat]
+NeXLCore = "0.3.17"
+Strata = "1"
+julia = "1.12"
