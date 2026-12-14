@@ -6,7 +6,8 @@
 #          C: 0.06 +/- 0.025, Al: 0.15 +/- 0.03, Cu: 0.30 +/- 0.04, Au: 0.50 +/- 0.05
 #      - Penetration depth vs Kanaya-Okayama R_KO:
 #          0.40 * R_KO <= p95_z <= 1.15 * R_KO and 0.60 * R_KO <= max_z <= 1.25 * R_KO
-#   2. 20 keV electron in Air (78% N / 22% O, rho = 0.001204 g/cm^3, N = 1000):
+#   2. 20 keV electron in dry Air (mass fractions N 0.7553, O 0.2318, Ar 0.0128,
+#      C 0.0001; rho = 0.001204 g/cm^3, N = 1000):
 #      - Practical-range proxy: 95th-percentile penetration depth (p95_z) compared
 #        like-for-like against CASINO v2.48 (~6.25 mm, 200-electron plot max)
 #        within +/- 15% ([5.31, 7.19] mm). `max_z` of 1000 electrons is also printed
@@ -121,12 +122,21 @@ function main()
             "eta monotonic C < Al < Cu < Au",
             @sprintf("%.3f < %.3f < %.3f < %.3f", etas[1], etas[2], etas[3], etas[4]))
 
-    # Air benchmark: 78% N / 22% O, rho = 0.001204 g/cm^3, 20 keV (CASINO 2.48 ref ~6.25 mm)
+    # Dry Air benchmark: N 0.7553 / O 0.2318 / Ar 0.0128 / C 0.0001 by mass, rho = 0.001204 g/cm^3, 20 keV (CASINO 2.48 ref ~6.25 mm)
     air_mat = NeXLCore.Material(
         "Air",
-        Dict(NeXLCore.elements[7] => 0.78, NeXLCore.elements[8] => 0.22),
-        Dict(NeXLCore.elements[7] => BEAM_ELEMENT_DATA[7].atomic_mass,
-             NeXLCore.elements[8] => BEAM_ELEMENT_DATA[8].atomic_mass),
+        Dict(
+            NeXLCore.elements[7]  => 0.7553,
+            NeXLCore.elements[8]  => 0.2318,
+            NeXLCore.elements[18] => 0.0128,
+            NeXLCore.elements[6]  => 0.0001,
+        ),
+        Dict(
+            NeXLCore.elements[7]  => BEAM_ELEMENT_DATA[7].atomic_mass,
+            NeXLCore.elements[8]  => BEAM_ELEMENT_DATA[8].atomic_mass,
+            NeXLCore.elements[18] => BEAM_ELEMENT_DATA[18].atomic_mass,
+            NeXLCore.elements[6]  => BEAM_ELEMENT_DATA[6].atomic_mass,
+        ),
         Dict{Symbol, Any}(:Density => 0.001204),
     )
     air_r_ko_um = beam_kanaya_okayama_um(Int32(7), 14.44, 0.001204, 20.0)
@@ -137,7 +147,7 @@ function main()
     casino_mm = 6.25
     rel_diff = (p95_mm - casino_mm) / casino_mm
 
-    println("\n=== 20 keV Electron in Air (N=1000, rho=0.001204 g/cm^3, 78% N / 22% O) ===")
+    println("\n=== 20 keV Electron in Dry Air (N=1000, rho=0.001204 g/cm^3, N 0.7553 / O 0.2318 / Ar 0.0128 / C 0.0001) ===")
     @printf("  Practical-range proxy (p95_z) = %.3f mm (%+.1f%% vs CASINO 2.48 %.2f mm)\n",
             p95_mm, 100.0 * rel_diff, casino_mm)
     @printf("  Mean max-depth (mean_z)       = %.3f mm\n", mean_mm)

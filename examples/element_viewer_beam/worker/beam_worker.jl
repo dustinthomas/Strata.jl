@@ -3,11 +3,11 @@
 # Credits & Physics Reference:
 #   - Uses NIST NeXLCore.jl (https://github.com/usnistgov/NeXLCore.jl, Unlicense)
 #     by Nicholas Ritchie (National Institute of Standards and Technology).
-#   - Elastic scattering: `Liljequist1989` (screened Rutherford + 92 Dierckx spline
-#     corrections from Liljequist et al. 1989/1990; for Z > 92, clamps spline to Z=92
-#     with ScreenedRutherford).
-#   - Energy loss: `JoyLuo` modified Bethe stopping power (`Berger1982` mean ionization
-#     potential for Z <= 100, `Sternheimer1964` for Z > 100).
+#   - Elastic scattering & energy loss:
+#       * Z <= 92: `Liljequist1989` (screened Rutherford + 92 Dierckx splines) +
+#         `JoyLuo` (`Berger1982` mean ionization potential).
+#       * 92 < Z <= 100: `ScreenedRutherford` + `JoyLuo` (`Berger1982`).
+#       * Z > 100: `ScreenedRutherford` + `JoyLuo` (`Sternheimer1964`).
 #
 # Usage:
 #   julia --startup-file=no --project=examples/element_viewer_beam/worker \
@@ -131,7 +131,7 @@ function _bw_ensure_region!(st::BeamWorkerState, nexl)::Tuple{Any, Any}
     r_ko_cm = max(st.r_ko_um * 1.0e-4, 1.0e-4)
     if st.cached_reg !== nothing && st.cached_z == st.z &&
        abs(st.cached_density - st.density_g_cm3) <= 1.0e-12 &&
-       r_ko_cm <= st.cached_r_ko_cm * 1.5
+       r_ko_cm <= st.cached_r_ko_cm
         return (st.cached_reg, st.cached_mat)
     end
     ed = BEAM_ELEMENT_DATA[Int(st.z)]
@@ -387,7 +387,12 @@ function run_beam_worker!(shm_name::String; parent_pid::Int32 = Int32(0),
                 for _ in 1:todo
                     _bw_run_one_electron!(st, nexl, reg, mat)
                     shm_worker_heartbeat!(b, SHM_STATUS_READY)
+                    if parent_pid > Int32(0) && !Strata._shm_pid_alive(parent_pid)
+                        running = false
+                        break
+                    end
                 end
+                running || break
                 st.step_i += Int64(1)
                 _bw_update_gc_stats!(st, statm_buf)
                 _bw_publish!(st, b)
