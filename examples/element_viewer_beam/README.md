@@ -24,10 +24,15 @@ Useful flags:
 - `--element=29`: initial element atomic number `Z` (default `29`, Cu)
 - `--kev=20.0`: initial beam energy in keV (`1.0..30.0`)
 - `--no-spawn`: do not auto-spawn the worker (shows Kanaya–Okayama fallback)
-- `--shm=/name`: attach to an externally launched worker's shared-memory region
+- `--shm=/name`: create (as host) or attach (with `--attach`) to a named shared-memory region
+- `--attach`: attach to an existing `--shm=/name` region instead of creating it (falls back to no-worker UI if missing)
 
-### 2. Run Worker Standalone (optional, with `--no-spawn` viewer)
+### 2. Run Viewer + Worker Standalone (two terminals, matching `--shm=` name)
 ```bash
+# Terminal 1 (host viewer creates /strata_evb_custom without auto-spawning):
+julia --startup-file=no --project=. examples/element_viewer_beam.jl --backend=gl --tab=beam --no-spawn --shm=/strata_evb_custom
+
+# Terminal 2 (worker attaches to /strata_evb_custom):
 julia --startup-file=no --project=examples/element_viewer_beam/worker \
     examples/element_viewer_beam/worker/beam_worker.jl --shm=/strata_evb_custom
 ```

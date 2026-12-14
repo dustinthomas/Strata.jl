@@ -9,6 +9,7 @@ include("element_viewer_beam/beam_app.jl")
 
 function _beam_parse_flags(args::Vector{String})
     shm_name = ""
+    attach_only = false
     no_spawn = false
     with_worker = false
     start_tab = BEAM_TAB_TABLE
@@ -18,6 +19,8 @@ function _beam_parse_flags(args::Vector{String})
     for a in args
         if startswith(a, "--shm=")
             shm_name = String(SubString(a, 7))
+        elseif a == "--attach"
+            attach_only = true
         elseif a == "--no-spawn"
             no_spawn = true
         elseif a == "--with-worker"
@@ -37,7 +40,27 @@ function _beam_parse_flags(args::Vector{String})
             v !== nothing && (worker_timeout_s = max(v, 1.0))
         end
     end
-    return (shm_name, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s)
+    return (shm_name, attach_only, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s)
+end
+
+function _beam_open_host(shm_arg::String, attach_only::Bool)::Tuple{ShmBridge, Bool}
+    spec = beam_shm_spec()
+    if attach_only
+        name = isempty(shm_arg) ? "/strata_evb_custom" : shm_arg
+        try
+            return (shm_attach(name), false)
+        catch
+            h, _ = shm_create_inmemory(spec)
+            return (h, false)
+        end
+    end
+    name = isempty(shm_arg) ? ("/strata_evb_" * string(getpid())) : shm_arg
+    try
+        return (shm_create(name, spec), true)
+    catch
+        h, _ = shm_create_inmemory(spec)
+        return (h, false)
+    end
 end
 
 function (@main)(args::Vector{String})::Cint
@@ -55,10 +78,9 @@ function (@main)(args::Vector{String})::Cint
         return run_app!(nothing, (l, s, u, w, h, m) -> nothing; config = cfg, args = args)
     end
 
-    shm_arg, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s = _beam_parse_flags(args)
-    owns_host = isempty(shm_arg)
-    shm_name = owns_host ? ("/strata_evb_" * string(getpid())) : shm_arg
-    host = owns_host ? shm_create(shm_name, beam_shm_spec()) : shm_attach(shm_name)
+    shm_arg, attach_only, no_spawn, with_worker, start_tab, element_z, energy_kev, worker_timeout_s = _beam_parse_flags(args)
+    shm_name = isempty(shm_arg) ? (attach_only ? "/strata_evb_custom" : ("/strata_evb_" * string(getpid()))) : shm_arg
+    host, owns_host = _beam_open_host(shm_arg, attach_only)
 
     app = ElementViewerBeamState(host; owns_host = owns_host, active_tab = start_tab,
                                  selected = element_z, energy_kev = energy_kev)
