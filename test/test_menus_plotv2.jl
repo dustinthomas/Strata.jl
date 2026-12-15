@@ -897,6 +897,84 @@ end
         @test (@allocated run_lg140!(ui_lg, list_lg)) == 0
     end
 
+    # 3e. Disabled and hovered rich-item colors (Note 5)
+    @testset "Disabled _dim_disabled and hovered _contrast_on colors" begin
+        col_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        lth = light_theme()
+        hov_fg = Strata._contrast_on(lth.accent, lth.text)
+        @test hov_fg != lth.text # light_theme accent needs light contrast foreground
+
+        function _run_color_menu(th, hover_row::Bool; plain::Bool = false,
+                                 icon::IconKind = ICON_NONE, checkable::Bool = false,
+                                 checked::Bool = false, disabled::Bool = false)
+            inp_c = InputState()
+            ui_c = UIContext(col_atlas, inp_c; theme = th)
+            list_c = DrawList(4096)
+            m_c = widget_id("col_m")
+            it_c = widget_id("col_it")
+            fn_c = () -> begin
+                reset!(list_c)
+                begin_frame!(ui_c, vp, 0.016f0)
+                begin_menu_bar!(ui_c)
+                if begin_menu!(ui_c, m_c, "M"; width = 180.0f0)
+                    if plain
+                        ui_menu_item!(ui_c, it_c, "Item")
+                    else
+                        ui_menu_item!(ui_c, it_c, "Item"; icon = icon, checkable = checkable,
+                                      checked = checked, disabled = disabled)
+                    end
+                    end_menu!(ui_c)
+                end
+                end_menu_bar!(ui_c)
+                end_frame!(ui_c, list_c)
+            end
+            fn_c()
+            mr = widget_rect(ui_c, m_c)
+            inp_c.mouse_x = mr.x + 10.0f0; inp_c.mouse_y = mr.y + 10.0f0; inp_c.mouse_clicked = true
+            fn_c()
+            reset_frame_input!(inp_c)
+            fn_c()
+            if hover_row
+                rr = _overlay_dropdown_rects(ui_c)[1]
+                inp_c.mouse_x = rr.x + 20.0f0; inp_c.mouse_y = rr.y + 15.0f0
+                fn_c()
+            else
+                inp_c.mouse_x = 750.0f0; inp_c.mouse_y = 550.0f0
+                fn_c()
+            end
+            return list_c
+        end
+
+        # Disabled item uses _dim_disabled(theme.text, true)
+        dim_expected = Strata._dim_disabled(lth.text, true)
+        list_dis = _run_color_menu(lth, false; disabled = true)
+        dis_glyphs = [list_dis.commands[i].color for i in 1:Int(list_dis.count)
+                      if list_dis.commands[i].kind == Strata.CMD_SDF_GLYPH]
+        @test dim_expected in dis_glyphs
+
+        # Hovered checkable+checked item uses _contrast_on for check mark and label
+        list_chk = _run_color_menu(lth, true; checkable = true, checked = true)
+        chk_lines = [list_chk.commands[i].color for i in 1:Int(list_chk.count)
+                     if list_chk.commands[i].kind == Strata.CMD_STROKE_LINE]
+        chk_glyphs = [list_chk.commands[i].color for i in 1:Int(list_chk.count)
+                      if list_chk.commands[i].kind == Strata.CMD_SDF_GLYPH]
+        @test hov_fg in chk_lines
+        @test hov_fg in chk_glyphs
+
+        # Hovered icon item uses _contrast_on for label
+        list_ico = _run_color_menu(lth, true; icon = ICON_FOLDER)
+        ico_glyphs = [list_ico.commands[i].color for i in 1:Int(list_ico.count)
+                      if list_ico.commands[i].kind == Strata.CMD_SDF_GLYPH]
+        @test hov_fg in ico_glyphs
+
+        # Hovered plain old-API item still draws theme.text (byte-identical to fae5ddc)
+        list_plain_hov = _run_color_menu(lth, true; plain = true)
+        plain_glyphs = [list_plain_hov.commands[i].color for i in 1:Int(list_plain_hov.count)
+                        if list_plain_hov.commands[i].kind == Strata.CMD_SDF_GLYPH]
+        @test lth.text in plain_glyphs
+        @test !(hov_fg in plain_glyphs)
+    end
+
     # 4. Zero dynamic dispatch audit for new/updated menu APIs
     assert_zero_dynamic_dispatch(begin_submenu!, (UIContext, WidgetID, String))
     assert_zero_dynamic_dispatch(end_submenu!, (UIContext,))
@@ -909,4 +987,5 @@ end
     assert_zero_dynamic_dispatch(Strata._menu_kb_sync_and_store!, (UIContext, Strata.MenuLevel, Int))
     assert_zero_dynamic_dispatch(Strata._menu_finalize_level_kb!, (UIContext, Strata.MenuLevel, Int32, Int32))
     assert_zero_dynamic_dispatch(Strata._menu_click_in_padding, (Strata.MenuChainState, Strata.MenuLevel, Int32, UIContext))
+    assert_zero_dynamic_dispatch(Strata._emit_overlay_rich_row!, (DrawList, SDFFontAtlas, Theme, Rect, Float32, Float32, String, String, Strata.MenuItemMeta, Bool, Bool))
 end

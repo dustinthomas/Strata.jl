@@ -613,6 +613,45 @@ function _menu_required_width(q::OverlayQueue, atlas::SDFFontAtlas, fs::Float32,
     return max_w
 end
 
+function _emit_overlay_rich_row!(list::DrawList, atlas::SDFFontAtlas, theme::Theme,
+                                  row_r::Rect, row_h::Float32, font_size::Float32,
+                                  txt::String, hint::String, meta::MenuItemMeta,
+                                  dis::Bool, is_hov::Bool)::Nothing
+    flags = meta.flags
+    hov_fg = _contrast_on(theme.accent, theme.text)
+    tcol = dis ? _dim_disabled(theme.text, true) : (is_hov ? hov_fg : theme.text)
+    hcol = dis ? _dim_disabled(theme.text_muted, true) : (is_hov ? hov_fg : theme.text_muted)
+    ccol = dis ? _dim_disabled(theme.text, true) : (is_hov ? hov_fg : theme.accent)
+    lead_x = row_r.x + 10.0f0
+    icon_sz = max(min(font_size, 14.0f0), 12.0f0)
+    if (flags & MENU_ITEM_FLAG_CHECKABLE) != 0x00
+        if (flags & MENU_ITEM_FLAG_CHECKED) != 0x00
+            draw_icon!(list, ICON_CHECK, lead_x, row_r.y + (row_h - icon_sz) * 0.5f0, icon_sz, ccol)
+        end
+        lead_x += 18.0f0
+    end
+    if meta.icon != 0x00
+        draw_icon!(list, IconKind(meta.icon), lead_x, row_r.y + (row_h - icon_sz) * 0.5f0, icon_sz, tcol)
+        lead_x += 18.0f0
+    end
+    ty = row_r.y + (row_h - font_size * 1.15f0) * 0.5f0
+    draw_sdf_text!(list, atlas, lead_x, ty, txt, font_size, tcol)
+    if !isempty(hint)
+        hfs = max(font_size - 1.0f0, 11.0f0)
+        hw = measure_text_width(atlas, hint, hfs)
+        hty = row_r.y + (row_h - hfs * 1.15f0) * 0.5f0
+        right_pad = (flags & MENU_ITEM_FLAG_SUBMENU) != 0x00 ? 26.0f0 : 10.0f0
+        draw_sdf_text!(list, atlas, max(row_r.x + row_r.w - hw - right_pad, lead_x),
+                       hty, hint, hfs, hcol)
+    end
+    if (flags & MENU_ITEM_FLAG_SUBMENU) != 0x00
+        chev_sz = 12.0f0
+        draw_icon!(list, ICON_CHEVRON_RIGHT, row_r.x + row_r.w - 20.0f0,
+                   row_r.y + (row_h - chev_sz) * 0.5f0, chev_sz, hcol)
+    end
+    return nothing
+end
+
 function _emit_overlay_dropdown!(list::DrawList, q::OverlayQueue, item::OverlayItem,
                                  atlas::SDFFontAtlas, theme::Theme)::Nothing
     r = item.rect
@@ -660,37 +699,7 @@ function _emit_overlay_dropdown!(list::DrawList, q::OverlayQueue, item::OverlayI
                                hty, hint, hfs, theme.text_muted)
             end
         else
-            dim_col = with_alpha(theme.text_muted, UInt8(color_a(theme.text_muted) >> 1))
-            tcol = dis ? dim_col : theme.text
-            hcol = dis ? dim_col : theme.text_muted
-            lead_x = row_r.x + 10.0f0
-            icon_sz = max(min(item.font_size, 14.0f0), 12.0f0)
-            if (flags & MENU_ITEM_FLAG_CHECKABLE) != 0x00
-                if (flags & MENU_ITEM_FLAG_CHECKED) != 0x00
-                    ccol = dis ? dim_col : (is_hov ? theme.text : theme.accent)
-                    draw_icon!(list, ICON_CHECK, lead_x, row_r.y + (row_h - icon_sz) * 0.5f0, icon_sz, ccol)
-                end
-                lead_x += 18.0f0
-            end
-            if meta.icon != 0x00
-                draw_icon!(list, IconKind(meta.icon), lead_x, row_r.y + (row_h - icon_sz) * 0.5f0, icon_sz, tcol)
-                lead_x += 18.0f0
-            end
-            ty = row_r.y + (row_h - item.font_size * 1.15f0) * 0.5f0
-            draw_sdf_text!(list, atlas, lead_x, ty, txt, item.font_size, tcol)
-            if !isempty(hint)
-                hfs = max(item.font_size - 1.0f0, 11.0f0)
-                hw = measure_text_width(atlas, hint, hfs)
-                hty = row_r.y + (row_h - hfs * 1.15f0) * 0.5f0
-                right_pad = (flags & MENU_ITEM_FLAG_SUBMENU) != 0x00 ? 26.0f0 : 10.0f0
-                draw_sdf_text!(list, atlas, max(row_r.x + row_r.w - hw - right_pad, lead_x),
-                               hty, hint, hfs, hcol)
-            end
-            if (flags & MENU_ITEM_FLAG_SUBMENU) != 0x00
-                chev_sz = 12.0f0
-                draw_icon!(list, ICON_CHEVRON_RIGHT, row_r.x + row_r.w - 20.0f0,
-                           row_r.y + (row_h - chev_sz) * 0.5f0, chev_sz, hcol)
-            end
+            _emit_overlay_rich_row!(list, atlas, theme, row_r, row_h, item.font_size, txt, hint, meta, dis, is_hov)
         end
         cur_y += row_h
     end
