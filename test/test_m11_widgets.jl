@@ -684,6 +684,208 @@ end
         @test ui.layout.stack_depth == d0
         end_container!(ui)
         end_frame!(ui, list)
+
+        # Focused controls inside connected gap-0 groups (_emit_grouped_stroke! branches 0x01..0x06)
+        ui_fg = UIContext(atlas, InputState())
+        list_fg = DrawList(512)
+        fcol = ui_fg.theme.border_focus
+        fbw = ui_fg.tokens.focus_ring_width
+        rad_fg = ui_fg.theme.radius_sm
+
+        # 1) Horizontal gap-0 group of 3 ui_button! widgets (slots 0x01, 0x02, 0x03)
+        function render_focused_hgroup!()
+            reset!(list_fg)
+            begin_frame!(ui_fg, vp, 0.016f0)
+            begin_button_group!(ui_fg; vertical = false, gap = 0.0f0)
+            ui_button!(ui_fg, widget_id("fhg_1"), "First")
+            ui_button!(ui_fg, widget_id("fhg_2"), "Middle")
+            ui_button!(ui_fg, widget_id("fhg_3"), "Last")
+            end_button_group!(ui_fg)
+            end_frame!(ui_fg, list_fg)
+        end
+        render_focused_hgroup!()
+        rh_f1 = widget_rect(ui_fg, widget_id("fhg_1"))
+        rh_f2 = widget_rect(ui_fg, widget_id("fhg_2"))
+        rh_f3 = widget_rect(ui_fg, widget_id("fhg_3"))
+
+        request_focus!(ui_fg, widget_id("fhg_1"))
+        render_focused_hgroup!()
+        cmds_fh1 = list_fg.commands[1:list_fg.count]
+        ih1 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fh1)
+        @test ih1 !== nothing
+        @test cmds_fh1[ih1 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fh1[ih1 - 1].p0 == rh_f1.x && cmds_fh1[ih1 - 1].p1 == rh_f1.y && cmds_fh1[ih1 - 1].p2 == rh_f1.w && cmds_fh1[ih1 - 1].p3 == rh_f1.h
+        @test cmds_fh1[ih1].p0 == rh_f1.x && cmds_fh1[ih1].p1 == rh_f1.y && cmds_fh1[ih1].p2 == rh_f1.w + rad_fg && cmds_fh1[ih1].p3 == rh_f1.h
+        @test cmds_fh1[ih1].p4 ≈ rad_fg && cmds_fh1[ih1].aux ≈ fbw && cmds_fh1[ih1].color == fcol
+        @test cmds_fh1[ih1 + 1].kind == Strata.CMD_RESET_CLIP
+
+        request_focus!(ui_fg, widget_id("fhg_2"))
+        render_focused_hgroup!()
+        cmds_fh2 = list_fg.commands[1:list_fg.count]
+        ih2 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fh2)
+        @test ih2 !== nothing
+        @test cmds_fh2[ih2 - 1].kind != Strata.CMD_SET_CLIP
+        @test cmds_fh2[ih2 + 1].kind != Strata.CMD_RESET_CLIP
+        @test cmds_fh2[ih2].p0 == rh_f2.x && cmds_fh2[ih2].p1 == rh_f2.y && cmds_fh2[ih2].p2 == rh_f2.w && cmds_fh2[ih2].p3 == rh_f2.h
+        @test cmds_fh2[ih2].p4 == 0.0f0 && cmds_fh2[ih2].aux ≈ fbw && cmds_fh2[ih2].color == fcol
+
+        request_focus!(ui_fg, widget_id("fhg_3"))
+        render_focused_hgroup!()
+        cmds_fh3 = list_fg.commands[1:list_fg.count]
+        ih3 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fh3)
+        @test ih3 !== nothing
+        @test cmds_fh3[ih3 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fh3[ih3 - 1].p0 == rh_f3.x && cmds_fh3[ih3 - 1].p1 == rh_f3.y && cmds_fh3[ih3 - 1].p2 == rh_f3.w && cmds_fh3[ih3 - 1].p3 == rh_f3.h
+        @test cmds_fh3[ih3].p0 == rh_f3.x - rad_fg && cmds_fh3[ih3].p1 == rh_f3.y && cmds_fh3[ih3].p2 == rh_f3.w + rad_fg && cmds_fh3[ih3].p3 == rh_f3.h
+        @test cmds_fh3[ih3].p4 ≈ rad_fg && cmds_fh3[ih3].aux ≈ fbw && cmds_fh3[ih3].color == fcol
+        @test cmds_fh3[ih3 + 1].kind == Strata.CMD_RESET_CLIP
+
+        # Warm frame @allocated == 0 with a grouped button focused
+        render_focused_hgroup!()
+        @test any(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, list_fg.commands[1:list_fg.count])
+        @test (@allocated render_focused_hgroup!()) == 0
+
+        # 2) Vertical gap-0 group of 3 ui_button! widgets (slots 0x04, 0x05, 0x06)
+        function render_focused_vgroup!()
+            reset!(list_fg)
+            begin_frame!(ui_fg, vp, 0.016f0)
+            begin_button_group!(ui_fg; vertical = true, gap = 0.0f0)
+            ui_button!(ui_fg, widget_id("fvg_1"), "Top")
+            ui_button!(ui_fg, widget_id("fvg_2"), "Mid")
+            ui_button!(ui_fg, widget_id("fvg_3"), "Bot")
+            end_button_group!(ui_fg)
+            end_frame!(ui_fg, list_fg)
+        end
+        render_focused_vgroup!()
+        rv_f1 = widget_rect(ui_fg, widget_id("fvg_1"))
+        rv_f2 = widget_rect(ui_fg, widget_id("fvg_2"))
+        rv_f3 = widget_rect(ui_fg, widget_id("fvg_3"))
+
+        request_focus!(ui_fg, widget_id("fvg_1"))
+        render_focused_vgroup!()
+        cmds_fv1 = list_fg.commands[1:list_fg.count]
+        iv1 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fv1)
+        @test iv1 !== nothing
+        @test cmds_fv1[iv1 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fv1[iv1 - 1].p0 == rv_f1.x && cmds_fv1[iv1 - 1].p1 == rv_f1.y && cmds_fv1[iv1 - 1].p2 == rv_f1.w && cmds_fv1[iv1 - 1].p3 == rv_f1.h
+        @test cmds_fv1[iv1].p0 == rv_f1.x && cmds_fv1[iv1].p1 == rv_f1.y && cmds_fv1[iv1].p2 == rv_f1.w && cmds_fv1[iv1].p3 == rv_f1.h + rad_fg
+        @test cmds_fv1[iv1].p4 ≈ rad_fg && cmds_fv1[iv1].aux ≈ fbw && cmds_fv1[iv1].color == fcol
+        @test cmds_fv1[iv1 + 1].kind == Strata.CMD_RESET_CLIP
+
+        request_focus!(ui_fg, widget_id("fvg_2"))
+        render_focused_vgroup!()
+        cmds_fv2 = list_fg.commands[1:list_fg.count]
+        iv2 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fv2)
+        @test iv2 !== nothing
+        @test cmds_fv2[iv2 - 1].kind != Strata.CMD_SET_CLIP
+        @test cmds_fv2[iv2 + 1].kind != Strata.CMD_RESET_CLIP
+        @test cmds_fv2[iv2].p0 == rv_f2.x && cmds_fv2[iv2].p1 == rv_f2.y && cmds_fv2[iv2].p2 == rv_f2.w && cmds_fv2[iv2].p3 == rv_f2.h
+        @test cmds_fv2[iv2].p4 == 0.0f0 && cmds_fv2[iv2].aux ≈ fbw && cmds_fv2[iv2].color == fcol
+
+        request_focus!(ui_fg, widget_id("fvg_3"))
+        render_focused_vgroup!()
+        cmds_fv3 = list_fg.commands[1:list_fg.count]
+        iv3 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fv3)
+        @test iv3 !== nothing
+        @test cmds_fv3[iv3 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fv3[iv3 - 1].p0 == rv_f3.x && cmds_fv3[iv3 - 1].p1 == rv_f3.y && cmds_fv3[iv3 - 1].p2 == rv_f3.w && cmds_fv3[iv3 - 1].p3 == rv_f3.h
+        @test cmds_fv3[iv3].p0 == rv_f3.x && cmds_fv3[iv3].p1 == rv_f3.y - rad_fg && cmds_fv3[iv3].p2 == rv_f3.w && cmds_fv3[iv3].p3 == rv_f3.h + rad_fg
+        @test cmds_fv3[iv3].p4 ≈ rad_fg && cmds_fv3[iv3].aux ≈ fbw && cmds_fv3[iv3].color == fcol
+        @test cmds_fv3[iv3 + 1].kind == Strata.CMD_RESET_CLIP
+
+        # 3) Focused ui_icon_button! inside a gap-0 group (focus ring width 2.0f0)
+        function render_focused_ibgroup!()
+            reset!(list_fg)
+            begin_frame!(ui_fg, vp, 0.016f0)
+            begin_button_group!(ui_fg; vertical = false, gap = 0.0f0)
+            ui_icon_button!(ui_fg, widget_id("fibg_1"), ICON_SEARCH)
+            ui_icon_button!(ui_fg, widget_id("fibg_2"), ICON_FILTER)
+            ui_icon_button!(ui_fg, widget_id("fibg_3"), ICON_CLOSE)
+            end_button_group!(ui_fg)
+            end_frame!(ui_fg, list_fg)
+        end
+        render_focused_ibgroup!()
+        rib_f1 = widget_rect(ui_fg, widget_id("fibg_1"))
+        rib_f2 = widget_rect(ui_fg, widget_id("fibg_2"))
+
+        request_focus!(ui_fg, widget_id("fibg_1"))
+        render_focused_ibgroup!()
+        cmds_fib1 = list_fg.commands[1:list_fg.count]
+        iib1 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fib1)
+        @test iib1 !== nothing
+        @test cmds_fib1[iib1 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fib1[iib1 - 1].p0 == rib_f1.x && cmds_fib1[iib1 - 1].p1 == rib_f1.y && cmds_fib1[iib1 - 1].p2 == rib_f1.w && cmds_fib1[iib1 - 1].p3 == rib_f1.h
+        @test cmds_fib1[iib1].p0 == rib_f1.x && cmds_fib1[iib1].p1 == rib_f1.y && cmds_fib1[iib1].p2 == rib_f1.w + rad_fg && cmds_fib1[iib1].p3 == rib_f1.h
+        @test cmds_fib1[iib1].p4 ≈ rad_fg && cmds_fib1[iib1].aux == 2.0f0 && cmds_fib1[iib1].color == fcol
+        @test cmds_fib1[iib1 + 1].kind == Strata.CMD_RESET_CLIP
+
+        request_focus!(ui_fg, widget_id("fibg_2"))
+        render_focused_ibgroup!()
+        cmds_fib2 = list_fg.commands[1:list_fg.count]
+        iib2 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fib2)
+        @test iib2 !== nothing
+        @test cmds_fib2[iib2 - 1].kind != Strata.CMD_SET_CLIP
+        @test cmds_fib2[iib2 + 1].kind != Strata.CMD_RESET_CLIP
+        @test cmds_fib2[iib2].p0 == rib_f2.x && cmds_fib2[iib2].p1 == rib_f2.y && cmds_fib2[iib2].p2 == rib_f2.w && cmds_fib2[iib2].p3 == rib_f2.h
+        @test cmds_fib2[iib2].p4 == 0.0f0 && cmds_fib2[iib2].aux == 2.0f0 && cmds_fib2[iib2].color == fcol
+
+        # 4) Focused ui_chip! inside a gap-0 group (pill radius min(r.w, r.h) * 0.5f0)
+        function render_focused_chipgroup!()
+            reset!(list_fg)
+            begin_frame!(ui_fg, vp, 0.016f0)
+            begin_button_group!(ui_fg; vertical = false, gap = 0.0f0)
+            ui_chip!(ui_fg, widget_id("fcg_1"), "One")
+            ui_chip!(ui_fg, widget_id("fcg_2"), "Two")
+            ui_chip!(ui_fg, widget_id("fcg_3"), "Three")
+            end_button_group!(ui_fg)
+            end_frame!(ui_fg, list_fg)
+        end
+        render_focused_chipgroup!()
+        rc_f1 = widget_rect(ui_fg, widget_id("fcg_1"))
+        rc_f2 = widget_rect(ui_fg, widget_id("fcg_2"))
+        rad_c1 = min(rc_f1.w, rc_f1.h) * 0.5f0
+
+        request_focus!(ui_fg, widget_id("fcg_1"))
+        render_focused_chipgroup!()
+        cmds_fc1 = list_fg.commands[1:list_fg.count]
+        ic1 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fc1)
+        @test ic1 !== nothing
+        @test cmds_fc1[ic1 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fc1[ic1 - 1].p0 == rc_f1.x && cmds_fc1[ic1 - 1].p1 == rc_f1.y && cmds_fc1[ic1 - 1].p2 == rc_f1.w && cmds_fc1[ic1 - 1].p3 == rc_f1.h
+        @test cmds_fc1[ic1].p0 == rc_f1.x && cmds_fc1[ic1].p1 == rc_f1.y && cmds_fc1[ic1].p2 == rc_f1.w + rad_c1 && cmds_fc1[ic1].p3 == rc_f1.h
+        @test cmds_fc1[ic1].p4 ≈ rad_c1 && cmds_fc1[ic1].aux ≈ fbw && cmds_fc1[ic1].color == fcol
+        @test cmds_fc1[ic1 + 1].kind == Strata.CMD_RESET_CLIP
+
+        request_focus!(ui_fg, widget_id("fcg_2"))
+        render_focused_chipgroup!()
+        cmds_fc2 = list_fg.commands[1:list_fg.count]
+        ic2 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fc2)
+        @test ic2 !== nothing
+        @test cmds_fc2[ic2 - 1].kind != Strata.CMD_SET_CLIP
+        @test cmds_fc2[ic2 + 1].kind != Strata.CMD_RESET_CLIP
+        @test cmds_fc2[ic2].p0 == rc_f2.x && cmds_fc2[ic2].p1 == rc_f2.y && cmds_fc2[ic2].p2 == rc_f2.w && cmds_fc2[ic2].p3 == rc_f2.h
+        @test cmds_fc2[ic2].p4 == 0.0f0 && cmds_fc2[ic2].aux ≈ fbw && cmds_fc2[ic2].color == fcol
+
+        # 5) Focused solo ui_button! outside any group emits normal unshifted, unclipped focus ring
+        function render_focused_solo!()
+            reset!(list_fg)
+            begin_frame!(ui_fg, vp, 0.016f0)
+            begin_hstack!(ui_fg; align = ALIGN_START)
+            ui_button!(ui_fg, widget_id("fsolo_1"), "Solo")
+            end_container!(ui_fg)
+            end_frame!(ui_fg, list_fg)
+        end
+        render_focused_solo!()
+        r_solo = widget_rect(ui_fg, widget_id("fsolo_1"))
+        request_focus!(ui_fg, widget_id("fsolo_1"))
+        render_focused_solo!()
+        cmds_fsolo = list_fg.commands[1:list_fg.count]
+        isolo = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fsolo)
+        @test isolo !== nothing
+        @test cmds_fsolo[isolo - 1].kind != Strata.CMD_SET_CLIP
+        @test cmds_fsolo[isolo + 1].kind != Strata.CMD_RESET_CLIP
+        @test cmds_fsolo[isolo].p0 == r_solo.x && cmds_fsolo[isolo].p1 == r_solo.y && cmds_fsolo[isolo].p2 == r_solo.w && cmds_fsolo[isolo].p3 == r_solo.h
+        @test cmds_fsolo[isolo].p4 ≈ rad_fg && cmds_fsolo[isolo].aux ≈ fbw && cmds_fsolo[isolo].color == fcol
     end
 
     # 3. begin_card! / end_card!
