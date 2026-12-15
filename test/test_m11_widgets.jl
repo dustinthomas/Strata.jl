@@ -297,14 +297,68 @@ end
         @test i_sel !== nothing && i_unsel !== nothing
         @test nodes[i_sel].color_bg != nodes[i_unsel].color_bg
 
-        # Disabled dims and ignores clicks
-        reset!(list)
-        begin_frame!(ui, vp, 0.016f0)
-        begin_disabled!(ui, true)
-        r_dis = ui_chip!(ui, widget_id("p3b_chip_dis"), "Locked"; closable = true)
-        @test r_dis == (false, false)
-        end_disabled!(ui)
-        end_frame!(ui, list)
+        # Disabled dims and ignores real pointer press+release on body and close x
+        # (and the identical pointer sequence on an enabled chip returns click/close)
+        dis_id = widget_id("p3b_chip_dis")
+        en_id = widget_id("p3b_chip_en_ctrl")
+        dis_inp = InputState()
+        dis_ui = UIContext(atlas, dis_inp)
+        function run_chip_frame(u::UIContext, cid::WidgetID, disabled::Bool)
+            reset!(list)
+            begin_frame!(u, vp, 0.016f0)
+            begin_hstack!(u; align = ALIGN_START)
+            disabled && begin_disabled!(u, true)
+            res = ui_chip!(u, cid, "Locked"; closable = true)
+            disabled && end_disabled!(u)
+            end_container!(u)
+            end_frame!(u, list)
+            return res
+        end
+        # Frame 1: lay out disabled chip so widget_rect is non-empty
+        @test run_chip_frame(dis_ui, dis_id, true) == (false, false)
+        r_dis = widget_rect(dis_ui, dis_id)
+        @test r_dis.w > 0.0f0 && r_dis.h > 0.0f0
+        # Move pointer over body, press + release -> (false, false)
+        dis_inp.mouse_x = r_dis.x + r_dis.w * 0.35f0
+        dis_inp.mouse_y = r_dis.y + r_dis.h * 0.5f0
+        dis_inp.mouse_clicked = true
+        dis_inp.mouse_down = true
+        @test run_chip_frame(dis_ui, dis_id, true) == (false, false)
+        dis_inp.mouse_clicked = false
+        dis_inp.mouse_down = false
+        @test run_chip_frame(dis_ui, dis_id, true) == (false, false)
+        # Move pointer over close x, press + release -> (false, false)
+        dis_inp.mouse_x = r_dis.x + r_dis.w - 8.0f0
+        dis_inp.mouse_y = r_dis.y + r_dis.h * 0.5f0
+        dis_inp.mouse_clicked = true
+        dis_inp.mouse_down = true
+        @test run_chip_frame(dis_ui, dis_id, true) == (false, false)
+        dis_inp.mouse_clicked = false
+        dis_inp.mouse_down = false
+        @test run_chip_frame(dis_ui, dis_id, true) == (false, false)
+
+        # Control: identical sequence on an enabled chip returns (true, false) then (false, true)
+        en_inp = InputState()
+        en_ui = UIContext(atlas, en_inp)
+        @test run_chip_frame(en_ui, en_id, false) == (false, false)
+        r_en = widget_rect(en_ui, en_id)
+        @test r_en.w > 0.0f0 && r_en.h > 0.0f0
+        en_inp.mouse_x = r_en.x + r_en.w * 0.35f0
+        en_inp.mouse_y = r_en.y + r_en.h * 0.5f0
+        en_inp.mouse_clicked = true
+        en_inp.mouse_down = true
+        @test run_chip_frame(en_ui, en_id, false) == (true, false)
+        en_inp.mouse_clicked = false
+        en_inp.mouse_down = false
+        @test run_chip_frame(en_ui, en_id, false) == (false, false)
+        en_inp.mouse_x = r_en.x + r_en.w - 8.0f0
+        en_inp.mouse_y = r_en.y + r_en.h * 0.5f0
+        en_inp.mouse_clicked = true
+        en_inp.mouse_down = true
+        @test run_chip_frame(en_ui, en_id, false) == (false, true)
+        en_inp.mouse_clicked = false
+        en_inp.mouse_down = false
+        @test run_chip_frame(en_ui, en_id, false) == (false, false)
 
         # Zero steady-state allocations
         for _ in 1:3
@@ -315,25 +369,150 @@ end
 
     # 2. begin_button_group! / end_button_group!
     @testset "begin_button_group! / end_button_group!" begin
-        # Outside group: ui_button! draw commands must be byte-identical
+        # Outside group: solo ui_button! & ui_icon_button! draw commands must match pre-P3-B origin/master (commit fae5ddc).
+        # Reference DrawCommand tuples captured from git archive fae5ddc (/tmp/strata-p3b-ref) via
+        # ~/herdr-prompts/style-diff/capture_solo_buttons_fae5ddc.jl on empty_sdf_atlas().
+        cmd_tuple(c::Strata.DrawCommand) = (c.kind, c.p0, c.p1, c.p2, c.p3, c.p4, c.p5, c.aux, c.color, c.extra, c._pad1, c._pad2)
+
+        ref_solo_btn_primary_md_normal = [
+            (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 96.0f0, 36.0f0, 0.0f0, 0.0f0, 6.0f0, ColorRGBA(0xf12b6cee), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 96.0f0, 36.0f0, 6.0f0, 0.0f0, 2.0f0, ColorRGBA(0xff93c5fd), 0x00, 0x00, 0x00),
+            (Strata.CMD_SET_CLIP, 4.0f0, 2.0f0, 88.0f0, 32.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 24.0f0, 7.075f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x53, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 36.0f0, 7.075f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x6f, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 48.0f0, 7.075f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x6c, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 60.0f0, 7.075f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x6f, 0x00, 0x00),
+            (Strata.CMD_RESET_CLIP, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+        ]
+        ref_solo_btn_secondary_sm_hovered = [
+            (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 80.0f0, 28.0f0, 0.0f0, 0.0f0, 6.0f0, ColorRGBA(0xf2172033), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 80.0f0, 28.0f0, 6.0f0, 0.0f0, 2.0f0, ColorRGBA(0xff475569), 0x00, 0x00, 0x00),
+            (Strata.CMD_SET_CLIP, 4.0f0, 2.0f0, 72.0f0, 24.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 16.0f0, 4.8f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x53, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 28.0f0, 4.8f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x61, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 40.0f0, 4.8f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x76, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 52.0f0, 4.8f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 2.0f0, ColorRGBA(0xffffffff), 0x65, 0x00, 0x00),
+            (Strata.CMD_RESET_CLIP, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+        ]
+        ref_solo_btn_outline_lg_focused = [
+            (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 136.0f0, 44.0f0, 0.0f0, 0.0f0, 10.200001f0, ColorRGBA(0x1c020407), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 136.0f0, 44.0f0, 10.200001f0, 0.0f0, 2.4f0, ColorRGBA(0xdc93c5fd), 0x00, 0x00, 0x00),
+            (Strata.CMD_SET_CLIP, 4.0f0, 2.0f0, 128.0f0, 40.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 14.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x43, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 32.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x61, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 50.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x6e, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 68.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x63, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 86.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x65, 0x00, 0x00),
+            (Strata.CMD_GLYPH, 104.0f0, 9.120001f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 3.0f0, ColorRGBA(0xfff8fafc), 0x6c, 0x00, 0x00),
+            (Strata.CMD_RESET_CLIP, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, ColorRGBA(0x00000000), 0x00, 0x00, 0x00),
+        ]
+        ref_solo_icon_btn_normal = [
+            (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 34.0f0, 30.0f0, 0.0f0, 0.0f0, 6.0f0, ColorRGBA(0xf81c3766), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 34.0f0, 30.0f0, 6.0f0, 0.0f0, 1.0f0, ColorRGBA(0xff475569), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_CIRCLE, 17.0f0, 15.0f0, 3.84f0, 0.0f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 21.48f0, 15.0f0, 23.4f0, 15.0f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 19.24f0, 18.879795f0, 20.2f0, 20.542562f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 14.76f0, 18.879793f0, 13.799999f0, 20.542562f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 12.52f0, 15.0f0, 10.6f0, 14.999999f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 14.76f0, 11.120206f0, 13.8f0, 9.4574375f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 19.24f0, 11.120206f0, 20.199999f0, 9.4574375f0, 0.0f0, 0.0f0, 1.6f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+        ]
+        ref_solo_icon_btn_hovered_focused = [
+            (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 44.0f0, 30.0f0, 0.0f0, 0.0f0, 6.0f0, ColorRGBA(0xfa254d90), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 44.0f0, 30.0f0, 6.0f0, 0.0f0, 2.0f0, ColorRGBA(0xdc93c5fd), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_CIRCLE, 20.08f0, 13.08f0, 6.0f0, 0.0f0, 0.0f0, 0.0f0, 2.4f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_LINE, 24.400002f0, 17.400002f0, 30.16f0, 23.16f0, 0.0f0, 0.0f0, 2.4f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
+        ]
+
+        # 1) Solo primary MD normal
         ui_ref = UIContext(atlas, InputState())
         list_ref = DrawList(512)
-        ui_tst = UIContext(atlas, InputState())
-        list_tst = DrawList(512)
-
         for _ in 1:3
             reset!(list_ref)
             begin_frame!(ui_ref, vp, 0.016f0)
-            ui_button!(ui_ref, widget_id("solo_btn"), "Solo")
+            begin_hstack!(ui_ref; align = ALIGN_START)
+            ui_button!(ui_ref, widget_id("solo_btn_1"), "Solo")
+            end_container!(ui_ref)
             end_frame!(ui_ref, list_ref)
-
-            reset!(list_tst)
-            begin_frame!(ui_tst, vp, 0.016f0)
-            ui_button!(ui_tst, widget_id("solo_btn"), "Solo")
-            end_frame!(ui_tst, list_tst)
         end
-        @test list_ref.count == list_tst.count
-        @test list_ref.commands[1:list_ref.count] == list_tst.commands[1:list_tst.count]
+        @test [cmd_tuple(c) for c in list_ref.commands[1:list_ref.count]] == ref_solo_btn_primary_md_normal
+
+        # 2) Solo secondary SM hovered
+        inp_s2 = InputState()
+        ui_s2 = UIContext(atlas, inp_s2)
+        bid_s2 = widget_id("solo_btn_2")
+        reset!(list_ref)
+        begin_frame!(ui_s2, vp, 0.016f0)
+        begin_hstack!(ui_s2; align = ALIGN_START)
+        ui_button!(ui_s2, bid_s2, "Save"; variant = VARIANT_SECONDARY, size = SIZE_SM)
+        end_container!(ui_s2)
+        end_frame!(ui_s2, list_ref)
+        rs2 = widget_rect(ui_s2, bid_s2)
+        inp_s2.mouse_x = rs2.x + rs2.w * 0.5f0
+        inp_s2.mouse_y = rs2.y + rs2.h * 0.5f0
+        for _ in 1:4
+            reset!(list_ref)
+            begin_frame!(ui_s2, vp, 0.016f0)
+            begin_hstack!(ui_s2; align = ALIGN_START)
+            ui_button!(ui_s2, bid_s2, "Save"; variant = VARIANT_SECONDARY, size = SIZE_SM)
+            end_container!(ui_s2)
+            end_frame!(ui_s2, list_ref)
+        end
+        @test [cmd_tuple(c) for c in list_ref.commands[1:list_ref.count]] == ref_solo_btn_secondary_sm_hovered
+
+        # 3) Solo outline LG focused
+        ui_s3 = UIContext(atlas, InputState())
+        bid_s3 = widget_id("solo_btn_3")
+        reset!(list_ref)
+        begin_frame!(ui_s3, vp, 0.016f0)
+        begin_hstack!(ui_s3; align = ALIGN_START)
+        ui_button!(ui_s3, bid_s3, "Cancel"; variant = VARIANT_OUTLINE, size = SIZE_LG)
+        end_container!(ui_s3)
+        end_frame!(ui_s3, list_ref)
+        request_focus!(ui_s3, bid_s3)
+        reset!(list_ref)
+        begin_frame!(ui_s3, vp, 0.016f0)
+        begin_hstack!(ui_s3; align = ALIGN_START)
+        ui_button!(ui_s3, bid_s3, "Cancel"; variant = VARIANT_OUTLINE, size = SIZE_LG)
+        end_container!(ui_s3)
+        end_frame!(ui_s3, list_ref)
+        @test [cmd_tuple(c) for c in list_ref.commands[1:list_ref.count]] == ref_solo_btn_outline_lg_focused
+
+        # 4) Solo icon button normal
+        ui_ib1 = UIContext(atlas, InputState())
+        for _ in 1:3
+            reset!(list_ref)
+            begin_frame!(ui_ib1, vp, 0.016f0)
+            begin_hstack!(ui_ib1; align = ALIGN_START)
+            ui_icon_button!(ui_ib1, widget_id("solo_ib_1"), ICON_SETTINGS)
+            end_container!(ui_ib1)
+            end_frame!(ui_ib1, list_ref)
+        end
+        @test [cmd_tuple(c) for c in list_ref.commands[1:list_ref.count]] == ref_solo_icon_btn_normal
+
+        # 5) Solo icon button hovered + focused
+        inp_ib2 = InputState()
+        ui_ib2 = UIContext(atlas, inp_ib2)
+        bid_ib2 = widget_id("solo_ib_2")
+        reset!(list_ref)
+        begin_frame!(ui_ib2, vp, 0.016f0)
+        begin_hstack!(ui_ib2; align = ALIGN_START)
+        ui_icon_button!(ui_ib2, bid_ib2, ICON_SEARCH; variant = VARIANT_PRIMARY, size = 28.0f0)
+        end_container!(ui_ib2)
+        end_frame!(ui_ib2, list_ref)
+        rib2 = widget_rect(ui_ib2, bid_ib2)
+        inp_ib2.mouse_x = rib2.x + rib2.w * 0.5f0
+        inp_ib2.mouse_y = rib2.y + rib2.h * 0.5f0
+        request_focus!(ui_ib2, bid_ib2)
+        for _ in 1:4
+            reset!(list_ref)
+            begin_frame!(ui_ib2, vp, 0.016f0)
+            begin_hstack!(ui_ib2; align = ALIGN_START)
+            ui_icon_button!(ui_ib2, bid_ib2, ICON_SEARCH; variant = VARIANT_PRIMARY, size = 28.0f0)
+            end_container!(ui_ib2)
+            end_frame!(ui_ib2, list_ref)
+        end
+        @test [cmd_tuple(c) for c in list_ref.commands[1:list_ref.count]] == ref_solo_icon_btn_hovered_focused
 
         # Horizontal connected group (gap = 0): clipped outer corners, middle square, 2 dividers + 1 outer border
         function render_hgroup!()
@@ -353,6 +532,39 @@ end
         @test count(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_h) == 2
         # Outer border is a single RoundedRect stroke emitted at exit
         @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_h) == 1
+        # Concrete geometry for first / middle / last horizontal children and vertical dividers
+        rh1 = widget_rect(ui, widget_id("hg_1"))
+        rh2 = widget_rect(ui, widget_id("hg_2"))
+        rh3 = widget_rect(ui, widget_id("hg_3"))
+        @test rh2.x ≈ rh1.x + rh1.w
+        @test rh3.x ≈ rh2.x + rh2.w
+        rad_h = ui.theme.radius_sm
+        # First child: clip to rh1, shifted RoundedRect fill (w + rad_h)
+        i_clip1 = findfirst(c -> c.kind == Strata.CMD_SET_CLIP && c.p0 == rh1.x && c.p1 == rh1.y && c.p2 == rh1.w && c.p3 == rh1.h, cmds_h)
+        @test i_clip1 !== nothing
+        @test cmds_h[i_clip1 + 1].kind == Strata.CMD_FILL_ROUNDED_RECT
+        @test cmds_h[i_clip1 + 1].p0 == rh1.x && cmds_h[i_clip1 + 1].p1 == rh1.y
+        @test cmds_h[i_clip1 + 1].p2 == rh1.w + rad_h && cmds_h[i_clip1 + 1].p3 == rh1.h
+        @test cmds_h[i_clip1 + 1].aux ≈ rad_h
+        @test cmds_h[i_clip1 + 2].kind == Strata.CMD_RESET_CLIP
+        # Middle child: square fill (CMD_FILL_RECT matching rh2)
+        @test any(c -> c.kind == Strata.CMD_FILL_RECT && c.p0 == rh2.x && c.p1 == rh2.y && c.p2 == rh2.w && c.p3 == rh2.h, cmds_h)
+        # Last child: clip to rh3, shifted RoundedRect fill (x - rad_h, w + rad_h)
+        i_clip3 = findfirst(c -> c.kind == Strata.CMD_SET_CLIP && c.p0 == rh3.x && c.p1 == rh3.y && c.p2 == rh3.w && c.p3 == rh3.h, cmds_h)
+        @test i_clip3 !== nothing
+        @test cmds_h[i_clip3 + 1].kind == Strata.CMD_FILL_ROUNDED_RECT
+        @test cmds_h[i_clip3 + 1].p0 == rh3.x - rad_h && cmds_h[i_clip3 + 1].p1 == rh3.y
+        @test cmds_h[i_clip3 + 1].p2 == rh3.w + rad_h && cmds_h[i_clip3 + 1].p3 == rh3.h
+        @test cmds_h[i_clip3 + 1].aux ≈ rad_h
+        @test cmds_h[i_clip3 + 2].kind == Strata.CMD_RESET_CLIP
+        # Dividers: exactly 2 vertical 1px lines at seams rh2.x and rh3.x
+        h_divs = filter(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_h)
+        @test length(h_divs) == 2
+        @test h_divs[1].p0 == rh2.x && h_divs[1].p2 == rh2.x && h_divs[1].p1 == rh1.y + 1.0f0 && h_divs[1].p3 == rh1.y + rh1.h - 1.0f0 && h_divs[1].aux == 1.0f0
+        @test h_divs[2].p0 == rh3.x && h_divs[2].p2 == rh3.x && h_divs[2].p1 == rh1.y + 1.0f0 && h_divs[2].p3 == rh1.y + rh1.h - 1.0f0 && h_divs[2].aux == 1.0f0
+        # Outer stroke covers union bbox
+        h_outer = filter(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_h)[1]
+        @test h_outer.p0 == rh1.x && h_outer.p1 == rh1.y && h_outer.p2 == rh1.w + rh2.w + rh3.w && h_outer.p3 == rh1.h && h_outer.p4 ≈ rad_h
         @test (@allocated render_hgroup!()) == 0
 
         # Vertical connected group (gap = 0)
@@ -372,7 +584,84 @@ end
         @test count(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_v) == 2
         @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_v) == 1
         @test widget_rect(ui, widget_id("vg_2")).y > widget_rect(ui, widget_id("vg_1")).y
+        rv1 = widget_rect(ui, widget_id("vg_1"))
+        rv2 = widget_rect(ui, widget_id("vg_2"))
+        rv3 = widget_rect(ui, widget_id("vg_3"))
+        @test rv2.y ≈ rv1.y + rv1.h
+        @test rv3.y ≈ rv2.y + rv2.h
+        # First child: clip to rv1, shifted RoundedRect fill (h + rad_h)
+        iv_clip1 = findfirst(c -> c.kind == Strata.CMD_SET_CLIP && c.p0 == rv1.x && c.p1 == rv1.y && c.p2 == rv1.w && c.p3 == rv1.h, cmds_v)
+        @test iv_clip1 !== nothing
+        @test cmds_v[iv_clip1 + 1].kind == Strata.CMD_FILL_ROUNDED_RECT
+        @test cmds_v[iv_clip1 + 1].p0 == rv1.x && cmds_v[iv_clip1 + 1].p1 == rv1.y
+        @test cmds_v[iv_clip1 + 1].p2 == rv1.w && cmds_v[iv_clip1 + 1].p3 == rv1.h + rad_h
+        @test cmds_v[iv_clip1 + 1].aux ≈ rad_h
+        # Middle child: square fill (CMD_FILL_RECT matching rv2)
+        @test any(c -> c.kind == Strata.CMD_FILL_RECT && c.p0 == rv2.x && c.p1 == rv2.y && c.p2 == rv2.w && c.p3 == rv2.h, cmds_v)
+        # Last child: clip to rv3, shifted RoundedRect fill (y - rad_h, h + rad_h)
+        iv_clip3 = findfirst(c -> c.kind == Strata.CMD_SET_CLIP && c.p0 == rv3.x && c.p1 == rv3.y && c.p2 == rv3.w && c.p3 == rv3.h, cmds_v)
+        @test iv_clip3 !== nothing
+        @test cmds_v[iv_clip3 + 1].kind == Strata.CMD_FILL_ROUNDED_RECT
+        @test cmds_v[iv_clip3 + 1].p0 == rv3.x && cmds_v[iv_clip3 + 1].p1 == rv3.y - rad_h
+        @test cmds_v[iv_clip3 + 1].p2 == rv3.w && cmds_v[iv_clip3 + 1].p3 == rv3.h + rad_h
+        @test cmds_v[iv_clip3 + 1].aux ≈ rad_h
+        # Dividers: exactly 2 horizontal 1px lines at seams rv2.y and rv3.y
+        v_divs = filter(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_v)
+        @test length(v_divs) == 2
+        @test v_divs[1].p1 == rv2.y && v_divs[1].p3 == rv2.y && v_divs[1].p0 == rv1.x + 1.0f0 && v_divs[1].p2 == rv1.x + rv1.w - 1.0f0 && v_divs[1].aux == 1.0f0
+        @test v_divs[2].p1 == rv3.y && v_divs[2].p3 == rv3.y && v_divs[2].p0 == rv1.x + 1.0f0 && v_divs[2].p2 == rv1.x + rv1.w - 1.0f0 && v_divs[2].aux == 1.0f0
         @test (@allocated render_vgroup!()) == 0
+
+        # ui_icon_button! inside a connected group
+        function render_ib_group!()
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_button_group!(ui; vertical = false, gap = 0.0f0)
+            ui_icon_button!(ui, widget_id("ibg_1"), ICON_SEARCH)
+            ui_icon_button!(ui, widget_id("ibg_2"), ICON_FILTER)
+            ui_icon_button!(ui, widget_id("ibg_3"), ICON_CLOSE)
+            end_button_group!(ui)
+            end_frame!(ui, list)
+        end
+        render_ib_group!()
+        render_ib_group!()
+        cmds_ibg = list.commands[1:list.count]
+        rib_1 = widget_rect(ui, widget_id("ibg_1"))
+        rib_2 = widget_rect(ui, widget_id("ibg_2"))
+        rib_3 = widget_rect(ui, widget_id("ibg_3"))
+        @test count(c -> c.kind == Strata.CMD_SET_CLIP, cmds_ibg) >= 2
+        @test any(c -> c.kind == Strata.CMD_FILL_RECT && c.p0 == rib_2.x && c.p2 == rib_2.w, cmds_ibg)
+        @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_ibg) == 1
+        # Filter vertical divider lines (exclude icon stroke lines which don't span full height)
+        ibg_divs = filter(c -> c.kind == Strata.CMD_STROKE_LINE && c.p0 == c.p2 && c.p1 == rib_1.y + 1.0f0 && c.p3 == rib_1.y + rib_1.h - 1.0f0, cmds_ibg)
+        @test length(ibg_divs) == 2
+        @test ibg_divs[1].p0 == rib_2.x && ibg_divs[2].p0 == rib_3.x
+        @test (@allocated render_ib_group!()) == 0
+
+        # Nested groups (group inside card, group nested inside group, and solo button outside)
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_hstack!(ui; align = ALIGN_START, gap = 8.0f0)
+        begin_card!(ui; id = widget_id("nest_card"))
+        begin_button_group!(ui; vertical = false, gap = 0.0f0)
+        ui_button!(ui, widget_id("nc_1"), "One")
+        begin_button_group!(ui; vertical = true, gap = 0.0f0)
+        ui_button!(ui, widget_id("nc_2a"), "SubA")
+        ui_button!(ui, widget_id("nc_2b"), "SubB")
+        end_button_group!(ui)
+        ui_button!(ui, widget_id("nc_3"), "Three")
+        end_button_group!(ui)
+        end_card!(ui)
+        ui_button!(ui, widget_id("solo_after_group"), "Solo")
+        end_container!(ui)
+        end_frame!(ui, list)
+        @test ui.layout.stack_depth == Int32(0)
+        solo_idx = findfirst(k -> ui.layout.nodes[k].id == Strata._scoped_id(ui, widget_id("solo_after_group")), 1:Int(ui.layout.count))
+        @test solo_idx !== nothing
+        @test Strata._button_group_slot(ui.layout, ui.layout.nodes[solo_idx], Int32(solo_idx)) == 0x00
+        rs_after = widget_rect(ui, widget_id("solo_after_group"))
+        @test rs_after.w == 96.0f0 && rs_after.h == 36.0f0
+        @test any(c -> c.kind == Strata.CMD_FILL_ROUNDED_RECT && c.p0 == rs_after.x && c.p1 == rs_after.y && c.p2 == 96.0f0 && c.p3 == 36.0f0 && c.aux ≈ ui.theme.radius_sm, list.commands[1:list.count])
 
         # gap > 0: separate buttons, no shared dividers
         reset!(list)
