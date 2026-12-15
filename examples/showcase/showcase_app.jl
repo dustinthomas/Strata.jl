@@ -381,13 +381,26 @@ function _sc_menu_bar!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetrics
         if ui_menu_item!(ui, widget_id("sc_mi_alert"), "Native OS Alert")
             ui_alert_box("Strata Showcase", "Native SDL2 alert box from trimmed/JIT Julia.")
         end
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("sc_sub_recent"), "Recent"; icon = ICON_FOLDER)
+            if ui_menu_item!(ui, widget_id("sc_rec_1"), "chamber_run_042.ini"; icon = ICON_FILE)
+                push_toast!(app.toasts, "Opened chamber_run_042.ini"; severity = TOAST_INFO)
+            end
+            if ui_menu_item!(ui, widget_id("sc_rec_2"), "starship_telemetry.ini"; icon = ICON_FILE)
+                push_toast!(app.toasts, "Opened starship_telemetry.ini"; severity = TOAST_INFO)
+            end
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("sc_rec_clr"), "Clear Recent"; icon = ICON_TRASH, disabled = true)
+            end_submenu!(ui)
+        end
         end_menu!(ui)
     end
     if begin_menu!(ui, widget_id("sc_m_view"), "Theme")
-        ui_menu_item!(ui, widget_id("sc_th_d"), "Dark") && (app.theme_idx = Int32(1))
-        ui_menu_item!(ui, widget_id("sc_th_l"), "Light") && (app.theme_idx = Int32(2))
-        ui_menu_item!(ui, widget_id("sc_th_c"), "Compact") && (app.theme_idx = Int32(3))
-        ui_menu_item!(ui, widget_id("sc_th_h"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("sc_th_d"), "Dark"; checkable = true, checked = (app.theme_idx == Int32(1))) && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("sc_th_l"), "Light"; checkable = true, checked = (app.theme_idx == Int32(2))) && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("sc_th_c"), "Compact"; checkable = true, checked = (app.theme_idx == Int32(3))) && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("sc_th_h"), "High Contrast"; checkable = true, checked = (app.theme_idx == Int32(4))) && (app.theme_idx = Int32(4))
+        ui_menu_separator!(ui)
         if ui_menu_item!(ui, widget_id("sc_th_os"), "Toggle Dark / Light")
             app.os_dark = !app.os_dark
             app.theme_idx = app.os_dark ? Int32(1) : Int32(2)

@@ -232,13 +232,28 @@ function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMet
             app.status_msg = ok ? "Exported Plot PNG to temp dir" : "Plot PNG export failed"
             push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
         end
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("gal_sub_recent"), "Recent"; icon = ICON_FOLDER)
+            if ui_menu_item!(ui, widget_id("gal_rec_1"), "gallery_dark.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_dark.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            if ui_menu_item!(ui, widget_id("gal_rec_2"), "gallery_starship.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_starship.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("gal_rec_clr"), "Clear Recent"; icon = ICON_TRASH, disabled = true)
+            end_submenu!(ui)
+        end
         end_menu!(ui)
     end
     if begin_menu!(ui, widget_id("gal_m_view"), "Theme")
-        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark") && (app.theme_idx = Int32(1))
-        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light") && (app.theme_idx = Int32(2))
-        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact") && (app.theme_idx = Int32(3))
-        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark"; checkable = true, checked = (app.theme_idx == Int32(1))) && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light"; checkable = true, checked = (app.theme_idx == Int32(2))) && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact"; checkable = true, checked = (app.theme_idx == Int32(3))) && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast"; checkable = true, checked = (app.theme_idx == Int32(4))) && (app.theme_idx = Int32(4))
+        ui_menu_separator!(ui)
         ui_menu_item!(ui, widget_id("gal_mi_rstz"), "Reset Zoom (100%)") && (app.ui_scale = 1.0f0)
         end_menu!(ui)
     end
