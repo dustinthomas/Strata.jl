@@ -1881,6 +1881,8 @@ When `closable = true`, draws a trailing close (`×`) button with its own hit re
 the close icon returns `(false, true)` without triggering `clicked`, and clicking the body
 returns `(true, false)`. Keyboard activation when focused: `Enter`/`Space` returns
 `(true, false)`, and `Delete`/`Backspace` on a closable chip returns `(false, true)`.
+`ui_chip!` never returns `(true, true)`: if a click action and a close action happen in
+the same frame, close wins and `(false, true)` is returned.
 """
 function ui_chip!(ui::UIContext, id::WidgetID, label::String;
                   selected::Bool = false,
@@ -1947,5 +1949,6 @@ function ui_chip!(ui::UIContext, id::WidgetID, label::String;
         radius = h * 0.5f0, value = close_sz, aux = pad_x,
         color_bg = fill, color_border = bdr, color_text = txt_eff
     ))
+    clicked &= !closed
     return (clicked, closed)
 end

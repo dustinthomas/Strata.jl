@@ -211,6 +211,79 @@ end
         @test closed_cnt[] == 2
         inp.last_key = Int32(0)
 
+        # Same-frame chord invariants: ui_chip! must NEVER return (true, true); closed wins
+        # 1) Same-frame close-x click + Enter on focused closable chip => (false, true)
+        request_focus!(ui, c1_id)
+        inp.mouse_x = r1.x + r1.w - 8.0f0
+        inp.mouse_y = r1.y + r1.h * 0.5f0
+        inp.mouse_clicked = true
+        inp.last_key = KEY_RETURN
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_chord1 = ui_chip!(ui, c1_id, "Filter Tag"; selected = sel[], closable = true, icon = ICON_FILTER)
+        end_frame!(ui, list)
+        @test res_chord1 == (false, true)
+        inp.mouse_clicked = false
+        inp.last_key = Int32(0)
+
+        # 2) Same-frame body click + Delete on focused closable chip => (false, true)
+        request_focus!(ui, c1_id)
+        inp.mouse_x = r1.x + r1.w * 0.35f0
+        inp.mouse_y = r1.y + r1.h * 0.5f0
+        inp.mouse_clicked = true
+        inp.last_key = KEY_DELETE
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_chord2 = ui_chip!(ui, c1_id, "Filter Tag"; selected = sel[], closable = true, icon = ICON_FILTER)
+        end_frame!(ui, list)
+        @test res_chord2 == (false, true)
+        inp.mouse_clicked = false
+        inp.last_key = Int32(0)
+
+        # 3) Same-frame body click + Backspace on focused closable chip => (false, true)
+        request_focus!(ui, c1_id)
+        inp.mouse_x = r1.x + r1.w * 0.35f0
+        inp.mouse_y = r1.y + r1.h * 0.5f0
+        inp.mouse_clicked = true
+        inp.last_key = KEY_BACKSPACE
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_chord3 = ui_chip!(ui, c1_id, "Filter Tag"; selected = sel[], closable = true, icon = ICON_FILTER)
+        end_frame!(ui, list)
+        @test res_chord3 == (false, true)
+        inp.mouse_clicked = false
+        inp.last_key = Int32(0)
+
+        # 4) Non-closable chip + Delete / Backspace => (false, false); body click + Delete => (true, false)
+        request_focus!(ui, c2_id)
+        inp.last_key = KEY_DELETE
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_nc_del = ui_chip!(ui, c2_id, "Static Chip"; selected = false, closable = false)
+        end_frame!(ui, list)
+        @test res_nc_del == (false, false)
+        inp.last_key = KEY_BACKSPACE
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_nc_bs = ui_chip!(ui, c2_id, "Static Chip"; selected = false, closable = false)
+        end_frame!(ui, list)
+        @test res_nc_bs == (false, false)
+        inp.mouse_x = r2.x + r2.w * 0.5f0
+        inp.mouse_y = r2.y + r2.h * 0.5f0
+        inp.mouse_clicked = true
+        inp.last_key = KEY_DELETE
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        res_nc_click_del = ui_chip!(ui, c2_id, "Static Chip"; selected = false, closable = false)
+        end_frame!(ui, list)
+        @test res_nc_click_del == (true, false)
+        inp.mouse_clicked = false
+        inp.last_key = Int32(0)
+        # Re-establish layout rects for render_chips! before allocation check
+        render_chips!()
+        r1 = widget_rect(ui, c1_id)
+        r2 = widget_rect(ui, c2_id)
+
         # Selected vs unselected rendering color difference
         reset!(list)
         begin_frame!(ui, vp, 0.016f0)
