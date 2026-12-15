@@ -101,25 +101,70 @@ using Strata
 
         seed_dark = theme_from_seed(rgba(236, 72, 153); dark = true)
         seed_light = theme_from_seed(rgba(37, 99, 235); dark = false)
-        seed_cmp = theme_from_seed(rgba(16, 185, 129); compact = true)
+        seed_cmp_dark = theme_from_seed(rgba(16, 185, 129); dark = true, compact = true)
+        seed_cmp_light = theme_from_seed(rgba(37, 99, 235); dark = false, compact = true)
         @test seed_dark.accent == rgba(236, 72, 153)
         @test seed_light.bg == light_theme().bg
-        @test seed_cmp.panel_header_h == compact_theme().panel_header_h
-        @test Strata._wcag_contrast_ratio(lum(seed_dark.text), lum(seed_dark.surface)) >= 4.5f0
-        @test Strata._wcag_contrast_ratio(lum(seed_light.text), lum(seed_light.surface)) >= 4.5f0
+        @test seed_cmp_dark.bg == dark_theme().bg
+        @test seed_cmp_dark.panel_header_h == compact_theme().panel_header_h
+        @test seed_cmp_light.bg == light_theme().bg
+        @test seed_cmp_light.panel_header_h == compact_theme().panel_header_h
+        @test seed_cmp_light.text == light_theme().text
+        # Light hover darkens vs dark hover lightens
+        @test Strata.color_r(seed_cmp_light.accent_hover) <= Strata.color_r(seed_cmp_light.accent)
+        @test Strata.color_b(seed_cmp_dark.accent_hover) >= Strata.color_b(seed_cmp_dark.accent)
+        for sth in (seed_dark, seed_light, seed_cmp_dark, seed_cmp_light)
+            @test wcag_contrast_ratio(sth.text, sth.bg) >= 4.5f0
+            @test wcag_contrast_ratio(sth.text, sth.surface) >= 4.5f0
+            stk = theme_tokens(sth)
+            @test wcag_contrast_ratio(stk.on_accent, sth.accent) >= 4.5f0
+        end
         @test (@allocated theme_from_seed(rgba(236, 72, 153))) == 0
+        @test (@allocated wcag_contrast_ratio(st.text, st.surface)) == 0
+
+        @test isbitstype(ElevationLevel) && sizeof(ElevationLevel) == 1
+        @test UInt8(ELEV_NONE) == 0x00
+        @test UInt8(ELEV_SM) == 0x01
+        @test UInt8(ELEV_MD) == 0x02
+        @test UInt8(ELEV_LG) == 0x03
 
         tk = theme_tokens(st)
         @test tk isa ThemeTokens
+        @test tk.space_xs == 4.0f0
+        @test tk.space_sm == 6.0f0
         @test tk.space_md == 8.0f0
+        @test tk.space_lg == 14.0f0
+        @test tk.surface_elevated == st.surface
+        @test tk.surface_overlay == with_alpha(st.surface, 0xff)
+        @test tk.accent_subtle == with_alpha(st.accent, 0x2c)
+        @test tk.on_accent == Strata._contrast_on(st.accent, st.text)
+        @test tk.on_danger == Strata._contrast_on(st.danger, st.text)
+        @test tk.shadow_blur_sm == 4.0f0
+        @test tk.shadow_blur_md == 8.0f0
+        @test tk.shadow_blur_lg == 14.0f0
+        @test tk.anim_speed == 10.0f0
         @test tk.focus_ring_width >= 2.4f0
         @test (@allocated theme_tokens(st)) == 0
+
+        tk2 = with_tokens(tk; space_md = 12.0f0, anim_speed = 15.0f0, button_text_align = TEXT_END)
+        @test tk2.space_md == 12.0f0
+        @test tk2.anim_speed == 15.0f0
+        @test tk2.button_text_align == TEXT_END
+        @test tk2.space_sm == tk.space_sm
+        @test (@allocated with_tokens(tk; space_md = 12.0f0)) == 0
+
+        @test elevation_shadow(tk, ELEV_NONE) == (ColorRGBA(0x00000000), 0.0f0, 0.0f0)
+        @test elevation_shadow(tk, ELEV_SM) == (tk.shadow_color, tk.shadow_blur_sm, tk.shadow_blur_sm * 0.25f0)
+        @test elevation_shadow(tk, ELEV_MD) == (tk.shadow_color, tk.shadow_blur_md, tk.shadow_blur_md * 0.25f0)
+        @test elevation_shadow(tk, ELEV_LG) == (tk.shadow_color, tk.shadow_blur_lg, tk.shadow_blur_lg * 0.25f0)
+        @test (@allocated elevation_shadow(tk, ELEV_MD)) == 0
+        @test (@inferred elevation_shadow(tk, ELEV_MD)) isa Tuple{ColorRGBA, Float32, Float32}
 
         ui2 = UIContext(atlas, InputState())
         set_theme!(ui2, st)
         @test ui2.theme == st
         @test ui2.tokens == theme_tokens(st)
-        custom_tk = ThemeTokens(2.0f0, 4.0f0, 6.0f0, 10.0f0, 16.0f0, 3.0f0, TEXT_CENTER, TEXT_START)
+        custom_tk = with_tokens(tk; space_xs = 2.0f0, space_sm = 4.0f0, space_md = 6.0f0, space_lg = 10.0f0, radius_lg = 16.0f0, focus_ring_width = 3.0f0)
         set_tokens!(ui2, custom_tk)
         @test ui2.tokens == custom_tk
         @test (@allocated set_tokens!(ui2, custom_tk)) == 0

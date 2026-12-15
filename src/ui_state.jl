@@ -397,16 +397,66 @@ function starship_theme()::Theme
     )
 end
 
+const _SRGB_LIN_LUT = ntuple(256) do i
+    s = Float64(i - 1) / 255.0
+    Float32(s <= 0.04045 ? (s / 12.92) : ((s + 0.055) / 1.055)^2.4)
+end
+
+@inline function _srgb_relative_luminance(c::ColorRGBA)::Float32
+    @inbounds begin
+        r = _SRGB_LIN_LUT[Int(color_r(c)) + 1]
+        g = _SRGB_LIN_LUT[Int(color_g(c)) + 1]
+        b = _SRGB_LIN_LUT[Int(color_b(c)) + 1]
+    end
+    return 0.2126f0 * r + 0.7152f0 * g + 0.0722f0 * b
+end
+
+@inline function _wcag_contrast_ratio(l1::Float32, l2::Float32)::Float32
+    hi = max(l1, l2)
+    lo = min(l1, l2)
+    return (hi + 0.05f0) / (lo + 0.05f0)
+end
+
+"""
+    wcag_contrast_ratio(a::ColorRGBA, b::ColorRGBA) -> Float32
+
+Compute the WCAG 2.1 relative contrast ratio (`1.0` to `21.0`) between two [`ColorRGBA`](@ref) colors (`0 B`).
+"""
+@inline wcag_contrast_ratio(a::ColorRGBA, b::ColorRGBA)::Float32 =
+    _wcag_contrast_ratio(_srgb_relative_luminance(a), _srgb_relative_luminance(b))
+
+const _CONTRAST_WHITE = rgba(255, 255, 255)
+const _CONTRAST_DARK = rgba(15, 23, 42)
+const _CONTRAST_DARK_LUM = _srgb_relative_luminance(_CONTRAST_DARK)
+
+@inline function _contrast_on(bg::ColorRGBA, fallback::ColorRGBA)::ColorRGBA
+    l_bg = _srgb_relative_luminance(bg)
+    c_fb = _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(fallback))
+    c_w  = _wcag_contrast_ratio(l_bg, 1.0f0)
+    c_d  = _wcag_contrast_ratio(l_bg, _CONTRAST_DARK_LUM)
+    if c_fb >= c_w && c_fb >= c_d
+        return fallback
+    elseif c_w >= c_d
+        return _CONTRAST_WHITE
+    else
+        return _CONTRAST_DARK
+    end
+end
+
 """
     theme_from_seed(accent::ColorRGBA; dark = true, compact = false) -> Theme
 
-Derive a full [`Theme`](@ref) from a single `accent` color on top of [`dark_theme`](@ref), [`light_theme`](@ref), or [`compact_theme`](@ref) (`0 B`).
+Derive a full [`Theme`](@ref) from a single `accent` color on top of [`dark_theme`](@ref), [`light_theme`](@ref), or compact metrics (`0 B`).
 """
 function theme_from_seed(accent::ColorRGBA; dark::Bool = true, compact::Bool = false)::Theme
-    base = compact ? compact_theme() : (dark ? dark_theme() : light_theme())
+    base0 = dark ? dark_theme() : light_theme()
+    base = compact ? with_theme(base0;
+        radius_sm = 3.0f0, radius_md = 6.0f0, border_width = 1.0f0,
+        font_sm = 14.0f0, font_md = 16.0f0, font_lg = 22.0f0, panel_header_h = 32.0f0
+    ) : base0
     hov = _lerp_rgba(accent, dark ? rgba(255, 255, 255) : rgba(0, 0, 0), 0.18f0)
     act = _lerp_rgba(accent, rgba(0, 0, 0), 0.22f0)
-    foc = _lerp_rgba(accent, rgba(255, 255, 255), 0.35f0)
+    foc = _lerp_rgba(accent, dark ? rgba(255, 255, 255) : rgba(0, 0, 0), 0.35f0)
     return with_theme(base; accent = accent, accent_hover = hov, accent_active = act, border_focus = foc)
 end
 
@@ -482,19 +532,50 @@ const TEXT_BOTTOM_END    = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_BOTTOM)
 @inline _align_to_text_align_h(a::Align)::TextAlignH =
     a == ALIGN_END ? TEXT_ALIGN_END : (a == ALIGN_CENTER ? TEXT_ALIGN_CENTER : TEXT_ALIGN_START)
 
+@enum ElevationLevel::UInt8 begin
+    ELEV_NONE = 0x00
+    ELEV_SM   = 0x01
+    ELEV_MD   = 0x02
+    ELEV_LG   = 0x03
+end
+"""
+    ElevationLevel
+    ELEV_NONE
+    ELEV_SM
+    ELEV_MD
+    ELEV_LG
+
+Semantic shadow/elevation level (`UInt8` enum) resolved via [`elevation_shadow`](@ref).
+"""
+ElevationLevel, ELEV_NONE, ELEV_SM, ELEV_MD, ELEV_LG
+
 """
     ThemeTokens
 
-Concrete `isbits` design tokens (spacing, radius, focus-ring, and alignment defaults) paired with [`Theme`](@ref) on [`UIContext`](@ref).
-Construct via [`theme_tokens`](@ref) and apply via [`set_tokens!`](@ref) or [`set_theme!`](@ref).
+Concrete `isbits` design tokens (semantic surface/feedback colors, spacing scale, radius, shadow/glow, focus-ring, animation speed, and alignment defaults) paired with [`Theme`](@ref) on [`UIContext`](@ref).
+Construct via [`theme_tokens`](@ref), override via [`with_tokens`](@ref), and apply via [`set_tokens!`](@ref) or [`set_theme!`](@ref).
 """
 struct ThemeTokens
+    surface_elevated::ColorRGBA
+    surface_overlay::ColorRGBA
+    accent_subtle::ColorRGBA
+    danger_hover::ColorRGBA
+    danger_active::ColorRGBA
+    on_accent::ColorRGBA
+    on_danger::ColorRGBA
     space_xs::Float32
     space_sm::Float32
     space_md::Float32
     space_lg::Float32
     radius_lg::Float32
+    shadow_color::ColorRGBA
+    shadow_blur_sm::Float32
+    shadow_blur_md::Float32
+    shadow_blur_lg::Float32
+    glow_color::ColorRGBA
+    glow_blur::Float32
     focus_ring_width::Float32
+    anim_speed::Float32
     button_text_align::TextAlign
     form_label_align::TextAlign
 end
@@ -506,15 +587,83 @@ Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
 """
 @inline function theme_tokens(th::Theme)::ThemeTokens
     return ThemeTokens(
+        th.surface,
+        with_alpha(th.surface, 0xff),
+        with_alpha(th.accent, 0x2c),
+        _lerp_rgba(th.danger, rgba(255, 255, 255), 0.16f0),
+        _lerp_rgba(th.danger, rgba(0, 0, 0), 0.18f0),
+        _contrast_on(th.accent, th.text),
+        _contrast_on(th.danger, th.text),
         4.0f0,
         6.0f0,
         8.0f0,
         14.0f0,
         max(th.radius_md * 1.25f0, th.radius_md),
+        ColorRGBA(0x20000000),
+        4.0f0,
+        8.0f0,
+        14.0f0,
+        with_alpha(th.accent, 0x55),
+        8.0f0,
         max(th.border_width + 0.9f0, 2.4f0),
+        10.0f0,
         TEXT_CENTER,
         TEXT_START
     )
+end
+
+"""
+    with_tokens(tk::ThemeTokens; ...) -> ThemeTokens
+
+Return a copy of `tk` with any specified design token keyword arguments overridden (`0 B`).
+"""
+@inline function with_tokens(tk::ThemeTokens;
+                             surface_elevated::ColorRGBA = tk.surface_elevated,
+                             surface_overlay::ColorRGBA = tk.surface_overlay,
+                             accent_subtle::ColorRGBA = tk.accent_subtle,
+                             danger_hover::ColorRGBA = tk.danger_hover,
+                             danger_active::ColorRGBA = tk.danger_active,
+                             on_accent::ColorRGBA = tk.on_accent,
+                             on_danger::ColorRGBA = tk.on_danger,
+                             space_xs::Float32 = tk.space_xs,
+                             space_sm::Float32 = tk.space_sm,
+                             space_md::Float32 = tk.space_md,
+                             space_lg::Float32 = tk.space_lg,
+                             radius_lg::Float32 = tk.radius_lg,
+                             shadow_color::ColorRGBA = tk.shadow_color,
+                             shadow_blur_sm::Float32 = tk.shadow_blur_sm,
+                             shadow_blur_md::Float32 = tk.shadow_blur_md,
+                             shadow_blur_lg::Float32 = tk.shadow_blur_lg,
+                             glow_color::ColorRGBA = tk.glow_color,
+                             glow_blur::Float32 = tk.glow_blur,
+                             focus_ring_width::Float32 = tk.focus_ring_width,
+                             anim_speed::Float32 = tk.anim_speed,
+                             button_text_align::TextAlign = tk.button_text_align,
+                             form_label_align::TextAlign = tk.form_label_align)::ThemeTokens
+    return ThemeTokens(
+        surface_elevated, surface_overlay, accent_subtle,
+        danger_hover, danger_active, on_accent, on_danger,
+        space_xs, space_sm, space_md, space_lg, radius_lg,
+        shadow_color, shadow_blur_sm, shadow_blur_md, shadow_blur_lg,
+        glow_color, glow_blur, focus_ring_width, anim_speed,
+        button_text_align, form_label_align
+    )
+end
+
+"""
+    elevation_shadow(tk::ThemeTokens, level::ElevationLevel) -> Tuple{ColorRGBA, Float32, Float32}
+
+Resolve `level` against `tk` into `(shadow_color, blur_radius, y_offset)` (`0 B`).
+"""
+@inline function elevation_shadow(tk::ThemeTokens, level::ElevationLevel)::Tuple{ColorRGBA, Float32, Float32}
+    if level == ELEV_NONE
+        return (ColorRGBA(0x00000000), 0.0f0, 0.0f0)
+    elseif level == ELEV_SM
+        return (tk.shadow_color, tk.shadow_blur_sm, tk.shadow_blur_sm * 0.25f0)
+    elseif level == ELEV_LG
+        return (tk.shadow_color, tk.shadow_blur_lg, tk.shadow_blur_lg * 0.25f0)
+    end
+    return (tk.shadow_color, tk.shadow_blur_md, tk.shadow_blur_md * 0.25f0)
 end
 
 const ENTRY_FLAG_SPLIT_INIT   = UInt32(0x01)
@@ -689,12 +838,12 @@ end
 end
 
 function state_step_anim!(store::WidgetStateStore, id::WidgetID, hov::Bool, act::Bool,
-                          dt::Float32, frame::UInt32)::Tuple{Float32, Float32, Bool}
+                          dt::Float32, frame::UInt32, speed::Float32 = 10.0f0)::Tuple{Float32, Float32, Bool}
     slot = state_get_or_insert!(store, id, frame)
     slot <= Int32(0) && return (hov ? 1.0f0 : 0.0f0, act ? 1.0f0 : 0.0f0, false)
     @inbounds begin
         e = store.entries[slot]
-        step = clamp(dt * 10.0f0, 0.01f0, 1.0f0)
+        step = clamp(dt * speed, 0.01f0, 1.0f0)
         th = hov ? 1.0f0 : 0.0f0
         ta = act ? 1.0f0 : 0.0f0
         nh = abs(th - e.hover_t) <= 0.01f0 ? th : (e.hover_t + (th - e.hover_t) * step)

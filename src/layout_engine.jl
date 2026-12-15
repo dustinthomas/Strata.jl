@@ -119,44 +119,6 @@ const NODE_PAD_DISABLED   = UInt8(0x08)
 @inline _dim_disabled(c::ColorRGBA, dis::Bool)::ColorRGBA =
     dis ? with_alpha(c, UInt8(Int(color_a(c)) >> 1)) : c
 
-const _SRGB_LIN_LUT = ntuple(256) do i
-    s = Float64(i - 1) / 255.0
-    Float32(s <= 0.04045 ? (s / 12.92) : ((s + 0.055) / 1.055)^2.4)
-end
-
-@inline function _srgb_relative_luminance(c::ColorRGBA)::Float32
-    @inbounds begin
-        r = _SRGB_LIN_LUT[Int(color_r(c)) + 1]
-        g = _SRGB_LIN_LUT[Int(color_g(c)) + 1]
-        b = _SRGB_LIN_LUT[Int(color_b(c)) + 1]
-    end
-    return 0.2126f0 * r + 0.7152f0 * g + 0.0722f0 * b
-end
-
-@inline function _wcag_contrast_ratio(l1::Float32, l2::Float32)::Float32
-    hi = max(l1, l2)
-    lo = min(l1, l2)
-    return (hi + 0.05f0) / (lo + 0.05f0)
-end
-
-const _CONTRAST_WHITE = rgba(255, 255, 255)
-const _CONTRAST_DARK = rgba(15, 23, 42)
-const _CONTRAST_DARK_LUM = _srgb_relative_luminance(_CONTRAST_DARK)
-
-@inline function _contrast_on(bg::ColorRGBA, fallback::ColorRGBA)::ColorRGBA
-    l_bg = _srgb_relative_luminance(bg)
-    c_fb = _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(fallback))
-    c_w  = _wcag_contrast_ratio(l_bg, 1.0f0)
-    c_d  = _wcag_contrast_ratio(l_bg, _CONTRAST_DARK_LUM)
-    if c_fb >= c_w && c_fb >= c_d
-        return fallback
-    elseif c_w >= c_d
-        return _CONTRAST_WHITE
-    else
-        return _CONTRAST_DARK
-    end
-end
-
 const SPLIT_BAR_PX = 8.0f0
 
 """
