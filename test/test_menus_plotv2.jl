@@ -669,6 +669,114 @@ end
     @test line_cnt_on - line_cnt_off == Int(ref_check.count)
     @test Int(list_chk_on.count) - Int(list_chk_off.count) == Int(ref_check.count)
 
+    # 3c. Full-width row hit-testing (2px gutter) & top/bottom padding dismiss (Note 1)
+    @testset "Full-width row hit and padding dismiss" begin
+        inp_p = InputState()
+        ui_p = UIContext(atlas, inp_p)
+        list_p = DrawList(4096)
+        bar_clicked = Ref(false)
+        ctx_clicked = Ref(false)
+        m_p = widget_id("pad_m")
+        it_p = widget_id("pad_it")
+        ctx_t = widget_id("pad_ctx_tgt")
+        ctx_m = widget_id("pad_ctx_m")
+        ctx_it = widget_id("pad_ctx_it")
+
+        run_pad_bar! = () -> begin
+            reset!(list_p)
+            begin_frame!(ui_p, vp, 0.016f0)
+            begin_menu_bar!(ui_p)
+            if begin_menu!(ui_p, m_p, "File"; width = 180.0f0)
+                ui_menu_item!(ui_p, it_p, "Open") && (bar_clicked[] = true)
+                end_menu!(ui_p)
+            end
+            end_menu_bar!(ui_p)
+            end_frame!(ui_p, list_p)
+        end
+
+        open_pad_bar! = () -> begin
+            bar_clicked[] = false
+            reset_frame_input!(inp_p)
+            run_pad_bar!()
+            mr = widget_rect(ui_p, m_p)
+            inp_p.mouse_x = mr.x + 10.0f0; inp_p.mouse_y = mr.y + 10.0f0; inp_p.mouse_clicked = true
+            run_pad_bar!()
+            reset_frame_input!(inp_p)
+            run_pad_bar!()
+            return _overlay_dropdown_rects(ui_p)[1]
+        end
+
+        # Left 2px gutter activates enabled row and closes menu
+        rr = open_pad_bar!()
+        inp_p.mouse_x = rr.x + 1.5f0; inp_p.mouse_y = rr.y + 15.0f0; inp_p.mouse_clicked = true
+        run_pad_bar!()
+        @test bar_clicked[]
+        @test ui_p.overlays.menu_bar_open_id == WIDGET_ID_NONE
+
+        # Right 2px gutter activates enabled row and closes menu
+        rr = open_pad_bar!()
+        inp_p.mouse_x = rr.x + rr.w - 1.5f0; inp_p.mouse_y = rr.y + 15.0f0; inp_p.mouse_clicked = true
+        run_pad_bar!()
+        @test bar_clicked[]
+        @test ui_p.overlays.menu_bar_open_id == WIDGET_ID_NONE
+
+        # Top 2px padding dismisses menu without activating item
+        rr = open_pad_bar!()
+        inp_p.mouse_x = rr.x + 20.0f0; inp_p.mouse_y = rr.y + 1.5f0; inp_p.mouse_clicked = true
+        run_pad_bar!()
+        @test !bar_clicked[]
+        @test ui_p.overlays.menu_bar_open_id == WIDGET_ID_NONE
+
+        # Bottom 2px padding dismisses menu without activating item
+        rr = open_pad_bar!()
+        inp_p.mouse_x = rr.x + 20.0f0; inp_p.mouse_y = rr.y + rr.h - 1.5f0; inp_p.mouse_clicked = true
+        run_pad_bar!()
+        @test !bar_clicked[]
+        @test ui_p.overlays.menu_bar_open_id == WIDGET_ID_NONE
+
+        # Context menu: left/right gutter activates, top/bottom padding dismisses
+        run_pad_ctx! = () -> begin
+            reset!(list_p)
+            begin_frame!(ui_p, vp, 0.016f0)
+            begin_vstack!(ui_p; padding = Edges(20.0f0))
+            ui_button!(ui_p, ctx_t, "Target"; min_w = 100.0f0, height = 30.0f0)
+            end_container!(ui_p)
+            if begin_context_menu!(ui_p, ctx_m, ctx_t; width = 180.0f0)
+                ui_menu_item!(ui_p, ctx_it, "Action") && (ctx_clicked[] = true)
+                end_context_menu!(ui_p)
+            end
+            end_frame!(ui_p, list_p)
+        end
+
+        open_pad_ctx! = () -> begin
+            ctx_clicked[] = false
+            reset_frame_input!(inp_p)
+            run_pad_ctx!()
+            tr = widget_rect(ui_p, ctx_t)
+            inp_p.mouse_x = tr.x + 10.0f0; inp_p.mouse_y = tr.y + 10.0f0; inp_p.mouse_right_clicked = true
+            run_pad_ctx!()
+            reset_frame_input!(inp_p)
+            run_pad_ctx!()
+            return _overlay_dropdown_rects(ui_p)[1]
+        end
+
+        cr = open_pad_ctx!()
+        inp_p.mouse_x = cr.x + 1.5f0; inp_p.mouse_y = cr.y + 15.0f0; inp_p.mouse_clicked = true
+        run_pad_ctx!()
+        @test ctx_clicked[]
+        reset_frame_input!(inp_p)
+        run_pad_ctx!()
+        @test isempty(_overlay_dropdown_rects(ui_p))
+
+        cr = open_pad_ctx!()
+        inp_p.mouse_x = cr.x + 20.0f0; inp_p.mouse_y = cr.y + 1.5f0; inp_p.mouse_clicked = true
+        run_pad_ctx!()
+        @test !ctx_clicked[]
+        reset_frame_input!(inp_p)
+        run_pad_ctx!()
+        @test isempty(_overlay_dropdown_rects(ui_p))
+    end
+
     # 4. Zero dynamic dispatch audit for new/updated menu APIs
     assert_zero_dynamic_dispatch(begin_submenu!, (UIContext, WidgetID, String))
     assert_zero_dynamic_dispatch(end_submenu!, (UIContext,))
@@ -680,4 +788,5 @@ end
     assert_zero_dynamic_dispatch(Strata._menu_kb_handle_key!, (UIContext, Strata.MenuLevel, Strata.MenuChainState, Int32, Int))
     assert_zero_dynamic_dispatch(Strata._menu_kb_sync_and_store!, (UIContext, Strata.MenuLevel, Int))
     assert_zero_dynamic_dispatch(Strata._menu_finalize_level_kb!, (UIContext, Strata.MenuLevel, Int32, Int32))
+    assert_zero_dynamic_dispatch(Strata._menu_click_in_padding, (Strata.MenuChainState, Strata.MenuLevel, Int32, UIContext))
 end

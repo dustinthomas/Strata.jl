@@ -1213,6 +1213,14 @@ function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, a
     return true
 end
 
+@inline function _menu_click_in_padding(ch::MenuChainState, lvl::MenuLevel, depth::Int32, ui::UIContext)::Bool
+    ui.input.mouse_clicked || return false
+    lvl.prev_rect.w > 0.0f0 || return false
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    _menu_chain_hit_level(ch, mp) == depth || return false
+    return mp.y < lvl.prev_rect.y + 4.0f0 || mp.y >= lvl.cur_y
+end
+
 """
     begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID; width = 180.0f0) -> Bool
 
@@ -1320,7 +1328,7 @@ function ui_menu_item!(ui::UIContext, id::WidgetID, label::String;
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     clicked = false
     if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(ch, mp) == q.menu_depth
-        row_r = Rect(lvl.prev_rect.x + 4.0f0, row_y, max(lvl.prev_rect.w - 8.0f0, 0.0f0), row_h)
+        row_r = Rect(lvl.prev_rect.x, row_y, lvl.prev_rect.w, row_h)
         if hit_test(row_r, mp)
             if !ch.sub_opened_by_kb
                 lvl.hovered = idx
@@ -1393,7 +1401,7 @@ function begin_submenu!(ui::UIContext, id::WidgetID, label::String;
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     row_hov = false
     if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(ch, mp) == parent_depth
-        row_r = Rect(lvl.prev_rect.x + 4.0f0, row_y, max(lvl.prev_rect.w - 8.0f0, 0.0f0), row_h)
+        row_r = Rect(lvl.prev_rect.x, row_y, lvl.prev_rect.w, row_h)
         if hit_test(row_r, mp)
             row_hov = true
             if !ch.sub_opened_by_kb
@@ -1497,6 +1505,11 @@ function end_submenu!(ui::UIContext)::Nothing
     lvl = @inbounds q.menu_stack[Int(d)]
     active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
     keep = _menu_finalize_level_kb!(ui, lvl, d, active_kb_depth)
+    if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, d, ui)
+        ch.chain_closed_this_frame = true
+        !q.menu_is_context && (q.menu_bar_open_id = WIDGET_ID_NONE)
+        _menu_clear_submenus!(ch)
+    end
     if keep && !ch.chain_closed_this_frame && lvl.item_count > Int32(0)
         menu_h = lvl.total_h + 8.0f0
         menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
@@ -1546,6 +1559,9 @@ function end_context_menu!(ui::UIContext)::Nothing
             end
         end
 
+        if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, Int32(1), ui)
+            ch.chain_closed_this_frame = true
+        end
         if ch.chain_closed_this_frame
             slot = state_find_slot(ui.store, lvl.id)
             if slot > Int32(0)

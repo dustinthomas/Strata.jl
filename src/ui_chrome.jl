@@ -314,6 +314,11 @@ function end_menu!(ui::UIContext)::Nothing
             end
         end
 
+        if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, Int32(1), ui)
+            ch.chain_closed_this_frame = true
+            q.menu_bar_open_id = WIDGET_ID_NONE
+            _menu_clear_submenus!(ch)
+        end
         if !ch.chain_closed_this_frame && q.menu_bar_open_id == lvl.id && lvl.item_count > Int32(0)
             active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
             _menu_finalize_level_kb!(ui, lvl, Int32(1), active_kb_depth)
