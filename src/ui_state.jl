@@ -605,7 +605,7 @@ Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
         14.0f0,
         with_alpha(th.accent, 0x55),
         8.0f0,
-        max(th.border_width + 0.9f0, 2.4f0),
+        2.4f0,
         10.0f0,
         TEXT_CENTER,
         TEXT_START

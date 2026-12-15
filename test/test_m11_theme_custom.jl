@@ -143,7 +143,13 @@ using Strata
         @test tk.shadow_blur_md == 8.0f0
         @test tk.shadow_blur_lg == 14.0f0
         @test tk.anim_speed == 10.0f0
-        @test tk.focus_ring_width >= 2.4f0
+        @test tk.focus_ring_width == 2.4f0
+        for th_i in (dark_theme(), light_theme(), compact_theme(), high_contrast_theme(), starship_theme())
+            @test theme_tokens(th_i).focus_ring_width == 2.4f0
+        end
+        # high-contrast has a thicker border but must keep the Phase 1 focus ring width
+        @test high_contrast_theme().border_width > dark_theme().border_width
+        @test theme_tokens(high_contrast_theme()).focus_ring_width == 2.4f0
         @test (@allocated theme_tokens(st)) == 0
 
         tk2 = with_tokens(tk; space_md = 12.0f0, anim_speed = 15.0f0, button_text_align = TEXT_END)
@@ -338,6 +344,14 @@ using Strata
         btn_stroke_idx = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
         @test btn_stroke_idx !== nothing
         @test l.commands[btn_stroke_idx].aux == 2.4f0
+        # High-contrast (thicker border) must draw the same 2.4f0 focus ring as every other built-in theme
+        set_theme!(u, high_contrast_theme())
+        _render_tok!(u, l)
+        hc_stroke_idx = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test hc_stroke_idx !== nothing
+        @test l.commands[hc_stroke_idx].aux == 2.4f0
+        set_theme!(u, dark_theme())
+        _render_tok!(u, l)
         glyphs_def = [l.commands[i].p0 for i in 1:Int(l.count) if l.commands[i].kind == Strata.CMD_GLYPH]
         btn_glyph_x_center = glyphs_def[1]
         # "Go" has 2 glyphs -> form label "Name:" starts at glyph index 3

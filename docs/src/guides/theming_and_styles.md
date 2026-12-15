@@ -31,7 +31,7 @@ Every [`UIContext`](@ref) stores `ui.tokens::ThemeTokens`, initialized by [`set_
 
 - **Semantic colors:** `surface_elevated`, `surface_overlay`, `accent_subtle`, `danger_hover`, `danger_active`, `on_accent`, `on_danger`
 - **Spacing scale:** `space_xs` (`4`), `space_sm` (`6`), `space_md` (`8`), `space_lg` (`14`)
-- **Radius & focus:** `radius_lg`, `focus_ring_width`
+- **Radius & focus:** `radius_lg`, `focus_ring_width` (fixed default `2.4` for every built-in theme; not derived from `border_width`)
 - **Elevation & glow:** `shadow_color`, `shadow_blur_sm` (`4`), `shadow_blur_md` (`8`), `shadow_blur_lg` (`14`), `glow_color`, `glow_blur`
 - **Motion & alignment:** `anim_speed`, `button_text_align`, `form_label_align`
 
@@ -42,7 +42,7 @@ Every [`UIContext`](@ref) stores `ui.tokens::ThemeTokens`, initialized by [`set_
 ## Scoped Styling (`push_style!`, `push_theme!`, `with_style!`, `@with_style`)
 
 - [`push_theme!`](@ref)`(ui, th)` (or `push_theme!(ui, th, tk)`) switches both `ui.theme` and `ui.tokens` on the style stack; pair with [`pop_style!`](@ref).
-- [`push_style!`](@ref) / [`with_style!`](@ref) / [`@with_style`](@ref) override selected [`Theme`](@ref) fields and automatically refresh theme-derived tokens (`surface_elevated`, `surface_overlay`, `accent_subtle`, `danger_hover`, `danger_active`, `on_accent`, `on_danger`, `radius_lg`, `glow_color`, `focus_ring_width`) while preserving custom non-derived tokens (such as custom `space_*`, `shadow_*`, `anim_speed`, or alignment tokens) set via [`set_tokens!`](@ref).
+- [`push_style!`](@ref) / [`with_style!`](@ref) / [`@with_style`](@ref) override selected [`Theme`](@ref) fields and automatically refresh theme-derived tokens (`surface_elevated`, `surface_overlay`, `accent_subtle`, `danger_hover`, `danger_active`, `on_accent`, `on_danger`, `radius_lg`, `glow_color`) while preserving custom non-derived tokens (such as custom `space_*`, `shadow_*`, `focus_ring_width`, `anim_speed`, or alignment tokens) set via [`set_tokens!`](@ref).
 
 ## INI Persistence (`[theme]` & `[theme.tokens]`)
 

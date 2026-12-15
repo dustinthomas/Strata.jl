@@ -669,7 +669,7 @@ end
         old_tk.shadow_color, old_tk.shadow_blur_sm, old_tk.shadow_blur_md, old_tk.shadow_blur_lg,
         old_tk.glow_color == od.glow_color ? nd.glow_color : old_tk.glow_color,
         old_tk.glow_blur,
-        old_tk.focus_ring_width == od.focus_ring_width ? nd.focus_ring_width : old_tk.focus_ring_width,
+        old_tk.focus_ring_width,
         old_tk.anim_speed, old_tk.button_text_align, old_tk.form_label_align
     )
 end
