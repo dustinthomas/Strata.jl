@@ -662,13 +662,17 @@ end
             max64 = Float64(max_v)
             step64 = Float64(step)
             k_max = floor((max64 - min64) / step64)
-            last_grid = min64 + k_max * step64
-            if isfinite(last_grid)
-                if (max64 - last_grid) > step64 * 1.0e-4
-                    return clamp(Float32(last_grid), min_v, max_v)
-                else
-                    return clamp(Float32(min64 + max(k_max - 1.0, 0.0) * step64), min_v, max_v)
+            if isfinite(k_max) && k_max >= 0.0
+                k = k_max
+                for _ in 1:64
+                    cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
+                    if cand32 < max_v
+                        return cand32
+                    end
+                    k <= 0.0 && break
+                    k -= 1.0
                 end
+                return max(prevfloat(max_v), min_v)
             end
         end
         cand = clamp(Float32(Float64(v) + Float64(dir) * Float64(step)), min_v, max_v)

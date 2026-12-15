@@ -1076,6 +1076,31 @@ end
         inp.last_key = KEY_LEFT
         @test _run_h_slider!(1.0f0, 0.0f0, 1.0f0; step = 2.0f0) == 0.0f0
 
+        # Fine-step KEY_LEFT from max_v (Float32 rounding must not get stuck at max_v)
+        for (lo_f, hi_f, st_f, exp1, exp2) in (
+            (0.0f0, 100.0f0, 0.01f0, 99.99f0, 99.98f0),
+            (0.0f0, 1000.0f0, 0.01f0, 999.99f0, 999.98f0),
+            (0.0f0, 1.0f0, 0.0001f0, 0.9999f0, 0.9998f0),
+        )
+            inp.last_key = KEY_LEFT
+            vf1 = _run_h_slider!(hi_f, lo_f, hi_f; step = st_f)
+            @test vf1 < hi_f
+            @test isapprox(vf1, exp1; atol = st_f * 2.0f0)
+            vf2 = _run_h_slider!(vf1, lo_f, hi_f; step = st_f)
+            @test vf2 < vf1
+            @test isapprox(vf2, exp2; atol = st_f * 2.0f0)
+        end
+        function _steady_key_left_frame!(u::UIContext, l::DrawList)::Float32
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+            res = ui_slider!(u, widget_id("p3c_hs"), "Gain", 100.0f0, 0.0f0, 100.0f0; width = 200.0f0, step = 0.01f0)
+            end_frame!(u, l)
+            return res
+        end
+        _steady_key_left_frame!(ui, list)
+        @test (@allocated _steady_key_left_frame!(ui, list)) == 0
+        @test (@allocated Strata._step_slider_key(100.0f0, Int32(-1), 0.0f0, 100.0f0, 100.0f0, 0.01f0)) == 0
+
         # Invalid steps (0, -0.5, NaN, Inf, -Inf): fallback to 5% span
         for bad_step in (0.0f0, -0.5f0, NaN32, Inf32, -Inf32)
             inp.last_key = KEY_RIGHT
@@ -1155,6 +1180,11 @@ end
         @test _run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0) == 0.0f0
         inp.last_key = KEY_END
         @test _run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0) == 100.0f0
+        inp.last_key = KEY_DOWN
+        vv1 = _run_v_slider!(100.0f0, 0.0f0, 100.0f0; step = 0.01f0)
+        @test vv1 < 100.0f0 && isapprox(vv1, 99.99f0; atol = 0.02f0)
+        vv2 = _run_v_slider!(vv1, 0.0f0, 100.0f0; step = 0.01f0)
+        @test vv2 < vv1 && isapprox(vv2, 99.98f0; atol = 0.02f0)
         inp.last_key = Int32(0)
 
         # Hover animation & settling + focus ring on vertical slider
