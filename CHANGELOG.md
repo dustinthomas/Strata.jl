@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
 
+### Changed
+- Context menus (`begin_context_menu!`), which previously handled only `KEY_ESCAPE`, now navigate items with `KEY_UP`/`KEY_DOWN` and activate with `KEY_RETURN`. While a context menu or submenu is open (including the opening right-click frame), menu keys route exclusively to the topmost menu and are suppressed on focused `ui_text_input!`, `ui_code_editor!`, `ui_spinbox!`, and `ui_combobox!` controls.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
