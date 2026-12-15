@@ -111,3 +111,284 @@ using Strata
     end_frame!(ui, list)
     @test length(list) > 0
 end
+
+
+@testset "P3-B: Chips, Button Groups & Cards" begin
+    atlas = empty_sdf_atlas()
+    inp = InputState()
+    ui = UIContext(atlas, inp)
+    list = DrawList(4096)
+    vp = Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0)
+
+    # 1. ui_chip! click vs close hit-test, selected/disabled, keyboard, wrap, 0 B/frame
+    @testset "ui_chip!" begin
+        sel = Ref(false)
+        closed_cnt = Ref(0)
+        clicked_cnt = Ref(0)
+        show_c1 = Ref(true)
+        c1_id = widget_id("p3b_chip_close")
+        c2_id = widget_id("p3b_chip_plain")
+
+        function render_chips!()
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0, width = 120.0f0)
+            if show_c1[]
+                res1 = ui_chip!(ui, c1_id, "Filter Tag"; selected = sel[], closable = true, icon = ICON_FILTER)
+                if res1[1]
+                    clicked_cnt[] += 1
+                    sel[] = !sel[]
+                end
+                if res1[2]
+                    closed_cnt[] += 1
+                end
+            end
+            res2 = ui_chip!(ui, c2_id, "Static Chip"; selected = false, closable = false)
+            res2[1] && (clicked_cnt[] += 1)
+            ui_chip!(ui, widget_id("p3b_chip_w1"), "Wrap Alpha"; variant = VARIANT_OUTLINE)
+            ui_chip!(ui, widget_id("p3b_chip_w2"), "Wrap Beta"; variant = VARIANT_SUBTLE)
+            ui_chip!(ui, widget_id("p3b_chip_w3"), "Wrap Gamma"; variant = VARIANT_PRIMARY)
+            end_wrap!(ui)
+            end_frame!(ui, list)
+            return res2
+        end
+
+        @test render_chips!() isa Tuple{Bool, Bool}
+        render_chips!()
+        r1 = widget_rect(ui, c1_id)
+        r2 = widget_rect(ui, c2_id)
+        @test r1.w > 0.0f0 && r1.h > 0.0f0
+        @test r2.w > 0.0f0 && r2.h > 0.0f0
+
+        # Multi-row wrapping check (narrow viewport forces wrap)
+        reset!(list)
+        begin_frame!(ui, Rect(0.0f0, 0.0f0, 120.0f0, 400.0f0), 0.016f0)
+        begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0)
+        ui_chip!(ui, widget_id("p3b_wrap_a"), "Wrap Alpha"; variant = VARIANT_OUTLINE)
+        ui_chip!(ui, widget_id("p3b_wrap_b"), "Wrap Beta"; variant = VARIANT_SUBTLE)
+        ui_chip!(ui, widget_id("p3b_wrap_c"), "Wrap Gamma"; variant = VARIANT_PRIMARY)
+        end_wrap!(ui)
+        end_frame!(ui, list)
+        @test widget_rect(ui, widget_id("p3b_wrap_c")).y > widget_rect(ui, widget_id("p3b_wrap_a")).y
+
+        # Body click -> (true, false), toggles selected
+        inp.mouse_x = r1.x + r1.w * 0.35f0
+        inp.mouse_y = r1.y + r1.h * 0.5f0
+        inp.mouse_clicked = true
+        render_chips!()
+        @test clicked_cnt[] == 1
+        @test closed_cnt[] == 0
+        @test sel[] == true
+        inp.mouse_clicked = false
+
+        # Close x click -> (false, true), must NOT report clicked
+        inp.mouse_x = r1.x + r1.w - 8.0f0
+        inp.mouse_y = r1.y + r1.h * 0.5f0
+        inp.mouse_clicked = true
+        render_chips!()
+        @test clicked_cnt[] == 1
+        @test closed_cnt[] == 1
+        inp.mouse_clicked = false
+
+        # closable=false: clicking right edge is body click, never close
+        inp.mouse_x = r2.x + r2.w - 4.0f0
+        inp.mouse_y = r2.y + r2.h * 0.5f0
+        inp.mouse_clicked = true
+        render_chips!()
+        @test clicked_cnt[] == 2
+        @test closed_cnt[] == 1
+        inp.mouse_clicked = false
+
+        # Keyboard activation when focused on c1: Space -> click, Delete -> close
+        request_focus!(ui, c1_id)
+        inp.last_key = KEY_SPACE
+        render_chips!()
+        @test clicked_cnt[] == 3
+        @test closed_cnt[] == 1
+        inp.last_key = KEY_DELETE
+        render_chips!()
+        @test clicked_cnt[] == 3
+        @test closed_cnt[] == 2
+        inp.last_key = Int32(0)
+
+        # Selected vs unselected rendering color difference
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        ui_chip!(ui, widget_id("p3b_chip_sel"), "Sel"; selected = true)
+        ui_chip!(ui, widget_id("p3b_chip_unsel"), "Unsel"; selected = false)
+        end_frame!(ui, list)
+        nodes = ui.layout.nodes
+        cnt = Int(ui.layout.count)
+        i_sel = findfirst(k -> nodes[k].id == Strata._scoped_id(ui, widget_id("p3b_chip_sel")), 1:cnt)
+        i_unsel = findfirst(k -> nodes[k].id == Strata._scoped_id(ui, widget_id("p3b_chip_unsel")), 1:cnt)
+        @test i_sel !== nothing && i_unsel !== nothing
+        @test nodes[i_sel].color_bg != nodes[i_unsel].color_bg
+
+        # Disabled dims and ignores clicks
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_disabled!(ui, true)
+        r_dis = ui_chip!(ui, widget_id("p3b_chip_dis"), "Locked"; closable = true)
+        @test r_dis == (false, false)
+        end_disabled!(ui)
+        end_frame!(ui, list)
+
+        # Zero steady-state allocations
+        for _ in 1:3
+            render_chips!()
+        end
+        @test (@allocated render_chips!()) == 0
+    end
+
+    # 2. begin_button_group! / end_button_group!
+    @testset "begin_button_group! / end_button_group!" begin
+        # Outside group: ui_button! draw commands must be byte-identical
+        ui_ref = UIContext(atlas, InputState())
+        list_ref = DrawList(512)
+        ui_tst = UIContext(atlas, InputState())
+        list_tst = DrawList(512)
+
+        for _ in 1:3
+            reset!(list_ref)
+            begin_frame!(ui_ref, vp, 0.016f0)
+            ui_button!(ui_ref, widget_id("solo_btn"), "Solo")
+            end_frame!(ui_ref, list_ref)
+
+            reset!(list_tst)
+            begin_frame!(ui_tst, vp, 0.016f0)
+            ui_button!(ui_tst, widget_id("solo_btn"), "Solo")
+            end_frame!(ui_tst, list_tst)
+        end
+        @test list_ref.count == list_tst.count
+        @test list_ref.commands[1:list_ref.count] == list_tst.commands[1:list_tst.count]
+
+        # Horizontal connected group (gap = 0): clipped outer corners, middle square, 2 dividers + 1 outer border
+        function render_hgroup!()
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_button_group!(ui; vertical = false, gap = 0.0f0)
+            ui_button!(ui, widget_id("hg_1"), "First")
+            ui_button!(ui, widget_id("hg_2"), "Middle")
+            ui_button!(ui, widget_id("hg_3"), "Last")
+            end_button_group!(ui)
+            end_frame!(ui, list)
+        end
+        render_hgroup!()
+        render_hgroup!()
+        cmds_h = list.commands[1:list.count]
+        @test count(c -> c.kind == Strata.CMD_SET_CLIP, cmds_h) >= 2
+        @test count(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_h) == 2
+        # Outer border is a single RoundedRect stroke emitted at exit
+        @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_h) == 1
+        @test (@allocated render_hgroup!()) == 0
+
+        # Vertical connected group (gap = 0)
+        function render_vgroup!()
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_button_group!(ui; vertical = true, gap = 0.0f0)
+            ui_button!(ui, widget_id("vg_1"), "Top")
+            ui_button!(ui, widget_id("vg_2"), "Mid")
+            ui_button!(ui, widget_id("vg_3"), "Bot")
+            end_button_group!(ui)
+            end_frame!(ui, list)
+        end
+        render_vgroup!()
+        render_vgroup!()
+        cmds_v = list.commands[1:list.count]
+        @test count(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_v) == 2
+        @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_v) == 1
+        @test widget_rect(ui, widget_id("vg_2")).y > widget_rect(ui, widget_id("vg_1")).y
+        @test (@allocated render_vgroup!()) == 0
+
+        # gap > 0: separate buttons, no shared dividers
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_button_group!(ui; vertical = false, gap = 8.0f0)
+        ui_button!(ui, widget_id("gg_1"), "A")
+        ui_button!(ui, widget_id("gg_2"), "B")
+        end_button_group!(ui)
+        end_frame!(ui, list)
+        cmds_g = list.commands[1:list.count]
+        @test count(c -> c.kind == Strata.CMD_STROKE_LINE, cmds_g) == 0
+        @test widget_rect(ui, widget_id("gg_2")).x >= widget_rect(ui, widget_id("gg_1")).x + widget_rect(ui, widget_id("gg_1")).w + 7.5f0
+
+        # Unbalanced end_button_group! does not pop enclosing vstack
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_vstack!(ui)
+        d0 = ui.layout.stack_depth
+        end_button_group!(ui)
+        @test ui.layout.stack_depth == d0
+        end_container!(ui)
+        end_frame!(ui, list)
+    end
+
+    # 3. begin_card! / end_card!
+    @testset "begin_card! / end_card!" begin
+        function render_cards!()
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_hstack!(ui; gap = 12.0f0)
+            begin_card!(ui; elevation = ELEV_LG, variant = VARIANT_SECONDARY, width = 180.0f0, height = 100.0f0)
+            ui_label!(ui, "Elevated LG")
+            end_card!(ui)
+            begin_card!(ui; elevation = ELEV_NONE, variant = VARIANT_SECONDARY, width = 180.0f0, height = 100.0f0)
+            ui_label!(ui, "Flat")
+            end_card!(ui)
+            begin_card!(ui; variant = VARIANT_OUTLINE, width = 180.0f0, height = 100.0f0)
+            ui_label!(ui, "Outline")
+            end_card!(ui)
+            begin_card!(ui; variant = VARIANT_GLASS, width = 180.0f0, height = 100.0f0)
+            ui_label!(ui, "Glass")
+            end_card!(ui)
+            end_container!(ui)
+            end_frame!(ui, list)
+        end
+
+        render_cards!()
+        render_cards!()
+        cmds_c = list.commands[1:list.count]
+        # ELEV_LG card + VARIANT_GLASS (with default ELEV_SM) emit DropShadow; ELEV_NONE and VARIANT_OUTLINE do not
+        shadows = filter(c -> c.kind == Strata.CMD_DROP_SHADOW, cmds_c)
+        @test length(shadows) == 2
+        @test shadows[1].p4 ≈ ui.tokens.shadow_blur_lg
+
+        # Check ELEV_NONE alone emits 0 DropShadows
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_card!(ui; elevation = ELEV_NONE, width = 150.0f0, height = 80.0f0)
+        ui_label!(ui, "No Shadow")
+        end_card!(ui)
+        end_frame!(ui, list)
+        @test count(c -> c.kind == Strata.CMD_DROP_SHADOW, list.commands[1:list.count]) == 0
+
+        # Check VARIANT_OUTLINE emits 0 DropShadows and 0 RoundedRect fills (stroke only)
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_card!(ui; elevation = ELEV_LG, variant = VARIANT_OUTLINE, width = 150.0f0, height = 80.0f0)
+        ui_label!(ui, "Outline Only")
+        end_card!(ui)
+        end_frame!(ui, list)
+        cmds_o = list.commands[1:list.count]
+        @test count(c -> c.kind == Strata.CMD_DROP_SHADOW, cmds_o) == 0
+        @test count(c -> c.kind == Strata.CMD_FILL_ROUNDED_RECT, cmds_o) == 0
+        @test count(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT, cmds_o) == 1
+
+        # Unbalanced end_card! is safe no-op
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_vstack!(ui)
+        d0 = ui.layout.stack_depth
+        end_card!(ui)
+        @test ui.layout.stack_depth == d0
+        end_container!(ui)
+        end_frame!(ui, list)
+
+        # 0 B/frame steady state
+        for _ in 1:3
+            render_cards!()
+        end
+        @test (@allocated render_cards!()) == 0
+    end
+end
