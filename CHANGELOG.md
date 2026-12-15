@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
@@ -22,11 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Theme persistence for tokens: `save_theme_ini(path, theme, tokens)` writes a `[theme.tokens]` section and `load_theme_ini_tokens(path)` reads it back. INI files without that section load as before, and unknown or garbled token keys are ignored.
 - `wcag_contrast_ratio` helper for checking theme color contrast.
 - Theme Playground tab in the Showcase and Widget Gallery examples for trying presets, elevation levels and tokens live.
-<<<<<<< HEAD
-- Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
-=======
 - Element Viewer: Electron Beam, a separate native example at `examples/element_viewer_beam` that simulates electron-beam interaction (electron trajectories and penetration) for the periodic-table elements. The physics runs in a separate, untrimmed [NeXLCore](https://github.com/usnistgov/NeXLCore.jl) worker process that exchanges commands and results with the viewer through `ShmBridge`, so the viewer itself stays `--trim=safe` compatible. Beam energy ranges from 1 to 30 keV (presets 2/5/10/20/30 keV, default 20 keV), densities are taken at 298 K, and superheavy elements are simulated and marked ESTIMATED. The original Element Viewer, `src/` and the root `Project.toml` are unchanged [#125](https://github.com/dustinthomas/Strata.jl/pull/125).
->>>>>>> origin/master
 
 ### Changed
 - Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
