@@ -289,4 +289,70 @@ using Strata
         @test Int(ui2.style_depth) == 0
         @test (@allocated _ws_early!(ui2)) == 0
     end
+
+    @testset "P2-A: Token Consumption, Style Refresh, and 3-arg push_theme! (0 B)" begin
+        u = UIContext(atlas, InputState())
+        l = DrawList(2048)
+        set_theme!(u, dark_theme())
+        tk0 = u.tokens
+
+        # 1. push_style! refreshes theme-derived tokens while preserving custom spacing/align
+        set_tokens!(u, with_tokens(tk0; space_md = 20.0f0, button_text_align = TEXT_END))
+        with_style!(u; radius_md = 20.0f0, accent = rgba(255, 128, 0)) do
+            @test u.tokens.radius_lg == 25.0f0
+            @test u.tokens.accent_subtle == with_alpha(rgba(255, 128, 0), 0x2c)
+            @test u.tokens.space_md == 20.0f0
+            @test u.tokens.button_text_align == TEXT_END
+        end
+        @test u.tokens.radius_lg == tk0.radius_lg
+        @test u.tokens.space_md == 20.0f0
+
+        # 2. 3-arg push_theme!(u, th, tk)
+        custom_tk = with_tokens(theme_tokens(light_theme()); space_md = 16.0f0)
+        push_theme!(u, light_theme(), custom_tk)
+        @test u.theme == light_theme()
+        @test u.tokens == custom_tk
+        pop_style!(u)
+        @test u.theme == dark_theme()
+
+        # 3. Widget token wiring: spacing, focus_ring_width, button_text_align, form_label_align, semantic colors
+        set_theme!(u, dark_theme())
+        function _render_tok!(ui_ctx::UIContext, dl::DrawList)
+            reset!(dl)
+            begin_frame!(ui_ctx, Rect(0.0f0, 0.0f0, 400.0f0, 300.0f0), 0.016f0)
+            begin_vstack!(ui_ctx)
+            ui_button!(ui_ctx, widget_id("tk_btn"), "Go"; min_w = 180.0f0)
+            begin_form!(ui_ctx; label_width = 120.0f0)
+            begin_form_row!(ui_ctx, "Name:")
+            ui_label!(ui_ctx, "Alice")
+            end_form_row!(ui_ctx)
+            end_form!(ui_ctx)
+            end_container!(ui_ctx)
+            end_frame!(ui_ctx, dl)
+            return Int(dl.count)
+        end
+
+        request_focus!(u, widget_id("tk_btn"))
+        _render_tok!(u, l)
+        # Default focus ring width = 2.4f0
+        btn_stroke_idx = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test btn_stroke_idx !== nothing
+        @test l.commands[btn_stroke_idx].aux == 2.4f0
+        glyphs_def = [l.commands[i].p0 for i in 1:Int(l.count) if l.commands[i].kind == Strata.CMD_GLYPH]
+        btn_glyph_x_center = glyphs_def[1]
+        # "Go" has 2 glyphs -> form label "Name:" starts at glyph index 3
+        form_glyph_x_start = glyphs_def[3]
+
+        # Override focus_ring_width, button_text_align, form_label_align, space_md
+        set_tokens!(u, with_tokens(theme_tokens(dark_theme());
+            focus_ring_width = 4.0f0, button_text_align = TEXT_START, form_label_align = TEXT_END, space_md = 18.0f0
+        ))
+        _render_tok!(u, l)
+        btn_stroke_idx2 = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test l.commands[btn_stroke_idx2].aux == 4.0f0
+        glyphs_ovr = [l.commands[i].p0 for i in 1:Int(l.count) if l.commands[i].kind == Strata.CMD_GLYPH]
+        @test glyphs_ovr[1] < btn_glyph_x_center
+        @test glyphs_ovr[3] > form_glyph_x_start
+        @test (@allocated _render_tok!(u, l)) == 0
+    end
 end

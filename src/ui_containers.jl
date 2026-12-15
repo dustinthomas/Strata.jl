@@ -406,7 +406,7 @@ function end_overlays!(ui::UIContext, list::DrawList)::Nothing
         pr = Rect(ui.input.mouse_x + 12.0f0, ui.input.mouse_y + 12.0f0, pw, 26.0f0)
         overlay_push_tooltip!(ui.overlays, ui.drag.source_id, pr, ui.drag_preview, th.font_sm, with_alpha(th.surface, 0xe8), th.text)
     end
-    emit_overlays!(list, ui.overlays, ui.atlas, ui.theme)
+    emit_overlays!(list, ui.overlays, ui.atlas, ui.theme, ui.tokens)
     overlay_end_frame_sync!(ui.overlays)
     if ui.drag.active && !ui.input.mouse_down
         ui.drag = _empty_drag_payload()
@@ -434,7 +434,7 @@ end
 
 Open a horizontal stack layout container. Must be closed with [`end_container!`](@ref).
 """
-function begin_hstack!(ui::UIContext; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+function begin_hstack!(ui::UIContext; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
                        align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
                        width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                        id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -451,7 +451,7 @@ end
 
 Open a vertical stack layout container. Must be closed with [`end_container!`](@ref).
 """
-function begin_vstack!(ui::UIContext; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+function begin_vstack!(ui::UIContext; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
                        align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
                        width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                        id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -469,7 +469,7 @@ end
 Open a flow-wrapping layout container (`NODE_WRAP`) that wraps children onto new rows when width is exceeded (`0 B/frame`).
 Must be closed with [`end_wrap!`](@ref).
 """
-function begin_wrap!(ui::UIContext; gap::Float32 = 6.0f0, row_gap::Float32 = 6.0f0,
+function begin_wrap!(ui::UIContext; gap::Float32 = ui.tokens.space_sm, row_gap::Float32 = ui.tokens.space_sm,
                      padding::Edges = Edges(0.0f0), weight::Float32 = 0.0f0,
                      width::Float32 = 0.0f0, id::WidgetID = WIDGET_ID_NONE)::Nothing
     idx = push_node!(ui.layout, _make_node(
@@ -542,7 +542,7 @@ end
 
 Open a titled surface panel container. Must be closed with [`end_container!`](@ref).
 """
-function begin_panel!(ui::UIContext, title::String; padding::Edges = Edges(14.0f0),
+function begin_panel!(ui::UIContext, title::String; padding::Edges = Edges(ui.tokens.space_lg),
                       gap::Float32 = 10.0f0, weight::Float32 = 0.0f0,
                       width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                       id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -580,7 +580,7 @@ end
 Open a uniform `cols`-column grid layout container. Must be closed with [`end_container!`](@ref).
 There is no `bg` or `border` keyword. `row_height` and `id` are keywords. `cols` is positional.
 """
-function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = 8.0f0, padding::Edges = Edges(0.0f0),
+function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
                      row_height::Float32 = 0.0f0, weight::Float32 = 0.0f0,
                      width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                      id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -598,8 +598,8 @@ end
 Open a two-column key/value form container with fixed `label_width`. Must be closed with [`end_form!`](@ref).
 There is no `width` or `height` keyword. `id` is a keyword. `padding` defaults to `Edges(4.0f0)`.
 """
-function begin_form!(ui::UIContext; label_width::Float32 = 130.0f0, gap::Float32 = 6.0f0,
-                     padding::Edges = Edges(4.0f0), weight::Float32 = 0.0f0,
+function begin_form!(ui::UIContext; label_width::Float32 = 130.0f0, gap::Float32 = ui.tokens.space_sm,
+                     padding::Edges = Edges(ui.tokens.space_xs), weight::Float32 = 0.0f0,
                      id::WidgetID = WIDGET_ID_NONE)::Nothing
     d = Int(ui.form_depth) + 1
     if d > length(ui.form_label_stack)
@@ -633,7 +633,7 @@ Open a labeled row inside [`begin_form!`](@ref). Must be closed with [`end_form_
 function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0,
                          label_align::TextAlign = ui.tokens.form_label_align)::Nothing
     lw = ui.form_depth > Int32(0) ? (@inbounds ui.form_label_stack[ui.form_depth]) : 130.0f0
-    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = height)
+    begin_hstack!(ui; gap = ui.tokens.space_md, align = ALIGN_CENTER, height = height)
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_LABEL; fixed_w = lw, min_w = lw, text_idx = tidx,
@@ -653,6 +653,27 @@ Close the open [`begin_form_row!`](@ref) row (`0 B` allocation).
     return nothing
 end
 
+@inline function _refresh_tokens_for_style(old_th::Theme, new_th::Theme, old_tk::ThemeTokens)::ThemeTokens
+    od = theme_tokens(old_th)
+    nd = theme_tokens(new_th)
+    return ThemeTokens(
+        old_tk.surface_elevated == od.surface_elevated ? nd.surface_elevated : old_tk.surface_elevated,
+        old_tk.surface_overlay == od.surface_overlay ? nd.surface_overlay : old_tk.surface_overlay,
+        old_tk.accent_subtle == od.accent_subtle ? nd.accent_subtle : old_tk.accent_subtle,
+        old_tk.danger_hover == od.danger_hover ? nd.danger_hover : old_tk.danger_hover,
+        old_tk.danger_active == od.danger_active ? nd.danger_active : old_tk.danger_active,
+        old_tk.on_accent == od.on_accent ? nd.on_accent : old_tk.on_accent,
+        old_tk.on_danger == od.on_danger ? nd.on_danger : old_tk.on_danger,
+        old_tk.space_xs, old_tk.space_sm, old_tk.space_md, old_tk.space_lg,
+        old_tk.radius_lg == od.radius_lg ? nd.radius_lg : old_tk.radius_lg,
+        old_tk.shadow_color, old_tk.shadow_blur_sm, old_tk.shadow_blur_md, old_tk.shadow_blur_lg,
+        old_tk.glow_color == od.glow_color ? nd.glow_color : old_tk.glow_color,
+        old_tk.glow_blur,
+        old_tk.focus_ring_width == od.focus_ring_width ? nd.focus_ring_width : old_tk.focus_ring_width,
+        old_tk.anim_speed, old_tk.button_text_align, old_tk.form_label_align
+    )
+end
+
 @inline function _push_style_raw!(ui::UIContext, th::Theme)::Nothing
     d = Int(ui.style_depth) + 1
     if d > length(ui.style_stack)
@@ -669,10 +690,12 @@ end
             ui.tokens_stack[k] = ui.tokens
         end
     end
-    @inbounds ui.style_stack[d] = ui.theme
+    old_th = ui.theme
+    @inbounds ui.style_stack[d] = old_th
     @inbounds ui.tokens_stack[d] = ui.tokens
     ui.style_depth = Int32(d)
     ui.theme = th
+    ui.tokens = _refresh_tokens_for_style(old_th, th, ui.tokens)
     return nothing
 end
 
@@ -718,11 +741,12 @@ end
 
 """
     push_theme!(ui::UIContext, th::Theme)
+    push_theme!(ui::UIContext, th::Theme, tk::ThemeTokens)
 
-Push the current [`Theme`](@ref) and [`ThemeTokens`](@ref) onto `ui`'s style stack and activate `th` with `theme_tokens(th)`.
+Push the current [`Theme`](@ref) and [`ThemeTokens`](@ref) onto `ui`'s style stack and activate `th` with `theme_tokens(th)` (or explicit `tk`).
 Must be paired with [`pop_style!`](@ref) (`0 B` steady-state allocation).
 """
-function push_theme!(ui::UIContext, th::Theme)::Nothing
+function push_theme!(ui::UIContext, th::Theme, tk::ThemeTokens)::Nothing
     d = Int(ui.style_depth) + 1
     if d > length(ui.style_stack)
         old = length(ui.style_stack)
@@ -742,9 +766,11 @@ function push_theme!(ui::UIContext, th::Theme)::Nothing
     @inbounds ui.tokens_stack[d] = ui.tokens
     ui.style_depth = Int32(d)
     ui.theme = th
-    ui.tokens = theme_tokens(th)
+    ui.tokens = tk
     return nothing
 end
+
+@inline push_theme!(ui::UIContext, th::Theme)::Nothing = push_theme!(ui, th, theme_tokens(th))
 
 """
     pop_style!(ui::UIContext)
@@ -898,7 +924,7 @@ end
     return (36.0f0, 96.0f0, th.font_md, th.radius_sm)
 end
 
-@inline function _resolve_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+@inline function _resolve_button_colors(th::Theme, tk::ThemeTokens, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
     # returns (bg, bg_hover, bg_active, border, text_color)
     if v == VARIANT_SECONDARY
         return (th.surface_alt, th.surface, th.border, th.border, th.text)
@@ -907,18 +933,18 @@ end
     elseif v == VARIANT_GHOST
         return (ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0x90), th.surface_alt, ColorRGBA(0x00000000), th.text)
     elseif v == VARIANT_DESTRUCTIVE
-        dh = _lerp_rgba(th.danger, rgba(255, 255, 255), 0.16f0)
-        da = _lerp_rgba(th.danger, rgba(0, 0, 0), 0.18f0)
-        return (th.danger, dh, da, th.danger, _contrast_on(th.danger, th.text))
+        return (th.danger, tk.danger_hover, tk.danger_active, th.danger, tk.on_danger)
     elseif v == VARIANT_SUBTLE
-        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64),
+        return (tk.accent_subtle, with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64),
                 with_alpha(th.accent, 0x60), th.accent_hover)
     elseif v == VARIANT_GLASS
         return (with_alpha(th.surface, 0x98), with_alpha(th.surface, 0xc8), with_alpha(th.surface_alt, 0xe0),
                 with_alpha(th.text, 0x48), th.text)
     end
-    return (th.accent, th.accent_hover, th.accent_active, th.border_focus, _contrast_on(th.accent, th.text))
+    return (th.accent, th.accent_hover, th.accent_active, th.border_focus, tk.on_accent)
 end
+
+@inline _resolve_button_colors(th::Theme, v::ControlVariant) = _resolve_button_colors(th, theme_tokens(th), v)
 
 """
     ui_button!(ui::UIContext, id::WidgetID, label::String; variant = VARIANT_PRIMARY, size = SIZE_MD, icon = ICON_NONE, min_w = ..., fixed_w = 0.0f0, height = ..., weight = 0.0f0, font_size = ..., bg = ..., bg_hover = ..., bg_active = ..., border = ..., text_color = ...) -> Bool
@@ -934,11 +960,11 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
                     height::Float32 = _resolve_control_metrics(ui.theme, size)[1],
                     weight::Float32 = 0.0f0,
                     font_size::Float32 = _resolve_control_metrics(ui.theme, size)[3],
-                    bg::ColorRGBA = _resolve_button_colors(ui.theme, variant)[1],
-                    bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, variant)[2],
-                    bg_active::ColorRGBA = _resolve_button_colors(ui.theme, variant)[3],
-                    border::ColorRGBA = _resolve_button_colors(ui.theme, variant)[4],
-                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, variant)[5]) : _resolve_button_colors(ui.theme, variant)[5],
+                    bg::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[1],
+                    bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[2],
+                    bg_active::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[3],
+                    border::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[4],
+                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, ui.tokens, variant)[5]) : _resolve_button_colors(ui.theme, ui.tokens, variant)[5],
                     text_align::TextAlign = ui.tokens.button_text_align)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
@@ -958,7 +984,7 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
     key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
@@ -1169,8 +1195,8 @@ Open a clipped 1D/2D scroll container backed by retained scroll state in `ui.sto
 Must be closed with [`end_scroll!`](@ref).
 """
 function begin_scroll!(ui::UIContext, id::WidgetID; height::Float32 = 0.0f0, width::Float32 = 0.0f0,
-                       weight::Float32 = 1.0f0, gap::Float32 = 4.0f0,
-                       padding::Edges = Edges(6.0f0), content_height::Float32 = 0.0f0,
+                       weight::Float32 = 1.0f0, gap::Float32 = ui.tokens.space_xs,
+                       padding::Edges = Edges(ui.tokens.space_sm), content_height::Float32 = 0.0f0,
                        content_width::Float32 = 0.0f0, horizontal::Bool = false,
                        smooth::Bool = false)::Nothing
     sid = _scoped_id(ui, id)
@@ -1386,7 +1412,7 @@ function begin_modal!(ui::UIContext, id::WidgetID, title::String;
     idx = push_root_node!(ui.layout, _make_node(
         NODE_MODAL; id = sid, gap = gap, padding = padding,
         fixed_w = width, fixed_h = height, text_idx = tidx,
-        radius = th.radius_md, color_bg = with_alpha(th.surface, 0xff),
+        radius = th.radius_md, color_bg = ui.tokens.surface_overlay,
         color_border = th.border_focus, color_text = th.text
     ))
     _push_parent!(ui.layout, idx)
@@ -1412,7 +1438,7 @@ Returns `true` while open (caller must call [`end_popover!`](@ref)), or `false` 
 """
 function begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool;
                         width::Float32 = 240.0f0, height::Float32 = 180.0f0,
-                        padding::Edges = Edges(10.0f0), gap::Float32 = 6.0f0)::Bool
+                        padding::Edges = Edges(10.0f0), gap::Float32 = ui.tokens.space_sm)::Bool
     open || return false
     sid = _scoped_id(ui, id)
     prev = widget_rect(ui, sid)
@@ -1435,7 +1461,7 @@ function begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool;
     idx = push_root_node!(ui.layout, _make_node(
         NODE_POPOVER; id = sid, gap = gap, padding = padding,
         fixed_w = width, fixed_h = height, value = px, aux = py,
-        radius = th.radius_md, color_bg = with_alpha(th.surface, 0xff),
+        radius = th.radius_md, color_bg = ui.tokens.surface_overlay,
         color_border = th.border_focus, color_text = th.text
     ))
     _push_parent!(ui.layout, idx)

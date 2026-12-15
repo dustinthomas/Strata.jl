@@ -303,15 +303,26 @@ function overlay_push_toast!(q::OverlayQueue, id::WidgetID, rect::Rect,
     return nothing
 end
 
-function _emit_layered_shadow!(list::DrawList, r::Rect, radius::Float32)::Nothing
-    (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
-    draw!(list, RoundedRect(r.x - 4.0f0, r.y - 2.0f0, r.w + 10.0f0, r.h + 12.0f0, radius + 4.0f0),
-          Fill(ColorRGBA(0x0a000000)))
-    draw!(list, RoundedRect(r.x - 2.0f0, r.y, r.w + 6.0f0, r.h + 8.0f0, radius + 2.0f0),
-          Fill(ColorRGBA(0x14000000)))
-    draw!(list, RoundedRect(r.x + 1.0f0, r.y + 2.0f0, r.w + 2.0f0, r.h + 4.0f0, radius),
-          Fill(ColorRGBA(0x20000000)))
+function _emit_layered_shadow!(list::DrawList, r::Rect, radius::Float32,
+                               tk::ThemeTokens, level::ElevationLevel = ELEV_MD)::Nothing
+    (level == ELEV_NONE || r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
+    col, blur, _ = elevation_shadow(tk, level)
+    (blur <= 0.0f0 || color_a(col) == 0x00) && return nothing
+    s = blur / 8.0f0
+    a = Float32(color_a(col))
+    a1 = unsafe_trunc(UInt8, clamp(a * 0.3125f0 + 0.5f0, 0.0f0, 255.0f0))
+    a2 = unsafe_trunc(UInt8, clamp(a * 0.625f0 + 0.5f0, 0.0f0, 255.0f0))
+    draw!(list, RoundedRect(r.x - 4.0f0 * s, r.y - 2.0f0 * s, r.w + 10.0f0 * s, r.h + 12.0f0 * s, radius + 4.0f0 * s),
+          Fill(with_alpha(col, a1)))
+    draw!(list, RoundedRect(r.x - 2.0f0 * s, r.y, r.w + 6.0f0 * s, r.h + 8.0f0 * s, radius + 2.0f0 * s),
+          Fill(with_alpha(col, a2)))
+    draw!(list, RoundedRect(r.x + 1.0f0 * s, r.y + 2.0f0 * s, r.w + 2.0f0 * s, r.h + 4.0f0 * s, radius),
+          Fill(col))
     return nothing
+end
+
+@inline function _emit_layered_shadow!(list::DrawList, r::Rect, radius::Float32)::Nothing
+    return _emit_layered_shadow!(list, r, radius, theme_tokens(dark_theme()), ELEV_MD)
 end
 
 function _menu_required_width(q::OverlayQueue, atlas::SDFFontAtlas, fs::Float32, min_w::Float32)::Float32
@@ -365,10 +376,11 @@ end
 
 """
     emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, theme::Theme)
+    emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens)
 
 Emit all queued [`OverlayQueue`](@ref) items in Z-order (`Z_POPUP` then `Z_MODAL`) into `list`.
 """
-function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens)::Nothing
     cnt = Int(q.count)
     cnt <= 0 && return nothing
     reset_clip!(list)
@@ -381,10 +393,10 @@ function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, th
                     draw!(list, rr, Fill(item.color_bg))
                     draw!(list, rr, Stroke(item.color_border, 1.5f0))
                 elseif item.kind == OVERLAY_DROPDOWN
-                    _emit_layered_shadow!(list, item.rect, theme.radius_sm)
+                    _emit_layered_shadow!(list, item.rect, theme.radius_sm, tokens, ELEV_MD)
                     _emit_overlay_dropdown!(list, q, item, atlas, theme)
                 elseif item.kind == OVERLAY_TOOLTIP
-                    _emit_layered_shadow!(list, item.rect, theme.radius_sm)
+                    _emit_layered_shadow!(list, item.rect, theme.radius_sm, tokens, ELEV_MD)
                     rr = RoundedRect(item.rect.x, item.rect.y, item.rect.w, item.rect.h, theme.radius_sm)
                     draw!(list, rr, Fill(item.color_bg))
                     draw!(list, rr, Stroke(item.color_border, 1.0f0))
@@ -392,7 +404,7 @@ function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, th
                     ty = item.rect.y + (item.rect.h - item.font_size * 1.15f0) * 0.5f0
                     draw_sdf_text!(list, atlas, item.rect.x + 10.0f0, ty, txt, item.font_size, theme.text)
                 elseif item.kind == OVERLAY_TOAST
-                    _emit_layered_shadow!(list, item.rect, theme.radius_sm)
+                    _emit_layered_shadow!(list, item.rect, theme.radius_sm, tokens, ELEV_MD)
                     rr = RoundedRect(item.rect.x, item.rect.y, item.rect.w, item.rect.h, theme.radius_sm)
                     draw!(list, rr, Fill(item.color_bg))
                     draw!(list, rr, Stroke(item.color_border, 1.2f0))
@@ -406,4 +418,8 @@ function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, th
         end
     end
     return nothing
+end
+
+@inline function emit_overlays!(list::DrawList, q::OverlayQueue, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    return emit_overlays!(list, q, atlas, theme, theme_tokens(theme))
 end

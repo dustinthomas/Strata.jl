@@ -607,7 +607,7 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
         toggled = true
     end
     new_val = toggled ? !state_val : state_val
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
@@ -687,7 +687,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
     dragging = (ui.active_id == sid && ui.input.mouse_down)
-    ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
@@ -911,7 +911,7 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     if _tab_bar_push_labels!(ui.layout, labels, n, Int(ui.tab_swap_from), Int(ui.tab_swap_to))
         hov_tab = ui.tab_swap_to
     end
-    ht, _, moving = state_step_anim!(ui.store, sid, hov_tab > Int32(0), act > Int32(0), ui.dt, ui.frame_index)
+    ht, _, moving = state_step_anim!(ui.store, sid, hov_tab > Int32(0), act > Int32(0), ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
     push_node!(ui.layout, _make_node(
@@ -960,7 +960,7 @@ function _dropdown_open_step!(ui::UIContext, sid::WidgetID, prev::Rect, width::F
     if is_open
         overlay_push_dropdown!(
             ui.overlays, Z_POPUP, sid, pop_r, options, sel, hov_opt,
-            item_h, th.font_sm, th.surface, th.border_focus
+            item_h, th.font_sm, ui.tokens.surface_elevated, th.border_focus
         )
     end
     return (sel, is_open)
@@ -1012,7 +1012,7 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     disp = (sel >= Int32(1) && sel <= Int32(n)) ? (@inbounds options[sel]) : ""
     tidx = push_str!(ui.layout, disp)
@@ -1211,7 +1211,7 @@ function end_context_menu!(ui::UIContext)::Nothing
             OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
             q.ctx_menu_str_start, q.ctx_menu_item_count,
             Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
+            ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
         ))
     end
     q.ctx_menu_id = WIDGET_ID_NONE
@@ -1385,7 +1385,7 @@ end
     return max(th.font_sm - 2.0f0, 11.0f0)
 end
 
-@inline function _resolve_badge_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA}
+@inline function _resolve_badge_colors(th::Theme, tk::ThemeTokens, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA}
     # returns (bg, border, text_color)
     if v == VARIANT_SECONDARY
         return (th.surface_alt, th.border, th.text)
@@ -1394,14 +1394,16 @@ end
     elseif v == VARIANT_GHOST
         return (ColorRGBA(0x00000000), ColorRGBA(0x00000000), th.text_muted)
     elseif v == VARIANT_DESTRUCTIVE
-        return (th.danger, ColorRGBA(0x00000000), _contrast_on(th.danger, rgba(255, 255, 255)))
+        return (th.danger, ColorRGBA(0x00000000), tk.on_danger)
     elseif v == VARIANT_SUBTLE
-        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x60), th.accent_hover)
+        return (tk.accent_subtle, with_alpha(th.accent, 0x60), th.accent_hover)
     elseif v == VARIANT_GLASS
         return (with_alpha(th.surface, 0x98), with_alpha(th.text, 0x48), th.text)
     end
-    return (th.accent, ColorRGBA(0x00000000), _contrast_on(th.accent, rgba(255, 255, 255)))
+    return (th.accent, ColorRGBA(0x00000000), tk.on_accent)
 end
+
+@inline _resolve_badge_colors(th::Theme, v::ControlVariant) = _resolve_badge_colors(th, theme_tokens(th), v)
 
 """
     ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ..., text_align = TEXT_CENTER)
@@ -1413,11 +1415,11 @@ function ui_badge!(ui::UIContext, text::String;
                    variant::ControlVariant = VARIANT_PRIMARY,
                    size::ControlSize = SIZE_SM,
                    icon::IconKind = ICON_NONE,
-                   color::ColorRGBA = _resolve_badge_colors(ui.theme, variant)[1],
-                   text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, variant)[3]) : _resolve_badge_colors(ui.theme, variant)[3],
+                   color::ColorRGBA = _resolve_badge_colors(ui.theme, ui.tokens, variant)[1],
+                   text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, ui.tokens, variant)[3]) : _resolve_badge_colors(ui.theme, ui.tokens, variant)[3],
                    size_px::Float32 = _resolve_badge_size_px(ui.theme, size),
                    text_align::TextAlign = TEXT_CENTER)::Nothing
-    bdr = _resolve_badge_colors(ui.theme, variant)[2]
+    bdr = _resolve_badge_colors(ui.theme, ui.tokens, variant)[2]
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
         NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START,
@@ -1470,7 +1472,7 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
             end
         end
         is_sel = out == Int32(i)
-        ht, at, moving = state_step_anim!(ui.store, oid, hov, is_sel, ui.dt, ui.frame_index)
+        ht, at, moving = state_step_anim!(ui.store, oid, hov, is_sel, ui.dt, ui.frame_index, ui.tokens.anim_speed)
         moving && (ui.animating = true)
         nflags = (is_sel ? NODE_FLAG_CHECKED : 0x00) |
                  (hov ? NODE_FLAG_HOVERED : 0x00) |
@@ -1540,7 +1542,7 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     new_flags = (drag_lo ? ENTRY_FLAG_DRAGGING : UInt32(0)) | (drag_hi ? ENTRY_FLAG_OPEN : UInt32(0))
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, drag_lo || drag_hi, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, drag_lo || drag_hi, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00)
     tidx = ncodeunits(label) > 0 ? push_str!(ui.layout, label) : Int32(0)

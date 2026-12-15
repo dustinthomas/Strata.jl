@@ -1610,7 +1610,8 @@ function _emit_panel!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, title::S
     return nothing
 end
 
-function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme,
+                       tokens::ThemeTokens = theme_tokens(theme))::Nothing
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1618,7 +1619,7 @@ function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::
     rr = RoundedRect(r.x, r.y, r.w, r.h, n.radius)
     draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
     bcol = foc ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
-    bw = foc ? 2.4f0 : (hov ? 2.0f0 : 1.2f0)
+    bw = foc ? tokens.focus_ring_width : (hov ? 2.0f0 : 1.2f0)
     draw!(list, rr, Stroke(_dim_disabled(bcol, dis), bw))
     fs = n.font_size
     tw = measure_text_width(atlas, label, fs)
@@ -2335,7 +2336,8 @@ end
     return nothing
 end
 
-function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme,
+                     tokens::ThemeTokens = theme_tokens(theme))::Nothing
     k = n.kind
     if k == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
@@ -2370,7 +2372,7 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
                            n.font_size, lcol; mono = is_mono, bold = is_bold)
         end
     elseif k == NODE_BUTTON
-        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
+        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens)
     elseif k == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_PROGRESS
@@ -2424,11 +2426,11 @@ end
         begin_scroll_hint!(list, _scroll_hint_id(n.id), eff_clip, sx, n.aux)
     elseif n.kind == NODE_MODAL
         draw!(list, ui.viewport, Fill(rgba(0, 0, 0, 150)))
-        _emit_layered_shadow!(list, n.rect, n.radius)
+        _emit_layered_shadow!(list, n.rect, n.radius, ui.tokens, ELEV_MD)
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), ui.atlas, ui.theme)
         _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_POPOVER
-        _emit_layered_shadow!(list, n.rect, n.radius)
+        _emit_layered_shadow!(list, n.rect, n.radius, ui.tokens, ELEV_MD)
         rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
         draw!(list, rr, Fill(n.color_bg))
         draw!(list, rr, Stroke(n.color_border, 1.0f0))
@@ -2449,7 +2451,7 @@ end
     elseif n.kind == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
     else
-        _emit_node!(list, n, buf, ui.atlas, ui.theme)
+        _emit_node!(list, n, buf, ui.atlas, ui.theme, ui.tokens)
     end
     return nothing
 end
