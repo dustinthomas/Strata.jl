@@ -89,12 +89,18 @@ using Strata
     inp.mouse_clicked = false
     @test ps.hidden_mask == UInt64(0)
 
-    # 3. export_plot_png! offscreen PNG export
+    # 3. export_plot_png offscreen PNG export; the bang name still forwards.
     mktempdir() do td
         tmp_png = joinpath(td, "strata_m11_plot_export.png")
-        @test export_plot_png!(tmp_png, series, cfg_area, ps, atlas; width = 480, height = 320) == true
+        @test export_plot_png(tmp_png, series, cfg_area, ps, atlas; width = 480, height = 320) == true
         @test isfile(tmp_png)
         hdr = open(io -> read(io, 8), tmp_png)
         @test hdr == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+        bang_png = joinpath(td, "strata_m11_plot_export_bang.png")
+        warned = redirect_stderr(devnull) do
+            export_plot_png!(bang_png, series, cfg_area, ps, atlas; width = 480, height = 320)
+        end
+        @test warned == true
+        @test isfile(bang_png)
     end
 end

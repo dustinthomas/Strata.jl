@@ -14,8 +14,8 @@ Strata ships built-in introspection and authoring tools: press **`F12`** in any 
 
 ```julia
 # Dev Mode activates automatically in run_app! on F12,
-# or can be driven explicitly via DevState():
-dev = DevState()
+# or can be driven explicitly via Strata.Dev.DevState():
+dev = Strata.Dev.DevState()
 dev.enabled = true
 dev.show_grid = true
 dev.show_rulers = true

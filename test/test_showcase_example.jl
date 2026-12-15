@@ -25,12 +25,12 @@ include(joinpath(@__DIR__, "..", "examples", "showcase", "showcase_app.jl"))
         return Int(l.count)
     end
 
-    for ti in 1:6
+    for ti in 1:7
         for _ in 1:4
             _step_tab!(list, app, ui, metrics, ti)
         end
     end
-    for ti in 1:6
+    for ti in 1:7
         for _ in 1:2
             _step_tab!(list, app, ui, metrics, ti)
         end
@@ -123,4 +123,21 @@ include(joinpath(@__DIR__, "..", "examples", "showcase", "showcase_app.jl"))
     build_showcase_frame!(list_rt, app_rt, ui_rt, 1280.0f0, 800.0f0, metrics)
     @test widget_rect(ui_rt, widget_id("sc_plot")).w > 0.0f0
     @test (@allocated build_showcase_frame!(list_rt, app_rt, ui_rt, 1280.0f0, 800.0f0, metrics)) == 0
+
+    # Tab 7: Theme Playground presets, elevation levels, pop balance, chrome isolation & 0 B/frame
+    app_pg = ShowcaseAppState()
+    ui_pg = UIContext(empty_sdf_atlas(), InputState())
+    list_pg = DrawList(16384)
+    app_pg.active_tab = Int32(7)
+    for pidx in Int32(1):Int32(5)
+        _pg_sync_preset!(app_pg.playground, pidx)
+        app_pg.playground.shadow_idx = Int32(clamp(Int(pidx), 1, 4))
+        for _ in 1:3
+            build_showcase_frame!(list_pg, app_pg, ui_pg, 1280.0f0, 800.0f0, metrics)
+        end
+        @test Int(ui_pg.style_depth) == 0
+        @test ui_pg.theme == dark_theme()
+        @test widget_rect(ui_pg, widget_id("sc_pg_elev_card")).w > 0.0f0
+        @test (@allocated build_showcase_frame!(list_pg, app_pg, ui_pg, 1280.0f0, 800.0f0, metrics)) == 0
+    end
 end

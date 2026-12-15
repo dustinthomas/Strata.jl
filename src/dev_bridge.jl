@@ -19,6 +19,14 @@ end
 
 Non-blocking loopback TCP server embedded in `run_app!` for real-time inspection,
 override injection, live knobs, scene hot-swap, and PNG capture (`0 B/frame`).
+
+# Stable fields
+
+`port`, `active`, and `authenticated` are the supported reads. Start and stop with `dev_server_start!` and `dev_server_stop!`.
+
+# Do not read or construct positionally
+
+Sockets, the codec, and scene-sync buffers are session encoding. Do not build a `DevServer` by field position.
 """
 mutable struct DevServer
     listener::IOPollEndpoint
@@ -297,6 +305,8 @@ end
     sgui_save_file(path::String, scene::DesignScene) -> Bool
 
 Serialize `scene` to `SGUI1` format and write it to `path` via `libc` `fopen`/`fwrite` (`--trim=safe`).
+
+`sgui_save_file` takes `(path, scene)` because it does not mutate `scene`. [`sgui_load_file!`](@ref) takes `(scene, path)` because the mutated scene comes first. Do not swap the two.
 """
 function sgui_save_file(path::String, scene::DesignScene)::Bool
     isempty(path) && return false
@@ -323,25 +333,15 @@ end
     sgui_load_file!(scene::DesignScene, path::String) -> Bool
 
 Read an `SGUI1` file from `path` and deserialize it into `scene` (`--trim=safe`).
+Non-regular paths and files over 1 MiB return `false` immediately.
+
+`sgui_load_file!` takes `(scene, path)` because it mutates `scene`. [`sgui_save_file`](@ref) takes `(path, scene)` because save does not mutate the scene. Do not swap the two.
 """
 function sgui_load_file!(scene::DesignScene, path::String)::Bool
     isempty(path) && return false
-    fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    fp == C_NULL && return false
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2))
-    sz = Int(ccall(:ftell, Clong, (Ptr{Cvoid},), fp))
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0))
-    if sz <= 0 || sz > 2_097_152
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-        return false
-    end
-    buf = Vector{UInt8}(undef, sz)
-    nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                        pointer(buf), Csize_t(1), Csize_t(sz), fp))
-    ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    nread <= 0 && return false
-    nread < sz && resize!(buf, nread)
-    ok = sgui_deserialize!(scene, String(buf))
+    bytes, code = read_regular_file(path, SGUI_MAX_FILE_BYTES)
+    (code != READ_FILE_OK || isempty(bytes)) && return false
+    ok = sgui_deserialize!(scene, String(bytes))
     ok && _design_sync_ops!(scene)
     return ok
 end
@@ -373,6 +373,14 @@ end
     DevClient()
 
 Non-blocking loopback TCP client used by Strata Studio to inspect and control a live [`DevServer`](@ref).
+
+# Stable fields
+
+`connected` and `authenticated` are the supported reads. Connect with `dev_client_connect!`.
+
+# Do not read or construct positionally
+
+The endpoint, codec, and tree buffers are session encoding. Do not build a `DevClient` by field position.
 """
 mutable struct DevClient
     ep::IOPollEndpoint

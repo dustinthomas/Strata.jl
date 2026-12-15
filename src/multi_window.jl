@@ -7,6 +7,14 @@
 
 Single OS window entry managed by [`WindowManager`](@ref), holding its own [`UIContext`](@ref),
 [`InputState`](@ref), [`DrawList`](@ref), and optional [`Framebuffer`](@ref) or OpenGL handle.
+
+# Stable fields
+
+`width`, `height`, `dpi_scale`, `open`, `is_primary`, and `tag` are the supported reads. Resize through [`wm_set_size_limits!`](@ref) and [`wm_refresh_dpi!`](@ref).
+
+# Do not read or construct positionally
+
+SDL pointers and the per-window `ui` / `list` are shell state. Do not build a `ManagedWindow` by field position.
 """
 mutable struct ManagedWindow
     win_id::UInt32
@@ -36,11 +44,19 @@ end
 
 Multi-window OS shell manager sharing one [`SDFFontAtlas`](@ref) and OpenGL 3.3 context
 across primary and secondary windows.
+
+# Stable fields
+
+`backend`, `vsync`, and `headless` are the supported reads. `gl` is always a [`GLBackend`](@ref). CPU mode keeps an inactive backend that owns no window or GL context. Prefer [`wm_open_window!`](@ref) and [`wm_close_window!`](@ref) over field writes.
+
+# Do not read or construct positionally
+
+The window vector and the event buffer are shell state. Do not build a `WindowManager` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct WindowManager
     backend::Int32
     atlas::SDFFontAtlas
-    gl::Union{Nothing, GLBackend}
+    gl::GLBackend
     windows::Vector{ManagedWindow}
     event_buf::Vector{UInt8}
     vsync::Bool
@@ -55,7 +71,7 @@ function WindowManager(atlas::SDFFontAtlas;
                        vsync::Bool = true,
                        headless::Bool = false)
     return WindowManager(
-        backend, atlas, nothing, ManagedWindow[], zeros(UInt8, 64),
+        backend, atlas, _gl_inactive(atlas), ManagedWindow[], zeros(UInt8, 64),
         vsync, headless, UInt32(1), false, Int32(-1)
     )
 end
@@ -136,7 +152,7 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
         win_id = wm.next_synth_id
         wm.next_synth_id += UInt32(1)
     elseif wm.backend == BACKEND_GL
-        if wm.gl === nothing
+        if !_gl_is_live(wm.gl)
             gl = gl_create_backend(title, Int(w32), Int(h32), wm.atlas; vsync = wm.vsync)
             wm.gl = gl
             sdl_win = gl.window
@@ -147,16 +163,24 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
             sdl_win = gl_create_secondary_window(title, Int(w32), Int(h32))
             dw, dh, dpi = _gl_sync_drawable_size!(sdl_win, w32, h32)
         end
-        win_id = ccall((:SDL_GetWindowID, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
+        win_id = @_sdl_ccall(:SDL_GetWindowID, UInt32, (Ptr{Cvoid},), sdl_win)
     else
         sw = sdl_create_window(title, Int(w32), Int(h32); vsync = wm.vsync)
         sdl_win = sw.window
         sdl_ren = sw.renderer
         sdl_tex = sw.texture
+        dw = sw.drawable_width
+        dh = sw.drawable_height
         dpi = sw.dpi_scale
-        win_id = ccall((:SDL_GetWindowID, LIBSDL2), UInt32, (Ptr{Cvoid},), sdl_win)
+        if dw != w32 || dh != h32
+            resize_framebuffer!(fb, Int(dw), Int(dh))
+        end
+        win_id = @_sdl_ccall(:SDL_GetWindowID, UInt32, (Ptr{Cvoid},), sdl_win)
     end
     input.dpi_scale = dpi
+    if !wm.headless && sdl_win != C_NULL
+        _sdl_sync_window_visibility!(sdl_win, input)
+    end
 
     mw = ManagedWindow(
         win_id, sdl_win, sdl_ren, sdl_tex, fb,
@@ -190,10 +214,10 @@ function wm_set_size_limits!(wm::WindowManager, idx::Int32, min_w::Int, min_h::I
     w.max_h = Int32(max(max_h, 0))
     if !wm.headless && w.sdl_win != C_NULL
         if w.min_w > Int32(0) && w.min_h > Int32(0)
-            ccall((:SDL_SetWindowMinimumSize, LIBSDL2), Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.min_w), Cint(w.min_h))
+            @_sdl_ccall(:SDL_SetWindowMinimumSize, Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.min_w), Cint(w.min_h))
         end
         if w.max_w > Int32(0) && w.max_h > Int32(0)
-            ccall((:SDL_SetWindowMaximumSize, LIBSDL2), Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.max_w), Cint(w.max_h))
+            @_sdl_ccall(:SDL_SetWindowMaximumSize, Cvoid, (Ptr{Cvoid}, Cint, Cint), w.sdl_win, Cint(w.max_w), Cint(w.max_h))
         end
     end
     return nothing
@@ -209,15 +233,17 @@ function wm_close_window!(wm::WindowManager, idx::Int32)::Nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     w.open = false
+    _input_vis_clear!(w.input)
+    _ui_frame_req_reset!(w.ui)
     if !wm.headless
         if wm.backend == BACKEND_GL
             if !w.is_primary && w.sdl_win != C_NULL
-                ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_win)
+                @_sdl_ccall(:SDL_DestroyWindow, Cvoid, (Ptr{Cvoid},), w.sdl_win)
             end
         else
-            w.sdl_tex != C_NULL && ccall((:SDL_DestroyTexture, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_tex)
-            w.sdl_ren != C_NULL && ccall((:SDL_DestroyRenderer, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_ren)
-            w.sdl_win != C_NULL && ccall((:SDL_DestroyWindow, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_win)
+            w.sdl_tex != C_NULL && @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+            w.sdl_ren != C_NULL && @_sdl_ccall(:SDL_DestroyRenderer, Cvoid, (Ptr{Cvoid},), w.sdl_ren)
+            w.sdl_win != C_NULL && @_sdl_ccall(:SDL_DestroyWindow, Cvoid, (Ptr{Cvoid},), w.sdl_win)
         end
     end
     w.sdl_tex = C_NULL
@@ -259,15 +285,18 @@ function _wm_apply_resize!(wm::WindowManager, w::ManagedWindow)::Nothing
         w.dpi_scale = dpi
         w.input.dpi_scale = dpi
     else
-        resize_framebuffer!(w.fb, Int(nw), Int(nh))
+        dw, dh, dpi = _sdl_query_output_size(w.sdl_ren, nw, nh)
+        w.drawable_width = dw
+        w.drawable_height = dh
+        w.dpi_scale = dpi
+        w.input.dpi_scale = dpi
+        resize_framebuffer!(w.fb, Int(dw), Int(dh))
         if w.sdl_tex != C_NULL
-            ccall((:SDL_DestroyTexture, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+            @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
         end
-        w.sdl_tex = ccall((:SDL_CreateTexture, LIBSDL2), Ptr{Cvoid},
+        w.sdl_tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                           (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                          w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(nw), Cint(nh))
-        w.dpi_scale = _sdl_query_dpi_scale(w.sdl_ren, nw)
-        w.input.dpi_scale = w.dpi_scale
+                          w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     end
     return nothing
 end
@@ -291,9 +320,24 @@ Query the live OS drawable-to-logical pixel ratio for `w` and update `w.dpi_scal
 """
 function wm_refresh_dpi!(w::ManagedWindow)::Float32
     if w.sdl_win != C_NULL
-        dpi = w.sdl_ren != C_NULL ? _sdl_query_dpi_scale(w.sdl_ren, w.width) :
-                                    _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
-        wm_set_dpi_scale!(w, dpi)
+        if w.sdl_ren != C_NULL
+            dw, dh, dpi = _sdl_query_output_size(w.sdl_ren, w.width, w.height)
+            if dw != w.drawable_width || dh != w.drawable_height
+                w.drawable_width = dw
+                w.drawable_height = dh
+                resize_framebuffer!(w.fb, Int(dw), Int(dh))
+                if w.sdl_tex != C_NULL
+                    @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+                end
+                w.sdl_tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
+                                  (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
+                                  w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
+            end
+            wm_set_dpi_scale!(w, dpi)
+        else
+            dpi = _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
+            wm_set_dpi_scale!(w, dpi)
+        end
     end
     return w.dpi_scale
 end
@@ -327,6 +371,21 @@ function wm_route_event!(wm::WindowManager, event_buf::Vector{UInt8}; free_drop:
 end
 
 """
+    wm_sync_visibility!(wm::WindowManager)
+
+Resync internal hidden and minimized visibility state from SDL2 for all open windows (`0 B` allocation).
+"""
+function wm_sync_visibility!(wm::WindowManager)::Nothing
+    wm.headless && return nothing
+    @inbounds for i in 1:length(wm.windows)
+        w = wm.windows[i]
+        w.open || continue
+        _sdl_sync_window_visibility!(w.sdl_win, w.input)
+    end
+    return nothing
+end
+
+"""
     wm_poll_events!(wm::WindowManager; timeout_ms = Int32(0)) -> Bool
 
 Poll (or wait up to `timeout_ms` for) SDL2 events and route them to windows in `wm` (`0 B` allocation).
@@ -345,12 +404,12 @@ function wm_poll_events!(wm::WindowManager; timeout_ms::Int32 = Int32(0))::Bool
     GC.@preserve eb begin
         ptr = pointer(eb)
         if timeout_ms > Int32(0)
-            if ccall((:SDL_WaitEventTimeout, LIBSDL2), Cint, (Ptr{UInt8}, Cint), ptr, Cint(timeout_ms)) != Cint(0)
+            if @_sdl_ccall(:SDL_WaitEventTimeout, Cint, (Ptr{UInt8}, Cint), ptr, Cint(timeout_ms)) != Cint(0)
                 wm_route_event!(wm, eb; free_drop = true)
                 got = true
             end
         end
-        while ccall((:SDL_PollEvent, LIBSDL2), Cint, (Ptr{UInt8},), ptr) != Cint(0)
+        while @_sdl_ccall(:SDL_PollEvent, Cint, (Ptr{UInt8},), ptr) != Cint(0)
             wm_route_event!(wm, eb; free_drop = true)
             got = true
         end
@@ -369,26 +428,28 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
     w = @inbounds wm.windows[idx]
     w.open || return nothing
     if wm.headless || wm.backend != BACKEND_GL
+        sx = Float32(w.fb.width) / Float32(max(w.width, Int32(1)))
+        sy = Float32(w.fb.height) / Float32(max(w.height, Int32(1)))
         clear!(w.fb, clear_color)
-        execute!(w.fb, w.list, wm.atlas)
+        execute!(w.fb, w.list, wm.atlas, sx, sy)
         if !wm.headless && w.sdl_ren != C_NULL && w.sdl_tex != C_NULL
             pix = w.fb.pixels
             pitch = Cint(w.fb.width) * Cint(4)
             GC.@preserve pix begin
-                ccall((:SDL_UpdateTexture, LIBSDL2), Cint,
+                @_sdl_ccall(:SDL_UpdateTexture, Cint,
                       (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{UInt32}, Cint),
                       w.sdl_tex, C_NULL, pointer(pix), pitch)
             end
-            ccall((:SDL_RenderCopy, LIBSDL2), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
+            @_sdl_ccall(:SDL_RenderCopy, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
                   w.sdl_ren, w.sdl_tex, C_NULL, C_NULL)
             edge = _sdl_phase_edge!(_SDL_PRESENT_MARKED)
             edge && _sdl_phase!("before_sdl_render_present")
-            ccall((:SDL_RenderPresent, LIBSDL2), Cvoid, (Ptr{Cvoid},), w.sdl_ren)
+            @_sdl_ccall(:SDL_RenderPresent, Cvoid, (Ptr{Cvoid},), w.sdl_ren)
             edge && _sdl_phase!("after_sdl_render_present")
         end
     else
         gl = wm.gl
-        gl === nothing && return nothing
+        _gl_is_live(gl) || return nothing
         gl_make_current!(gl, w.sdl_win, w.width, w.height)
         execute!(gl, w.list, clear_color)
         gl_swap_window!(w.sdl_win)
@@ -412,9 +473,9 @@ function wm_destroy!(wm::WindowManager)::Nothing
             wm_close_window!(wm, Int32(i))
         end
     end
-    if wm.gl !== nothing
+    # A null window is the CPU sentinel. `gl_destroy!` always calls `SDL_Quit`.
+    if _gl_is_live(wm.gl)
         gl_destroy!(wm.gl)
-        wm.gl = nothing
     end
     empty!(wm.windows)
     _platform_reap_pending!()

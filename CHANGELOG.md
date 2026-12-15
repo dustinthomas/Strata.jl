@@ -1,6 +1,6 @@
 # Changelog
 
-Issue numbers (`#N`) in this file point to the pre-public development archive. They do not resolve in this repository.
+Unlinked issue numbers (`#N`) in `0.2.0` point to the pre-public development archive and do not resolve in this repository.
 
 All notable changes to this project will be documented in this file.
 
@@ -10,17 +10,115 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
-- ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
+- Control variants and sizes: `ControlVariant` (`VARIANT_PRIMARY`, `VARIANT_SECONDARY`, `VARIANT_OUTLINE`, `VARIANT_GHOST`, `VARIANT_DESTRUCTIVE`, `VARIANT_SUBTLE`, `VARIANT_GLASS`) and `ControlSize` (`SIZE_XS`, `SIZE_SM`, `SIZE_MD`, `SIZE_LG`), with `variant`/`size` keywords on `ui_button!` and `ui_badge!` and `variant`/`control_size` on `ui_icon_button!`. Buttons default to `VARIANT_PRIMARY` and `SIZE_MD`, which render identically to 1.0.x.
+- Theme presets and design tokens: `starship_theme()`, `theme_from_seed()`, the separate `ThemeTokens` struct with `theme_tokens` and `set_tokens!`, and `push_theme!`.
+- Scoped styling in core: `with_style!` and the `@with_style` macro apply zero-allocation scoped `Theme`/`ThemeTokens` overrides that restore on normal exit, early `return` and exceptions.
+- `ICON_NONE` sentinel on `IconKind` to draw buttons without an icon; buttons support a leading icon only.
+- Per-element text alignment: `TextAlign` (`TextAlignH`/`TextAlignV`, `TEXT_START`, `TEXT_CENTER`, `TEXT_END`, `TEXT_TOP_*`, `TEXT_BOTTOM_*`) with a `text_align` keyword on labels, wrapped text, buttons, icon buttons, badges, text inputs, dropdowns, comboboxes, forms and table rows, plus `label_align` on form rows. `Align` stays for container layout. Justify and baseline alignment are deferred.
+- Unified smooth `hover_t`/`active_t` hover and press transitions, with `ui_needs_redraw` settling, across the interactive controls.
+- Elevation and widened design tokens: `ElevationLevel` (`ELEV_NONE`, `ELEV_SM`, `ELEV_MD`, `ELEV_LG`) with `elevation_shadow`, and `ThemeTokens` widened to 22 fields that widgets read (spacing `space_xs` to `space_lg`, `radius_lg`, shadow color and blur, glow, `focus_ring_width`, `anim_speed`, and `button_text_align`/`form_label_align`). `with_tokens` makes a modified copy at 0 B.
+- Theme persistence for tokens: `save_theme_ini(path, theme, tokens)` writes a `[theme.tokens]` section and `load_theme_ini_tokens(path)` reads it back. INI files without that section load as before, and unknown or garbled token keys are ignored.
+- `wcag_contrast_ratio` helper for checking theme color contrast.
+- Theme Playground tab in the Showcase and Widget Gallery examples for trying presets, elevation levels and tokens live.
 
 ### Changed
-- `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
+- Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
+- The focus ring width is a `ThemeTokens` field (`focus_ring_width`) that defaults to a fixed 2.4 px in every built-in theme, including `high_contrast_theme()`, so default drawing is unchanged from Phase 1. It can be overridden through tokens or the theme file.
 
-## [0.2.0] - 2026-12-02
+## [1.0.2] - 2026-12-14
+
+### Added
+- Documentation: a new "Compiling to WebAssembly" guide (WasmGC build with Julia 1.12 and WasmTarget.jl, JS host, CPU blit and WebGL2 backends, constraints, and measured Element Viewer sizes) and a live, hosted Element Viewer demo in the docs gallery (Chrome/Edge). Reproducible build tooling for the web target lives in `examples/web/element_viewer/` [#122](https://github.com/dustinthomas/Strata.jl/pull/122).
+
+### Changed
+- `examples/element_viewer/element_viewer_app.jl`: three compile-safety rewrites (`x^1.5` to `x*sqrt(x)`, a `round(...; digits=2)` rewrite, and a `10.0^decimals` branch) so the app also compiles to WebAssembly. Results are numerically identical and the library API is unchanged [#122](https://github.com/dustinthomas/Strata.jl/pull/122).
+
+## [1.0.1] - 2026-12-13
+
+### Added
+- UTF-8 grapheme-cluster text editing and IME preedit in `UIContext` text fields: caret movement, Backspace/Delete and selection move by grapheme cluster, and a `text_edit` (composition) event renders underlined at the caret without changing the committed buffer. Native SDL `SDL_TEXTEDITING` / `SDL_TEXTEDITING_EXT` decoding and `SDL_SetTextInputRect` positioning are wired in, and `input_text_edit!`, `ui_caret_rect` and `sdl_set_text_input_rect!` give non-SDL hosts (for example a web host) the same seam. Changes to `InputState` and `UIContext` are additive and the existing positional constructors still work; existing output and goldens are unchanged [#118](https://github.com/dustinthomas/Strata.jl/pull/118); fixes [#83](https://github.com/dustinthomas/Strata.jl/issues/83).
+
+## [1.0.0] - 2026-12-12
+
+**Stable 1.0 release.** Starting with `1.0.0`, Strata follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for its public API—names exported by `using Strata`, names marked `public`, and the exports of the `Strata.Dev` and `Strata.Shm` submodules. Breaking changes to the public API will only ship in a major release; unexported internal symbols may change in any release.
+
+**Platform support:** Linux and Windows are tested on real hardware and CI. macOS has so far been tested only in CI (GitHub-hosted `macos-15` runners), not on real Mac hardware; real Mac hardware testing is coming.
+
+### Added
+- HiDPI drawable scaling support for the CPU and tiled software rasterizer backends (5-arg `execute!` and 6-arg `execute_tiled!` overloads, drawable-sized `SDLWindow`, and `WindowManager` HiDPI scaling) [#113](https://github.com/dustinthomas/Strata.jl/pull/113); fixes [#47](https://github.com/dustinthomas/Strata.jl/issues/47).
+- SDF font atlas HiDPI small-text parameter verification and regression tests (existing defaults unchanged) [#114](https://github.com/dustinthomas/Strata.jl/pull/114); fixes [#46](https://github.com/dustinthomas/Strata.jl/issues/46).
+
+### Changed
+- Fixed `--idle-wait` throttling live plots to 100 ms by adding internal per-frame redraw requests (`Strata.ui_request_frame!` / `Strata.ui_request_frame_after!`, internal and not exported or `public`) and per-window minimized/hidden visibility tracking; `InputState`, `UIContext`, and `AppMetrics` are unchanged from `0.4.0` [#112](https://github.com/dustinthomas/Strata.jl/pull/112); fixes [#22](https://github.com/dustinthomas/Strata.jl/issues/22).
+- Added `.\run.ps1 build-apps` and release-tag packaging (`strata-demos-windows-x86_64.zip`) for standalone Windows demo executables via `PackageCompiler.create_app` [#111](https://github.com/dustinthomas/Strata.jl/pull/111); fixes [#17](https://github.com/dustinthomas/Strata.jl/issues/17).
+- Hardened `ShmBridge` creation spec validation, table cell UTF-8 truncation and clearing, worker log rotation and restart backoff, and the worker sysimage precompile workload [#110](https://github.com/dustinthomas/Strata.jl/pull/110); fixes [#7](https://github.com/dustinthomas/Strata.jl/issues/7), [#8](https://github.com/dustinthomas/Strata.jl/issues/8), [#10](https://github.com/dustinthomas/Strata.jl/issues/10).
+
+## [0.4.0] - 2026-12-12
+
+**Breaking release (API freeze before 1.0).** Strata.jl is still pre-1.0, so this minor bump carries the breaking changes. If you only call `Strata.name`, most of it keeps working. If you use `using Strata` and rely on the names below, follow the migration notes. Old widget names and `SDLK_*` still resolve when qualified (for example `Strata.Panel`) through deprecated aliases that warn; bare names under `using Strata` raise `UndefVarError`.
+
+### Breaking
+- `using Strata` no longer imports the `NODE_*` node-kind constants (including `NODE_GLASS_PANEL`). Write `Strata.NODE_TEXT_INPUT`, `Strata.NODE_SLIDER`, and so on; bare `NODE_*` names now raise `UndefVarError` with no deprecation warning. `NodeKind` stays available (it is `public`, not exported) [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- The bitmap text API is no longer exported: `Glyph`, `draw_text!`, `draw_int!`, and `draw_fixed2!` are `public` but not imported by `using Strata`. Call `Strata.draw_text!` (and the others) [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- `KEY_*` is now the only exported keyboard vocabulary. `SDLK_*` are no longer exported and survive only as deprecated aliases of `KEY_*` (`Strata.SDLK_R` resolves and warns; bare `SDLK_R` raises `UndefVarError`). The `SDL_SCANCODE_*` constants stay defined but are no longer exported, and `sdl_key_down` is `public`, not exported. Replace `SDLK_R` with `KEY_R` [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- The draw-list composites are renamed so they no longer clash with widget names: `Panel`/`PanelStyle` → `DrawPanel`/`DrawPanelStyle`, `Button`/`ButtonStyle` → `DrawButton`/`DrawButtonStyle`, `ProgressBar`/`ProgressBarStyle` → `DrawProgressBar`/`DrawProgressBarStyle`, `Crosshair` → `DrawCrosshair` (it has no style type). The old names are unexported deprecated aliases that warn, so `Strata.Panel` still resolves but `using Strata` no longer imports it [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- Internal helpers are no longer exported: `GLProcs`, `SDL_WINDOWEVENT_DISPLAY_CHANGED`, `platform_build_file_dialog_cmd`, `platform_parse_ipv4_be`, `platform_pack_sockaddr_in!`, `state_find_slot`, and the `state_update_*` mutators. `Strata.name` still resolves [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- The engineer-tool API and the shared-memory wire names move into the new `Strata.Dev` and `Strata.Shm` submodules and are no longer imported by `using Strata`: `DevServer`, `DesignScene`, `dev_slot!`, `sgui_*`, `DW_*`, `DevCodec`, `dev_capture_frame_png!` (use `using Strata.Dev`) and `SHM_MAGIC`, `ShmLayout`, `ShmCommand`, `ShmSlotMeta`, `ShmRpcState`, `compute_shm_layout`, `shm_validate_header`, `shm_is_alive` (use `using Strata.Shm`). The qualified `Strata.name` form still works, and the wire bytes are unchanged. `dev_knob!`, `dev_command!`, `SHM_VERSION`, `ShmBridge`, `ShmSpec`, and the `shm_*` product calls stay exported from `Strata` [#108](https://github.com/dustinthomas/Strata.jl/pull/108).
+- `WindowManager.gl` is never `nothing`. In CPU mode it holds an inactive `GLBackend` (null window and context), so replace `wm.gl === nothing` with `wm.gl.window == C_NULL` (and `!== nothing` with `wm.gl.window != C_NULL`) [#107](https://github.com/dustinthomas/Strata.jl/pull/107).
+
+### Added
+- GPU command export: the `SGCB` v1.0 zero-allocation command-buffer format (`GpuExportBuffer`, `gpu_export_frame!`, `gpu_validate_buffer`, `gpu_decode_*`, `gpu_atlas_pixels`, `gpu_texture_pixels`) and portable GLSL ES 3.00 / GL 3.30 single-source shaders (`gpu_shader_source`, `shaders/es300/*.glsl`) for external WebGL2 executors, with ADR-0016 describing the format [#91](https://github.com/dustinthomas/Strata.jl/pull/91), [#93](https://github.com/dustinthomas/Strata.jl/pull/93), [#94](https://github.com/dustinthomas/Strata.jl/pull/94), [#96](https://github.com/dustinthomas/Strata.jl/pull/96), [#97](https://github.com/dustinthomas/Strata.jl/pull/97).
+- CPU raster layer cache: `LayerCache`, `LayerCacheStats`, `layer_cache_stats`, and `execute_cached!` give zero-allocation incremental software rasterization with unchanged-frame short-circuiting, static-backdrop snapshots, and dirty-rectangle replay [#103](https://github.com/dustinthomas/Strata.jl/pull/103); [#79](https://github.com/dustinthomas/Strata.jl/issues/79).
+- Layer cache follow-up: clip-aware dirty diffing, `CMD_SCROLL_HINT` scroll-region blitting (`begin_scroll_hint!`/`end_scroll_hint!`), offscreen `RetainedLayer` caching (`render_layer!`, `composite_layer!`, `layer_texture`, `resize_layer!`), and tighter hollow-interior shadow and glow bounds [#104](https://github.com/dustinthomas/Strata.jl/pull/104); [#80](https://github.com/dustinthomas/Strata.jl/issues/80).
+- `Strata.Dev` and `Strata.Shm` submodules (see Breaking) [#108](https://github.com/dustinthomas/Strata.jl/pull/108).
+- `export_plot_png` is the offscreen plot writer [#107](https://github.com/dustinthomas/Strata.jl/pull/107).
+- `ui_slider!` gains an opt-in `is_int = false` keyword that shows the readout as an integer; the readout is safe for NaN and Inf [#74](https://github.com/dustinthomas/Strata.jl/pull/74).
+- Showcase Gallery: Particle Life and Glassmorphism Starship Console scenes [#74](https://github.com/dustinthomas/Strata.jl/pull/74), a Periodic Table Element Viewer with all 118 elements and square tiles [#75](https://github.com/dustinthomas/Strata.jl/pull/75), and gallery videos and posters re-recorded at HiDPI with each app's native aspect ratio [#73](https://github.com/dustinthomas/Strata.jl/pull/73).
+- macOS platform support: a `mach_task_basic_info` RSS sampler ([#56](https://github.com/dustinthomas/Strata.jl/pull/56)).
+
+### Changed
+- Trimmed (`--trim=safe`) binaries now run on macOS: the FreeType and SDL2 dylibs are bundled in `build/lib` with an `@executable_path/lib` rpath, the macOS zombie worker is reaped, and the trim temp-dir helper accepts macOS's `/tmp` → `/private/tmp` symlink [#76](https://github.com/dustinthomas/Strata.jl/pull/76).
+- `begin_frame!` sanitizes non-finite, negative, and extreme `dt` values so timers and animations cannot be poisoned [#65](https://github.com/dustinthomas/Strata.jl/pull/65); fixes [#15](https://github.com/dustinthomas/Strata.jl/issues/15).
+- Font, audio, settings, sgui, and PNG loaders open paths through a shared non-blocking regular-file check: non-regular paths now fail immediately, and sgui files over 1 MiB are rejected [#89](https://github.com/dustinthomas/Strata.jl/pull/89); fixes [#11](https://github.com/dustinthomas/Strata.jl/issues/11).
+- `ShmBridge` v2 hardening: Windows worker pid handling, a private pid file, torn-read protection, atomic `rpc_seq`, and worker log lines buffered across read chunks [#92](https://github.com/dustinthomas/Strata.jl/pull/92); fixes [#6](https://github.com/dustinthomas/Strata.jl/issues/6).
+- `end_wrap!` now closes through `end_container!` [#107](https://github.com/dustinthomas/Strata.jl/pull/107).
+- Docstrings name the stable fields and match the methods they describe; no runtime behavior changed [#105](https://github.com/dustinthomas/Strata.jl/pull/105).
+- CI: Windows tests now pass on hosted runners ([#88](https://github.com/dustinthomas/Strata.jl/pull/88)); a failing Windows job fails the Windows CI workflow ([#90](https://github.com/dustinthomas/Strata.jl/pull/90)); a failing macOS job fails the macOS CI workflow ([#86](https://github.com/dustinthomas/Strata.jl/pull/86)); macOS jobs cancelled for runner capacity are retried automatically ([#100](https://github.com/dustinthomas/Strata.jl/pull/100)); and Release Bundles build on tag push so TagBot releases get assets ([#87](https://github.com/dustinthomas/Strata.jl/pull/87)).
+
+### Deprecated
+- `Panel`, `PanelStyle`, `Button`, `ButtonStyle`, `ProgressBar`, `ProgressBarStyle`, and `Crosshair`: use the `Draw*` names [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- `SDLK_*`: use `KEY_*` [#106](https://github.com/dustinthomas/Strata.jl/pull/106).
+- `export_plot_png!`: use `export_plot_png`. The bang form stays exported, warns once, and forwards the same keywords [#107](https://github.com/dustinthomas/Strata.jl/pull/107).
+
+### Fixed
+- macOS: POSIX `shm_open` ABI, flags, and name length now match macOS ([#58](https://github.com/dustinthomas/Strata.jl/pull/58)).
+
+## [0.3.0] - 2026-12-10
+
+### Added
+- Frosted-glass ("glassmorphism") rendering with a public API: `GlassStyle`, `glass_style`, `draw_glass!`, `begin_glass_panel!`, `ui_glass_panel!`, `NODE_GLASS_PANEL`, and the primitives `GradientFill`, `GradientStroke`, `DropShadow`, `GlowRect`, `BackdropBlur`, `RoundedClip`, `set_rounded_clip!`. The OpenGL 3.3 backend draws gradient fills, specular rims, analytic SDF shadow/glow, rounded clipping, and a Dual Kawase backdrop blur; the CPU and Tiled backends draw the same glass with analytic shadow/glow, a bounding-box rounded clip, and a tint fallback instead of blur. Steady-state frames allocate 0 bytes and the API is `--trim=safe` ([#55](https://github.com/dustinthomas/Strata.jl/pull/55), [#57](https://github.com/dustinthomas/Strata.jl/pull/57), [#59](https://github.com/dustinthomas/Strata.jl/pull/59), [#60](https://github.com/dustinthomas/Strata.jl/pull/60), [#61](https://github.com/dustinthomas/Strata.jl/pull/61), [#62](https://github.com/dustinthomas/Strata.jl/pull/62), [#66](https://github.com/dustinthomas/Strata.jl/pull/66), [#67](https://github.com/dustinthomas/Strata.jl/pull/67); [#54](https://github.com/dustinthomas/Strata.jl/issues/54)).
+- Showcase Gallery in the docs: recorded interactive scenes (video) next to the exact example source they run, led by a new self-contained Periodic Table Element Viewer example (`./run.sh element-viewer`) ([#69](https://github.com/dustinthomas/Strata.jl/pull/69)).
+- Informational Windows (`windows-latest`) and macOS (`macos-15`) CI workflows, both non-blocking ([#63](https://github.com/dustinthomas/Strata.jl/pull/63), [#52](https://github.com/dustinthomas/Strata.jl/pull/52)).
+
+### Changed
+- Windows OpenGL windows now enable `SDL_WINDOWS_DPI_SCALING` by default, so Strata renders at native HiDPI resolution instead of blurry OS-upscaled 1x ([#48](https://github.com/dustinthomas/Strata.jl/pull/48); [#45](https://github.com/dustinthomas/Strata.jl/issues/45)).
+- OpenGL backend text edges are anti-aliased over about 1 px instead of about 2 px, so SDF text looks sharper ([#49](https://github.com/dustinthomas/Strata.jl/pull/49)).
+- The GL backend snaps rect edges, stroke widths, and text origins to physical pixels, so the UI is sharper at fractional display scales; sub-pixel strokes draw as 1 physical pixel ([#50](https://github.com/dustinthomas/Strata.jl/pull/50)).
+- `TextBuffer` undo/redo history is cleared on programmatic resets in numeric formatting, file dialog text, and combo/palette queries ([#64](https://github.com/dustinthomas/Strata.jl/pull/64); fixes [#14](https://github.com/dustinthomas/Strata.jl/issues/14)).
+- Install and platform documentation refreshed: registry, development-branch and clone installs, per-OS prerequisites, a native Wayland note (`LocalPreferences.toml` with `[Strata] lib_source = "system"`), release bundle contents, and a glassmorphism user guide ([#70](https://github.com/dustinthomas/Strata.jl/pull/70)).
+
+### Fixed
+- Windows setup guide warns that the DLL override paths are placeholders and explains how to restore the bundled `SDL2_jll` / `FreeType2_jll` libraries after a bad override ([#44](https://github.com/dustinthomas/Strata.jl/pull/44); fixes [#43](https://github.com/dustinthomas/Strata.jl/issues/43)).
+- Julia 1.13 compatibility in the test harness (IR audit helpers, `Test` testset API, precompile failure detection); the Julia 1.13 CI job now has the same native dependencies as the 1.12 job ([#68](https://github.com/dustinthomas/Strata.jl/pull/68)).
+
+## [0.2.0] - 2026-12-09
 
 **Pre-release.** Strata.jl is an early pre-release (0.x) moving quickly toward a stable 1.0. It is not yet recommended for production use: expect bugs, breaking changes, and frequent updates. Bug reports and feature requests are welcome on the [issue tracker](https://github.com/dustinthomas/Strata.jl/issues).
 
 ### Added
+- `run_live!` reloads UI code in a running REPL window when Revise is loaded (`using Revise`, `Revise.includet`): steady frames allocate 0 bytes, `stop_live!` waits for the frame task including a sleep in user code, a recovered error is reported again if it comes back, and calling it without Revise hints to `using Revise`. The trimmed binary and `./run.sh demo` are not live paths.
+- ShmWorkbench simulation menu: the trimmed UI switches the stock-Julia worker between the built-in wave field, a Lorenz attractor, Gray-Scott reaction-diffusion, and an FFTW spectrogram. DifferentialEquations and FFTW stay in `examples/shm_worker_env`, so the host binary stays `--trim=safe` and `0 B/frame`. Lorenz and Gray-Scott take `RK4` and `Euler` from `OrdinaryDiffEqLowOrderRK`, so DifferentialEquations 7 and 8 both step. A failed step names that error in the status bar. The instantiate hint is only for a missing package in that environment.
+- Bundled fallback TrueType fonts (`DejaVuSans.ttf`, `DejaVuSansMono.ttf`, and `LICENSE` from DejaVu 2.37) in `assets/fonts/` so text renders out of the box after `Pkg.add("Strata")` and in `scripts/package_app.jl` bundles even when system fonts are absent.
 - Local Windows tooling: `run.ps1`, `scripts/setup_windows_deps.ps1`, and `scripts/windows_gauntlet.ps1`.
 - Standard Julia package formalization: `LICENSE` (Apache-2.0), `CONTRIBUTING.md`, `CHANGELOG.md`, `test/Project.toml` (`Pkg.test()` support), and `docs/Project.toml`.
 - Complete standard Julia docstrings with `jldoctest` examples for the `Strata` module and all exported symbols.
@@ -45,7 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Streaming shared-memory string table channel (`shm_publish_table!`, `shm_reader_table_cell`, `shm_reader_table_cell!`) with 4-byte-aligned cell strides and `0 B/frame` reads.
   - Async RPC slots (`RpcStatus`, `RPC_IDLE`, `RPC_RUNNING`, `RPC_DONE`, `RPC_FAILED`, `RPC_CANCELLED`, `ShmRpcState`, `shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`, `shm_worker_update_rpc!`) requiring explicit non-zero `req_id`.
   - Trim-safe worker process supervision (`ShmWorkerProcess`, `shm_check_and_restart!`) and Model 2 worker sysimage builder (`./run.sh shm-sysimage`).
-- Windows setup guide for installing FreeType (`freetype.dll`) and setting `STRATA_LIBFREETYPE` (#102).
+- Windows setup guide (`docs/src/windows_setup.md`), now covering `FreeType2_jll` default loading and trim-only `STRATA_LIBFREETYPE` (#102).
 - `begin_table!` accepts an optional `row_key` so inline edits stay on the right record when rows move (#81).
 - `load_png` accepts a `verify` keyword to turn off checksum checks (#84).
 - On Windows, `IOPollEndpoint` now does non-blocking serial I/O on COM ports, including `COM10` and above, and on `PIPE_NOWAIT` named pipes (`io_open_serial!`, `io_poll_read!`, `io_write`, `io_close!`) (#92).
@@ -54,6 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SpriteQuad` and audio loading (`load_audio`); FIFOs and other non-regular files are refused, as are files over 64 MiB.
 
 ### Changed
+- `SDL2_jll` and `FreeType2_jll` are now declared in `Project.toml` `[deps]` and loaded via `SDL2_jll.libsdl2` and `FreeType2_jll.libfreetype` by default so `Pkg.add("Strata")` works without system SDL2/FreeType packages; custom builds are configured via `Preferences.set_preferences!` on `Strata.SDL2_jll` / `Strata.FreeType2_jll` (`libsdl2_path` / `libfreetype_path` in `LocalPreferences.toml`, followed by a Julia restart). Standalone `--trim=safe` builds (`./run.sh trim`, `scripts/package_app.jl`) use a trim-only `lib_source = "system"` project to load system libraries and `STRATA_LIBFREETYPE` / `build\win-deps` directly without JLLs.
+- `shm_spawn_worker` now always passes `--parent-pid=<host pid>` (the worker exits when the host dies).
 - Interactive demo helpers (`DemoState`, `init_particles`, `step_demo!`, `build_demo_list!`, `render_demo!`, `render_demo_tiled!`, `record_frame_time!`) are no longer exported. Call them as `Strata.name` (#134).
 - `load_png` now checks the CRC-32 of the IHDR, PLTE, IDAT, tRNS and IEND chunks and the zlib Adler-32 checksum by default, and refuses corrupt files that used to load. Pass `verify = false` to skip the checks (#84).
 - POSIX shared-memory bridges are now created owner-only (0600). A stale bridge left by a crash of your own process is recovered automatically, and attaching to one owned by another user is refused (#91).
@@ -89,6 +189,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ShmBridge v2 RPC Seqlock:** Fail closed in `shm_rpc_progress` when the 64-retry `HOST_SEQ` or `RESP_SEQ` seqlock cap is exhausted (returning `RPC_IDLE` / `RPC_RUNNING` with zeroed payload fields instead of torn reads) and heal odd `RESP_SEQ` parity monotonically forward (#65).
 - Table inline edits now verify row identity before committing instead of relying on visible row index or row count, preventing wrong-record commits on same-frame or scrolled-out shifts of distinct rows and allowing inline editing while rows are appended (#81, #77).
 - `shm_attach` now rejects a malformed or undersized header with an error instead of crashing (#91).
+- Linux theme probe now spawns through a tiny `x86_64` subreaper (`PR_SET_CHILD_SUBREAPER`) helper so `setsid` double-fork descendants are still reaped when the 20 ms `/proc` scan budget expires ([#23](https://github.com/dustinthomas/Strata.jl/pull/23)).
 
 ## [0.1.0] - 2026-11-24
 
@@ -100,3 +201,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cross-Process Shared-Memory Bridge (`Milestone 9`):** Zero-copy `ShmBridge` triple-buffered `/dev/shm` IPC (`ShmCmdRing`, UTF-8 `LogRing`) pairing `~4 MiB` `--trim=safe` UIs with stock-Julia workers.
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
+
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...v1.0.0
+[0.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/dustinthomas/Strata.jl/compare/34715f719889b6d2883c598de610e95b08c371a4...v0.2.0

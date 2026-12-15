@@ -1,5 +1,5 @@
 # Zero-allocation, trim-safe SDL2 push-audio mixer (`SDL_QueueAudio`).
-# Platform Shell layer: uses LIBSDL2 directly with no `@cfunction` callbacks
+# Platform Shell layer: uses SDL2_jll.libsdl2 directly with no `@cfunction` callbacks
 # so `juliac --experimental --trim=safe` compiles cleanly.
 
 const SDL_INIT_AUDIO = UInt32(0x00000010)
@@ -40,6 +40,14 @@ end
     AudioEngine
 
 Zero-allocation per-frame software mixer feeding SDL2's `SDL_QueueAudio` ring.
+
+# Stable fields
+
+`muted` and `master_gain` are the supported reads. Start and stop with `audio_init!` and `audio_shutdown!`.
+
+# Do not read or construct positionally
+
+Clips, voices, and the mix buffer are mixer scratch. Do not build an `AudioEngine` by field position.
 """
 mutable struct AudioEngine
     dev_id::UInt32
@@ -71,18 +79,18 @@ function audio_init!(; sample_rate::Int32 = Int32(44100), headless::Bool = false
     if headless || get(ENV, "SDL_AUDIODRIVER", "") == "dummy" || get(ENV, "SDL_VIDEODRIVER", "") == "dummy"
         return eng
     end
-    rc = ccall((:SDL_InitSubSystem, LIBSDL2), Cint, (UInt32,), SDL_INIT_AUDIO)
+    rc = @_sdl_ccall(:SDL_InitSubSystem, Cint, (UInt32,), SDL_INIT_AUDIO)
     rc < Cint(0) && return eng
     want = Ref(SDLAudioSpec(Cint(sample_rate), AUDIO_S16LSB, UInt8(1), UInt8(0),
                             UInt16(1024), UInt16(0), UInt32(0), C_NULL, C_NULL))
     have = Ref(SDLAudioSpec(Cint(0), UInt16(0), UInt8(0), UInt8(0),
                             UInt16(0), UInt16(0), UInt32(0), C_NULL, C_NULL))
-    dev = ccall((:SDL_OpenAudioDevice, LIBSDL2), UInt32,
+    dev = @_sdl_ccall(:SDL_OpenAudioDevice, UInt32,
                 (Ptr{Cvoid}, Cint, Ref{SDLAudioSpec}, Ref{SDLAudioSpec}, Cint),
                 C_NULL, Cint(0), want, have, Cint(0))
     if dev != UInt32(0)
         eng.dev_id = dev
-        ccall((:SDL_PauseAudioDevice, LIBSDL2), Cvoid, (UInt32, Cint), dev, Cint(0))
+        @_sdl_ccall(:SDL_PauseAudioDevice, Cvoid, (UInt32, Cint), dev, Cint(0))
     end
     return eng
 end
@@ -148,56 +156,18 @@ function parse_wav_pcm16(bytes::Vector{UInt8})::Vector{Int16}
     return Int16[]
 end
 
-const _AUDIO_MAX_FILE_BYTES = 67_108_864 # 64 MiB safety cap
-
-function _audio_open_nonblock(path::String)::Ptr{Cvoid}
-    (isempty(path) || _platform_has_nul(path)) && return C_NULL
-    if Sys.iswindows()
-        return ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path, "rb")
-    end
-    fd = ccall(:open, Cint, (Cstring, Cint, Cint...), path,
-               _PLATFORM_O_RDONLY | PLATFORM_O_NONBLOCK | _PLATFORM_O_CLOEXEC)
-    fd < Cint(0) && return C_NULL
-    if !_png_fd_is_regular(fd)
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    fp = ccall(:fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
-    if fp == C_NULL
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    return fp
-end
-
 function _audio_read_file(path::String)::Vector{UInt8}
-    fp = _audio_open_nonblock(path)
-    fp == C_NULL && return UInt8[]
-    buf = UInt8[]
-    try
-        ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2)) == Cint(0) || return UInt8[]
-        sz_raw = ccall(:ftell, Clong, (Ptr{Cvoid},), fp)
-        (sz_raw <= Clong(0) || sz_raw > Clong(_AUDIO_MAX_FILE_BYTES)) && return UInt8[]
-        ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0)) == Cint(0) || return UInt8[]
-        sz = Int(sz_raw)
-        buf = Vector{UInt8}(undef, sz)
-        nread = Int(GC.@preserve buf ccall(:fread, Csize_t, (Ptr{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
-                                            pointer(buf), Csize_t(1), Csize_t(sz), fp))
-        ccall(:ferror, Cint, (Ptr{Cvoid},), fp) != Cint(0) && return UInt8[]
-        nread <= 0 && return UInt8[]
-        nread < sz && resize!(buf, nread)
-        return buf
-    finally
-        ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
-    end
+    bytes, code = read_regular_file(path, AUDIO_MAX_FILE_BYTES)
+    code != READ_FILE_OK && return UInt8[]
+    return bytes
 end
 
 """
     audio_load_wav!(eng::AudioEngine, path::String) -> Int32
 
-Load a 16-bit PCM WAV file into `eng` via non-blocking `open`/`fstat`/`fdopen`/`fread` (`--trim=safe`)
-and return its 1-based clip ID (`0` if missing, unreadable, non-regular such as a FIFO/device/directory,
-empty, or exceeding 64 MiB).
+Load a 16-bit PCM WAV file into `eng` (`--trim=safe`) and return its 1-based clip ID
+(`0` if missing, unreadable, non-regular such as a FIFO/device/directory, empty, or exceeding 64 MiB).
+The file is opened as a regular file without blocking.
 """
 function audio_load_wav!(eng::AudioEngine, path::String)::Int32
     bytes = _audio_read_file(path)
@@ -265,10 +235,10 @@ function audio_update!(eng::AudioEngine, dt::Float32)::Nothing
     end
 
     if eng.dev_id != UInt32(0)
-        queued = ccall((:SDL_GetQueuedAudioSize, LIBSDL2), UInt32, (UInt32,), eng.dev_id)
+        queued = @_sdl_ccall(:SDL_GetQueuedAudioSize, UInt32, (UInt32,), eng.dev_id)
         if queued <= UInt32(16384)
             GC.@preserve buf begin
-                ccall((:SDL_QueueAudio, LIBSDL2), Cint,
+                @_sdl_ccall(:SDL_QueueAudio, Cint,
                       (UInt32, Ptr{Int16}, UInt32),
                       eng.dev_id, pointer(buf), UInt32(nsamp * 2))
             end
@@ -284,8 +254,8 @@ Close the SDL2 audio device if open.
 """
 function audio_shutdown!(eng::AudioEngine)::Nothing
     if eng.dev_id != UInt32(0)
-        if ccall((:SDL_WasInit, LIBSDL2), UInt32, (UInt32,), SDL_INIT_AUDIO) != UInt32(0)
-            ccall((:SDL_CloseAudioDevice, LIBSDL2), Cvoid, (UInt32,), eng.dev_id)
+        if @_sdl_ccall(:SDL_WasInit, UInt32, (UInt32,), SDL_INIT_AUDIO) != UInt32(0)
+            @_sdl_ccall(:SDL_CloseAudioDevice, Cvoid, (UInt32,), eng.dev_id)
         end
         eng.dev_id = UInt32(0)
     end

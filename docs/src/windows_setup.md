@@ -4,74 +4,44 @@ CurrentModule = Strata
 
 # Windows Setup
 
-On Windows x64 (`LLP64`), [`load_sdf_font`](@ref) loads FreeType dynamically via Win32 `LoadLibraryExW` (using UTF-16LE wide paths, so Unicode paths are supported). Without `STRATA_LIBFREETYPE` set or `freetype.dll` / `libfreetype-6.dll` placed next to the running executable, SDF font loading fails with an `ErrorException`.
+## `Pkg.add("Strata")` Users (Default JLL Mode)
 
-## `STRATA_LIBFREETYPE` and DLL Resolution Order
+On Windows x64 (`LLP64`), Strata loads FreeType 2 and SDL2 automatically through `FreeType2_jll` and `SDL2_jll`. No manual DLL staging, `STRATA_LIBFREETYPE` environment variable, or `LocalPreferences.toml` override is required. For visible OpenGL windows, Strata automatically enables per-monitor-v2 Windows DPI scaling (`SDL_WINDOWS_DPI_SCALING`) so UI and text stay sharp on 125%/150%+ displays.
 
-1. **`STRATA_LIBFREETYPE` set (non-empty):**
-   - Must be an **absolute path** to the FreeType DLL—either drive-qualified (`C:\deps\freetype-2.13.3\freetype.dll` or `D:/deps/freetype.dll`) or UNC / extended-length (`\\server\share\freetype.dll`, `\\?\C:\deps\freetype.dll`).
-   - Relative paths (`freetype.dll`, `.\freetype.dll`, `..\freetype.dll`, `sub\freetype.dll`), drive-relative paths (`C:freetype.dll`), and rooted paths without a drive (`\freetype.dll`) are rejected.
-   - When `STRATA_LIBFREETYPE` is set, Strata does **not** fall back to the executable directory.
-2. **`STRATA_LIBFREETYPE` unset or empty:**
-   - Strata searches **only** the directory containing the running executable (`GetModuleFileNameW(NULL, ...)`) for:
-     1. `freetype.dll`
-     2. `libfreetype-6.dll`
-     in that exact order.
-   - Under stock Julia, the executable directory is Julia's `bin\` folder (next to `julia.exe`), so setting `STRATA_LIBFREETYPE` is usually cleaner during development. Placing `freetype.dll` next to your `.exe` is ideal when distributing standalone `juliac --trim=safe` binaries.
-3. **Never searches CWD or `PATH`:**
-   - The current working directory (CWD) and the `PATH` environment variable are **never** searched.
-4. **Export verification & cleanup:**
-   - Strata verifies all 7 required FreeType C exports (`FT_Init_FreeType`, `FT_Done_FreeType`, `FT_New_Face`, `FT_Done_Face`, `FT_Set_Pixel_Sizes`, `FT_Load_Char`, `FT_Render_Glyph`) via `GetProcAddress` and calls `FreeLibrary` if any export is missing.
-5. **Linux and macOS:**
-   - `STRATA_LIBFREETYPE` is completely ignored on Linux and macOS (the Windows loader is compiled out on non-Windows platforms). Linux always uses the system `libfreetype.so.6` and macOS always uses `libfreetype.6.dylib`.
+**Optional custom FreeType or SDL2 builds.** Only to use a custom local build instead of the JLL artifacts, set `libfreetype_path` / `libsdl2_path` with `Preferences` and **restart Julia**:
 
-### Setting `STRATA_LIBFREETYPE`
-
-**PowerShell:**
-
-```powershell
-$env:STRATA_LIBFREETYPE = "C:\deps\freetype-2.13.3\freetype.dll"
+```julia
+using Pkg
+Pkg.activate(".")   # project-specific environment
+Pkg.add("Preferences")
+using Preferences, Strata
+# Placeholders: replace with the absolute paths of your own DLLs.
+set_preferences!(Strata.FreeType2_jll, "libfreetype_path" => raw"C:\path\to\your\freetype.dll"; force = true)
+set_preferences!(Strata.SDL2_jll, "libsdl2_path" => raw"C:\path\to\your\SDL2.dll"; force = true)
 ```
 
-**Command Prompt (`cmd.exe`):**
+The DLL paths are **placeholders**; do not copy them verbatim unless those files exist. An override that points at a nonexistent DLL fails when `FreeType2_jll` or `SDL2_jll` initializes (`InitError: could not load library "..."`) and breaks precompilation of Strata and of other packages that use these JLLs (such as `Fontconfig_jll`, `HarfBuzz_jll`, `Cairo_jll`, `libass_jll`, and `FFMPEG_jll`). `set_preferences!` writes `LocalPreferences.toml` into the active environment, which is the shared default environment (`%USERPROFILE%\.julia\environments\v1.x` on Windows) unless you activate a project, so set custom overrides in a project-specific environment (`julia --project=.` or `Pkg.activate(...)`).
 
-```cmd
-set STRATA_LIBFREETYPE=C:\deps\freetype-2.13.3\freetype.dll
-```
+**Restoring the bundled JLL DLLs.** `using Strata` fails while a broken override is in place, so edit the file directly:
 
-## Where to Get `freetype.dll` (Tested with FreeType `2.13.3` and `2.15.0`)
+1. Open `LocalPreferences.toml` in the environment where the override was saved: `%USERPROFILE%\.julia\environments\v1.x\LocalPreferences.toml` for the shared default environment, or the file next to `Project.toml` for a project-specific environment.
+2. Delete the `libfreetype_path` line under `[FreeType2_jll]` and the `libsdl2_path` line under `[SDL2_jll]`, or delete the file if it contains only these overrides.
+3. **Restart Julia**, then run `using Strata` or `Pkg.precompile()`.
 
-FreeType does not ship official Windows binaries. Strata's Windows x64 (`LLP64`) struct offset table is **tested with FreeType `2.13.3` and `2.15.0`** (the public struct layout Strata uses is identical in `2.14` and `2.15` headers, and both `v2.13.3` and `v2.15.0` community builds load cleanly on Windows x64):
+## Standalone `--trim=safe` Executables (`STRATA_LIBFREETYPE` & `build\win-deps`, Trim-Only)
 
-- **Standalone community build (Recommended):** [`ubawurinna/freetype-windows-binaries` (`v2.13.3`)](https://github.com/ubawurinna/freetype-windows-binaries/releases/tag/v2.13.3) — in `v2.13.3`, the 64-bit DLL is `release dll\win64\freetype.dll` (not `win32`; later releases, e.g. `v2.15.0`, renamed it to `release dll\x64\`). This provides a self-contained x64 DLL with no extra third-party runtime DLLs to co-locate. It requires the **Microsoft Visual C++ 2015-2022 Redistributable (x64)**, which installs into Windows system folders (not next to `freetype.dll`).
-  - Published SHA-256 (`release dll\win64\freetype.dll` in `v2.13.3`): `48267DF7F4619AB4B12A8EE75D513C4C378A30BFEC5C48CBABCB678B72F8F697`
-  - Verify in PowerShell:
-    ```powershell
-    (Get-FileHash .\freetype.dll -Algorithm SHA256).Hash
-    ```
-  - Picking the 32-bit `win32` DLL fails `LoadLibraryExW` with Windows error `193` (`ERROR_BAD_EXE_FORMAT`); Strata does not print the Win32 error code and instead surfaces it as `Could not load FreeType library from STRATA_LIBFREETYPE: <value>` (or `Could not load FreeType library: set STRATA_LIBFREETYPE to an absolute DLL path or place freetype.dll / libfreetype-6.dll next to the executable` when `STRATA_LIBFREETYPE` is unset).
-- **vcpkg:** `vcpkg install freetype:x64-windows` (produces `freetype.dll` plus its dependency DLLs).
-- **MSYS2 (MinGW-w64):** `pacman -S mingw-w64-x86_64-freetype` (installs `libfreetype-6.dll` and its dependency DLLs under `C:\msys64\mingw64\bin\`).
+Standalone `juliac --trim=safe` `.exe` builds compile with `lib_source = "system"` (no JLLs loaded) and load `freetype.dll` via Win32 `LoadLibraryExW` (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`):
 
-## Dependency DLL Co-location (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`)
+1. **`STRATA_LIBFREETYPE` set (non-empty):** must be an absolute path (drive-qualified or UNC); never falls back to the executable directory or searches CWD/`PATH`.
+2. **`STRATA_LIBFREETYPE` unset or empty:** searches only the directory containing the running `.exe` (`GetModuleFileNameW`) for `freetype.dll`, then `libfreetype-6.dll`.
+3. **`SDL2.dll` lookup:** standalone trimmed executables load `SDL2.dll` via standard Win32 DLL resolution (place `SDL2.dll` next to the `.exe` or on `PATH`).
+4. `.\run.ps1 setup-deps` stages `SDL2.dll` and `freetype.dll` into `build\win-deps` and sets `STRATA_LIBFREETYPE` (with `build\win-deps` on `PATH`) for local trimmed `.exe` runs.
+5. **Distributing Windows demos:** For self-contained Windows executables that do not require Julia or `build\win-deps`, use `.\run.ps1 build-apps` (powered by `PackageCompiler.create_app`); see [Standalone Windows Demo Executables](@ref windows_demos). On Linux and macOS (macOS has so far been tested only in CI on GitHub-hosted runners, not on real Mac hardware; real Mac hardware testing is coming), `scripts/package_app.jl` packages `--trim=safe` bundles. To run a locally built trimmed `build\*.exe` on another Windows machine, ship `SDL2.dll`, `freetype.dll` (next to the `.exe` or via `STRATA_LIBFREETYPE`), Julia 1.12's runtime DLLs (from `Sys.BINDIR`), and system fonts or `assets/fonts/` beside or one directory above the `.exe`.
 
-Package-manager builds (such as vcpkg and MSYS2) typically link dynamically against runtime DLLs including **zlib**, **libpng**, **bzip2**, **brotli**, and (depending on build configuration) **harfbuzz**.
+## Windows CI
 
-Because Strata loads the FreeType DLL with `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`, Windows resolves dependency DLLs from **the same folder as `freetype.dll` (or `libfreetype-6.dll`)** and standard system directories—not from `PATH` or CWD. Every required dependency DLL must sit in the same folder as `freetype.dll` / `libfreetype-6.dll`, or Windows will fail the load ("module not found") and Strata will throw the load error below.
+Windows CI ([`.github/workflows/windows.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/windows.yml), `windows-latest`) runs `Pkg.test()` (`windows-tests`), golden visual regression (`test/visual_regression.jl`), and headless CPU `examples/demo.jl` zero-allocation checks (`windows-app`). A failing Windows job fails the Windows CI workflow. Locally, run `.\run.ps1 gauntlet`.
 
-## Error Messages
+## Tested FreeType Versions
 
-On an SDF cache miss, [`load_sdf_font`](@ref) throws one of the following `ErrorException` messages verbatim when FreeType cannot be loaded on Windows:
-
-- **Relative or non-absolute `STRATA_LIBFREETYPE`:**
-  ```text
-  STRATA_LIBFREETYPE must be an absolute path, got: <value>
-  ```
-- **`STRATA_LIBFREETYPE` points to a missing file, a DLL missing co-located dependency DLLs (`zlib`, `libpng`, `bzip2`, `brotli`, `harfbuzz`), a 32-bit `win32` DLL (which fails `LoadLibraryExW` with Windows error `193` / `ERROR_BAD_EXE_FORMAT`, surfaced without the Win32 code), or a DLL missing any of the 7 required FreeType exports:**
-  ```text
-  Could not load FreeType library from STRATA_LIBFREETYPE: <value>
-  ```
-- **`STRATA_LIBFREETYPE` is unset (or empty) and neither `freetype.dll` nor `libfreetype-6.dll` can be loaded from the executable directory (including if a 32-bit `win32` DLL fails with Windows error `193` / `ERROR_BAD_EXE_FORMAT`, surfaced without the Win32 code):**
-  ```text
-  Could not load FreeType library: set STRATA_LIBFREETYPE to an absolute DLL path or place freetype.dll / libfreetype-6.dll next to the executable
-  ```
+Strata's Windows x64 (`LLP64`) struct offset table is **tested with FreeType `2.13.3` and `2.15.0`** (the public struct layout Strata uses is identical in `2.14` and `2.15` headers). `load_sdf_font` verifies that the loaded FreeType library reports major version `2` and throws an `ErrorException` otherwise.

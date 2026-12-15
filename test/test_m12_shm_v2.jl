@@ -68,7 +68,7 @@ end
         @test length(ids) == 1000
 
         # Verify wraparound skips 0
-        host.rpc_seq = UInt64(0xfffffffe)
+        @atomic host.rpc_seq = UInt64(0xfffffffe)
         @test shm_send_rpc!(host, 1, UInt16(1); supersede = true) == UInt32(0xffffffff)
         @test shm_send_rpc!(host, 1, UInt16(1); supersede = true) == UInt32(0x00000001)
         @test shm_send_rpc!(host, 1, UInt16(1); supersede = true) == UInt32(0x00000002)
@@ -305,24 +305,34 @@ end
         @test !shm_validate_header(SHM_MAGIC, UInt64(SHM_VERSION), UInt64(1 << 20), c17_b)
 
         if !Sys.iswindows()
-            # Truncated POSIX shm backing: header declares good_lay.total_bytes, backing is only 320 bytes
-            name = "/strata_trunc_test_" * string(getpid())
-            fd = ccall(:shm_open, Cint, (Cstring, Cint, UInt32), name, Cint(66), UInt32(0o600))
+            # Truncated POSIX shm backing: header declares trunc_lay.total_bytes (> 196 KiB,
+            # exceeding even macOS ARM64's 16 KiB page-rounded ftruncate), backing is only 320 B
+            trunc_spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 128, tex_h = 128,
+                                 table_rows = 2, table_cols = 2, table_cell_bytes = 24, rpc_slots = 2)
+            trunc_lay = compute_shm_layout(trunc_spec)
+            @test trunc_lay.total_bytes > Int64(ccall(:getpagesize, Cint, ()))
+            name = Strata._shm_unique_name("v2trunc")
+            fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint...), name, Strata._SHM_O_CREAT | Strata._SHM_O_EXCL | Strata._SHM_O_RDWR, UInt32(0o600))
             @test fd >= Cint(0)
             try
-                ccall(:ftruncate, Cint, (Cint, Int64), fd, Strata.SHM_HEADER_BYTES)
+                @test ccall(:ftruncate, Cint, (Cint, Int64), fd, Strata.SHM_HEADER_BYTES) == Cint(0)
+                @test Strata._shm_posix_fd_size(fd) < trunc_lay.total_bytes
                 p = ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
                           C_NULL, Csize_t(Strata.SHM_HEADER_BYTES), Cint(3), Cint(1), fd, Int64(0))
                 @test p != Ptr{Cvoid}(-1)
-                bp = Ptr{UInt8}(p)
-                ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), p, Cint(0), Csize_t(Strata.SHM_HEADER_BYTES))
-                unsafe_store!(Ptr{ShmSpec}(bp + Strata.SHM_OFF_SPEC), good)
-                unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_VERSION), UInt64(SHM_VERSION))
-                unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_TOTAL_BYTES), UInt64(good_lay.total_bytes))
-                Core.Intrinsics.atomic_pointerset(Ptr{UInt64}(bp + Strata.SHM_OFF_MAGIC), SHM_MAGIC, :release)
-                ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), p, Csize_t(Strata.SHM_HEADER_BYTES))
-                ccall(:close, Cint, (Cint,), fd)
-                @test_throws ErrorException shm_attach(name)
+                if p != Ptr{Cvoid}(-1)  # never memset/store through MAP_FAILED
+                    bp = Ptr{UInt8}(p)
+                    ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), p, Cint(0), Csize_t(Strata.SHM_HEADER_BYTES))
+                    unsafe_store!(Ptr{ShmSpec}(bp + Strata.SHM_OFF_SPEC), trunc_spec)
+                    unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_VERSION), UInt64(SHM_VERSION))
+                    unsafe_store!(Ptr{UInt64}(bp + Strata.SHM_OFF_TOTAL_BYTES), UInt64(trunc_lay.total_bytes))
+                    Core.Intrinsics.atomic_pointerset(Ptr{UInt64}(bp + Strata.SHM_OFF_MAGIC), SHM_MAGIC, :release)
+                    ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), p, Csize_t(Strata.SHM_HEADER_BYTES))
+                    ccall(:close, Cint, (Cint,), fd)
+                    @test_throws ErrorException shm_attach(name)
+                else
+                    ccall(:close, Cint, (Cint,), fd)
+                end
             finally
                 ccall(:shm_unlink, Cint, (Cstring,), name)
             end
@@ -339,16 +349,23 @@ end
         restarted = shm_check_and_restart!(wp, lb; max_restarts = 2)
         @test restarted == true
         @test wp.restarts == Int32(1)
-        if !Sys.iswindows()
-            @test wp.pid > Int32(0)
-            @test !isfile(tmp_log * ".pid")
+        @test wp.pid > Int32(0)
+        @test !isfile(tmp_log * ".pid")
+        if Sys.iswindows()
+            @test wp.win_process_handle != C_NULL
+            @test wp.win_job_handle != C_NULL
         end
         @test log_line_count(lb) >= 3
         @test log_get_line(lb, 1) == "worker err: segfault line 1"
         @test ncodeunits(log_get_line(lb, 3)) <= 512
 
         # Clean up child if still running
-        if !Sys.iswindows() && wp.pid > Int32(0)
+        if Sys.iswindows()
+            if wp.win_process_handle != C_NULL
+                ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), wp.win_process_handle, UInt32(5000))
+            end
+            Strata._shm_worker_close_handles!(wp)
+        elseif wp.pid > Int32(0)
             ccall(:kill, Cint, (Int32, Cint), wp.pid, Cint(15))
             ccall(:waitpid, Int32, (Int32, Ptr{Cint}, Cint), wp.pid, C_NULL, Cint(0))
         end
@@ -582,6 +599,7 @@ end
             @test st_h.arg0 == 0.0f0
             @test st_h.arg1 == 0.0f0
         end
+        @test (@allocated shm_rpc_progress(host, 1)) == 0
 
         # Hold RESP_SEQ odd: reader must exhaust 64 retries and return RPC_RUNNING with zeroed response
         rid2 = shm_send_rpc!(host, 2, UInt16(5); arg0 = 7.0f0, arg1 = 8.0f0)
@@ -601,6 +619,7 @@ end
             @test st_r.result0 == 0.0f0
             @test st_r.result1 == 0.0f0
         end
+        @test (@allocated shm_rpc_progress(host, 2)) == 0
 
         # Two-thread (-t 2) contention check: rapid seqlock toggling never returns torn payloads
         proj_dir = normpath(joinpath(@__DIR__, ".."))
@@ -1235,8 +1254,8 @@ end
             @test shm_rpc_cancel!(host, 1)
 
             # A1 Condition 3 killer: forced wrap skips 0 without supersede
-            saved_seq = host.rpc_seq
-            host.rpc_seq = UInt64(0xfffffffe)
+            saved_seq = @atomic host.rpc_seq
+            @atomic host.rpc_seq = UInt64(0xfffffffe)
             w1 = shm_send_rpc!(host, 1, UInt16(1); arg0 = 1.0f0)
             @test w1 == UInt32(0xffffffff)
             @test shm_worker_update_rpc!(worker, 1, UInt8(RPC_DONE), 1.0f0; req_id = w1, result0 = 1.0f0)
@@ -1248,7 +1267,7 @@ end
             w3 = shm_send_rpc!(host, 1, UInt16(1); arg0 = 3.0f0)
             @test w3 == UInt32(0x00000002)
             @test shm_rpc_cancel!(host, 1)
-            host.rpc_seq = saved_seq
+            @atomic host.rpc_seq = saved_seq
 
             # A1 Condition 4 killer: shm_rpc_cancel! frees slot so next send succeeds without supersede
             rid_c4_a = shm_send_rpc!(host, 1, UInt16(3); arg0 = 31.0f0)
@@ -1445,25 +1464,25 @@ end
                 k3a = shm_send_rpc!(host, 1, UInt16(1); arg0 = 6.0f0)
                 @test shm_worker_update_rpc!(worker, 1, UInt8(RPC_DONE), 1.0f0; req_id = k3a, result0 = 60.0f0)
                 @test shm_rpc_progress(host, 1).req_id == k3a          # consumed = k3a
-                saved = host.rpc_seq
-                host.rpc_seq = UInt64(k3a) - UInt64(1)                 # next id == k3a again (as after a 2^32 wrap)
+                saved = @atomic host.rpc_seq
+                @atomic host.rpc_seq = UInt64(k3a) - UInt64(1)                 # next id == k3a again (as after a 2^32 wrap)
                 k3b = shm_send_rpc!(host, 1, UInt16(2); arg0 = 7.0f0)
                 @test k3b == k3a
                 @test shm_send_rpc!(host, 1, UInt16(3); arg0 = 8.0f0) == UInt32(0)
                 @test shm_rpc_progress(worker, 1).arg0 == 7.0f0
-                host.rpc_seq = saved
+                @atomic host.rpc_seq = saved
                 @test shm_rpc_cancel!(host, 1)
 
                 # K3b (kills S2: supersede claim skips the consumed reset) — same reuse, via supersede
                 k3c = shm_send_rpc!(host, 1, UInt16(1); arg0 = 6.5f0)
                 @test shm_worker_update_rpc!(worker, 1, UInt8(RPC_DONE), 1.0f0; req_id = k3c, result0 = 65.0f0)
                 @test shm_rpc_progress(host, 1).req_id == k3c
-                saved = host.rpc_seq
-                host.rpc_seq = UInt64(k3c) - UInt64(1)
+                saved = @atomic host.rpc_seq
+                @atomic host.rpc_seq = UInt64(k3c) - UInt64(1)
                 @test shm_send_rpc!(host, 1, UInt16(2); arg0 = 7.5f0, supersede = true) == k3c
                 @test shm_send_rpc!(host, 1, UInt16(3); arg0 = 8.5f0) == UInt32(0)
                 @test shm_rpc_progress(worker, 1).arg0 == 7.5f0
-                host.rpc_seq = saved
+                @atomic host.rpc_seq = saved
                 @test shm_rpc_cancel!(host, 1)
 
                 # K4 (kills C2c: shm_rpc_call! does not hold rpc_lock across the exchange)
@@ -1614,6 +1633,9 @@ end
                 assert_zero_dynamic_dispatch(shm_rpc_cancel!, (ShmBridge, Int))
                 assert_zero_dynamic_dispatch(_worker_update_dispatch, (ShmBridge, Int, UInt8, Float32, UInt32))
                 assert_zero_dynamic_dispatch(shm_rpc_call!, (ShmBridge, Int, UInt16))
+                assert_zero_dynamic_dispatch(Strata._shm_next_rpc_id!, (ShmBridge,))
+                assert_zero_dynamic_dispatch(shm_check_and_restart!, (ShmWorkerProcess, LogBuffer))
+                assert_zero_dynamic_dispatch(Strata._drain_worker_log_file!, (ShmWorkerProcess, LogBuffer))
             end
         finally
             shm_close!(worker)
@@ -1632,5 +1654,507 @@ end
         @test Strata._shm_win_quote("a\\\\\"b") == "\"a\\\\\\\\\\\"b\""
         @test Strata._shm_win_quote("tail\\") == "\"tail\\\\\""
         @test Strata._shm_win_quote("tail\\\\") == "\"tail\\\\\\\\\""
+    end
+
+    @testset "Issue #6: ShmBridge v2 Hardening" begin
+        @testset "1 & 2: Real PID/Handle Supervision, No pid-0 Respawn Loop & No PID File" begin
+            # Already-launched worker with unknown/0 PID must be treated as unsupervisable (never respawn-loop)
+            wp_unknown = ShmWorkerProcess(Int32(0), Sys.iswindows() ? "cmd /c exit 0" : "/bin/sh -c 'true'", "", Int64(0), Int32(1))
+            lb_u = LogBuffer(8)
+            for _ in 1:5
+                @test !shm_check_and_restart!(wp_unknown, lb_u; max_restarts = 5)
+                @test wp_unknown.restarts == Int32(1)
+                @test wp_unknown.pid == Int32(0)
+            end
+
+            wp_neg = ShmWorkerProcess(Int32(-1), Sys.iswindows() ? "cmd /c exit 0" : "/bin/sh -c 'true'", "", Int64(0), Int32(0))
+            @test !shm_check_and_restart!(wp_neg, lb_u; max_restarts = 5)
+            @test wp_neg.restarts == Int32(0)
+
+            # Live supervised worker: launch once, poll 5x while alive (0 respawns), kill, then restart once
+            mktempdir() do td
+                log_p = joinpath(td, "supervised_worker.log")
+                write(log_p, "preexisting-line\n")
+                live_cmd = Sys.iswindows() ? "cmd /c \"ping -n 6 127.0.0.1 >NUL\"" : "exec sleep 10"
+                wp = ShmWorkerProcess(live_cmd; log_path = log_p)
+                lb = LogBuffer(16)
+                try
+                    @test shm_check_and_restart!(wp, lb; max_restarts = 5)
+                    @test wp.restarts == Int32(1)
+                    @test wp.pid > Int32(0)
+                    first_pid = wp.pid
+                    if Sys.iswindows()
+                        @test wp.win_process_handle != C_NULL
+                        @test wp.win_job_handle != C_NULL
+                    end
+
+                    # No .pid file created alongside log_path or in /tmp
+                    @test !any(f -> endswith(f, ".pid"), readdir(td))
+                    if !Sys.iswindows()
+                        @test !islink("/tmp/strata_shm_worker.pid")
+                    end
+
+                    for _ in 1:5
+                        @test !shm_check_and_restart!(wp, lb; max_restarts = 5)
+                        @test wp.restarts == Int32(1)
+                        @test wp.pid == first_pid
+                        sleep(0.02)
+                    end
+
+                    # Kill the supervised worker and verify restart on next poll
+                    if Sys.iswindows()
+                        ccall((:TerminateProcess, "kernel32.dll"), Cint, (Ptr{Cvoid}, UInt32), wp.win_process_handle, UInt32(1))
+                        ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), wp.win_process_handle, UInt32(5000))
+                    else
+                        ccall(:kill, Cint, (Int32, Cint), first_pid, Cint(9))
+                        ccall(:waitpid, Int32, (Int32, Ptr{Cint}, Cint), first_pid, C_NULL, Cint(0))
+                    end
+
+                    @test shm_check_and_restart!(wp, lb; max_restarts = 5)
+                    @test wp.restarts == Int32(2)
+                    @test wp.pid > Int32(0)
+                    @test wp.pid != first_pid
+                    # Pre-existing log lines must not be truncated on restart
+                    @test log_line_count(lb) >= 1
+                    @test log_get_line(lb, 1) == "preexisting-line"
+                finally
+                    if Sys.iswindows()
+                        if wp.win_process_handle != C_NULL
+                            ccall((:TerminateProcess, "kernel32.dll"), Cint, (Ptr{Cvoid}, UInt32), wp.win_process_handle, UInt32(1))
+                            ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), wp.win_process_handle, UInt32(5000))
+                        end
+                        Strata._shm_worker_close_handles!(wp)
+                    elseif wp.pid > Int32(0)
+                        ccall(:kill, Cint, (Int32, Cint), wp.pid, Cint(9))
+                        ccall(:waitpid, Int32, (Int32, Ptr{Cint}, Cint), wp.pid, C_NULL, Cint(0))
+                    end
+                end
+            end
+        end
+
+        @testset "4: Atomic rpc_seq Thread Safety (Lock-Free & Wraparound)" begin
+            spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8, rpc_slots = 4)
+            host, worker = shm_create_inmemory(spec)
+            try
+                @test Strata._shm_next_rpc_id!(host) > UInt32(0)
+                @test (@allocated Strata._shm_next_rpc_id!(host)) == 0
+            finally
+                shm_close!(worker)
+                shm_close!(host)
+            end
+
+            proj_dir = normpath(joinpath(@__DIR__, ".."))
+            jparts = _shm_test_julia_cmd_parts()
+            seq_mt_script = """
+            using Strata
+            @assert Threads.nthreads() >= 4
+            function _run_seq_mt()
+                spec = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8, rpc_slots = 4)
+                host, worker = shm_create_inmemory(spec)
+                N = 25_000
+                per_t = [Vector{UInt32}(undef, N) for _ in 1:4]
+                ready = Threads.Atomic{Int}(0)
+                ts = [Threads.@spawn begin
+                    v = per_t[t]
+                    Threads.atomic_add!(ready, 1)
+                    while ready[] < 4
+                        yield()
+                    end
+                    for k in 1:N
+                        v[k] = Strata._shm_next_rpc_id!(host)
+                    end
+                end for t in 1:4]
+                for tk in ts
+                    wait(tk)
+                end
+                all1 = reduce(vcat, per_t)
+                uniq1 = length(Set(all1))
+                nz1 = count(>(UInt32(0)), all1)
+
+                # Concurrent 2^32 wraparound: 4 threads x 2,000 = 8,000 IDs across 0xffffffff -> 0x00000001
+                @atomic host.rpc_seq = UInt64(0xfffffffe - 500)
+                M = 2_000
+                per_w = [Vector{UInt32}(undef, M) for _ in 1:4]
+                ready2 = Threads.Atomic{Int}(0)
+                tw = [Threads.@spawn begin
+                    v = per_w[t]
+                    Threads.atomic_add!(ready2, 1)
+                    while ready2[] < 4
+                        yield()
+                    end
+                    for k in 1:M
+                        v[k] = Strata._shm_next_rpc_id!(host)
+                    end
+                end for t in 1:4]
+                for tk in tw
+                    wait(tk)
+                end
+                all2 = reduce(vcat, per_w)
+                uniq2 = length(Set(all2))
+                nz2 = count(>(UInt32(0)), all2)
+
+                shm_close!(worker)
+                shm_close!(host)
+                println("UNIQ1=", uniq1, " NZ1=", nz1, " UNIQ2=", uniq2, " NZ2=", nz2)
+                return (uniq1 == 4 * N && nz1 == 4 * N && uniq2 == 4 * M && nz2 == 4 * M) ? 0 : 1
+            end
+            exit(_run_seq_mt())
+            """
+            seq_buf = IOBuffer()
+            seq_proc = run(pipeline(ignorestatus(`$jparts -t 4 --startup-file=no --project=$proj_dir -e $seq_mt_script`); stdout = seq_buf, stderr = stderr))
+            seq_out = String(take!(seq_buf))
+            @test seq_proc.exitcode == 0
+            @test occursin("UNIQ1=100000", seq_out)
+            @test occursin("NZ1=100000", seq_out)
+            @test occursin("UNIQ2=8000", seq_out)
+            @test occursin("NZ2=8000", seq_out)
+        end
+
+        @testset "5: Worker Log Drain Partial-Line Buffering, Bounded Buffer & EOF Flush" begin
+            mktempdir() do td
+                # A. Chunked line + split CRLF
+                lp = joinpath(td, "chunked.log")
+                write(lp, "alpha\nbet")
+                wp = ShmWorkerProcess(Int32(getpid()), "", lp, Int64(0), Int32(0))
+                lb = LogBuffer(16)
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(1)
+                @test log_get_line(lb, 1) == "alpha"
+
+                open(lp, "a") do io
+                    write(io, "a-con")
+                end
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(1)
+
+                open(lp, "a") do io
+                    write(io, "tinued\nwin\r")
+                end
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(2)
+                @test log_get_line(lb, 2) == "beta-continued"
+
+                open(lp, "a") do io
+                    write(io, "\nnext\n")
+                end
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(4)
+                @test log_get_line(lb, 3) == "win"
+                @test log_get_line(lb, 4) == "next"
+
+                # B. Bounded 512-byte partial buffer (overflow bytes discarded without unbounded growth)
+                lp_big = joinpath(td, "bounded.log")
+                write(lp_big, repeat("A", 600))
+                wp_big = ShmWorkerProcess(Int32(getpid()), "", lp_big, Int64(0), Int32(0))
+                lb_big = LogBuffer(16)
+                Strata._drain_worker_log_file!(wp_big, lb_big)
+                @test log_line_count(lb_big) == Int32(0)
+                @test length(wp_big.log_partial) == 512
+                @test wp_big.log_partial_overflow == true
+
+                open(lp_big, "a") do io
+                    write(io, repeat("B", 600))
+                end
+                Strata._drain_worker_log_file!(wp_big, lb_big)
+                @test log_line_count(lb_big) == Int32(0)
+                @test length(wp_big.log_partial) == 512
+
+                open(lp_big, "a") do io
+                    write(io, "C\nafter\n")
+                end
+                Strata._drain_worker_log_file!(wp_big, lb_big)
+                @test log_line_count(lb_big) == Int32(2)
+                @test log_get_line(lb_big, 1) == repeat("A", 512)
+                @test log_get_line(lb_big, 2) == "after"
+                @test isempty(wp_big.log_partial)
+                @test wp_big.log_partial_overflow == false
+
+                # C. EOF flush when a worker exits with an unterminated trailing line (0 new bytes on exit poll)
+                lp_eof = joinpath(td, "eof_tail.log")
+                write(lp_eof, "tail-no-newline")
+                dead_cmd = Sys.iswindows() ? "cmd /c exit 0" : "/bin/sh -c 'true'"
+                wp_eof = ShmWorkerProcess(dead_cmd; log_path = lp_eof)
+                lb_eof = LogBuffer(16)
+                @test shm_check_and_restart!(wp_eof, lb_eof; max_restarts = 1)
+                # Wait for short-lived child to exit
+                t_ex = time()
+                while Strata._shm_worker_alive(wp_eof) && (time() - t_ex) < 5.0
+                    sleep(0.01)
+                end
+                @test !Strata._shm_worker_alive(wp_eof)
+                # First drain while file already has partial tail, then exit poll flushes it with 0 new bytes
+                @test !shm_check_and_restart!(wp_eof, lb_eof; max_restarts = 1)
+                @test log_line_count(lb_eof) == Int32(1)
+                @test log_get_line(lb_eof, 1) == "tail-no-newline"
+                Strata._shm_worker_close_handles!(wp_eof)
+            end
+        end
+    end
+
+    @testset "Issues #7, #8, #10: SHM Hardening Regressions" begin
+        @testset "Issue #8: Validate ShmSpec in shm_create & shm_create_inmemory" begin
+            invalid_specs = [
+                # Exact issue #8 repro (negative table_cell_bytes)
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(8192), Int32(64), Int32(0),
+                        Int32(4), Int32(4), Int32(-100), Int32(0)),
+                # c17/hdr.jl cases
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(1024), Int32(64), Int32(0),
+                        Int32(1000), Int32(1000), Int32(-100), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(1024), Int32(64), Int32(0),
+                        Int32(1 << 30), Int32(1 << 30), Int32(12), Int32(4)),
+                # v1 invalid fields
+                ShmSpec(Int32(4), Int32(-1), Int32(16), Int32(8), Int32(8), Int32(512), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(300), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(512), Int32(12), Int32(0)),
+                # v2 invalid fields
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(4097), Int32(2), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(2), Int32(65), Int32(16), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(2), Int32(2), Int32(4), Int32(0)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(0), Int32(0), Int32(32), Int32(257)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        Int32(0), Int32(0), Int32(32), Int32(-1)),
+                ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                        typemax(Int32), typemax(Int32), typemax(Int32), typemax(Int32)),
+            ]
+            for (idx, bad) in enumerate(invalid_specs)
+                @test_throws ErrorException shm_create_inmemory(bad)
+                nm = Strata._shm_unique_name("invspec$(idx)")
+                @test_throws ErrorException shm_create(nm, bad)
+                if !Sys.iswindows()
+                    @test !isfile("/dev/shm" * nm)
+                end
+            end
+            # Valid v1-compat (0/0/0 trailing) & valid v2 still succeed
+            v1_compat = ShmSpec(Int32(4), Int32(1), Int32(16), Int32(8), Int32(8), Int32(256), Int32(8), Int32(0),
+                                Int32(0), Int32(0), Int32(0), Int32(0))
+            h1, w1 = shm_create_inmemory(v1_compat)
+            shm_close!(w1); shm_close!(h1)
+        end
+
+        @testset "Issue #7: Table UTF-8 Boundary Truncation & Stale Cell Clearing" begin
+            # UTF-8 helper edge cases
+            @test Strata._shm_utf8_trunc_len("✓✓✓", 8) == 6
+            @test Strata._shm_utf8_trunc_len("😀😀😀", 9) == 8
+            @test Strata._shm_utf8_trunc_len("😀", 3) == 0
+            @test Strata._shm_utf8_trunc_len("ééééé", 9) == 8
+            @test Strata._shm_utf8_trunc_len("abcdefgh", 8) == 8
+            @test Strata._shm_utf8_trunc_len("", 8) == 0
+
+            # 8-byte cells: "✓✓✓" (9 B) -> "✓✓" (6 B, valid UTF-8)
+            spec8 = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8,
+                            table_rows = 4, table_cols = 3, table_cell_bytes = 8, rpc_slots = 1)
+            host, worker = shm_create_inmemory(spec8)
+            try
+                full = [
+                    "✓✓✓"   "ééééé" "abcdefgh";
+                    "r2c1"  "r2c2"  "r2c3";
+                    "r3c1"  "r3c2"  "old-valu";
+                    "r4c1"  "r4c2"  "r4c3"
+                ]
+                @test shm_publish_table!(worker, full)
+                c11 = shm_reader_table_cell(host, 1, 1)
+                @test c11 == "✓✓"
+                @test isvalid(c11)
+                @test ncodeunits(c11) == 6
+
+                c12 = shm_reader_table_cell(host, 1, 2)
+                @test c12 == "éééé"
+                @test isvalid(c12)
+                @test ncodeunits(c12) == 8
+                @test shm_reader_table_cell(host, 1, 3) == "abcdefgh"
+                @test shm_reader_table_cell(host, 3, 3) == "old-valu"
+
+                # Smaller 2x1 publish must clear all uncovered cells
+                small = reshape(["new-11", "new-21"], 2, 1)
+                @test shm_publish_table!(worker, small)
+                @test shm_reader_table_cell(host, 1, 1) == "new-11"
+                @test shm_reader_table_cell(host, 2, 1) == "new-21"
+                scratch = zeros(UInt8, 16)
+                for r in 1:4, c in 1:3
+                    (r <= 2 && c == 1) && continue
+                    @test shm_reader_table_cell(host, r, c) == ""
+                    @test shm_reader_table_cell!(scratch, host, r, c) == Int32(0)
+                end
+
+                # Empty 0x0 publish clears every cell
+                @test shm_publish_table!(worker, Matrix{String}(undef, 0, 0))
+                @test shm_reader_table_cell(host, 1, 1) == ""
+                @test shm_reader_table_cell(host, 2, 1) == ""
+
+                # 0-alloc & static dispatch checks
+                shm_publish_table!(worker, full)
+                @test (@allocated shm_publish_table!(worker, full)) == 0
+                @test (@allocated shm_reader_table_cell!(scratch, host, 1, 1)) == 0
+                if @isdefined(assert_zero_dynamic_dispatch)
+                    assert_zero_dynamic_dispatch(shm_publish_table!, (ShmBridge, Matrix{String}))
+                    assert_zero_dynamic_dispatch(shm_reader_table_cell!, (Vector{UInt8}, ShmBridge, Int, Int))
+                    assert_zero_dynamic_dispatch(shm_reader_table_cell, (ShmBridge, Int, Int))
+                    assert_zero_dynamic_dispatch(Strata._shm_utf8_trunc_len, (String, Int))
+                end
+            finally
+                shm_close!(worker)
+                shm_close!(host)
+            end
+
+            # 4-byte emoji truncation in 9-byte cell
+            spec9 = ShmSpec(; n_scalars = 4, n_series = 1, series_len = 16, tex_w = 8, tex_h = 8,
+                            table_rows = 1, table_cols = 1, table_cell_bytes = 9)
+            h9, w9 = shm_create_inmemory(spec9)
+            try
+                @test shm_publish_table!(w9, fill("😀😀😀", 1, 1))
+                c = shm_reader_table_cell(h9, 1, 1)
+                @test c == "😀😀"
+                @test isvalid(c)
+                @test ncodeunits(c) == 8
+            finally
+                shm_close!(w9)
+                shm_close!(h9)
+            end
+        end
+
+        @testset "Issue #10: Log Truncation/Rotation, Restart Backoff/Reset & Sysimage Workload" begin
+            mktempdir() do td
+                # 1. Log truncation to 0 bytes resets offset and resumes draining
+                lp = joinpath(td, "rot.log")
+                write(lp, "line1\nline2\n")
+                wp = ShmWorkerProcess(Int32(getpid()), "", lp, Int64(0), Int32(0))
+                lb = LogBuffer(16)
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(2)
+                @test wp.log_offset == Int64(12)
+
+                write(lp, "")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test wp.log_offset == Int64(0)
+
+                write(lp, "new1\n")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(3)
+                @test log_get_line(lb, 3) == "new1"
+
+                # 2. Rotation to shorter non-empty file flushes old partial and drains new lines immediately
+                open(lp, "a") do io
+                    write(io, "old_part")
+                end
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(3)
+                @test String(copy(wp.log_partial)) == "old_part"
+                @test wp.log_offset == Int64(13)
+
+                write(lp, "rotA\n")
+                Strata._drain_worker_log_file!(wp, lb)
+                @test log_line_count(lb) == Int32(5)
+                @test log_get_line(lb, 4) == "old_part"
+                @test log_get_line(lb, 5) == "rotA"
+                @test wp.log_offset == Int64(5)
+            end
+
+            # 3. Deterministic exponential backoff & healthy reset window
+            dead_cmd = Sys.iswindows() ? "cmd /c exit 0" : "/bin/sh -c 'true'"
+            live_cmd = Sys.iswindows() ? "cmd /c \"ping -n 6 127.0.0.1 >NUL\"" : "exec sleep 10"
+            wp_b = ShmWorkerProcess(dead_cmd)
+            lb_b = LogBuffer(8)
+            t_ns = UInt64(1_000_000_000_000)
+            base_s = 0.5
+            max_s = 1.5
+            win_s = 10.0
+
+            function _wait_dead!(w)
+                t0 = time()
+                while Strata._shm_worker_alive(w) && (time() - t0) < 5.0
+                    sleep(0.01)
+                end
+                @test !Strata._shm_worker_alive(w)
+            end
+
+            try
+                # Initial launch: immediate, restarts=1, backoff_step=0
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(1)
+                @test wp_b.backoff_step == Int32(0)
+                _wait_dead!(wp_b)
+
+                # First crash recovery: immediate, restarts=2, arms base (0.5s)
+                t_ns += UInt64(10_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(2)
+                @test wp_b.backoff_step == Int32(1)
+                @test wp_b.next_restart_ns == t_ns + UInt64(500_000_000)
+                _wait_dead!(wp_b)
+
+                # Second crash before 0.5s elapses: held off
+                @test !Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns + UInt64(400_000_000))
+                @test wp_b.restarts == Int32(2)
+
+                # Once 0.5s elapses: restarts=3, arms 2*base (1.0s)
+                t_ns += UInt64(500_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(3)
+                @test wp_b.backoff_step == Int32(2)
+                @test wp_b.next_restart_ns == t_ns + UInt64(1_000_000_000)
+                _wait_dead!(wp_b)
+
+                # Third crash before 1.0s elapses: held off
+                @test !Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns + UInt64(900_000_000))
+                @test wp_b.restarts == Int32(3)
+
+                # Once 1.0s elapses: restarts=4, arms 4*base capped at max_s (1.5s)
+                t_ns += UInt64(1_000_000_000)
+                @test Strata._shm_check_and_restart!(wp_b, lb_b, 5, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_b.restarts == Int32(4)
+                @test wp_b.backoff_step == Int32(3)
+                @test wp_b.next_restart_ns == t_ns + UInt64(1_500_000_000)
+                _wait_dead!(wp_b)
+            finally
+                Strata._shm_worker_close_handles!(wp_b)
+            end
+
+            # Healthy reset window: staying alive >= reset_window_s resets restarts & backoff
+            wp_r = ShmWorkerProcess(live_cmd)
+            try
+                @test Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns)
+                @test wp_r.restarts == Int32(1)
+                # Poll while alive before window: restarts stays 1
+                @test !Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns + UInt64(5_000_000_000))
+                @test wp_r.restarts == Int32(1)
+                # Poll while alive after window (10s): restarts & backoff reset to 0
+                @test !Strata._shm_check_and_restart!(wp_r, lb_b, 2, nothing, base_s, max_s, win_s, t_ns + UInt64(10_000_000_000))
+                @test wp_r.restarts == Int32(0)
+                @test wp_r.backoff_step == Int32(0)
+                @test wp_r.next_restart_ns == UInt64(0)
+            finally
+                if Sys.iswindows()
+                    if wp_r.win_process_handle != C_NULL
+                        ccall((:TerminateProcess, "kernel32.dll"), Cint, (Ptr{Cvoid}, UInt32), wp_r.win_process_handle, UInt32(1))
+                        ccall((:WaitForSingleObject, "kernel32.dll"), UInt32, (Ptr{Cvoid}, UInt32), wp_r.win_process_handle, UInt32(5000))
+                    end
+                    Strata._shm_worker_close_handles!(wp_r)
+                elseif wp_r.pid > Int32(0)
+                    ccall(:kill, Cint, (Int32, Cint), wp_r.pid, Cint(9))
+                    ccall(:waitpid, Int32, (Int32, Ptr{Cint}, Cint), wp_r.pid, C_NULL, Cint(0))
+                end
+            end
+
+            # NaN / Inf / negative timing arguments do not throw
+            @test Strata._shm_secs_to_ns(NaN) == UInt64(0)
+            @test Strata._shm_secs_to_ns(-1.0) == UInt64(0)
+            @test Strata._shm_secs_to_ns(Inf) > UInt64(0)
+            wp_edge = ShmWorkerProcess(""; pid = Int32(0))
+            @test !shm_check_and_restart!(wp_edge, lb_b; max_restarts = 0, backoff_base_s = NaN, backoff_max_s = Inf, reset_window_s = -1.0)
+
+            if @isdefined(assert_zero_dynamic_dispatch)
+                assert_zero_dynamic_dispatch(Strata._shm_check_and_restart!, (ShmWorkerProcess, LogBuffer, Int, Nothing, Float64, Float64, Float64, UInt64))
+            end
+
+            # 4. Sysimage script covers ShmBridge v2 hot paths & precompile_execution_file
+            sys_txt = read(joinpath(@__DIR__, "..", "scripts", "build_shm_worker_sysimage.jl"), String)
+            for fn_tok in ("shm_publish_table!", "shm_reader_table_cell!", "shm_send_rpc!", "shm_rpc_progress", "shm_worker_update_rpc!", "precompile_execution_file")
+                @test occursin(fn_tok, sys_txt)
+            end
+        end
     end
 end

@@ -11,6 +11,8 @@
 #   4. Trimmed binary:   ./build/strata_demo [--backend=gl] [--scene=4]
 
 using Strata
+using Strata.Shm
+using Strata: sdl_key_down, SDL_SCANCODE_A
 
 # Trim-safe concrete stdout helpers (proper x86_64 varargs ABI)
 @inline _cputs(s::String)::Nothing = (ccall(:puts, Cint, (Cstring,), s); nothing)
@@ -201,44 +203,81 @@ end
 function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::Int,
                              vsync::Bool, use_tiled::Bool, idle_wait::Bool)::Cint
     atlas = _load_default_atlas()
-    fb = Framebuffer(width, height)
     list = DrawList(max(stress_count * 2 + 2048, 8192))
     input = InputState()
     ctx = UIContext(atlas, input)
-    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
     st = Strata.DemoState(width, height; scene = scene, stress_count = stress_count)
     title = use_tiled ? "Strata — Tiled CPU Rasterizer (Zero-JIT)" : "Strata — CPU Rasterizer (Zero-JIT)"
     sw = sdl_create_window(title, width, height; vsync = vsync)
+    fb = Framebuffer(Int(sw.drawable_width), Int(sw.drawable_height))
+    work = TileWork(fb; ntiles = max(Threads.nthreads() * 2, 16))
+    input.dpi_scale = sw.dpi_scale
 
+    lw = Float32(sw.width)
+    lh = Float32(sw.height)
+    sx = Float32(fb.width) / max(lw, 1.0f0)
+    sy = Float32(fb.height) / max(lh, 1.0f0)
+    clear!(fb, rgba(11, 17, 32))
+    Strata.build_demo_list!(list, st, input, ctx, lw, lh)
     if use_tiled
-        Strata.render_demo_tiled!(fb, list, st, input, ctx, work)
+        execute_tiled!(fb, list, atlas, work, sx, sy)
     else
-        Strata.render_demo!(fb, list, st, input, ctx)
+        execute!(fb, list, atlas, sx, sy)
     end
     t_prev = time_ns()
+    hidden_streak = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(;
+            idle_wait = idle_wait,
+            vsync = vsync,
+            hidden = Strata._input_window_obscured(input),
+            req_now = !st.paused || ui_needs_redraw(ctx),
+            req_after_ms = Strata._ui_frame_req_after_ms(ctx),
+            idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
+        )
         sdl_wait_or_poll_events!(sw, input, wait_ms)
         if input.resized
-            resize_framebuffer!(fb, Int(input.new_width), Int(input.new_height))
             sdl_resize_texture!(sw, input.new_width, input.new_height)
+            resize_framebuffer!(fb, Int(sw.drawable_width), Int(sw.drawable_height))
+            input.dpi_scale = sw.dpi_scale
+        elseif input.display_changed
+            sdl_resize_texture!(sw, sw.width, sw.height)
+            resize_framebuffer!(fb, Int(sw.drawable_width), Int(sw.drawable_height))
+            input.dpi_scale = sw.dpi_scale
         end
 
         t_now = time_ns()
         frame_dt = clamp(Float32(Float64(t_now - t_prev) * 1e-9), 0.0001f0, 0.1f0)
         t_prev = t_now
 
-        Strata.step_demo!(st, input, frame_dt, Float32(fb.width), Float32(fb.height))
+        lw = Float32(sw.width)
+        lh = Float32(sw.height)
+        sx = Float32(fb.width) / max(lw, 1.0f0)
+        sy = Float32(fb.height) / max(lh, 1.0f0)
+        Strata.step_demo!(st, input, frame_dt, lw, lh)
 
-        tr0 = time_ns()
-        bytes = use_tiled ? (@allocated Strata.render_demo_tiled!(fb, list, st, input, ctx, work)) :
-                            (@allocated Strata.render_demo!(fb, list, st, input, ctx))
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
+        if Strata._input_window_obscured(input)
+            hidden_streak += Int32(1)
+            if hidden_streak >= Strata._VISIBILITY_RESYNC_EVERY
+                Strata._sdl_sync_window_visibility!(sw.window, input)
+                hidden_streak = Int32(0)
+            end
+        else
+            hidden_streak = Int32(0)
+            tr0 = time_ns()
+            bytes = @allocated begin
+                clear!(fb, rgba(11, 17, 32))
+                Strata.build_demo_list!(list, st, input, ctx, lw, lh)
+                use_tiled ? execute_tiled!(fb, list, atlas, work, sx, sy) :
+                            execute!(fb, list, atlas, sx, sy)
+            end
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(bytes))
 
-        sdl_present!(sw, fb)
+            sdl_present!(sw, fb)
+        end
     end
 
     sdl_destroy!(sw)
@@ -258,9 +297,17 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     execute!(gl, list)
     gl_present!(gl)
     t_prev = time_ns()
+    hidden_streak = Int32(0)
 
     while !input.quit
-        wait_ms = idle_wait ? (st.paused ? (st.text_input_focused ? Int32(100) : Int32(250)) : Int32(16)) : Int32(0)
+        wait_ms = Strata._frame_wait_ms(;
+            idle_wait = idle_wait,
+            vsync = vsync,
+            hidden = Strata._input_window_obscured(input),
+            req_now = !st.paused || ui_needs_redraw(ctx),
+            req_after_ms = Strata._ui_frame_req_after_ms(ctx),
+            idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
+        )
         sdl_wait_or_poll_events!(gl, input, wait_ms)
         if input.resized
             gl_resize!(gl, input.new_width, input.new_height)
@@ -272,18 +319,42 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
 
         Strata.step_demo!(st, input, frame_dt, Float32(gl.width), Float32(gl.height))
 
-        tr0 = time_ns()
-        b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
-        b2 = @allocated execute!(gl, list)
-        tr1 = time_ns()
-        render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
-        Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
+        if Strata._input_window_obscured(input)
+            hidden_streak += Int32(1)
+            if hidden_streak >= Strata._VISIBILITY_RESYNC_EVERY
+                Strata._sdl_sync_window_visibility!(gl.window, input)
+                hidden_streak = Int32(0)
+            end
+        else
+            hidden_streak = Int32(0)
+            tr0 = time_ns()
+            b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+            b2 = @allocated execute!(gl, list)
+            tr1 = time_ns()
+            render_ms = Float32(Float64(tr1 - tr0) * 1e-6)
+            Strata.record_frame_time!(st, render_ms, frame_dt, Int32(b1 + b2))
 
-        gl_present!(gl)
+            gl_present!(gl)
+        end
     end
 
     gl_destroy!(gl)
     return Cint(0)
+end
+
+function _trim_probe_glass_frame!(fb::Framebuffer, list::DrawList, ui::UIContext, vp::Rect, style::GlassStyle)::Nothing
+    reset!(list)
+    clear!(fb, rgba(12, 18, 32))
+    begin_frame!(ui, vp, 0.016f0)
+    begin_zstack!(ui; weight = 1.0f0)
+        ui_glass_panel!(ui, style)
+        begin_glass_panel!(ui, style; padding = Edges(8.0f0))
+            ui_label!(ui, "Glass")
+        end_container!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    execute!(fb, list, ui.atlas)
+    return nothing
 end
 
 function run_trim_probe(probe_wav::String = "")::Cint
@@ -416,6 +487,92 @@ function run_trim_probe(probe_wav::String = "")::Cint
     _kd1 = sdl_key_down(SDL_SCANCODE_A)
     _kd2 = sdl_key_down(Int32(9999))
     (_kd1 && _kd2) && return Cint(27)
+
+    # Glassmorphism public API --trim=safe probe: GlassStyle, glass_style, draw_glass!, ui_glass_panel!, begin_glass_panel!
+    gs_dark = glass_style(dark_theme())
+    gs_light = glass_style(light_theme())
+    gs_dark != gs_light || return Cint(32)
+    reset!(t_list)
+    draw_glass!(t_list, Rect(10.0f0, 10.0f0, 100.0f0, 60.0f0), gs_dark)
+    t_list.count == Int32(4) || return Cint(33)
+    g_fb = Framebuffer(160, 120)
+    g_vp = Rect(0.0f0, 0.0f0, 160.0f0, 120.0f0)
+    _trim_probe_glass_frame!(g_fb, t_list, t_ui, g_vp, gs_dark)
+    alloc_g = @allocated _trim_probe_glass_frame!(g_fb, t_list, t_ui, g_vp, gs_dark)
+    alloc_g == 0 || return Cint(34)
+    t_list.count >= Int32(8) || return Cint(35)
+    bg_px = rgba(12, 18, 32).argb
+    any(p -> p != bg_px, g_fb.pixels) || return Cint(36)
+
+    # GPU command export --trim=safe probe: GpuExportBuffer, gpu_export_frame!, gpu_validate_buffer, gpu_shader_source
+    ge_buf = GpuExportBuffer(; vcap = 1024, icap = 3072, bcap = 32, byte_cap = 32768)
+    ge_n = gpu_export_frame!(ge_buf, t_list, t_atlas, Int32(160), Int32(120))
+    ge_n > Int32(GPU_EXPORT_HEADER_BYTES) || return Cint(37)
+    gpu_validate_buffer(ge_buf.bytes, Int(ge_n)) || return Cint(38)
+    ge_alloc = @allocated gpu_export_frame!(ge_buf, t_list, t_atlas, Int32(160), Int32(120))
+    ge_alloc == 0 || return Cint(39)
+    ge_hdr = gpu_decode_header(ge_buf.bytes)
+    (ge_hdr.magic == GPU_EXPORT_MAGIC && ge_hdr.total_bytes == UInt32(ge_n)) || return Cint(40)
+    startswith(gpu_shader_source(GPU_SHADER_MAIN_FRAG), "#version 300 es") || return Cint(41)
+    length(gpu_atlas_pixels(t_atlas)) >= 1 || return Cint(42)
+
+    # Layer cache --trim=safe probe: LayerCache, execute_cached!, layer_cache_stats, 0 B steady-state
+    lc_fb = Framebuffer(64, 64)
+    lc_list = DrawList(32)
+    lc_cache = LayerCache(lc_fb)
+    draw!(lc_list, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), Fill(rgba(12, 18, 32)))
+    draw!(lc_list, Rect(8.0f0, 8.0f0, 16.0f0, 16.0f0), Fill(rgba(255, 0, 0)))
+    execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    lc_alloc = @allocated execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    lc_alloc == 0 || return Cint(43)
+    lc_st1 = layer_cache_stats(lc_cache)
+    (lc_st1.full_frames == UInt64(1) && lc_st1.unchanged_frames >= UInt64(2)) || return Cint(44)
+    reset!(lc_list)
+    draw!(lc_list, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), Fill(rgba(12, 18, 32)))
+    draw!(lc_list, Rect(8.0f0, 8.0f0, 16.0f0, 16.0f0), Fill(rgba(0, 255, 0)))
+    execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    lc_alloc2 = @allocated execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    lc_alloc2 == 0 || return Cint(45)
+    lc_st2 = layer_cache_stats(lc_cache)
+    lc_st2.dirty_frames >= UInt64(1) || return Cint(46)
+    reset!(lc_cache)
+    layer_cache_stats(lc_cache).total_frames == UInt64(0) || return Cint(47)
+
+    # Layer cache follow-up (#80) --trim=safe probe: clip-aware diff, scroll blit, RetainedLayer, shadow/glow
+    reset!(lc_list)
+    draw!(lc_list, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), Fill(rgba(12, 18, 32)))
+    set_clip!(lc_list, 4.0f0, 4.0f0, 56.0f0, 56.0f0)
+    begin_scroll_hint!(lc_list, UInt32(1), Rect(4.0f0, 4.0f0, 56.0f0, 56.0f0), 0.0f0, 0.0f0)
+    draw!(lc_list, Rect(8.0f0, 12.0f0, 40.0f0, 16.0f0), Fill(rgba(40, 120, 220)))
+    end_scroll_hint!(lc_list, UInt32(1))
+    reset_clip!(lc_list)
+    draw!(lc_list, GlowRect(12.0f0, 12.0f0, 40.0f0, 40.0f0, 4.0f0, 4.0f0, 0.0f0, true), Fill(rgba(80, 180, 255, 120)))
+    execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    reset!(lc_list)
+    draw!(lc_list, Rect(0.0f0, 0.0f0, 64.0f0, 64.0f0), Fill(rgba(12, 18, 32)))
+    set_clip!(lc_list, 4.0f0, 4.0f0, 56.0f0, 56.0f0)
+    begin_scroll_hint!(lc_list, UInt32(1), Rect(4.0f0, 4.0f0, 56.0f0, 56.0f0), 0.0f0, 8.0f0)
+    draw!(lc_list, Rect(8.0f0, 4.0f0, 40.0f0, 16.0f0), Fill(rgba(40, 120, 220)))
+    end_scroll_hint!(lc_list, UInt32(1))
+    reset_clip!(lc_list)
+    draw!(lc_list, GlowRect(12.0f0, 12.0f0, 40.0f0, 40.0f0, 4.0f0, 4.0f0, 0.0f0, true), Fill(rgba(80, 180, 255, 120)))
+    lc_alloc3 = @allocated execute_cached!(lc_fb, lc_list, t_atlas, lc_cache)
+    lc_alloc3 == 0 || return Cint(48)
+    layer_cache_stats(lc_cache).scroll_blit_frames >= UInt64(1) || return Cint(49)
+
+    rl = RetainedLayer(32, 32)
+    reset!(lc_list)
+    draw!(lc_list, Rect(0.0f0, 0.0f0, 32.0f0, 32.0f0), Fill(rgba(20, 30, 50)))
+    render_layer!(rl, lc_list, t_atlas) || return Cint(50)
+    rl_alloc = @allocated render_layer!(rl, lc_list, t_atlas)
+    rl_alloc == 0 || return Cint(51)
+    comp_alloc = @allocated composite_layer!(lc_fb, rl, Int32(4), Int32(4))
+    comp_alloc == 0 || return Cint(52)
+    resize_layer!(rl, 32, 32)
+    _ = layer_texture(rl)
+    reset!(rl)
+
     _cputs("trim_probe=ok")
     return Cint(0)
 end

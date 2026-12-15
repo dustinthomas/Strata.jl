@@ -341,7 +341,37 @@ end
         @test_throws ErrorException M.resolve_test_relpath("test/nonexistent_o6_test.jl", repo_root)
         @test_throws ErrorException M.resolve_test_relpath("../outside.jl", repo_root)
 
-        # Real existing file outside repo root must be rejected by the root guard, not by !isfile.
+        @test M._is_relpath_inside_root("test/runtests.jl")
+        @test M._is_relpath_inside_root(joinpath("test", "runtests.jl"))
+        @test !M._is_relpath_inside_root("")
+        @test !M._is_relpath_inside_root("..")
+        @test !M._is_relpath_inside_root(".." * Base.Filesystem.path_separator * "outside.jl")
+        @test !M._is_relpath_inside_root(abspath(joinpath("test", "runtests.jl")))
+        if Sys.iswindows()
+            @test !M._is_relpath_inside_root("C:\\outside\\test.jl")
+            @test !M._is_relpath_inside_root("\\\\server\\share\\test.jl")
+            @test !M._is_relpath_inside_root("C:other_drive.jl")
+        end
+
+        # Same-drive sibling outside root must be rejected
+        mktempdir() do parent_dir
+            fake_root = joinpath(parent_dir, "repo")
+            mkdir(fake_root)
+            sibling_outside = joinpath(parent_dir, "outside_sibling.jl")
+            write(sibling_outside, "using Test\n")
+            for bad_arg in (sibling_outside, relpath(sibling_outside, fake_root))
+                err = try
+                    M.resolve_test_relpath(bad_arg, fake_root)
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa ErrorException
+                @test err isa ErrorException && occursin("must reside inside repository root", err.msg)
+            end
+        end
+
+        # Real existing file outside repo root (including cross-drive on Windows) must be rejected by the root guard, not by !isfile.
         mktempdir() do outside_dir
             outside_file = joinpath(outside_dir, "outside_test.jl")
             write(outside_file, "using Test\n")

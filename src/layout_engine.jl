@@ -52,6 +52,7 @@
     NODE_MARKDOWN   = 0x2f
     NODE_WRAP       = 0x30
     NODE_SPINNER    = 0x31
+    NODE_GLASS_PANEL = 0x32
 end
 """
     NodeKind
@@ -81,6 +82,7 @@ end
     NODE_DOCK_PANE
     NODE_FREE_CANVAS
     NODE_FREE_ITEM
+    NODE_GLASS_PANEL
 
 Layout node tag (`UInt8` enum) stored inside [`LayoutNode`](@ref).
 """
@@ -88,7 +90,7 @@ NodeKind, NODE_HSTACK, NODE_VSTACK, NODE_ZSTACK, NODE_PANEL,
 NODE_LABEL, NODE_BUTTON, NODE_PROGRESS, NODE_RECT, NODE_SPACER, NODE_METRIC, NODE_TEXT_INPUT,
 NODE_SCROLL, NODE_SPLIT, NODE_CHECKBOX, NODE_TOGGLE, NODE_SLIDER, NODE_DROPDOWN, NODE_TAB_BAR,
 NODE_PLOT, NODE_MODAL, NODE_IMAGE, NODE_HEATMAP, NODE_DOCK_SPACE, NODE_DOCK_PANE,
-NODE_FREE_CANVAS, NODE_FREE_ITEM
+NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL
 
 # Load-time ceiling of `NodeKind`. Values are contiguous from `NODE_HSTACK`, so the
 # dev decoder accepts `UInt8(NODE_HSTACK):UInt8(_NODE_KIND_LAST)`. A kind appended
@@ -100,6 +102,7 @@ const NODE_FLAG_PRESSED    = UInt8(0x02)
 const NODE_FLAG_IS_INT     = UInt8(0x04)
 const NODE_FLAG_MONO       = UInt8(0x04)
 const NODE_FLAG_HAS_BORDER = UInt8(0x08)
+const NODE_FLAG_CLIP       = UInt8(0x08)
 const NODE_FLAG_FOCUSED    = UInt8(0x10)
 const NODE_FLAG_CHECKED    = UInt8(0x20)
 const NODE_FLAG_BOLD       = UInt8(0x20)
@@ -116,56 +119,29 @@ const NODE_PAD_DISABLED   = UInt8(0x08)
 @inline _dim_disabled(c::ColorRGBA, dis::Bool)::ColorRGBA =
     dis ? with_alpha(c, UInt8(Int(color_a(c)) >> 1)) : c
 
-const _SRGB_LIN_LUT = ntuple(256) do i
-    s = Float64(i - 1) / 255.0
-    Float32(s <= 0.04045 ? (s / 12.92) : ((s + 0.055) / 1.055)^2.4)
-end
-
-@inline function _srgb_relative_luminance(c::ColorRGBA)::Float32
-    @inbounds begin
-        r = _SRGB_LIN_LUT[Int(color_r(c)) + 1]
-        g = _SRGB_LIN_LUT[Int(color_g(c)) + 1]
-        b = _SRGB_LIN_LUT[Int(color_b(c)) + 1]
-    end
-    return 0.2126f0 * r + 0.7152f0 * g + 0.0722f0 * b
-end
-
-@inline function _wcag_contrast_ratio(l1::Float32, l2::Float32)::Float32
-    hi = max(l1, l2)
-    lo = min(l1, l2)
-    return (hi + 0.05f0) / (lo + 0.05f0)
-end
-
-const _CONTRAST_WHITE = rgba(255, 255, 255)
-const _CONTRAST_DARK = rgba(15, 23, 42)
-const _CONTRAST_DARK_LUM = _srgb_relative_luminance(_CONTRAST_DARK)
-
-@inline function _contrast_on(bg::ColorRGBA, fallback::ColorRGBA)::ColorRGBA
-    l_bg = _srgb_relative_luminance(bg)
-    c_fb = _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(fallback))
-    c_w  = _wcag_contrast_ratio(l_bg, 1.0f0)
-    c_d  = _wcag_contrast_ratio(l_bg, _CONTRAST_DARK_LUM)
-    if c_fb >= c_w && c_fb >= c_d
-        return fallback
-    elseif c_w >= c_d
-        return _CONTRAST_WHITE
-    else
-        return _CONTRAST_DARK
-    end
-end
-
 const SPLIT_BAR_PX = 8.0f0
 
 """
     LayoutNode
 
 Concrete `isbits` layout tree node stored in [`LayoutBuffer`](@ref) with flat parent/sibling/child indices.
+
+`_pad` is frozen encoding (hidden, explicit width, explicit height, disabled). It is not a user knob and not spare padding.
+
+# Stable fields
+
+None for application code. The layout solver writes `rect` after the frame.
+
+# Do not read or construct positionally
+
+Do not build a `LayoutNode` by field position, and do not read `_pad` as a knob. Widgets go through `begin_*` and `ui_*`.
 """
 struct LayoutNode
     kind::NodeKind
     align::Align
     flags::UInt8
     _pad::UInt8
+    text_align::UInt8
     id::WidgetID
     parent::Int32
     first_child::Int32
@@ -198,6 +174,7 @@ end
 @inline function _make_node(kind::NodeKind;
                             align::Align = ALIGN_STRETCH,
                             flags::UInt8 = UInt8(0),
+                            text_align::UInt8 = _pack_text_align(TEXT_START),
                             id::WidgetID = WIDGET_ID_NONE,
                             min_w::Float32 = 0.0f0,
                             min_h::Float32 = 0.0f0,
@@ -216,7 +193,7 @@ end
                             color_border::ColorRGBA = ColorRGBA(0x00000000),
                             color_text::ColorRGBA = ColorRGBA(0xffffffff))::LayoutNode
     return LayoutNode(
-        kind, align, flags, 0x00, id,
+        kind, align, flags, 0x00, text_align, id,
         Int32(0), Int32(0), Int32(0), Int32(0), Int32(0),
         min_w, min_h, fixed_w, fixed_h, weight, gap, padding,
         text_idx, tb_idx, font_size, radius, value, aux,
@@ -227,7 +204,7 @@ end
 
 @inline function _with_pad(n::LayoutNode, pad::UInt8)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, pad, n.id,
+        n.kind, n.align, n.flags, pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,
@@ -240,7 +217,7 @@ end
 
 @inline function _with_parent(n::LayoutNode, parent::Int32)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, n._pad, n.id,
+        n.kind, n.align, n.flags, n._pad, n.text_align, n.id,
         parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,
@@ -251,7 +228,7 @@ end
 
 @inline function _with_next_sibling(n::LayoutNode, sib::Int32)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, n._pad, n.id,
+        n.kind, n.align, n.flags, n._pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, sib, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,
@@ -263,7 +240,7 @@ end
 @inline function _with_child_added(p::LayoutNode, child_idx::Int32)::LayoutNode
     fc = p.first_child == Int32(0) ? child_idx : p.first_child
     return LayoutNode(
-        p.kind, p.align, p.flags, p._pad, p.id,
+        p.kind, p.align, p.flags, p._pad, p.text_align, p.id,
         p.parent, fc, child_idx, p.next_sibling, p.child_count + Int32(1),
         p.min_w, p.min_h, p.fixed_w, p.fixed_h, p.weight, p.gap, p.padding,
         p.text_idx, p.tb_idx, p.font_size, p.radius, p.value, p.aux,
@@ -274,7 +251,7 @@ end
 
 @inline function _with_meas(n::LayoutNode, w::Float32, h::Float32)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, n._pad, n.id,
+        n.kind, n.align, n.flags, n._pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,
@@ -285,7 +262,7 @@ end
 
 @inline function _with_meas_and_value(n::LayoutNode, w::Float32, h::Float32, val::Float32)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, n._pad, n.id,
+        n.kind, n.align, n.flags, n._pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, val, n.aux,
@@ -296,7 +273,7 @@ end
 
 @inline function _with_rect(n::LayoutNode, r::Rect)::LayoutNode
     return LayoutNode(
-        n.kind, n.align, n.flags, n._pad, n.id,
+        n.kind, n.align, n.flags, n._pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, n.fixed_w, n.fixed_h, n.weight, n.gap, n.padding,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,
@@ -305,11 +282,21 @@ end
     )
 end
 
+const GLASS_STYLE_CAPACITY = Int32(64)
+
 """
     LayoutBuffer(node_cap = 512, str_cap = 512, depth_cap = 64)
 
 Preallocated flat arena of [`LayoutNode`](@ref)s and auxiliary widget payloads
 used by the 2-pass layout solver (`0 B/frame` steady-state).
+
+# Stable fields
+
+None. The layout solver owns this arena. Widgets go through `begin_*` and `ui_*`.
+
+# Do not read or construct positionally
+
+Node, string, and request stacks are frame encoding. Do not read them and do not build a `LayoutBuffer` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct LayoutBuffer
     nodes::Vector{LayoutNode}
@@ -338,10 +325,14 @@ mutable struct LayoutBuffer
     code_count::Int32
     dock_spaces::Vector{DockSpace}
     dock_count::Int32
+    glass_styles::Vector{GlassStyle}
+    glass_count::Int32
+    glass_overflow_count::Int32
     disabled_active::Bool
 end
 
-function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 64)
+function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 64;
+                      glass_cap::Int = Int(GLASS_STYLE_CAPACITY))
     nodes = Vector{LayoutNode}(undef, node_cap)
     strings = fill("", str_cap)
     tbs = [TextBuffer(; capacity = 1) for _ in 1:64]
@@ -359,11 +350,12 @@ function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 
     creqs = [CodeEditorRenderReq(CodeBuffer(""; capacity = 16), SYNTAX_NONE, false) for _ in 1:4]
     dspaces = DockSpace[]
     sizehint!(dspaces, 4)
+    gstyles = fill(GlassStyle(), max(glass_cap, 0))
     return LayoutBuffer(nodes, Int32(0), strings, Int32(0), tbs, Int32(0),
                         pstack, Int32(0), cstack, Int32(0), enstack, ecstack,
                         preqs, Int32(0), itexs, Int32(0), hreqs, Int32(0),
                         greqs, Int32(0), cpick, Int32(0), creqs, Int32(0),
-                        dspaces, Int32(0), false)
+                        dspaces, Int32(0), gstyles, Int32(0), Int32(0), false)
 end
 
 """
@@ -384,8 +376,23 @@ Reset all node, string, and auxiliary request counts in `buf` to zero (`0 B` all
     buf.cp_count = Int32(0)
     buf.code_count = Int32(0)
     buf.dock_count = Int32(0)
+    buf.glass_count = Int32(0)
+    buf.glass_overflow_count = Int32(0)
     buf.disabled_active = false
     return nothing
+end
+
+# Store a GlassStyle in the preallocated per-frame table (`0 B/frame`).
+# Returns 0 on capacity overflow so callers deterministically fall back without resizing.
+@inline function _push_glass_style!(buf::LayoutBuffer, style::GlassStyle)::Int32
+    idx = Int(buf.glass_count) + 1
+    if idx > length(buf.glass_styles)
+        buf.glass_overflow_count += Int32(1)
+        return Int32(0)
+    end
+    @inbounds buf.glass_styles[idx] = style
+    buf.glass_count = Int32(idx)
+    return Int32(idx)
 end
 
 """
@@ -619,6 +626,14 @@ Central immediate-mode UI context holding the [`SDFFontAtlas`](@ref), [`InputSta
 [`Theme`](@ref), [`LayoutBuffer`](@ref), [`WidgetStateStore`](@ref), [`FocusState`](@ref),
 [`OverlayQueue`](@ref), and [`DevState`](@ref).
 
+# Stable fields
+
+`atlas`, `input`, `theme`, `dt`, `viewport`, and `ui_scale` are the supported read surface. Drive the context through [`begin_frame!`](@ref), [`end_frame!`](@ref), and the `ui_*` / `begin_*` functions.
+
+# Do not read or construct positionally
+
+Stacks, scratch buffers, focus bookkeeping, and the remaining fields are frame encoding. Do not read them and do not build a `UIContext` by field position. New state belongs in an internal side table, not a new field.
+
 # Examples
 ```jldoctest
 julia> ui = UIContext(empty_sdf_atlas(), InputState());
@@ -669,11 +684,51 @@ mutable struct UIContext
     tab_closed_idx::Int32
     tab_swap_from::Int32
     tab_swap_to::Int32
+    ime_buf::Vector{UInt8}
+    ime_len::Int32
+    ime_cursor::Int32
+    ime_sel_len::Int32
+    ime_owner::WidgetID
+    caret_rect::Rect
+    caret_focused::Bool
+    tokens::ThemeTokens
+    tokens_stack::Vector{ThemeTokens}
+end
+
+function UIContext(
+    atlas::SDFFontAtlas, input::InputState, theme::Theme, layout::LayoutBuffer,
+    store::WidgetStateStore, focus::FocusState, overlays::OverlayQueue,
+    id_stack::Vector{WidgetID}, id_depth::Int32,
+    input_clip_stack::Vector{Rect}, input_clip_depth::Int32,
+    frame_index::UInt32, dt::Float32, viewport::Rect,
+    hot_id::WidgetID, active_id::WidgetID, in_modal::Bool,
+    style_stack::Vector{Theme}, style_depth::Int32,
+    form_label_stack::Vector{Float32}, form_depth::Int32, tree_depth::Int32,
+    dev::DevState, cursor::CursorKind,
+    disabled_stack::Vector{Bool}, disabled_len::Int32, disabled_depth::Int32,
+    animating::Bool, tooltip_hover_id::WidgetID, tooltip_hover_s::Float32,
+    ui_scale::Float32, drag::DragPayload, drag_preview::String,
+    time_s::Float64, tab_closed_idx::Int32, tab_swap_from::Int32, tab_swap_to::Int32
+)
+    tk = theme_tokens(theme)
+    return UIContext(
+        atlas, input, theme, layout, store, focus, overlays,
+        id_stack, id_depth, input_clip_stack, input_clip_depth,
+        frame_index, dt, viewport, hot_id, active_id, in_modal,
+        style_stack, style_depth, form_label_stack, form_depth, tree_depth,
+        dev, cursor, disabled_stack, disabled_len, disabled_depth,
+        animating, tooltip_hover_id, tooltip_hover_s, ui_scale, drag, drag_preview,
+        time_s, tab_closed_idx, tab_swap_from, tab_swap_to,
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false,
+        tk, fill(tk, max(length(style_stack), 16))
+    )
 end
 
 function UIContext(atlas::SDFFontAtlas, input::InputState;
                    theme::Theme = default_theme(), node_cap::Int = 512)
-    return UIContext(
+    tk = theme_tokens(theme)
+    ui = UIContext(
         atlas, input, theme,
         LayoutBuffer(node_cap, node_cap, 64),
         WidgetStateStore(max(node_cap, 512)),
@@ -691,8 +746,139 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         fill(false, 32), Int32(0), Int32(0),
         false, WIDGET_ID_NONE, 0.0f0, 1.0f0,
         _empty_drag_payload(), "",
-        0.0, Int32(0), Int32(0), Int32(0)
+        0.0, Int32(0), Int32(0), Int32(0),
+        zeros(UInt8, 256), Int32(0), Int32(0), Int32(0), WIDGET_ID_NONE,
+        Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false,
+        tk, fill(tk, 16)
     )
+    _ui_frame_req_reset!(ui)
+    return ui
+end
+
+mutable struct _UIFrameReqTable
+    keys::Vector{UInt}
+    req_now::Vector{Bool}
+    req_after_ms::Vector{Int32}
+    count::Int
+end
+
+const _UI_FRAME_REQ_TABLE = _UIFrameReqTable(
+    zeros(UInt, _SIDE_TABLE_INIT_CAP),
+    fill(false, _SIDE_TABLE_INIT_CAP),
+    fill(Int32(-1), _SIDE_TABLE_INIT_CAP),
+    0,
+)
+
+@inline function _ui_frame_req_find(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        tk == UInt(0) && return 0
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _ui_frame_req_grow!()::Nothing
+    t = _UI_FRAME_REQ_TABLE
+    old_keys = t.keys
+    old_now = t.req_now
+    old_after = t.req_after_ms
+    old_cap = length(old_keys)
+    new_cap = old_cap * 2
+    new_mask = new_cap - 1
+    new_keys = zeros(UInt, new_cap)
+    new_now = fill(false, new_cap)
+    new_after = fill(Int32(-1), new_cap)
+    @inbounds for i in 1:old_cap
+        k = old_keys[i]
+        k == UInt(0) && continue
+        idx0 = Int(k & UInt(new_mask))
+        while new_keys[idx0 + 1] != UInt(0)
+            idx0 = (idx0 + 1) & new_mask
+        end
+        new_keys[idx0 + 1] = k
+        new_now[idx0 + 1] = old_now[i]
+        new_after[idx0 + 1] = old_after[i]
+    end
+    t.keys = new_keys
+    t.req_now = new_now
+    t.req_after_ms = new_after
+    return nothing
+end
+
+function _ui_frame_req_slot!(k::UInt)::Int
+    t = _UI_FRAME_REQ_TABLE
+    if t.count * 4 >= length(t.keys) * 3
+        _ui_frame_req_grow!()
+    end
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        if tk == UInt(0)
+            keys[idx0 + 1] = k
+            t.req_now[idx0 + 1] = false
+            t.req_after_ms[idx0 + 1] = Int32(-1)
+            t.count += 1
+            return idx0 + 1
+        end
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _ui_frame_req_delete_at!(idx::Int)::Nothing
+    t = _UI_FRAME_REQ_TABLE
+    keys = t.keys
+    req_now = t.req_now
+    req_after_ms = t.req_after_ms
+    cap = length(keys)
+    mask = cap - 1
+    hole0 = idx - 1
+    curr0 = (hole0 + 1) & mask
+    @inbounds while true
+        tk = keys[curr0 + 1]
+        tk == UInt(0) && break
+        if _side_table_should_shift(hole0, curr0, tk, mask)
+            keys[hole0 + 1] = tk
+            req_now[hole0 + 1] = req_now[curr0 + 1]
+            req_after_ms[hole0 + 1] = req_after_ms[curr0 + 1]
+            hole0 = curr0
+        end
+        curr0 = (curr0 + 1) & mask
+    end
+    @inbounds begin
+        keys[hole0 + 1] = UInt(0)
+        req_now[hole0 + 1] = false
+        req_after_ms[hole0 + 1] = Int32(-1)
+    end
+    t.count -= 1
+    return nothing
+end
+
+@inline function _ui_frame_req_reset!(ui::UIContext)::Nothing
+    idx = _ui_frame_req_find(_side_key(ui))
+    idx > 0 && _ui_frame_req_delete_at!(idx)
+    return nothing
+end
+
+@inline function _ui_frame_req_now(ui::UIContext)::Bool
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_now[idx]) : false
+end
+
+@inline function _ui_frame_req_after_ms(ui::UIContext)::Int32
+    idx = _ui_frame_req_find(_side_key(ui))
+    return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_after_ms[idx]) : Int32(-1)
 end
 
 @inline function _inset_rect(r::Rect, e::Edges)::Rect
@@ -713,6 +899,35 @@ end
     else
         return (start, min(item, span))
     end
+end
+
+@inline function _text_align_x(x0::Float32, avail_w::Float32, content_w::Float32, h::TextAlignH)::Float32
+    if h == TEXT_ALIGN_END
+        return x0 + max(avail_w - content_w, 0.0f0)
+    elseif h == TEXT_ALIGN_CENTER
+        return x0 + max(avail_w - content_w, 0.0f0) * 0.5f0
+    end
+    return x0
+end
+
+@inline function _text_align_y(y0::Float32, avail_h::Float32, content_h::Float32, v::TextAlignV)::Float32
+    if v == TEXT_VALIGN_BOTTOM
+        return y0 + max(avail_h - content_h, 0.0f0)
+    elseif v == TEXT_VALIGN_CENTER
+        return y0 + max(avail_h - content_h, 0.0f0) * 0.5f0
+    end
+    return y0
+end
+
+@inline function _text_input_dx(atlas::SDFFontAtlas, tb::TextBuffer, placeholder::String,
+                                clip_w::Float32, font_size::Float32, ta_h::TextAlignH)::Float32
+    ta_h == TEXT_ALIGN_START && return 0.0f0
+    cw = (tb.len <= Int32(0) && !isempty(placeholder)) ?
+         measure_text_width(atlas, placeholder, font_size) :
+         measure_bytes_width(atlas, tb.bytes, tb.len, font_size)
+    cw >= clip_w && return 0.0f0
+    avail = clip_w - cw
+    return ta_h == TEXT_ALIGN_END ? avail : avail * 0.5f0
 end
 
 @inline function _node_str(buf::LayoutBuffer, idx::Int32)::String
@@ -780,7 +995,9 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
                                 bold = (n.flags & NODE_FLAG_BOLD) != 0x00)
         return (tw, n.font_size * 1.25f0)
     elseif k == NODE_BUTTON
-        tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size) + 28.0f0
+        isz = clamp(n.font_size * 0.85f0, 12.0f0, 20.0f0)
+        icon_w = n.tb_idx > Int32(0) ? (isz + 6.0f0) : 0.0f0
+        tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size) + 28.0f0 + icon_w
         return (max(n.min_w, tw), n.min_h)
     elseif k == NODE_METRIC
         lw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
@@ -808,7 +1025,8 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
     elseif k == NODE_ICON_BUTTON
         lbl = _node_str(buf, n.text_idx)
         lw = ncodeunits(lbl) > 0 ? (measure_text_width(atlas, lbl, 14.0f0) + 14.0f0) : 0.0f0
-        return (max(n.min_w, n.font_size + 16.0f0 + lw), n.min_h)
+        icon_w = n.tb_idx > Int32(0) ? (n.font_size + 16.0f0) : 8.0f0
+        return (max(n.min_w, icon_w + lw), n.min_h)
     elseif k == NODE_SPINBOX
         return (max(n.min_w, 130.0f0), n.min_h)
     elseif k == NODE_GAUGE
@@ -849,7 +1067,9 @@ function _measure_ext_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas
         return vert ? (max(n.min_w, 8.0f0), max(n.min_h, 20.0f0)) : (max(n.min_w, 40.0f0), max(n.min_h, has_lbl ? n.font_size * 1.3f0 : 10.0f0))
     elseif k == NODE_BADGE
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size; bold = true)
-        return (max(n.min_w, tw + 16.0f0), max(n.min_h, n.font_size * 1.5f0))
+        isz = clamp(n.font_size * 0.9f0, 10.0f0, 18.0f0)
+        icon_w = n.tb_idx > Int32(0) ? (isz + 4.0f0) : 0.0f0
+        return (max(n.min_w, tw + 16.0f0 + icon_w), max(n.min_h, n.font_size * 1.5f0))
     elseif k == NODE_RADIO
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
         return (max(n.min_w, 26.0f0 + tw + 8.0f0), max(n.min_h, 26.0f0))
@@ -1071,7 +1291,7 @@ function _measure_node!(buf::LayoutBuffer, i::Int32, atlas::SDFFontAtlas, theme:
     end
     w, h = if k == NODE_HSTACK || k == NODE_BAR
         _measure_hstack(n, buf.nodes)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
         _measure_vstack(n, buf.nodes)
     elseif k == NODE_GRID
         _measure_grid(n, buf.nodes)
@@ -1305,7 +1525,7 @@ function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
     k = n.kind
     if k == NODE_HSTACK || k == NODE_BAR
         _place_hstack!(buf.nodes, n)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
         _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding))
     elseif k == NODE_GRID
         _place_grid!(buf.nodes, n)
@@ -1390,7 +1610,8 @@ function _emit_panel!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, title::S
     return nothing
 end
 
-function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme,
+                       tokens::ThemeTokens = theme_tokens(theme))::Nothing
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1398,28 +1619,43 @@ function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::
     rr = RoundedRect(r.x, r.y, r.w, r.h, n.radius)
     draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
     bcol = foc ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
-    bw = foc ? 2.4f0 : (hov ? 2.0f0 : 1.2f0)
+    bw = foc ? tokens.focus_ring_width : (hov ? 2.0f0 : 1.2f0)
     draw!(list, rr, Stroke(_dim_disabled(bcol, dis), bw))
     fs = n.font_size
     tw = measure_text_width(atlas, label, fs)
-    if tw > r.w - 10.0f0 && r.w > 24.0f0
-        fs = clamp(fs * ((r.w - 12.0f0) / max(tw, 1.0f0)), 11.5f0, n.font_size)
+    has_icon = n.tb_idx > Int32(0)
+    isz = has_icon ? clamp(fs * 0.85f0, 12.0f0, min(20.0f0, max(r.h - 8.0f0, 12.0f0))) : 0.0f0
+    igap = has_icon ? 6.0f0 : 0.0f0
+    icon_reserve = isz + igap
+    if tw > r.w - 10.0f0 - icon_reserve && r.w > 24.0f0 + icon_reserve
+        fs = clamp(fs * ((r.w - 12.0f0 - icon_reserve) / max(tw, 1.0f0)), 11.5f0, n.font_size)
         tw = measure_text_width(atlas, label, fs)
     end
-    tx = r.x + max((r.w - tw) * 0.5f0, 4.0f0)
-    ty = r.y + (r.h - fs * 1.15f0) * 0.5f0
+    group_w = icon_reserve + tw
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    gx = _text_align_x(r.x + 4.0f0, max(r.w - 8.0f0, 0.0f0), group_w, ta_h)
+    ty = _text_align_y(r.y, r.h, fs * 1.15f0, ta_v)
+    tcol = _dim_disabled(n.color_text, dis)
     _push_clip!(list, buf, Rect(r.x + 4.0f0, r.y + 2.0f0, max(r.w - 8.0f0, 0.0f0), max(r.h - 4.0f0, 0.0f0)))
-    if tw > r.w - 8.0f0
-        draw_sdf_text_ellipsis!(list, atlas, r.x + 4.0f0, ty, label, fs, _dim_disabled(n.color_text, dis), max(r.w - 8.0f0, 0.0f0))
+    if has_icon
+        iy = _text_align_y(r.y, r.h, isz, ta_v)
+        draw_icon!(list, IconKind(UInt8(n.tb_idx)), gx, iy, isz, tcol)
+    end
+    tx = gx + icon_reserve
+    avail_text_w = max(r.x + r.w - 4.0f0 - tx, 0.0f0)
+    if tw > avail_text_w
+        draw_sdf_text_ellipsis!(list, atlas, tx, ty, label, fs, tcol, avail_text_w)
     else
-        draw_sdf_text!(list, atlas, tx, ty, label, fs, _dim_disabled(n.color_text, dis))
+        draw_sdf_text!(list, atlas, tx, ty, label, fs, tcol)
     end
     _pop_clip!(list, buf)
     return nothing
 end
 
 function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb::TextBuffer,
-                           placeholder::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+                           placeholder::String, atlas::SDFFontAtlas, theme::Theme,
+                           ui::Union{UIContext, Nothing} = nothing)::Nothing
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1430,28 +1666,78 @@ function _emit_text_input!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, tb:
     draw!(list, rr, Stroke(_dim_disabled(bcol, dis), foc ? 2.0f0 : 1.2f0))
 
     pad_x = 10.0f0
-    tx = r.x + pad_x
-    ty = r.y + (r.h - n.font_size) * 0.5f0
     clip_w = max(r.w - pad_x * 2.0f0, 0.0f0)
-    _push_clip!(list, buf, Rect(tx - 2.0f0, r.y + 2.0f0, clip_w + 4.0f0, max(r.h - 4.0f0, 0.0f0)))
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    dx = _text_input_dx(atlas, tb, placeholder, clip_w, n.font_size, ta_h)
+    tx = r.x + pad_x + dx
+    ty = _text_align_y(r.y, r.h, n.font_size, ta_v)
+    _push_clip!(list, buf, Rect(r.x + pad_x - 2.0f0, r.y + 2.0f0, clip_w + 4.0f0, max(r.h - 4.0f0, 0.0f0)))
 
-    if tb.len <= Int32(0) && !isempty(placeholder)
-        draw_sdf_text!(list, atlas, tx, ty, placeholder, n.font_size, _dim_disabled(theme.text_muted, dis))
+    has_ime = ui !== nothing && foc && ui.ime_len > Int32(0) && ui.ime_owner == n.id
+    tcol = _dim_disabled(n.color_text, dis)
+    if ta_v == TEXT_VALIGN_CENTER
+        caret_h = max(r.h - 12.0f0, 4.0f0)
+        caret_y = r.y + 6.0f0
+        sel_h = max(r.h - 10.0f0, 4.0f0)
+        sel_y = r.y + 5.0f0
     else
-        if foc && tb.sel_anchor >= Int32(0) && tb.sel_anchor != tb.cursor
-            s0 = min(tb.sel_anchor, tb.cursor)
-            s1 = max(tb.sel_anchor, tb.cursor)
-            x0 = tx + measure_bytes_width(atlas, tb.bytes, s0, n.font_size)
-            x1 = tx + measure_bytes_width(atlas, tb.bytes, s1, n.font_size)
-            draw!(list, Rect(x0, r.y + 5.0f0, max(x1 - x0, 2.0f0), max(r.h - 10.0f0, 4.0f0)),
-                  Fill(with_alpha(theme.accent, 0x70)))
-        end
-        draw_sdf_bytes!(list, atlas, tx, ty, tb.bytes, tb.len, n.font_size, _dim_disabled(n.color_text, dis))
+        caret_h = min(max(n.font_size, 4.0f0), max(r.h - 4.0f0, 4.0f0))
+        caret_y = clamp(ty, r.y + 2.0f0, max(r.y + r.h - caret_h - 2.0f0, r.y + 2.0f0))
+        sel_h = min(n.font_size + 2.0f0, max(r.h - 4.0f0, 4.0f0))
+        sel_y = clamp(ty - 1.0f0, r.y + 2.0f0, max(r.y + r.h - sel_h - 2.0f0, r.y + 2.0f0))
     end
 
-    if foc && mod(tb.blink_t, 1.0f0) < 0.55f0
-        cx = tx + measure_bytes_width(atlas, tb.bytes, tb.cursor, n.font_size)
-        draw!(list, Rect(cx, r.y + 6.0f0, 2.0f0, max(r.h - 12.0f0, 4.0f0)), Fill(theme.border_focus))
+    if has_ime
+        u = ui::UIContext
+        x_pre = tb.cursor > Int32(0) ?
+            draw_sdf_bytes_range!(list, atlas, tx, ty, tb.bytes, 1, Int(tb.cursor), n.font_size, tcol) : tx
+        if u.ime_sel_len > Int32(0)
+            sx0 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor, n.font_size)
+            sx1 = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor + u.ime_sel_len, n.font_size)
+            draw!(list, Rect(sx0, sel_y, max(sx1 - sx0, 2.0f0), sel_h),
+                  Fill(with_alpha(theme.accent, 0x55)))
+        end
+        x_post = draw_sdf_bytes!(list, atlas, x_pre, ty, u.ime_buf, u.ime_len, n.font_size, tcol)
+        ul_y = min(ty + n.font_size + 1.0f0, r.y + r.h - 3.0f0)
+        draw!(list, Rect(x_pre, ul_y, max(x_post - x_pre, 2.0f0), 1.5f0), Fill(tcol))
+        if tb.cursor < tb.len
+            draw_sdf_bytes_range!(list, atlas, x_post, ty, tb.bytes, Int(tb.cursor) + 1, Int(tb.len), n.font_size, tcol)
+        end
+        cx = x_pre + measure_bytes_width(atlas, u.ime_buf, u.ime_cursor, n.font_size)
+        caret_r = Rect(cx, caret_y, 2.0f0, caret_h)
+        u.caret_rect = caret_r
+        u.caret_focused = true
+        if mod(tb.blink_t, 1.0f0) < 0.55f0
+            draw!(list, caret_r, Fill(theme.border_focus))
+        end
+    else
+        if tb.len <= Int32(0) && !isempty(placeholder)
+            draw_sdf_text!(list, atlas, tx, ty, placeholder, n.font_size, _dim_disabled(theme.text_muted, dis))
+        else
+            if foc && tb.sel_anchor >= Int32(0) && tb.sel_anchor != tb.cursor
+                s0 = min(tb.sel_anchor, tb.cursor)
+                s1 = max(tb.sel_anchor, tb.cursor)
+                x0 = tx + measure_bytes_width(atlas, tb.bytes, s0, n.font_size)
+                x1 = tx + measure_bytes_width(atlas, tb.bytes, s1, n.font_size)
+                draw!(list, Rect(x0, sel_y, max(x1 - x0, 2.0f0), sel_h),
+                      Fill(with_alpha(theme.accent, 0x70)))
+            end
+            draw_sdf_bytes!(list, atlas, tx, ty, tb.bytes, tb.len, n.font_size, tcol)
+        end
+
+        if foc
+            cx = tx + measure_bytes_width(atlas, tb.bytes, tb.cursor, n.font_size)
+            caret_r = Rect(cx, caret_y, 2.0f0, caret_h)
+            if ui !== nothing
+                u = ui::UIContext
+                u.caret_rect = caret_r
+                u.caret_focused = true
+            end
+            if mod(tb.blink_t, 1.0f0) < 0.55f0
+                draw!(list, caret_r, Fill(theme.border_focus))
+            end
+        end
     end
     _pop_clip!(list, buf)
     return nothing
@@ -1490,11 +1776,12 @@ function _emit_checkbox!(list::DrawList, n::LayoutNode, label::String, atlas::SD
     chk = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
     bs = 20.0f0
     by = r.y + (r.h - bs) * 0.5f0
     box = RoundedRect(r.x, by, bs, bs, 4.0f0)
-    fill = chk ? theme.accent : theme.surface_alt
-    bcol = foc ? theme.border_focus : (hov ? with_alpha(theme.border_focus, 0xff) : theme.border)
+    fill = _lerp_rgba(theme.surface_alt, theme.accent, clamp(n.value, 0.0f0, 1.0f0))
+    bcol = foc ? theme.border_focus : _lerp_rgba(theme.border, with_alpha(theme.border_focus, 0xff), ht)
     draw!(list, box, Fill(_dim_disabled(fill, dis)))
     draw!(list, box, Stroke(_dim_disabled(bcol, dis), foc ? 2.2f0 : 1.4f0))
     if chk
@@ -1513,12 +1800,13 @@ function _emit_toggle!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     on  = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
     tw = 42.0f0
     th = 22.0f0
     ty = r.y + (r.h - th) * 0.5f0
     track = RoundedRect(r.x, ty, tw, th, th * 0.5f0)
     draw!(list, track, Fill(_dim_disabled(_lerp_rgba(theme.surface_alt, theme.accent_alt, clamp(n.value, 0.0f0, 1.0f0)), dis)))
-    bcol = foc ? theme.border_focus : (hov ? with_alpha(theme.border_focus, 0xff) : theme.border)
+    bcol = foc ? theme.border_focus : _lerp_rgba(theme.border, with_alpha(theme.border_focus, 0xff), ht)
     draw!(list, track, Stroke(_dim_disabled(bcol, dis), foc ? 2.2f0 : 1.2f0))
     knob_x = r.x + 11.0f0 + clamp(n.value, 0.0f0, 1.0f0) * (tw - 22.0f0)
     kcol = _dim_disabled(_contrast_on(theme.accent_alt, theme.text), dis)
@@ -1535,8 +1823,23 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
     raw_frac = clamp(n.value, 0.0f0, 1.0f0)
     frac = isnan(raw_frac) ? 0.0f0 : raw_frac
-    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, n.font_size - 1.0f0, _dim_disabled(theme.text_muted, dis))
-    draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, n.font_size - 1.0f0, _dim_disabled(theme.text, dis))
+    val_fs = n.font_size - 1.0f0
+    vcol = _dim_disabled(theme.text, dis)
+    draw_sdf_text!(list, atlas, r.x, r.y + 1.0f0, label, val_fs, _dim_disabled(theme.text_muted, dis))
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        if !isfinite(n.aux)
+            lbl = _nonfinite_label(n.aux)
+            lw = measure_text_width(atlas, lbl, val_fs)
+            draw_sdf_text!(list, atlas, r.x + max(r.w - lw, 0.0f0), r.y + 1.0f0, lbl, val_fs, vcol)
+        else
+            r64 = clamp(round(Float64(n.aux)), Float64(typemin(Int32)), Float64(typemax(Int32)))
+            iv = unsafe_trunc(Int32, r64)
+            iv_w = measure_int_width(atlas, iv, val_fs)
+            draw_sdf_int!(list, atlas, r.x + max(r.w - iv_w, 0.0f0), r.y + 1.0f0, iv, val_fs, vcol)
+        end
+    else
+        draw_sdf_fixed2!(list, atlas, r.x + max(r.w - 52.0f0, 0.0f0), r.y + 1.0f0, n.aux, val_fs, vcol)
+    end
     track_y = r.y + r.h - 13.0f0
     track = RoundedRect(r.x, track_y, r.w, 6.0f0, 3.0f0)
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))
@@ -1545,8 +1848,10 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     kx = r.x + r.w * frac
     ky = track_y + 3.0f0
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
-    draw!(list, Circle(kx, ky, (hov || foc) ? 8.0f0 : 7.0f0), Fill(kcol))
-    draw!(list, Circle(kx, ky, (hov || foc) ? 8.0f0 : 7.0f0), Stroke(_dim_disabled(foc ? theme.border_focus : theme.accent, dis), 2.0f0))
+    kr = n.radius > 0.0f0 ? n.radius : ((hov || foc) ? 8.0f0 : 7.0f0)
+    sbdr = color_a(n.color_border) > 0x00 ? n.color_border : (foc ? theme.border_focus : theme.accent)
+    draw!(list, Circle(kx, ky, kr), Fill(kcol))
+    draw!(list, Circle(kx, ky, kr), Stroke(_dim_disabled(sbdr, dis), 2.0f0))
     return nothing
 end
 
@@ -1560,9 +1865,18 @@ function _emit_dropdown!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label
     draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
     bcol = (foc || open) ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
     draw!(list, rr, Stroke(_dim_disabled(bcol, dis), (foc || open) ? 2.0f0 : 1.2f0))
-    ty = r.y + (r.h - n.font_size * 1.15f0) * 0.5f0
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    ty = _text_align_y(r.y, r.h, n.font_size * 1.15f0, ta_v)
+    avail_w = max(r.w - 40.0f0, 0.0f0)
+    tx = if ta_h == TEXT_ALIGN_START
+        r.x + 10.0f0
+    else
+        lw = measure_text_width(atlas, label, n.font_size)
+        _text_align_x(r.x + 10.0f0, avail_w, lw, ta_h)
+    end
     _push_clip!(list, buf, Rect(r.x + 6.0f0, r.y + 2.0f0, max(r.w - 30.0f0, 0.0f0), max(r.h - 4.0f0, 0.0f0)))
-    draw_sdf_text!(list, atlas, r.x + 10.0f0, ty, label, n.font_size, _dim_disabled(n.color_text, dis))
+    draw_sdf_text!(list, atlas, tx, ty, label, n.font_size, _dim_disabled(n.color_text, dis))
     _pop_clip!(list, buf)
     ax = r.x + r.w - 18.0f0
     ay = r.y + r.h * 0.5f0
@@ -1592,7 +1906,8 @@ function _emit_tab_bar!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, atlas:
         tab_r = RoundedRect(x, r.y, tw, r.h, theme.radius_sm)
         is_act = (i == active_i)
         is_hov = !dis && (i == hov_i)
-        fill = is_act ? theme.accent : (is_hov ? theme.surface : theme.surface_alt)
+        hov_fill = color_a(n.color_bg) > 0x00 ? n.color_bg : theme.surface
+        fill = is_act ? theme.accent : (is_hov ? hov_fill : theme.surface_alt)
         draw!(list, tab_r, Fill(_dim_disabled(fill, dis)))
         bcol = (foc && is_act) ? theme.border_focus : (is_act ? theme.accent_hover : theme.border)
         draw!(list, tab_r, Stroke(_dim_disabled(bcol, dis), (foc && is_act) ? 2.0f0 : 1.0f0))
@@ -1698,22 +2013,33 @@ function _emit_icon_button!(list::DrawList, n::LayoutNode, lbl::String, atlas::S
     r = n.rect
     (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
     dis = _node_disabled(n)
-    hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
-    prs = !dis && (n.flags & NODE_FLAG_PRESSED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
-    bg = prs ? theme.accent_active : (hov ? theme.accent_hover : theme.surface_alt)
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(bg, dis)))
-    bcol = foc ? theme.border_focus : theme.border
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(n.color_bg, dis)))
+    bcol = foc ? theme.border_focus : n.color_border
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), foc ? 2.0f0 : 1.0f0))
-    isz = clamp(n.font_size, 10.0f0, min(r.w, r.h) - 6.0f0)
+    has_icon = n.tb_idx > Int32(0)
+    isz = has_icon ? clamp(n.font_size, 10.0f0, min(r.w, r.h) - 6.0f0) : 0.0f0
     has_lbl = ncodeunits(lbl) > 0
-    ix = has_lbl ? (r.x + 8.0f0) : (r.x + (r.w - isz) * 0.5f0)
-    iy = r.y + (r.h - isz) * 0.5f0
     tcol = _dim_disabled(n.color_text, dis)
-    draw_icon!(list, IconKind(UInt8(n.tb_idx)), ix, iy, isz, tcol)
-    if has_lbl
-        ty = r.y + (r.h - theme.font_sm * 1.15f0) * 0.5f0
-        draw_sdf_text!(list, atlas, ix + isz + 6.0f0, ty, lbl, theme.font_sm, tcol)
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    if has_icon && has_lbl
+        lw = measure_text_width(atlas, lbl, theme.font_sm)
+        group_w = isz + 6.0f0 + lw
+        gx = _text_align_x(r.x + 8.0f0, max(r.w - 16.0f0, 0.0f0), group_w, ta_h)
+        iy = _text_align_y(r.y, r.h, isz, ta_v)
+        ty = _text_align_y(r.y, r.h, theme.font_sm * 1.15f0, ta_v)
+        draw_icon!(list, IconKind(UInt8(n.tb_idx)), gx, iy, isz, tcol)
+        draw_sdf_text!(list, atlas, gx + isz + 6.0f0, ty, lbl, theme.font_sm, tcol)
+    elseif has_icon
+        ix = _text_align_x(r.x, r.w, isz, ta_h)
+        iy = _text_align_y(r.y, r.h, isz, ta_v)
+        draw_icon!(list, IconKind(UInt8(n.tb_idx)), ix, iy, isz, tcol)
+    elseif has_lbl
+        tw = measure_text_width(atlas, lbl, theme.font_sm)
+        tx = _text_align_x(r.x + 4.0f0, max(r.w - 8.0f0, 0.0f0), tw, ta_h)
+        ty = _text_align_y(r.y, r.h, theme.font_sm * 1.15f0, ta_v)
+        draw_sdf_text!(list, atlas, tx, ty, lbl, theme.font_sm, tcol)
     end
     return nothing
 end
@@ -1794,7 +2120,8 @@ end
 
 function _wrapped_text_walk(list::Union{DrawList, Nothing}, atlas::SDFFontAtlas, text::String,
                             x::Float32, y::Float32, max_w::Float32, size_px::Float32,
-                            color::ColorRGBA, max_lines::Int)::Int
+                            color::ColorRGBA, max_lines::Int,
+                            ta_h::TextAlignH = TEXT_ALIGN_START)::Int
     n = ncodeunits(text)
     n == 0 && return 0
     lines = 0
@@ -1805,7 +2132,13 @@ function _wrapped_text_walk(list::Union{DrawList, Nothing}, atlas::SDFFontAtlas,
         (max_lines > 0 && lines >= max_lines) && break
         e_idx, next_i = _wrapped_line_end(atlas, text, i, n, max_w, size_px)
         if list !== nothing && e_idx >= i
-            draw_sdf_text_range!(list, atlas, x, cy, text, i, e_idx, size_px, color)
+            lx = if ta_h == TEXT_ALIGN_START
+                x
+            else
+                lw = measure_text_range_width(atlas, text, i, e_idx, size_px)
+                _text_align_x(x, max_w, lw, ta_h)
+            end
+            draw_sdf_text_range!(list, atlas, lx, cy, text, i, e_idx, size_px, color)
         end
         lines += 1
         cy += lh
@@ -1846,11 +2179,26 @@ function _emit_badge!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFont
     (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
     dis = _node_disabled(n)
     rad = min(r.h * 0.5f0, max(n.radius, r.h * 0.5f0))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, rad), Fill(_dim_disabled(n.color_bg, dis)))
+    rr = RoundedRect(r.x, r.y, r.w, r.h, rad)
+    draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
+    if color_a(n.color_border) > 0x00
+        draw!(list, rr, Stroke(_dim_disabled(n.color_border, dis), 1.0f0))
+    end
     tw = measure_text_width(atlas, lbl, n.font_size; bold = true)
-    tx = r.x + max((r.w - tw) * 0.5f0, 4.0f0)
-    ty = r.y + (r.h - n.font_size * 1.15f0) * 0.5f0
-    draw_sdf_text!(list, atlas, tx, ty, lbl, n.font_size, _dim_disabled(n.color_text, dis); bold = true)
+    has_icon = n.tb_idx > Int32(0)
+    isz = has_icon ? clamp(n.font_size * 0.9f0, 10.0f0, 18.0f0) : 0.0f0
+    icon_reserve = has_icon ? (isz + 4.0f0) : 0.0f0
+    group_w = icon_reserve + tw
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    gx = _text_align_x(r.x + 4.0f0, max(r.w - 8.0f0, 0.0f0), group_w, ta_h)
+    ty = _text_align_y(r.y, r.h, n.font_size * 1.15f0, ta_v)
+    tcol = _dim_disabled(n.color_text, dis)
+    if has_icon
+        iy = _text_align_y(r.y, r.h, isz, ta_v)
+        draw_icon!(list, IconKind(UInt8(n.tb_idx)), gx, iy, isz, tcol)
+    end
+    draw_sdf_text!(list, atlas, gx + icon_reserve, ty, lbl, n.font_size, tcol; bold = true)
     return nothing
 end
 
@@ -1861,14 +2209,17 @@ function _emit_radio!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFont
     chk = (n.flags & NODE_FLAG_CHECKED) != 0x00
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    ht = clamp(n.aux, 0.0f0, 1.0f0)
+    at = clamp(n.value, 0.0f0, 1.0f0)
     rad = 8.0f0
     cx = r.x + rad + 2.0f0
     cy = r.y + r.h * 0.5f0
-    bcol = dis ? _dim_disabled(theme.border, true) : (foc ? theme.border_focus : (hov || chk ? theme.accent : theme.border))
+    bcol = dis ? _dim_disabled(theme.border, true) : (foc ? theme.border_focus : _lerp_rgba(theme.border, theme.accent, max(ht, chk ? 1.0f0 : 0.0f0)))
     draw!(list, Circle(cx, cy, rad), Fill(_dim_disabled(theme.surface_alt, dis)))
     draw!(list, Circle(cx, cy, rad), Stroke(bcol, foc ? 2.0f0 : 1.5f0))
-    if chk
-        draw!(list, Circle(cx, cy, 4.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if chk || at > 0.02f0
+        dot_r = chk ? max(4.0f0 * at, 1.5f0) : 4.0f0 * at
+        draw!(list, Circle(cx, cy, dot_r), Fill(_dim_disabled(theme.accent, dis)))
     end
     ty = r.y + (r.h - n.font_size * 1.15f0) * 0.5f0
     draw_sdf_text!(list, atlas, cx + rad + 8.0f0, ty, lbl, n.font_size, _dim_disabled(n.color_text, dis))
@@ -1892,13 +2243,14 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     draw!(list, RoundedRect(tx0, ty - 3.0f0, tw, 6.0f0, 3.0f0), Fill(_dim_disabled(theme.surface_alt, dis)))
     x_lo = tx0 + tw * t0
     x_hi = tx0 + tw * t1
-    fill_col = dis ? _dim_disabled(theme.accent, true) : (hov ? theme.accent_hover : theme.accent)
+    fill_col = dis ? _dim_disabled(theme.accent, true) : (color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.accent_hover : theme.accent))
     draw!(list, RoundedRect(x_lo, ty - 3.0f0, max(x_hi - x_lo, 2.0f0), 6.0f0, 3.0f0), Fill(fill_col))
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
-    draw!(list, Circle(x_lo, ty, 7.0f0), Fill(kcol))
-    draw!(list, Circle(x_lo, ty, 7.0f0), Stroke(fill_col, 1.5f0))
-    draw!(list, Circle(x_hi, ty, 7.0f0), Fill(kcol))
-    draw!(list, Circle(x_hi, ty, 7.0f0), Stroke(fill_col, 1.5f0))
+    kr = n.radius > 0.0f0 ? n.radius : 7.0f0
+    draw!(list, Circle(x_lo, ty, kr), Fill(kcol))
+    draw!(list, Circle(x_lo, ty, kr), Stroke(fill_col, 1.5f0))
+    draw!(list, Circle(x_hi, ty, kr), Fill(kcol))
+    draw!(list, Circle(x_hi, ty, kr), Stroke(fill_col, 1.5f0))
     return nothing
 end
 
@@ -1955,7 +2307,17 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
     elseif k == NODE_RANGE_SLIDER
         _emit_range_slider!(list, n, _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_TEXT_WRAPPED
-        _wrapped_text_walk(list, atlas, _node_str(buf, n.text_idx), n.rect.x, n.rect.y, n.rect.w, n.font_size, n.color_text, Int(n.aux))
+        txt = _node_str(buf, n.text_idx)
+        ta_h = _unpack_text_align_h(n.text_align)
+        ta_v = _unpack_text_align_v(n.text_align)
+        max_l = Int(n.aux)
+        sy = if ta_v == TEXT_VALIGN_TOP
+            n.rect.y
+        else
+            n_lines = _wrapped_text_walk(nothing, atlas, txt, n.rect.x, n.rect.y, n.rect.w, n.font_size, n.color_text, max_l, ta_h)
+            _text_align_y(n.rect.y, n.rect.h, Float32(max(n_lines, 1)) * n.font_size * 1.3f0, ta_v)
+        end
+        _wrapped_text_walk(list, atlas, txt, n.rect.x, sy, n.rect.w, n.font_size, n.color_text, max_l, ta_h)
     elseif k == NODE_KNOB
         _emit_knob!(list, n, buf, atlas, theme)
     elseif k == NODE_MARKDOWN
@@ -1966,44 +2328,57 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
     return nothing
 end
 
-function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
+@inline function _emit_glass_panel!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, theme::Theme)::Nothing
+    idx = Int(n.tb_idx)
+    style = (idx >= 1 && idx <= Int(buf.glass_count) && idx <= length(buf.glass_styles)) ?
+            (@inbounds buf.glass_styles[idx]) : glass_style(theme)
+    draw_glass!(list, n.rect, style)
+    return nothing
+end
+
+function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme,
+                     tokens::ThemeTokens = theme_tokens(theme))::Nothing
     k = n.kind
     if k == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
+    elseif k == NODE_GLASS_PANEL
+        _emit_glass_panel!(list, buf, n, theme)
     elseif k == NODE_LABEL
         txt = _node_str(buf, n.text_idx)
         is_mono = (n.flags & NODE_FLAG_MONO) != 0x00
         is_bold = (n.flags & NODE_FLAG_BOLD) != 0x00
         lcol = _dim_disabled(n.color_text, _node_disabled(n))
+        ta_h = _unpack_text_align_h(n.text_align)
+        ta_v = _unpack_text_align_v(n.text_align)
+        eff_h = (n.align == ALIGN_END || n.align == ALIGN_CENTER) ? _align_to_text_align_h(n.align) : ta_h
+        ty = _text_align_y(n.rect.y, n.rect.h, n.font_size * 1.25f0, ta_v)
         if (n.flags & NODE_FLAG_ELLIPSIS) != 0x00 && n.rect.w > 4.0f0
             tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold)
             if tw > n.rect.w
-                draw_sdf_text_ellipsis!(list, atlas, n.rect.x, n.rect.y, txt, n.font_size,
+                draw_sdf_text_ellipsis!(list, atlas, n.rect.x, ty, txt, n.font_size,
                                         lcol, n.rect.w; mono = is_mono, bold = is_bold)
             else
-                avail = max(n.rect.w - tw, 0.0f0)
-                dx = n.align == ALIGN_END ? avail : (n.align == ALIGN_CENTER ? avail * 0.5f0 : 0.0f0)
-                draw_sdf_text!(list, atlas, n.rect.x + dx, n.rect.y, txt,
+                dx = _text_align_x(0.0f0, n.rect.w, tw, eff_h)
+                draw_sdf_text!(list, atlas, n.rect.x + dx, ty, txt,
                                n.font_size, lcol; mono = is_mono, bold = is_bold)
             end
         else
             dx = 0.0f0
-            if n.align == ALIGN_END || n.align == ALIGN_CENTER
+            if eff_h != TEXT_ALIGN_START
                 tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold)
-                avail = max(n.rect.w - tw, 0.0f0)
-                dx = n.align == ALIGN_END ? avail : (avail * 0.5f0)
+                dx = _text_align_x(0.0f0, n.rect.w, tw, eff_h)
             end
-            draw_sdf_text!(list, atlas, n.rect.x + dx, n.rect.y, txt,
+            draw_sdf_text!(list, atlas, n.rect.x + dx, ty, txt,
                            n.font_size, lcol; mono = is_mono, bold = is_bold)
         end
     elseif k == NODE_BUTTON
-        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
+        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens)
     elseif k == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_PROGRESS
         dis = _node_disabled(n)
-        draw!(list, ProgressBar(n.rect, n.value),
-              ProgressBarStyle(_dim_disabled(n.color_bg, dis), _dim_disabled(n.color_text, dis), _dim_disabled(n.color_border, dis), n.radius))
+        draw!(list, DrawProgressBar(n.rect, n.value),
+              DrawProgressBarStyle(_dim_disabled(n.color_bg, dis), _dim_disabled(n.color_text, dis), _dim_disabled(n.color_border, dis), n.radius))
     elseif k == NODE_RECT
         _emit_rect!(list, n)
     elseif k == NODE_METRIC
@@ -2031,6 +2406,11 @@ end
 
 @inline _needs_rect_clip(k::NodeKind)::Bool = (k == NODE_DOCK_PANE || k == NODE_FREE_CANVAS)
 
+@inline function _scroll_hint_id(id::WidgetID)::UInt32
+    h = xor(UInt32(id.raw & 0xffffffff), UInt32(id.raw >> 32))
+    return h == UInt32(0) ? UInt32(1) : h
+end
+
 @inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext)::Nothing
     if n.kind == NODE_SCROLL
         n.id.raw != UInt64(0) && state_update_content_h!(ui.store, n.id, n.value, ui.frame_index)
@@ -2041,13 +2421,16 @@ end
         _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + 1.0f0,
                                     max(n.rect.w - sb_gutter - 2.0f0, 0.0f0),
                                     max(n.rect.h - 2.0f0, 0.0f0)))
+        eff_clip = @inbounds buf.clip_stack[buf.clip_depth]
+        sx = n.tb_idx > Int32(0) ? n.font_size : 0.0f0
+        begin_scroll_hint!(list, _scroll_hint_id(n.id), eff_clip, sx, n.aux)
     elseif n.kind == NODE_MODAL
         draw!(list, ui.viewport, Fill(rgba(0, 0, 0, 150)))
-        _emit_layered_shadow!(list, n.rect, n.radius)
+        _emit_layered_shadow!(list, n.rect, n.radius, ui.tokens, ELEV_MD)
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), ui.atlas, ui.theme)
         _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_POPOVER
-        _emit_layered_shadow!(list, n.rect, n.radius)
+        _emit_layered_shadow!(list, n.rect, n.radius, ui.tokens, ELEV_MD)
         rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
         draw!(list, rr, Fill(n.color_bg))
         draw!(list, rr, Stroke(n.color_border, 1.0f0))
@@ -2060,21 +2443,29 @@ end
         _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + ui.theme.panel_header_h,
                                     max(n.rect.w - 2.0f0, 0.0f0),
                                     max(n.rect.h - ui.theme.panel_header_h - 1.0f0, 0.0f0)))
+    elseif n.kind == NODE_GLASS_PANEL
+        _emit_glass_panel!(list, buf, n, ui.theme)
+        (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)
     elseif _needs_rect_clip(n.kind)
         _push_clip!(list, buf, n.rect)
+    elseif n.kind == NODE_TEXT_INPUT
+        n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
     else
-        _emit_node!(list, n, buf, ui.atlas, ui.theme)
+        _emit_node!(list, n, buf, ui.atlas, ui.theme, ui.tokens)
     end
     return nothing
 end
 
 @inline function _emit_node_exit!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext)::Nothing
     if n.kind == NODE_SCROLL
+        end_scroll_hint!(list, _scroll_hint_id(n.id))
         _pop_clip!(list, buf)
         n.value > n.rect.h + 1.0f0 && _emit_scroll_bar!(list, n, ui.theme)
         n.tb_idx > Int32(0) && Float32(n.tb_idx) > n.rect.w + 1.0f0 && _emit_scroll_bar_h!(list, n, ui.theme)
     elseif n.kind == NODE_MODAL || n.kind == NODE_POPOVER || n.kind == NODE_PANEL || _needs_rect_clip(n.kind)
         _pop_clip!(list, buf)
+    elseif n.kind == NODE_GLASS_PANEL
+        (n.flags & NODE_FLAG_CLIP) != 0x00 && _pop_clip!(list, buf)
     elseif n.kind == NODE_DOCK_SPACE
         didx = Int(n.tb_idx)
         didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_drag_overlay!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme)

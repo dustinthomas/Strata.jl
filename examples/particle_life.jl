@@ -12,13 +12,14 @@ end
 function (@main)(args::Vector{String})::Cint
     app = PLifeAppState()
     cfg = AppConfig(
-        title = "Strata — ParticleLife 2D Simulation",
-        width = 1360,
-        height = 840,
+        title = "Strata — Particle Life 2D",
+        width = 1280,
+        height = 800,
         vsync = true,
         idle_wait = false,
         backend = BACKEND_GL,
-        frames = 20
+        frames = 20,
+        drawlist_cap = 32768,
     )
     s0, _, _ = acquire_latest!(app.bridge)
     start_steps = s0.step_count

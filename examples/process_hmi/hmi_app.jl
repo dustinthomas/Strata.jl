@@ -6,6 +6,7 @@
 #   - Trim-safe INI SettingsStore & POSIX poll() Live UDP Telemetry Ingestion
 
 using Strata
+using Strata.Dev
 
 const HMI_STRIP_CAP = 4096
 

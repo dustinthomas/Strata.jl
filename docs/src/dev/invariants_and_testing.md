@@ -9,7 +9,7 @@ CurrentModule = Strata
 1. **Concrete `isbits` Types:** Coordinates are `Float32`, colors are packed ARGB8888 `UInt32`; primitives, [`GlyphMetric`](@ref), [`Vertex`](@ref), [`BatchCmd`](@ref), [`LayoutNode`](@ref), and 36-byte [`DrawCommand`](@ref) structs remain `isbits`.
 2. **Zero Steady-State Allocations (`@allocated == 0`):** `step_demo!`, `begin_frame!`, `end_frame!`, `tessellate!`, `execute!`, and `render_demo!` allocate `0` bytes per frame.
 3. **Zero Dynamic Dispatch (`code_typed`):** Hot paths are statically dispatched with concrete return types and zero `jl_apply_generic` calls.
-4. **Zero Dependencies & `--trim=safe`:** Root `Project.toml` has no `[deps]`, and all 8 apps compile cleanly with `juliac --experimental --trim=safe`.
+4. **Minimal Dependencies (JLLs Only) & `--trim=safe`:** Root `Project.toml` allows only `SDL2_jll` and `FreeType2_jll` in `[deps]` (no other runtime dependencies), and all 10 apps are targeted for `juliac --experimental --trim=safe`.
 
 ## Verification Gates
 
@@ -17,8 +17,8 @@ CurrentModule = Strata
 | :--- | :--- |
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
-| `./run.sh app` | 13/13 Golden Visual Regression + headless CPU `0 B/frame` |
-| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (`--cpu-only` for headless CI) |
+| `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
+| `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
 | `./run.sh mutate <src/file.jl>` | Scoped AST mutation testing |
@@ -49,6 +49,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/gl_backend.jl`, `examples/demo.jl` (GL changes) | `julia --startup-file=no --project=. examples/demo.jl --headless --backend=gl --scene=4 --frames=10` |
 | `src/tiled_rasterizer.jl` | `julia -t auto --startup-file=no --project=. examples/demo.jl --headless --backend=tiled --scene=4 --frames=10` |
 | `scripts/**`, `run.sh`, `.github/workflows/**` | Touched `./run.sh` subcommand(s) and `./run.sh test` |
+| `docs/**`, docstrings in `src/**` | `./run.sh docs` |
 | `scripts/crap_score.jl`, `tools/mutate/mutate.jl` | `./run.sh crap` and `./run.sh mutate src/drawlist.jl --func=hit_test` |
 | `docs/specs/milestone-*.md` | `./run.sh test` (Milestone Spec & Slice Plan Gate) |
 | New Core subsystem or public seam | Update [`docs/ONTOLOGY.md`](https://github.com/dustinthomas/Strata.jl/blob/master/docs/ONTOLOGY.md) |
@@ -67,6 +68,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/drawlist.jl` | `test/runtests.jl` (clipping, `hit_test`, `code_typed`) |
 | `src/widgets.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
 | `src/ui_state.jl`, `src/layout_engine.jl`, `src/ui_containers.jl` | `test/test_layout_engine.jl`, `test/scroll_split_tests.jl`, `test/runtests.jl` |
+| `src/ui_glass.jl` | `test/test_glass.jl` (`test/glass/test_glass_api.jl`) |
 | `src/ui_overlays.jl`, `src/ui_widgets.jl` | `test/test_input_focus.jl`, `test/overlay_widgets_tests.jl`, `test/test_modal_textarea.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_plots.jl` | `test/test_plots.jl`, `test/test_plots_v3.jl`, `test/test_menus_plotv2.jl` |
 | `src/ui_chrome.jl`, `src/settings.jl` | `test/test_chrome_settings.jl` |
@@ -90,7 +92,9 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/ttf_atlas.jl`, `src/png_export.jl` | `test/test_png_cache.jl`, `test/runtests.jl` |
 | `src/rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl`, `./run.sh app` |
 | `src/tiled_rasterizer.jl` | `test/runtests.jl`, `test/visual_regression.jl` |
+| `src/layer_cache.jl` | `test/test_layer_cache.jl`, `./run.sh trim` |
 | `src/gl_backend.jl` | `test/runtests.jl` (tessellation, scissor batches, 0-alloc, `code_typed`) |
+| `src/gpu_shaders.jl`, `src/gpu_export.jl` | `test/test_gpu_export.jl` (ES 3.00/GL 3.30 parity, `SGCB` v1.0 format, round-trip, `0 B/frame`, `code_typed`) |
 | `src/sdl_events.jl`, `src/sdl.jl`, `src/app_shell.jl`, `src/demo_scenes.jl`, `examples/demo.jl` | `test/test_input_focus.jl`, `test/test_app_shell.jl`, `test/runtests.jl`, `./run.sh app`, `./run.sh trim` |
 | `src/live_edit.jl`, `ext/StrataReviseExt.jl`, `run_live!` | `test/test_live_edit.jl`. Revise is a weakdep of the package and a test dep in `test/Project.toml`. `Pkg.test` and `./run.sh test` run the e2e in an isolated child (`Base.julia_cmd()`); the main test process does not load Revise. Steady `run_live!` frames are 0 bytes. `wm_poll_events!` records the timeout argument before the headless return, and the live call passes `h.poll_timeout_ms`. `run_app!` stays `0 B/frame`; `--trim=safe` must not load Revise. |
 | `examples/rga_viewer.jl`, `examples/rga/**` | `test/test_rga_example.jl`, `./run.sh rga-trim` |
@@ -98,6 +102,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `examples/vacuum_tools.jl`, `examples/vacuum_tools/**` | `test/test_vtools_example.jl`, `./run.sh vtools-trim` |
 | `examples/particle_life.jl`, `examples/particle_life/**` | `julia -t 4 test/test_plife_example.jl`, `./run.sh plife-trim` |
 | `examples/process_hmi.jl`, `examples/process_hmi/**` | `test/test_hmi_example.jl`, `./run.sh hmi-trim` |
+| `examples/starship_console.jl`, `examples/starship_console/**` | `test/test_gallery.jl`, `./run.sh starship-trim` |
 
 ## Trimmed live simulations
 

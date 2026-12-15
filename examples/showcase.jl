@@ -6,6 +6,12 @@ include("showcase/showcase_app.jl")
 
 function (@main)(args::Vector{String})::Cint
     app = ShowcaseAppState()
+    for a in args
+        if startswith(a, "--tab=")
+            v = tryparse(Int32, SubString(a, 7))
+            v !== nothing && (app.active_tab = clamp(v, Int32(1), Int32(7)))
+        end
+    end
     cfg = AppConfig(
         title = "Strata — Complete Platform Showcase (M1–M13)",
         width = 1280,

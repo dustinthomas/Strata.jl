@@ -86,15 +86,38 @@ ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 
 ---
 
+## 2b. UTF-8 Text Editing & IME Preedit
+
+**Concept:** [`TextBuffer`](@ref) and [`ui_text_input!`](@ref) operate on UTF-8 byte offsets that always land on valid codepoint and UAX #29 grapheme-cluster boundaries (`Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `Shift` selection, pointer click/drag, and `Ctrl` word movement). Active IME composition (`text_edit` events) is stored in preallocated fixed-capacity storage (`256` bytes, truncated at a codepoint boundary) and rendered inline at the caret with an underline without mutating the committed buffer.
+
+- **Native SDL2:** [`decode_sdl_event!`](@ref) decodes `SDL_TEXTEDITING` (`0x302`) and `SDL_TEXTEDITING_EXT` (`0x305`) into [`InputState`](@ref) preedit state, and the interactive loop calls [`sdl_set_text_input_rect!`](@ref) when the focused caret rectangle changes so the OS IME candidate window tracks the caret.
+- **Host Injection & Caret Query:** Hosts driving Strata without SDL (for example, a Web/Wasm host) inject composition updates with [`input_text_edit!`](@ref), commit text with [`input_push_text!`](@ref), and query the active caret rectangle in logical window pixels with [`ui_caret_rect`](@ref):
+
+```julia
+# Host frame: inject IME preedit (or committed text via input_push_text!)
+input_text_edit!(input, "测试", Int32(3), Int32(3))
+
+# After end_frame!(ui, list), position the host's IME candidate window / hidden textarea
+caret_r, focused = ui_caret_rect(ui)
+if focused
+    # Place candidate window at (caret_r.x, caret_r.y + caret_r.h)
+end
+```
+
+---
+
 ## 3. Themes & Scoped Styling
 
-**Concept:** Switch globally between [`dark_theme`](@ref) and [`light_theme`](@ref) (or custom [`Theme`](@ref) presets), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref).
+**Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).
 
 ```julia
 ui_button!(ui, widget_id("gt_b1"), "Default Accent")
 push_style!(ui; accent = ui.theme.danger, accent_hover = ui.theme.danger)
 ui_button!(ui, widget_id("gt_b2"), "Danger Override")
 pop_style!(ui)
+
+# Variant, size, leading icon, and per-element text alignment
+ui_button!(ui, widget_id("gt_b3"), "Deploy"; variant = VARIANT_SUBTLE, size = SIZE_SM, icon = ICON_PLAY, text_align = TEXT_START)
 ```
 
 <div class="sg-grid-2">
@@ -106,7 +129,8 @@ pop_style!(ui)
 </div>
 
 **Key Takeaways:**
-- [`push_style!`](@ref) / [`pop_style!`](@ref) operates on a preallocated stack inside `UIContext` (`0 B/frame`).
+- [`push_style!`](@ref) / [`push_theme!`](@ref) / [`pop_style!`](@ref) operate on preallocated theme and token stacks inside `UIContext` (`0 B/frame`).
+- Use `with_style!(ui, (accent = ...,)) do ... end` or [`@with_style`](@ref) for `0 B` scoped overrides; use `control_size` on [`ui_icon_button!`](@ref) (`size` remains icon pixel size).
 
 ---
 
@@ -184,7 +208,7 @@ if r.w > 0.0f0
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
     draw!(list, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
-    draw!(list, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+    draw!(list, DrawCrosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
     end_canvas!(ui, list)
 end
 end_overlays!(ui, list)
@@ -194,3 +218,30 @@ end_overlays!(ui, list)
 
 **Key Takeaways:**
 - [`begin_canvas!`](@ref) automatically pushes the widget's clip rectangle so shapes never bleed into adjacent panels.
+
+---
+
+## 6. Glass Panels
+
+**Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`). See the [Glassmorphism](@ref guide_glassmorphism) guide for the full backend support matrix and low-level primitives.
+
+```julia
+style = glass_style(ui.theme)
+begin_glass_panel!(ui, style; padding = Edges(14.0f0), gap = 8.0f0, weight = 1.0f0)
+    ui_label!(ui, "Frosted Glass Container")
+end_container!(ui)
+
+# Leaf background in a ZStack:
+card_style = glass_style(ui.theme; reuse_backdrop = true)
+begin_zstack!(ui; weight = 1.0f0)
+    ui_glass_panel!(ui, card_style)
+    begin_vstack!(ui; padding = Edges(14.0f0))
+        ui_label!(ui, "Overlay Content")
+    end_container!(ui)
+end_container!(ui)
+```
+
+**Backend & Budget Semantics:**
+- **OpenGL 3.3 Core:** Captures and blurs the backdrop using Dual Kawase (with saturation, frost grain, and rounded SDF masking) before compositing the gradient tint and diagonal specular border.
+- **CPU & Tiled CPU:** Never blur (preserving tile independence and determinism); [`draw_glass!`](@ref) renders the analytic shadow/glow, flat tint fallback at `fallback_alpha`, gradient sheen, and specular border. Similarly, [`set_rounded_clip!`](@ref) masks corners on OpenGL and applies bounding-box scissor clipping on CPU/Tiled.
+- **Blur Budget & Snapshot Reuse:** OpenGL caps capturing backdrop blurs at `8` per frame; extra panels fall back to `fallback_alpha`. Set `reuse_backdrop = true` (e.g. `glass_style(ui.theme; reuse_backdrop = true)`) so sibling cards in the same layer reuse the previous blur snapshot.

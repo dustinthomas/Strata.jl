@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # Scientific Plots, Heatmaps & Data UI
 
-Strata provides zero-allocation scientific plotting (`Plot v3`), perceptual colormap heatmaps, virtualized sortable tables, tree views, HSV color pickers, syntax-highlighted code editors, and file dialogs.
+Strata provides zero-allocation scientific plotting (`Plot v3`/`v4`), perceptual colormap heatmaps, virtualized sortable tables, tree views, HSV color pickers, syntax-highlighted code editors, and file dialogs.
 
 ---
 

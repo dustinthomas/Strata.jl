@@ -23,6 +23,14 @@ ToastSeverity, TOAST_INFO, TOAST_SUCCESS, TOAST_WARN, TOAST_ERROR
     ToastItem(message::String, severity::ToastSeverity, remaining_s::Float32)
 
 Single timed toast notification stored in [`ToastQueue`](@ref).
+
+# Stable fields
+
+`message`, `severity`, and `remaining_s` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `ToastItem(message, severity, remaining_s)`.
 """
 struct ToastItem
     message::String
@@ -34,6 +42,14 @@ end
     ToastQueue(cap::Int = 8)
 
 Fixed-capacity queue of active toast notifications rendered on `Z_POPUP` via [`ui_toasts!`](@ref).
+
+# Stable fields
+
+None. Push with [`push_toast!`](@ref) and draw with [`ui_toasts!`](@ref).
+
+# Do not read or construct positionally
+
+`items` and `count` are the queue. Do not build a `ToastQueue` by field position.
 """
 mutable struct ToastQueue
     items::Vector{ToastItem}
@@ -212,14 +228,18 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
 
     is_open = q.menu_bar_open_id == sid
     th = ui.theme
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
+    moving && (ui.animating = true)
     tidx = push_str!(ui.layout, label)
     tw = measure_text_width(ui.atlas, label, th.font_sm) + 22.0f0
-    bg = is_open ? th.accent : (hov ? th.surface_alt : ColorRGBA(0x00000000))
+    bg = _lerp_rgba(_lerp_rgba(ColorRGBA(0x00000000), th.surface_alt, ht), th.accent, at)
+    bdr = _lerp_rgba(ColorRGBA(0x00000000), th.border_focus, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_BUTTON; flags = flags, id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
+        NODE_BUTTON; flags = flags, text_align = _pack_text_align(TEXT_CENTER),
+        id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
         text_idx = tidx, font_size = th.font_sm, radius = 4.0f0,
-        color_bg = bg, color_border = is_open ? th.border_focus : ColorRGBA(0x00000000),
+        color_bg = bg, color_border = bdr,
         color_text = th.text
     ))
 
@@ -297,7 +317,7 @@ function end_menu!(ui::UIContext)::Nothing
             OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
             q.ctx_menu_str_start, q.ctx_menu_item_count,
             Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
+            ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
         ))
     end
     q.ctx_menu_id = WIDGET_ID_NONE
@@ -354,9 +374,10 @@ function _emit_section_hdr!(list::DrawList, n::LayoutNode, title::String, atlas:
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
     hov = (n.flags & NODE_FLAG_HOVERED) != 0x00
     is_open = (n.flags & NODE_FLAG_OPEN) != 0x00
-    bg = hov ? theme.surface : theme.surface_alt
+    bg = color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.surface : theme.surface_alt)
+    bcol = color_a(n.color_border) > 0x00 ? n.color_border : (hov ? theme.border_focus : theme.border)
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Fill(bg))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Stroke(hov ? theme.border_focus : theme.border, 1.0f0))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Stroke(bcol, 1.0f0))
     cx = r.x + 12.0f0
     cy = r.y + r.h * 0.5f0
     if is_open
@@ -392,11 +413,16 @@ function begin_section!(ui::UIContext, id::WidgetID, title::String;
     new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
+    moving && (ui.animating = true)
+    th = ui.theme
     tidx = push_str!(ui.layout, title)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_SECTION_HDR; flags = nflags, id = sid, min_h = 30.0f0, fixed_h = 30.0f0,
-        text_idx = tidx, font_size = max(ui.theme.font_sm - 1.0f0, 14.0f0)
+        text_idx = tidx, font_size = max(th.font_sm - 1.0f0, 14.0f0),
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht),
+        color_border = _lerp_rgba(th.border, th.border_focus, ht)
     ))
     is_open || return false
     begin_vstack!(ui; gap = gap, padding = padding)

@@ -4,26 +4,35 @@ CurrentModule = Strata
 
 # AOT Compilation (`--trim=safe`) & SHM Worker Bridge
 
-Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over POSIX shared memory ([`ShmBridge`](@ref)).
+Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over OS shared memory (POSIX `/dev/shm` and Windows) ([`ShmBridge`](@ref)).
 
 ---
 
 ## 1. Building Trimmed Native Binaries
 
-**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external `Project.toml` dependencies). Build and verify any of the 9 native binaries:
+**Concept:** Keep all frame-loop code concrete, `isbits`, and statically dispatched (no `Any` containers, no runtime `eval`, no external Julia package dependencies beyond `SDL2_jll`/`FreeType2_jll`, and zero JLLs loaded in `lib_source = "system"` trim builds). Build and verify any of the 10 native binaries:
 
 ```bash
-./run.sh trim         # Core Strata demo (~3-4 MiB native binary)
-./run.sh gallery-trim # Interactive Widget & Milestone 11 Gallery
-./run.sh rga-trim     # RGA Spectrum Analyzer
-./run.sh vacuum-trim  # Vacuum Telemetry Monitor
-./run.sh hmi-trim     # Vacuum & Thermal Process HMI
-./run.sh studio-trim  # Strata Studio IDE + Designer
-./run.sh shm-lab-trim # SHM Dual-Process Workbench
+./run.sh trim          # Core Strata demo (~3-4 MiB native binary)
+./run.sh gallery-trim  # Interactive Widget & Milestone 11 Gallery
+./run.sh showcase-trim # Complete Platform Showcase
+./run.sh rga-trim      # RGA Spectrum Analyzer
+./run.sh vacuum-trim   # Vacuum Telemetry Monitor
+./run.sh vtools-trim   # Vacuum Units & Gauge Utility
+./run.sh plife-trim    # ParticleLife 2D Simulation
+./run.sh hmi-trim      # Vacuum & Thermal Process HMI
+./run.sh studio-trim   # Strata Studio IDE + Designer
+./run.sh shm-lab-trim  # SHM Dual-Process Workbench
 ```
 
 **Key Takeaways:**
 - Every Core type (`DrawCommand`, `PlotSeriesView`, `WidgetID`, `Theme`) is `isbits` or backed by preallocated typed buffers so `juliac --trim=safe` tree-shakes unused runtime code cleanly.
+
+### Packaging & GitHub Release Bundles
+
+On Linux and macOS (note: macOS has so far been tested only in CI on GitHub-hosted runners, not on real Mac hardware; real Mac hardware testing is coming), `./run.sh package <app>` (`scripts/package_app.jl`) packages a `--trim=safe` binary, its Julia runtime libraries (`lib/` and `lib/julia/`), bundled `assets/fonts/`, and a top-level launcher script setting `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` into `build/dist/<bin>-<os>-<arch>.tar.gz` (excluding host driver/system libraries such as `libSDL2`, `libfreetype`, `libGL`, `libX11`, and `libwayland`).
+
+On a `v*` tag push, [`.github/workflows/release.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/release.yml) builds Linux `x86_64` `--trim=safe` archives (`strata_demo-linux-x86_64.tar.gz`, `strata_gallery-linux-x86_64.tar.gz`, `strata_studio-linux-x86_64.tar.gz`, and `strata_hmi-linux-x86_64.tar.gz`) and the Windows standalone demo bundle (`strata-demos-windows-x86_64.zip` via `scripts/build_apps.jl`). Extracting and running `./<bin_name>` on another Linux machine requires host `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 for `BACKEND_GL` (or `--backend=cpu`), and a compatible `glibc` (`JULIA_CPU_TARGET` is not overridden by the build scripts). On Windows, see [Standalone Windows Demo Executables](@ref windows_demos) for `.\run.ps1 build-apps` and [Windows Setup](../windows_setup.md) for manual trimmed `.exe` DLL staging.
 
 ---
 
@@ -54,6 +63,7 @@ end_dock_space!(ui)
 - Run `./run.sh shm-lab` to launch the interactive dual-process workbench locally.
 - Use `./run.sh shm-sysimage` to build a precompiled Model 2 worker sysimage (`--check-only` to validate without `PackageCompiler`).
 - `ShmBridge v2` adds `shm_publish_table!`/`shm_reader_table_cell`, async RPC (`shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`), and worker crash supervision (`shm_check_and_restart!`).
+- When supervising via [`ShmWorkerProcess`](@ref) and [`shm_check_and_restart!`](@ref), POSIX commands run under `/bin/sh -c` (shell-quote paths/arguments, and use `exec <program> ...` so `wp.pid` tracks the worker rather than a subshell; compound commands track the subshell PID). Log lines are capped at 512 bytes, log truncation/rotation resets `log_offset`, and consecutive restarts use exponential backoff (`backoff_base_s` .. `backoff_max_s`) with budget reset after `reset_window_s`.
 
 ---
 
@@ -76,7 +86,7 @@ Sliders keep the same three command ids (`1`, `2`, `3`). Their labels and ranges
 
 ### Run each simulation
 
-Install the worker environment once. It is a separate project. Strata's own `Project.toml` stays empty of dependencies.
+Install the worker environment once. It is a separate project. Strata's own `Project.toml` declares only `SDL2_jll` and `FreeType2_jll` (and trimmed binaries load zero JLLs).
 
 ```bash
 julia --project=examples/shm_worker_env -e 'using Pkg; Pkg.instantiate()'
@@ -109,7 +119,7 @@ Measured on an AMD Ryzen 9 5950X, 62 GiB RAM, Linux, Julia 1.12.7, after `Pkg.in
 | DifferentialEquations.jl | 10.7 s | 10.1 s |
 | FFTW.jl | 0.23 s | 0.23 s |
 
-The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's empty project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
+The workbench spawns `--project=examples/shm_worker_env` when that directory contains a `Manifest.toml`, so the first dropdown switch reuses this cache. With no Manifest it spawns `--project=.` and stays on the wave. Requiring the same packages from Strata's root project precompiles them a second time: DifferentialEquations took 606 s on this machine before it could take a step.
 
 Those numbers are this machine only. A laptop will take longer. The trimmed UI's frame loop is not part of that compile.
 

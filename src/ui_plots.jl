@@ -58,6 +58,14 @@ const _EMPTY_PLOT_F64    = Float64[]
     PlotSeriesView(xs, ys, color; kind = PLOT_LINE, label = "", y_axis = 1, y_err = Float64[], ...)
 
 Zero-copy view over `xs` and `ys` vectors (or a [`StripBuffer`](@ref) ring) for [`ui_plot!`](@ref).
+
+# Stable fields
+
+Every field is the plot input contract: `xs`, `ys`, `color`, `fillto`, `stroke_w`, `point_r`, `label`, `colors`, `y_axis`, `start_idx`, `point_count`, and `y_err`.
+
+# Do not read or construct positionally
+
+Use the keyword constructor. `start_idx` and `point_count` describe a ring view (`point_count < 0` means the full vectors).
 """
 struct PlotSeriesView
     xs::Vector{Float64}
@@ -115,6 +123,14 @@ end
     StripBuffer(capacity::Int = 8192)
 
 Fixed-capacity ring buffer of `(x, y)` `Float64` samples for streaming strip-chart plots (`0 B/frame`).
+
+# Stable fields
+
+None. Append with [`strip_push!`](@ref), query with [`strip_length`](@ref), and view with [`strip_view`](@ref).
+
+# Do not read or construct positionally
+
+`xs`, `ys`, `head`, and `count` are the ring. Do not build a `StripBuffer` by field position.
 """
 mutable struct StripBuffer
     xs::Vector{Float64}
@@ -218,6 +234,14 @@ end
     PlotConfig(; title = "", x_label = "", y_label = "", y2_label = "", ...)
 
 Immutable configuration for [`ui_plot!`](@ref) (axes, labels, log10 Y, Dual-Y, grid, legend, and markers).
+
+# Stable fields
+
+Every field is the supported surface. Build one with the keyword constructor.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Use `PlotConfig(; ...)`.
 """
 struct PlotConfig
     title::String
@@ -267,6 +291,14 @@ end
     PlotState(default_domain = PlotDomain(0.0, 10.0, 0.0, 1.0))
 
 Retained interactive zoom, pan, hover, and cursor state for [`ui_plot!`](@ref).
+
+# Stable fields
+
+`is_zoomed`, `zoom_domain`, `hover_valid`, `hover_x`, and `hover_y` are the supported read surface. [`ui_plot!`](@ref) updates zoom and hover.
+
+# Do not read or construct positionally
+
+Box-drag, pan, tick, and legend fields are frame encoding. Do not read them and do not build a `PlotState` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct PlotState
     is_zoomed::Bool
@@ -319,6 +351,14 @@ end
     PlotLinkGroup(; cursors_enabled = false, c1_x = 0.0, c2_x = 1.0)
 
 Shared X-axis zoom/pan and `C1`/`C2` measurement cursor group linking multiple [`ui_plot!`](@ref) widgets.
+
+# Stable fields
+
+`x_zoomed`, `x_min`, `x_max`, `cursors_enabled`, `c1_x`, and `c2_x` are the supported surface. Set cursors with [`plot_link_set_cursors!`](@ref).
+
+# Do not read or construct positionally
+
+Hover owner and active-cursor fields are link bookkeeping. Do not build a `PlotLinkGroup` by field position.
 """
 mutable struct PlotLinkGroup
     x_zoomed::Bool
@@ -786,11 +826,6 @@ function _sync_link_after_interaction!(lg::PlotLinkGroup, plot_id::WidgetID,
     return nothing
 end
 
-"""
-    update_plot_interaction!(ps::PlotState, plot_rect::Rect, auto_dom::PlotDomain, cfg::PlotConfig, series::Vector{PlotSeriesView}, input::InputState, can_interact::Bool; link = nothing, plot_id = WIDGET_ID_NONE)
-
-Step box-zoom, wheel-zoom, pan, hover readout, and `C1`/`C2` cursor dragging on `ps` (`0 B` allocation).
-"""
 function _plot_handle_legend_click!(ps::PlotState, series::Vector{PlotSeriesView},
                                     cfg::PlotConfig, mp::Vec2, clicked::Bool)::Bool
     (cfg.show_legend && clicked && ps.legend_rect.w > 0.0f0 && ps.legend_row_h > 0.0f0) || return false
@@ -809,6 +844,15 @@ function _plot_handle_legend_click!(ps::PlotState, series::Vector{PlotSeriesView
     return true
 end
 
+"""
+    update_plot_interaction!(ps::PlotState, plot_rect::Rect, auto_dom::PlotDomain, series::Vector{PlotSeriesView}, cfg::PlotConfig, input::InputState, pointer_allowed::Bool, lg::PlotLinkGroup, has_link::Bool = false, plot_id::WidgetID = WIDGET_ID_NONE) -> PlotDomain
+
+Step box-zoom, wheel-zoom, pan, hover readout, and `C1`/`C2` cursor dragging on `ps` (`0 B` allocation).
+
+The argument order is `(ps, plot_rect, auto_dom, series, cfg, input, pointer_allowed, lg, has_link, plot_id)`. `series` comes before `cfg`. `pointer_allowed`, `lg`, `has_link`, and `plot_id` are positional. `lg` defaults to an unlinked group, `has_link` defaults to `false`, and `plot_id` defaults to [`WIDGET_ID_NONE`](@ref). The return is the [`PlotDomain`](@ref) used for this step.
+
+[`ui_plot!`](@ref) is the call application code makes. This function is the plot-host seam.
+"""
 function update_plot_interaction!(ps::PlotState, plot_rect::Rect, auto_dom::PlotDomain,
                                   series::Vector{PlotSeriesView}, cfg::PlotConfig,
                                   input::InputState, pointer_allowed::Bool,

@@ -21,7 +21,7 @@
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 include(joinpath(@__DIR__, "trim_build_helper.jl"))
 
-const CORE_FILES = Set(["types.jl", "snapshot.jl", "font.jl", "font_atlas.jl", "drawlist.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl"])
+const CORE_FILES = Set(["types.jl", "snapshot.jl", "font.jl", "font_atlas.jl", "drawlist.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_glass.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl"])
 const ADAPTER_FILES = Set(["platform.jl", "ttf_atlas.jl", "rasterizer.jl", "tiled_rasterizer.jl", "gl_backend.jl", "png_export.jl", "png_decode.jl"])
 const SHELL_FILES = Set(["sdl_events.jl", "sdl.jl", "settings.jl", "io_poll.jl", "dev_bridge.jl", "shm_bridge.jl", "app_shell.jl", "multi_window.jl", "demo_scenes.jl"])
 

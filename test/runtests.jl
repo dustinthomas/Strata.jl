@@ -1,5 +1,14 @@
 using Test
 using Strata
+using Strata.Dev
+using Strata.Shm
+# Names kept on the module but removed from `export`. Tests call them unqualified.
+using Strata: Glyph, draw_text!, draw_int!, draw_fixed2!, sdl_key_down, NodeKind,
+    SDL_WINDOWEVENT_DISPLAY_CHANGED,
+    platform_build_file_dialog_cmd, platform_parse_ipv4_be, platform_pack_sockaddr_in!,
+    state_find_slot, state_update_rect!, state_update_split!,
+    NODE_HSTACK, NODE_ZSTACK, NODE_LABEL, NODE_BUTTON, NODE_TEXT_INPUT, NODE_RECT,
+    NODE_MODAL, NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL
 
 function is_builtin_or_intrinsic(callee)
     callee isa Core.Builtin && return true
@@ -87,14 +96,22 @@ const _RUNTEST_FILES_PART1 = String[
     "test_png_cache.jl",
     "test_temp_cleanup.jl",
     "test_run_ps1_julia_bin_path.jl",
+    "test_windows_apps.jl",
     "test_o10_windows_gauntlet.jl",
     "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
+    "test_regular_file.jl",
 ]
 
 const _RUNTEST_FILES_PART2 = String[
     "test_sprites_audio.jl",
     "test_live_edit.jl",
+    "test_glass.jl",
+    "test_gpu_export.jl",
+    "test_layer_cache.jl",
+    "test_gallery.jl",
+    "test_element_viewer_beam.jl",
+    "test_api_freeze.jl",
 ]
 
 const _RUNTEST_WEIGHTS = Dict{String, Float64}(
@@ -366,6 +383,11 @@ end
             @test mesh.icount > 0
             @test mesh.bcount >= 1
             @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360))) == 0
+            for s in (1.0f0, 1.25f0, 1.5f0)
+                tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)
+                @test mesh.vcount > 0
+                @test (@allocated tessellate!(mesh, list, atlas, Int32(640), Int32(360), s, s)) == 0
+            end
         end
 
         # Scene 1 uses scissor clipping -> must split into >= 3 batches (pre-clip, clipped, post-clip)
@@ -374,6 +396,7 @@ end
         tessellate!(mesh, list, atlas, Int32(640), Int32(360))
         @test mesh.bcount >= 3
         assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32))
+        assert_zero_dynamic_dispatch(tessellate!, (MeshBuffer, DrawList, SDFFontAtlas, Int32, Int32, Float32, Float32))
     end
 
     @testset "Zero heap allocations in steady-state render loop (all 4 scenes)" begin
@@ -404,10 +427,10 @@ end
         assert_zero_dynamic_dispatch(draw!, (DrawList, Triangle, Fill))
         assert_zero_dynamic_dispatch(draw!, (DrawList, Triangle, Stroke))
         assert_zero_dynamic_dispatch(draw!, (DrawList, SDFGlyph, Fill))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Panel, PanelStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Button, ButtonStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, ProgressBar, ProgressBarStyle))
-        assert_zero_dynamic_dispatch(draw!, (DrawList, Crosshair, Stroke))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawPanel, DrawPanelStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawButton, DrawButtonStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawProgressBar, DrawProgressBarStyle))
+        assert_zero_dynamic_dispatch(draw!, (DrawList, DrawCrosshair, Stroke))
         assert_zero_dynamic_dispatch(execute!, (Framebuffer, DrawList, SDFFontAtlas))
         assert_zero_dynamic_dispatch(execute!, (GLBackend, DrawList, ColorRGBA))
         assert_zero_dynamic_dispatch(Strata.step_demo!, (Strata.DemoState, InputState, Float32, Float32, Float32))
@@ -508,11 +531,17 @@ end
         @test !occursin(r"\bFramebuffer\b", strip_comments_and_docstrings("\"\"\"Does not touch Framebuffer.\"\"\"\n#= SDL_Init =#\nx = 1"))
 
         src_dir = normpath(joinpath(@__DIR__, "..", "src"))
-        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
+        core_files = ("types.jl", "snapshot.jl", "font.jl", "drawlist.jl", "font_atlas.jl", "widgets.jl", "ui_state.jl", "ui_overlays.jl", "ui_plots.jl", "ui_heatmap.jl", "ui_icons.jl", "ui_dock.jl", "dev_state.jl", "layout_engine.jl", "ui_containers.jl", "ui_glass.jl", "ui_widgets.jl", "ui_table.jl", "ui_controls.jl", "ui_chrome.jl", "ui_desktop.jl", "ui_code_editor.jl", "ui_file_dialog.jl", "ui_dev.jl", "ui_designer.jl", "sgui_format.jl", "sgui_codegen.jl", "dev_protocol.jl", "shm_protocol.jl", "live_edit.jl")
         core_forbidden = (
+            ("SDL2_jll", r"\bSDL2_jll\b"),
+            ("libsdl2", r"\blibsdl2\b"),
+            ("_sdl_ccall", r"\b_sdl_ccall\b"),
             ("LIBSDL2", r"\bLIBSDL2\b"),
             ("SDLWindow", r"\bSDLWindow\b"),
             ("SDL_", r"\bSDL_"),
+            ("FreeType2_jll", r"\bFreeType2_jll\b"),
+            ("libfreetype", r"\blibfreetype\b"),
+            ("_ft_ccall", r"\b_ft_ccall\b"),
             ("LIBFREETYPE", r"\bLIBFREETYPE\b"),
             ("FT_", r"\bFT_"),
             ("GLBackend", r"\bGLBackend\b"),
@@ -530,11 +559,17 @@ end
             end
         end
 
-        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "png_export.jl", "png_decode.jl")
+        raster_files = ("rasterizer.jl", "tiled_rasterizer.jl", "layer_cache.jl", "gpu_shaders.jl", "gpu_export.jl", "png_export.jl", "png_decode.jl")
         raster_forbidden = (
+            ("SDL2_jll", r"\bSDL2_jll\b"),
+            ("libsdl2", r"\blibsdl2\b"),
+            ("_sdl_ccall", r"\b_sdl_ccall\b"),
             ("LIBSDL2", r"\bLIBSDL2\b"),
             ("SDLWindow", r"\bSDLWindow\b"),
             ("SDL_", r"\bSDL_"),
+            ("FreeType2_jll", r"\bFreeType2_jll\b"),
+            ("libfreetype", r"\blibfreetype\b"),
+            ("_ft_ccall", r"\b_ft_ccall\b"),
             ("LIBFREETYPE", r"\bLIBFREETYPE\b"),
             ("GLBackend", r"\bGLBackend\b"),
             ("GLProcs", r"\bGLProcs\b"),
@@ -549,6 +584,13 @@ end
         for fname in ("ttf_atlas.jl", "gl_backend.jl")
             code = strip_comments_and_docstrings(read(joinpath(src_dir, fname), String))
             @test !occursin(r"\bFramebuffer\b", code) || error("Dependency Rule violation in adapter $fname: matched Framebuffer")
+        end
+
+        for fname in ("gpu_shaders.jl", "gpu_export.jl")
+            code = strip_comments_and_docstrings(read(joinpath(src_dir, fname), String))
+            for (label, pat) in (("Framebuffer", r"\bFramebuffer\b"), ("ccall(", r"\bccall\s*\("), ("@ccall", r"@ccall\b"))
+                @test !occursin(pat, code) || error("Dependency Rule violation in adapter $fname: matched $label")
+            end
         end
     end
 

@@ -18,13 +18,9 @@ From a clone:
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
-That uses the checkout. You do not need `Pkg.add` for local work. The root project has no `[deps]` section. Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
+That uses the checkout. You do not need `Pkg.add` for local work. The root project `[deps]` contains only `FreeType2_jll` and `SDL2_jll` for runtime binaries (no other package dependencies). Test dependencies live in `test/Project.toml`. Docs dependencies live in `docs/Project.toml`.
 
-System libraries are the same ones named in the [README](README.md):
-
-- Text needs FreeType on every backend, including headless CPU, plus a TrueType font such as DejaVu Sans or Noto Sans.
-- A window needs SDL2. The OpenGL backend needs OpenGL 3.3.
-- A native executable also needs a C compiler (`gcc`).
+Runtime binaries (`FreeType2_jll` and `SDL2_jll`) and fallback TrueType fonts (`assets/fonts/`) satisfy headless CPU runs and default library/font loading for `Pkg.add("Strata")`. However, contributor test runs (`./run.sh test`, `Pkg.test()`) and standalone `--trim=safe` builds (`lib_source = "system"`) require system FreeType/SDL2 packages and a C compiler (`gcc`), and windowed Linux runs require X11/XWayland (plus OpenGL 3.3 drivers for `BACKEND_GL`, and `zenity`/`kdialog`/`python3-gi` for native file dialogs).
 
 On Ubuntu or Debian:
 
@@ -55,7 +51,7 @@ Also run the checks that match the change:
 - Steady-state frames stay at `0 B/frame` (`@allocated == 0` for `begin_frame!`, `end_frame!`, `tessellate!`, `execute!`, and `render_demo!`).
 - Code on the trim path stays trim-safe: no dynamic dispatch on that path, and no `Threads.@spawn`, `Task`, or `sleep()` in `@main` entrypoints or SDL/OpenGL event loops.
 - Coordinates are `Float32`. Colors are packed ARGB8888 `UInt32`. Primitives, glyph metrics, vertices, batches, and the 36-byte `DrawCommand` stay `isbits`.
-- Add a changelog bullet only when the change is user-facing. Test-only changes get no bullet. Do not edit `Project.toml` `version` except in a release pull request ([RELEASING.md](RELEASING.md)).
+- Don't edit `CHANGELOG.md` in feature or fix PRs; add a one-line `Release note:` in the PR description for user-facing changes, and use the `changelog:changed` label for behavior changes. Do not edit `Project.toml` `version` except in a release pull request ([RELEASING.md](RELEASING.md)).
 - Keep `jldoctest` examples headless: no SDL window and no OpenGL context. Put each exported symbol's docstring in the one `src/*.jl` file that defines it.
 
 The Clean Architecture dependency rule is enforced by the test suite in `test/runtests.jl`. Layout of the layers is described in [docs/src/dev/architecture.md](docs/src/dev/architecture.md).
@@ -68,6 +64,6 @@ Point the agent at this repository. It should read this file, [AGENTS.md](AGENTS
 
 The agent must keep steady-state frames at `0 B/frame` and keep `juliac --experimental --trim=safe` green. Hot-path types stay `isbits`. Dependencies point inward only. Do not bump `Project.toml` `version`, and do not edit `CHANGELOG.md` or golden images, unless the pull request is explicitly for that.
 
-Run `./run.sh test`, then the gates that match the change: `./run.sh app`, `./run.sh trim` and the example `*-trim` targets, `./run.sh e2e-ui`, and `./run.sh docs` when documentation changes. Run `./run.sh crap` when Core complexity changes. Run `./run.sh mutate <src/file.jl>` only when the change claims mutation-hardening. On Windows, run `.\run.ps1 gauntlet`. GitHub Actions runs the same checks as the Strata Test Gauntlet (`.github/workflows/ci.yml`) on `ubuntu-latest`.
+Run `./run.sh test`, then the gates that match the change: `./run.sh app`, `./run.sh trim` and the example `*-trim` targets, `./run.sh e2e-ui`, and `./run.sh docs` when documentation changes. Run `./run.sh crap` when Core complexity changes. Run `./run.sh mutate <src/file.jl>` only when the change claims mutation-hardening. On Windows, run `.\run.ps1 gauntlet`. GitHub Actions runs the same checks as the Strata Test Gauntlet (`.github/workflows/ci.yml`) on `ubuntu-24.04`.
 
-One concern per pull request. The body contains `Fixes #N` when it closes an issue. Add or update tests. Add a changelog bullet only for a user-facing change. Review follows [REVIEW.md](REVIEW.md): `APPROVE` or `CHANGES REQUESTED`.
+One concern per pull request. The body contains `Fixes #N` when it closes an issue. Add or update tests. Don't edit `CHANGELOG.md` in feature or fix PRs; add a one-line `Release note:` in the PR description for user-facing changes, and use the `changelog:changed` label for behavior changes. Review follows [REVIEW.md](REVIEW.md): `APPROVE` or `CHANGES REQUESTED`.

@@ -84,6 +84,13 @@ function main(args::Vector{String})
     cp(bin_path, staged_bin; force = true)
     chmod(staged_bin, 0o755)
 
+    fonts_src = joinpath(ROOT, "assets", "fonts")
+    if isdir(fonts_src)
+        fonts_dst = joinpath(stage_dir, "assets", "fonts")
+        mkpath(dirname(fonts_dst))
+        cp(fonts_src, fonts_dst; force = true)
+    end
+
     deps = _discover_deps(bin_path)
     julia_lib_root = normpath(joinpath(Sys.BINDIR, "..", "lib"))
     for dep in deps
@@ -106,6 +113,19 @@ function main(args::Vector{String})
             isfile(src_f) || continue
             dst_f = joinpath(dst_priv, f)
             isfile(dst_f) || (cp(src_f, dst_f; force = true, follow_symlinks = true); chmod(dst_f, 0o755))
+        end
+    end
+    if Sys.isapple()
+        bundled_lib = joinpath(ROOT, "build", "lib")
+        if isdir(bundled_lib)
+            for f in readdir(bundled_lib)
+                endswith(f, ".dylib") || continue
+                src_f = joinpath(bundled_lib, f)
+                (isfile(src_f) && !islink(src_f)) || continue
+                dst_f = joinpath(lib_dir, f)
+                cp(src_f, dst_f; force = true, follow_symlinks = true)
+                chmod(dst_f, 0o755)
+            end
         end
     end
 
