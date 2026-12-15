@@ -712,6 +712,30 @@ end
     @test ui_dual.overlays.menu_bar_open_id == Strata._scoped_id(ui_dual, dm_file)
     @test length(_overlay_dropdown_rects(ui_dual)) == 3
 
+    # CR5 Note 1: Right-click OUTSIDE context target (opens NO context menu) + KEY_DOWN/KEY_ESCAPE
+    # in the SAME frame must still reach the open menu bar / submenu
+    inp_dual.last_key = KEY_ESCAPE
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test !ui_dual.overlays.ctx_menu_emitted
+    @test length(_overlay_dropdown_rects(ui_dual)) == 2
+
+    inp_dual.mouse_x = 550.0f0; inp_dual.mouse_y = 350.0f0
+    inp_dual.mouse_right_clicked = true
+    inp_dual.last_key = KEY_DOWN
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test !ui_dual.overlays.ctx_menu_emitted
+    @test Int32(round(ui_dual.store.entries[bar_sub_slot].drag_offset)) == Int32(2)
+
+    inp_dual.mouse_x = 550.0f0; inp_dual.mouse_y = 350.0f0
+    inp_dual.mouse_right_clicked = true
+    inp_dual.last_key = KEY_ESCAPE
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test !ui_dual.overlays.ctx_menu_emitted
+    @test length(_overlay_dropdown_rects(ui_dual)) == 1
+
     # 3c. Blocker 4: Icon drawing and exact check-mark command counts
     function _run_single_item_menu!(icon::IconKind, checkable::Bool, checked::Bool)
         inp_i = InputState()
@@ -922,6 +946,87 @@ end
             run_lg140!(ui_lg, list_lg)
         end
         @test (@allocated run_lg140!(ui_lg, list_lg)) == 0
+
+        # CR5 Note 3: Prove initial capacity (64 / 256) on the FIRST frame exceeding
+        # the old caps (32 / 128) after small-menu warmup: 0 B/frame and no resize!
+        inp_cap = InputState()
+        ui_cap = UIContext(atlas, inp_cap)
+        list_cap = DrawList(8192)
+        init_lvl_cap = length(ui_cap.overlays.menu_stack[1].labels)
+        init_str_cap = length(ui_cap.overlays.strings)
+        @test init_lvl_cap == 64
+        @test init_str_cap == 256
+
+        m_cap1 = widget_id("cap_m1")
+        ids_cap50 = [widget_id("cap_it", widget_id(Int32(i))) for i in 1:50]
+        labels_cap50 = ["Cap Item $(lpad(i, 2, '0'))" for i in 1:50]
+        run_cap_n! = (u, l, n::Int) -> begin
+            reset!(l)
+            begin_frame!(u, vp, 0.016f0)
+            begin_menu_bar!(u)
+            if begin_menu!(u, m_cap1, "Cap1"; width = 220.0f0)
+                @inbounds for i in 1:n
+                    ui_menu_item!(u, ids_cap50[i], labels_cap50[i])
+                end
+                end_menu!(u)
+            end
+            end_menu_bar!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        run_cap_n!(ui_cap, list_cap, 4)
+        ui_cap.overlays.menu_bar_open_id = Strata._scoped_id(ui_cap, m_cap1)
+        run_cap_n!(ui_cap, list_cap, 4)
+        run_cap_n!(ui_cap, list_cap, 4)
+        # First frame with 40 items (> old cap 32, <= 64): must not allocate or resize
+        @test (@allocated run_cap_n!(ui_cap, list_cap, 40)) == 0
+        @test length(ui_cap.overlays.menu_stack[1].labels) == init_lvl_cap
+
+        # 3-level chain: 50 strings per level = 150 total strings (> old str_cap 128, <= 256)
+        m_cap2 = widget_id("cap_m2")
+        sub_cap1 = widget_id("cap_sub1")
+        sub_cap2 = widget_id("cap_sub2")
+        ids_s1 = [widget_id("cap_s1", widget_id(Int32(i))) for i in 1:50]
+        ids_s2 = [widget_id("cap_s2", widget_id(Int32(i))) for i in 1:50]
+        ids_s3 = [widget_id("cap_s3", widget_id(Int32(i))) for i in 1:50]
+        run_cap_chain! = (u, l, per_lvl::Int) -> begin
+            reset!(l)
+            begin_frame!(u, vp, 0.016f0)
+            begin_menu_bar!(u)
+            if begin_menu!(u, m_cap2, "CapChain"; width = 220.0f0)
+                @inbounds for i in 1:(per_lvl - 1)
+                    ui_menu_item!(u, ids_s1[i], labels_cap50[i])
+                end
+                if begin_submenu!(u, sub_cap1, "Sub1")
+                    @inbounds for i in 1:(per_lvl - 1)
+                        ui_menu_item!(u, ids_s2[i], labels_cap50[i])
+                    end
+                    if begin_submenu!(u, sub_cap2, "Sub2")
+                        @inbounds for i in 1:per_lvl
+                            ui_menu_item!(u, ids_s3[i], labels_cap50[i])
+                        end
+                        end_submenu!(u)
+                    end
+                    end_submenu!(u)
+                end
+                end_menu!(u)
+            end
+            end_menu_bar!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        run_cap_chain!(ui_cap, list_cap, 2)
+        ui_cap.overlays.menu_bar_open_id = Strata._scoped_id(ui_cap, m_cap2)
+        ui_cap.overlays.bar_chain.open_sub_ids[1] = Strata._scoped_id(ui_cap, sub_cap1)
+        ui_cap.overlays.bar_chain.open_sub_ids[2] = Strata._scoped_id(ui_cap, sub_cap2)
+        run_cap_chain!(ui_cap, list_cap, 2)
+        run_cap_chain!(ui_cap, list_cap, 2)
+        # First frame with 150 total strings (> old str_cap 128, <= 256): 0 B and no resize
+        @test (@allocated run_cap_chain!(ui_cap, list_cap, 50)) == 0
+        @test length(ui_cap.overlays.strings) == init_str_cap
+        for d in 1:3
+            @test length(ui_cap.overlays.menu_stack[d].labels) == init_lvl_cap
+        end
     end
 
     # 3e. Disabled and hovered rich-item colors (Note 5)
@@ -1052,6 +1157,32 @@ end
         inp_ti.last_key = KEY_RIGHT
         run_ti!()
         @test tb_ti.cursor == Int32(3)
+
+        # CR5 Note 1: Right-click OUTSIDE text input (opens NO menu) + KEY_LEFT/KEY_RIGHT
+        # in the SAME frame still moves caret; right-click ON text input + KEY_LEFT blocks it
+        inp_ti.mouse_x = tr.x + tr.w + 50.0f0; inp_ti.mouse_y = tr.y + tr.h + 50.0f0
+        inp_ti.mouse_right_clicked = true
+        inp_ti.last_key = KEY_LEFT
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test !ui_ti.overlays.ctx_menu_emitted
+        @test tb_ti.cursor == Int32(2)
+
+        inp_ti.mouse_x = tr.x + tr.w + 50.0f0; inp_ti.mouse_y = tr.y + tr.h + 50.0f0
+        inp_ti.mouse_right_clicked = true
+        inp_ti.last_key = KEY_RIGHT
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test !ui_ti.overlays.ctx_menu_emitted
+        @test tb_ti.cursor == Int32(3)
+
+        inp_ti.mouse_x = tr.x + 10.0f0; inp_ti.mouse_y = tr.y + 10.0f0
+        inp_ti.mouse_right_clicked = true
+        inp_ti.last_key = KEY_LEFT
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test ui_ti.overlays.ctx_menu_emitted
+        @test tb_ti.cursor == Int32(3)
     end
 
     # 4. Zero dynamic dispatch audit for new/updated menu APIs
@@ -1067,4 +1198,6 @@ end
     assert_zero_dynamic_dispatch(Strata._menu_finalize_level_kb!, (UIContext, Strata.MenuLevel, Int32, Int32))
     assert_zero_dynamic_dispatch(Strata._menu_click_in_padding, (Strata.MenuChainState, Strata.MenuLevel, Int32, UIContext))
     assert_zero_dynamic_dispatch(Strata._emit_overlay_rich_row!, (DrawList, SDFFontAtlas, Theme, Rect, Float32, Float32, String, String, Strata.MenuItemMeta, Bool, Bool))
+    assert_zero_dynamic_dispatch(Strata._overlay_record_ctx_target!, (Strata.OverlayQueue, WidgetID))
+    assert_zero_dynamic_dispatch(Strata._overlay_hits_ctx_target, (UIContext, Vec2))
 end

@@ -1314,6 +1314,7 @@ function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
     ui.disabled_depth > Int32(0) && return false
     sid = _scoped_id(ui, id)
     tsid = _scoped_id(ui, target_id)
+    _overlay_record_ctx_target!(ui.overlays, tsid)
     target_r = widget_rect(ui, tsid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)

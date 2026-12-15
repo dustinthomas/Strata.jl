@@ -58,6 +58,7 @@ end
 const MENU_MAX_SUBMENU_DEPTH = Int32(4)
 const MENU_STACK_CAP = Int32(5)
 const MENU_LEVEL_INIT_CAP = 64
+const CTX_TARGET_INIT_CAP = 32
 const SUBMENU_HOVER_DELAY_S = 0.12f0
 
 const MENU_ITEM_FLAG_SEPARATOR = 0x01
@@ -174,6 +175,10 @@ mutable struct OverlayQueue
     ctx_menu_emitted::Bool
     ctx_menu_prev_active::Bool
     menu_keys_captured::Bool
+    ctx_target_ids::Vector{WidgetID}
+    ctx_target_count::Int32
+    prev_ctx_target_ids::Vector{WidgetID}
+    prev_ctx_target_count::Int32
 end
 
 function OverlayQueue(cap::Int = 64, str_cap::Int = 256)
@@ -194,8 +199,21 @@ function OverlayQueue(cap::Int = 64, str_cap::Int = 256)
         Int32(0), Int32(0), Int32(0), Int32(0),
         WIDGET_ID_NONE, WIDGET_ID_NONE,
         mstack, Int32(0), false,
-        MenuChainState(), MenuChainState(), false, false, false
+        MenuChainState(), MenuChainState(), false, false, false,
+        fill(WIDGET_ID_NONE, CTX_TARGET_INIT_CAP), Int32(0),
+        fill(WIDGET_ID_NONE, CTX_TARGET_INIT_CAP), Int32(0)
     )
+end
+
+function _overlay_record_ctx_target!(q::OverlayQueue, tsid::WidgetID)::Nothing
+    tsid == WIDGET_ID_NONE && return nothing
+    idx = Int(q.ctx_target_count) + 1
+    if idx > length(q.ctx_target_ids)
+        resize!(q.ctx_target_ids, max(idx, length(q.ctx_target_ids) * 2))
+    end
+    @inbounds q.ctx_target_ids[idx] = tsid
+    q.ctx_target_count = Int32(idx)
+    return nothing
 end
 
 @inline _active_menu_chain(q::OverlayQueue)::MenuChainState =
@@ -271,6 +289,7 @@ function overlay_begin_frame!(q::OverlayQueue, mp::Vec2)::Nothing
                            _menu_open_sub_count(q.bar_chain) > Int32(0) ||
                            _menu_open_sub_count(q.ctx_chain) > Int32(0)
     q.ctx_menu_emitted = false
+    q.ctx_target_count = Int32(0)
     return nothing
 end
 
@@ -288,6 +307,14 @@ function overlay_end_frame_sync!(q::OverlayQueue)::Nothing
         q.prev_items[i] = q.items[i]
     end
     q.prev_count = q.count
+    tc = Int(q.ctx_target_count)
+    if tc > length(q.prev_ctx_target_ids)
+        resize!(q.prev_ctx_target_ids, max(tc, length(q.prev_ctx_target_ids) * 2))
+    end
+    @inbounds for i in 1:tc
+        q.prev_ctx_target_ids[i] = q.ctx_target_ids[i]
+    end
+    q.prev_ctx_target_count = q.ctx_target_count
     return nothing
 end
 

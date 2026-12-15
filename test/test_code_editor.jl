@@ -869,6 +869,30 @@ end
         @test cb_ctx.cursor == Int32(5)
         @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
         @test ui_ctx.overlays.ctx_menu_emitted
+
+        # CR5 Note 1: Right-click OUTSIDE editor (opens NO menu) + KEY_DOWN/KEY_RETURN
+        # in the SAME frame must still reach the focused editor
+        inp_ctx.last_key = KEY_ESCAPE
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+
+        inp_ctx.mouse_x = er.x + er.w + 20.0f0; inp_ctx.mouse_y = er.y + er.h + 20.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+        @test cb_ctx.cursor > Int32(5)
+
+        cb_ctx.cursor = Int32(5)
+        inp_ctx.mouse_x = er.x + er.w + 20.0f0; inp_ctx.mouse_y = er.y + er.h + 20.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_RETURN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+        @test code_buffer_string(cb_ctx) == "line1\n\nline2\nline3"
     end
 
     if @isdefined(assert_zero_dynamic_dispatch)

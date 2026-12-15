@@ -368,6 +368,26 @@ end
         sb_inp.last_key = KEY_UP
         sb_val = _sb_with_ctx!(sb_val)
         @test sb_val == v_before + 1.0
+
+        # CR5 Note 1: Right-click OUTSIDE context target (opens NO menu) + KEY_UP or wheel_y
+        # in the SAME frame must NOT be dropped by spinbox
+        reset_frame_input!(sb_inp)
+        sb_inp.mouse_x = 500.0f0; sb_inp.mouse_y = 350.0f0
+        sb_inp.mouse_right_clicked = true
+        sb_inp.last_key = KEY_UP
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test !sb_ui.overlays.ctx_menu_emitted
+        @test sb_val == v_before + 2.0
+
+        sb_r_ctx = widget_rect(sb_ui, sb_id)
+        sb_inp.mouse_x = sb_r_ctx.x + 12.0f0; sb_inp.mouse_y = sb_r_ctx.y + sb_r_ctx.h * 0.5f0
+        sb_inp.mouse_right_clicked = true
+        sb_inp.wheel_y = 1.0f0
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test !sb_ui.overlays.ctx_menu_emitted
+        @test sb_val == v_before + 3.0
     end
 
     @testset "P1-B: ui_icon_button! variant & control_size (0 B)" begin

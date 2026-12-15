@@ -397,6 +397,24 @@ end
         inp_cb.last_key = KEY_RETURN
         _run_cb_ctx!()
         @test cb_sel[] == Int32(2)
+
+        # CR5 Note 1: Right-click OUTSIDE context target (opens NO menu) + KEY_RETURN
+        # in the SAME frame still reaches focused combobox
+        reset_frame_input!(inp_cb)
+        inp_cb.mouse_x = cbr.x + 10.0f0; inp_cb.mouse_y = cbr.y + 10.0f0; inp_cb.mouse_clicked = true
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        input_push_text!(inp_cb, "Al")
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        @test cb_st.is_open && cb_st.match_count == Int32(1)
+        inp_cb.mouse_x = 500.0f0; inp_cb.mouse_y = 350.0f0
+        inp_cb.mouse_right_clicked = true
+        inp_cb.last_key = KEY_RETURN
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        @test !ui_cb.overlays.ctx_menu_emitted
+        @test cb_sel[] == Int32(1)
     end
 
     if @isdefined(assert_zero_dynamic_dispatch)

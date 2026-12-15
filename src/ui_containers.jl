@@ -321,6 +321,18 @@ end
     return (isfinite(t) ? t : 0.0) + Float64(dt)
 end
 
+function _overlay_hits_ctx_target(ui::UIContext, mp::Vec2)::Bool
+    q = ui.overlays
+    n = Int(q.prev_ctx_target_count)
+    @inbounds for i in 1:n
+        r = widget_rect(ui, q.prev_ctx_target_ids[i])
+        if r.w > 0.0f0 && hit_test(r, mp)
+            return true
+        end
+    end
+    return false
+end
+
 """
     begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)
 
@@ -355,8 +367,9 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     if !ui.input.mouse_down
         ui.active_id = WIDGET_ID_NONE
     end
-    overlay_begin_frame!(ui.overlays, Vec2(ui.input.mouse_x, ui.input.mouse_y))
-    if !ui.overlays.modal_active && ui.input.mouse_right_clicked
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    overlay_begin_frame!(ui.overlays, mp)
+    if !ui.overlays.modal_active && ui.input.mouse_right_clicked && _overlay_hits_ctx_target(ui, mp)
         ui.overlays.menu_keys_captured = true
         ui.overlays.ctx_menu_prev_active = true
     end
