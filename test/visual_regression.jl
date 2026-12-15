@@ -157,7 +157,16 @@ end
 const TEXT_ALIGN_GOLDEN_PATH = joinpath(@__DIR__, "golden", "text_align_v1.txt")
 
 let
-    ta_atlas = load_sdf_font(default_system_font_path(); base_px = 36, atlas_size = 1024)
+    # Pin the bundled fonts (no system-font lookup, no disk cache) so the golden
+    # is identical on Linux, Windows and macOS; system fonts differ per OS.
+    ta_font_dir = joinpath(@__DIR__, "..", "assets", "fonts")
+    ta_atlas = load_sdf_font(
+        normpath(joinpath(ta_font_dir, "DejaVuSans.ttf"));
+        base_px = 36, atlas_size = 1024,
+        mono_path = normpath(joinpath(ta_font_dir, "DejaVuSansMono.ttf")),
+        bold_path = normpath(joinpath(ta_font_dir, "DejaVuSans.ttf")),
+        use_cache = false,
+    )
     ta_ui = UIContext(ta_atlas, InputState())
     ta_list = DrawList(2048)
     ta_fb = Framebuffer(GOLDEN_W, GOLDEN_H)
