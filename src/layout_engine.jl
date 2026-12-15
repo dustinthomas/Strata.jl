@@ -1399,7 +1399,7 @@ function _place_vstack_in!(nodes::Vector{LayoutNode}, n::LayoutNode, inner::Rect
         else
             ch = cn.weight > 0.0f0 ? max(cn.weight * flex_unit, 0.0f0) : cn.meas_h
             exp_w = ((cn._pad & NODE_PAD_EXPLICIT_W) != 0x00) || cn.kind == NODE_BADGE || cn.kind == NODE_CHIP
-            al = (n.align == ALIGN_STRETCH && (cn.kind == NODE_BADGE || cn.kind == NODE_CHIP)) ? ALIGN_START : n.align
+            al = (n.align == ALIGN_STRETCH && exp_w) ? ALIGN_START : n.align
             cx, cw = _align_cross(inner.x, inner.w, cn.meas_w, al)
             nodes[c] = _with_rect(cn, Rect(cx, y, cw, ch))
             y += ch + n.gap
