@@ -1128,7 +1128,7 @@ function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, a
         end
         lvl.kb_idx = first_nav
         first_nav > Int32(0) && (lvl.hovered = first_nav)
-    elseif depth == active_kb_depth && !ch.key_consumed
+    elseif depth == active_kb_depth && !ch.key_consumed && !_menu_bar_kb_blocked(q)
         k = ui.input.last_key
         if k == KEY_DOWN
             cur = clamp(Int(lvl.kb_idx), 0, cnt)
@@ -1323,7 +1323,7 @@ function ui_menu_item!(ui::UIContext, id::WidgetID, label::String;
 
     active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
     if !clicked && q.menu_depth == active_kb_depth && lvl.kb_idx == idx &&
-       !ch.key_consumed && ui.input.last_key == KEY_RETURN
+       !ch.key_consumed && !_menu_bar_kb_blocked(q) && ui.input.last_key == KEY_RETURN
         clicked = true
         ch.key_consumed = true
     end
@@ -1438,7 +1438,7 @@ function begin_submenu!(ui::UIContext, id::WidgetID, label::String;
 
     active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
     if parent_depth == active_kb_depth && lvl.kb_idx == idx && !ch.key_consumed &&
-       (ui.input.last_key == KEY_RIGHT || ui.input.last_key == KEY_RETURN)
+       !_menu_bar_kb_blocked(q) && (ui.input.last_key == KEY_RIGHT || ui.input.last_key == KEY_RETURN)
         @inbounds ch.open_sub_ids[sd] = sid
         _menu_clear_submenus_from!(ch, sub_depth + Int32(1))
         ch.key_consumed = true

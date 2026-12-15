@@ -171,6 +171,7 @@ mutable struct OverlayQueue
     bar_chain::MenuChainState
     ctx_chain::MenuChainState
     ctx_menu_emitted::Bool
+    ctx_menu_prev_active::Bool
     menu_keys_captured::Bool
 end
 
@@ -192,12 +193,15 @@ function OverlayQueue(cap::Int = 32, str_cap::Int = 128)
         Int32(0), Int32(0), Int32(0), Int32(0),
         WIDGET_ID_NONE, WIDGET_ID_NONE,
         mstack, Int32(0), false,
-        MenuChainState(), MenuChainState(), false, false
+        MenuChainState(), MenuChainState(), false, false, false
     )
 end
 
 @inline _active_menu_chain(q::OverlayQueue)::MenuChainState =
     q.menu_is_context ? q.ctx_chain : q.bar_chain
+
+@inline _menu_bar_kb_blocked(q::OverlayQueue)::Bool =
+    !q.menu_is_context && q.ctx_menu_prev_active
 
 @inline function _menu_chain_begin_frame!(ch::MenuChainState)::Nothing
     ch.sub_touched_this_frame = false
@@ -257,6 +261,7 @@ function overlay_begin_frame!(q::OverlayQueue, mp::Vec2)::Nothing
     q.menu_depth = Int32(0)
     _menu_chain_begin_frame!(q.bar_chain)
     _menu_chain_begin_frame!(q.ctx_chain)
+    q.ctx_menu_prev_active = q.ctx_menu_emitted
     q.menu_keys_captured = q.ctx_menu_emitted ||
                            _menu_open_sub_count(q.bar_chain) > Int32(0) ||
                            _menu_open_sub_count(q.ctx_chain) > Int32(0)

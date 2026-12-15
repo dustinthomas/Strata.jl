@@ -545,13 +545,17 @@ end
     dc_tgt = widget_id("dual_ctx_tgt")
     dc_menu = widget_id("dual_ctx_m")
     dc_sub = widget_id("dual_ctx_sub")
+    bar_r1_clicked = Ref(false)
+    bar_r2_clicked = Ref(false)
+    ctx_leaf_clicked = Ref(false)
     function run_dual!(u::UIContext, l::DrawList, dt::Float32 = 0.016f0)
         reset!(l)
         begin_frame!(u, vp, dt)
         begin_menu_bar!(u)
         if begin_menu!(u, dm_file, "File"; width = 160.0f0)
             if begin_submenu!(u, dm_sub, "Recent"; width = 150.0f0)
-                ui_menu_item!(u, widget_id("dual_r1"), "R1")
+                ui_menu_item!(u, widget_id("dual_r1"), "R1") && (bar_r1_clicked[] = true)
+                ui_menu_item!(u, widget_id("dual_r2"), "R2") && (bar_r2_clicked[] = true)
                 end_submenu!(u)
             end
             end_menu!(u)
@@ -561,6 +565,7 @@ end
         ui_button!(u, dc_tgt, "CtxTarget"; min_w = 100.0f0, height = 32.0f0)
         end_container!(u)
         if begin_context_menu!(u, dc_menu, dc_tgt; width = 160.0f0)
+            ui_menu_item!(u, widget_id("dual_c0"), "CtxLeaf") && (ctx_leaf_clicked[] = true)
             if begin_submenu!(u, dc_sub, "CtxSub"; width = 150.0f0)
                 ui_menu_item!(u, widget_id("dual_c1"), "C1")
                 end_submenu!(u)
@@ -597,6 +602,25 @@ end
     @test ui_dual.overlays.ctx_chain.open_sub_ids[1] == WIDGET_ID_NONE
     @test ui_dual.overlays.ctx_chain.sub_close_s == 0.0f0
     @test (@allocated run_dual!(ui_dual, list_dual, 0.016f0)) == 0
+    # CR2 Blocker: when both menus are open, KEY_DOWN and KEY_RETURN target ONLY the topmost context menu
+    bar_sub_sid = Strata._scoped_id(ui_dual, dm_sub)
+    bar_sub_drop_id = Strata._scoped_id(ui_dual, widget_id(Int32(78), bar_sub_sid))
+    bar_sub_slot = Strata.state_find_slot(ui_dual.store, bar_sub_drop_id)
+    @test bar_sub_slot > Int32(0)
+    @test Int32(round(ui_dual.store.entries[bar_sub_slot].drag_offset)) == Int32(1)
+    inp_dual.last_key = KEY_DOWN
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test Int32(round(ui_dual.store.entries[bar_sub_slot].drag_offset)) == Int32(1)
+    @test ui_dual.overlays.items[ui_dual.overlays.count].kind == OVERLAY_DROPDOWN
+    @test ui_dual.overlays.items[ui_dual.overlays.count].hovered == Int32(1)
+    inp_dual.last_key = KEY_RETURN
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test ctx_leaf_clicked[] == true
+    @test !bar_r1_clicked[] && !bar_r2_clicked[]
+    @test ui_dual.overlays.menu_bar_open_id == Strata._scoped_id(ui_dual, dm_file)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 2
 
     # 3c. Blocker 4: Icon drawing and exact check-mark command counts
     function _run_single_item_menu!(icon::IconKind, checkable::Bool, checked::Bool)

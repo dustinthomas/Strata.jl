@@ -195,7 +195,7 @@ function end_menu_bar!(ui::UIContext)::Nothing
     q = ui.overlays
     ch = q.bar_chain
     if q.menu_bar_open_id != WIDGET_ID_NONE
-        if ui.input.last_key == KEY_ESCAPE && !ch.esc_consumed
+        if ui.input.last_key == KEY_ESCAPE && !ch.esc_consumed && !q.ctx_menu_prev_active
             q.menu_bar_open_id = WIDGET_ID_NONE
             ui.input.quit = false
             _menu_clear_submenus!(ch)
@@ -255,7 +255,7 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
     if ch.sub_opened_by_kb && (abs(mp.x - ch.last_menu_mouse_x) > 1.0f0 || abs(mp.y - ch.last_menu_mouse_y) > 1.0f0)
         ch.sub_opened_by_kb = false
     end
-    if ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(ch) == Int32(0)
+    if !q.ctx_menu_prev_active && ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(ch) == Int32(0)
         q.menu_bar_open_id = WIDGET_ID_NONE
         ch.esc_consumed = true
         ui.input.quit = false
