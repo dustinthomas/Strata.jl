@@ -171,7 +171,7 @@ using Strata
         :ControlVariant, :VARIANT_PRIMARY, :VARIANT_SECONDARY, :VARIANT_OUTLINE,
         :VARIANT_GHOST, :VARIANT_DESTRUCTIVE, :VARIANT_SUBTLE, :VARIANT_GLASS,
         :ControlSize, :SIZE_XS, :SIZE_SM, :SIZE_MD, :SIZE_LG,
-        :ThemeTokens, :theme_tokens, :with_tokens, :set_tokens!, :elevation_shadow,
+        :ThemeTokens, :theme_tokens, :with_tokens, :set_tokens!, :elevation_shadow, :load_theme_ini_tokens,
         :ElevationLevel, :ELEV_NONE, :ELEV_SM, :ELEV_MD, :ELEV_LG,
         :starship_theme, :theme_from_seed, :wcag_contrast_ratio, :push_theme!, :with_style!, Symbol("@with_style"),
         :ICON_NONE,
