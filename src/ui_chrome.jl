@@ -193,15 +193,16 @@ Close the open [`begin_menu_bar!`](@ref) container (`0 B` allocation).
 function end_menu_bar!(ui::UIContext)::Nothing
     _pop_parent!(ui.layout)
     q = ui.overlays
+    ch = q.bar_chain
     if q.menu_bar_open_id != WIDGET_ID_NONE
-        if ui.input.last_key == KEY_ESCAPE && !q.menu_esc_consumed
+        if ui.input.last_key == KEY_ESCAPE && !ch.esc_consumed
             q.menu_bar_open_id = WIDGET_ID_NONE
             ui.input.quit = false
-            _menu_clear_submenus!(q)
+            _menu_clear_submenus!(ch)
         elseif ui.input.mouse_clicked && q.menu_bar_hovered_id == WIDGET_ID_NONE &&
                !_menu_chain_contains_id(q, q.pointer_hit_id)
             q.menu_bar_open_id = WIDGET_ID_NONE
-            _menu_clear_submenus!(q)
+            _menu_clear_submenus!(ch)
         end
     end
     return nothing
@@ -220,15 +221,16 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = !ui.overlays.modal_active && prev.w > 0.0f0 && hit_test(prev, mp)
     q = ui.overlays
+    ch = q.bar_chain
     if hov
         q.menu_bar_hovered_id = sid
         if ui.input.mouse_clicked
             old = q.menu_bar_open_id
             q.menu_bar_open_id = (old == sid) ? WIDGET_ID_NONE : sid
-            old != q.menu_bar_open_id && _menu_clear_submenus!(q)
+            old != q.menu_bar_open_id && _menu_clear_submenus!(ch)
         elseif q.menu_bar_open_id != WIDGET_ID_NONE && q.menu_bar_open_id != sid
             q.menu_bar_open_id = sid
-            _menu_clear_submenus!(q)
+            _menu_clear_submenus!(ch)
         end
     end
 
@@ -250,22 +252,23 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
     ))
 
     is_open || return false
-    if q.sub_opened_by_kb && (abs(mp.x - q.last_menu_mouse_x) > 1.0f0 || abs(mp.y - q.last_menu_mouse_y) > 1.0f0)
-        q.sub_opened_by_kb = false
+    if ch.sub_opened_by_kb && (abs(mp.x - ch.last_menu_mouse_x) > 1.0f0 || abs(mp.y - ch.last_menu_mouse_y) > 1.0f0)
+        ch.sub_opened_by_kb = false
     end
-    if ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(q) == Int32(0)
+    if ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(ch) == Int32(0)
         q.menu_bar_open_id = WIDGET_ID_NONE
-        q.menu_esc_consumed = true
+        ch.esc_consumed = true
         ui.input.quit = false
-        _menu_clear_submenus!(q)
+        _menu_clear_submenus!(ch)
         return false
     end
+    _menu_reset_stack_emit!(q)
     drop_id = _scoped_id(ui, widget_id(Int32(77), sid))
     drop_slot = state_get_or_insert!(ui.store, drop_id, ui.frame_index)
     de = drop_slot > Int32(0) ? (@inbounds ui.store.entries[drop_slot]) : _empty_widget_entry()
     kb_idx = Int32(round(de.drag_offset))
     drop_r = de.last_rect
-    q.open_sub_rects[1] = drop_r
+    ch.open_sub_rects[1] = drop_r
     lvl = @inbounds q.menu_stack[1]
     _menu_level_reset!(lvl, sid, drop_id, prev.x, prev.y + prev.h + 2.0f0, prev.x, width, drop_r, kb_idx)
     lvl.kb_want_first = false
@@ -289,28 +292,30 @@ Close an open [`begin_menu!`](@ref) popup (`0 B` allocation).
 """
 function end_menu!(ui::UIContext)::Nothing
     q = ui.overlays
+    ch = q.bar_chain
     if q.menu_depth > Int32(1)
         q.menu_depth = Int32(0)
+        _menu_reset_stack_emit!(q)
         error("end_menu! called with unclosed submenu(s)")
     end
     if q.menu_depth == Int32(1)
         lvl = @inbounds q.menu_stack[1]
-        if _menu_open_sub_count(q) > Int32(0) && !q.sub_touched_this_frame && !q.sub_opened_by_kb && !q.menu_chain_closed_this_frame
-            q.sub_close_s += ui.dt
+        if _menu_open_sub_count(ch) > Int32(0) && !ch.sub_touched_this_frame && !ch.sub_opened_by_kb && !ch.chain_closed_this_frame
+            ch.sub_close_s += ui.dt
             ui.animating = true
-            if q.sub_close_s >= SUBMENU_HOVER_DELAY_S
+            if ch.sub_close_s >= SUBMENU_HOVER_DELAY_S
                 mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
-                hit_lvl = _menu_chain_hit_level(q, mp)
+                hit_lvl = _menu_chain_hit_level(ch, mp)
                 close_from = hit_lvl >= Int32(1) ? hit_lvl : Int32(1)
-                _menu_clear_submenus_from!(q, close_from)
+                _menu_clear_submenus_from!(ch, close_from)
                 @inbounds for k in (Int(close_from) + 1):Int(MENU_STACK_CAP)
                     q.menu_stack[k].emit_ready = false
                 end
             end
         end
 
-        if !q.menu_chain_closed_this_frame && q.menu_bar_open_id == lvl.id && lvl.item_count > Int32(0)
-            active_kb_depth = Int32(1) + _menu_open_sub_count(q)
+        if !ch.chain_closed_this_frame && q.menu_bar_open_id == lvl.id && lvl.item_count > Int32(0)
+            active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
             _menu_finalize_level_kb!(ui, lvl, Int32(1), active_kb_depth)
             menu_h = lvl.total_h + 8.0f0
             menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
@@ -322,11 +327,12 @@ function end_menu!(ui::UIContext)::Nothing
             lvl.final_rect = menu_r
             lvl.emit_ready = true
             state_update_rect!(ui.store, lvl.drop_id, menu_r, ui.frame_index)
-            @inbounds q.open_sub_rects[1] = menu_r
+            @inbounds ch.open_sub_rects[1] = menu_r
             _menu_flush_chain!(q, false, ui.viewport, ui.theme.font_sm,
                                ui.tokens.surface_elevated, ui.theme.border_focus)
         end
     end
+    _menu_reset_stack_emit!(q)
     q.menu_depth = Int32(0)
     q.ctx_menu_id = WIDGET_ID_NONE
     q.ctx_menu_item_count = Int32(0)

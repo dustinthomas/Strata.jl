@@ -105,6 +105,31 @@ function MenuLevel(cap::Int = 32)
     )
 end
 
+mutable struct MenuChainState
+    open_sub_ids::Vector{WidgetID}
+    open_sub_rects::Vector{Rect}
+    sub_hover_cand_id::WidgetID
+    sub_hover_cand_depth::Int32
+    sub_hover_s::Float32
+    sub_close_s::Float32
+    sub_opened_by_kb::Bool
+    last_menu_mouse_x::Float32
+    last_menu_mouse_y::Float32
+    sub_touched_this_frame::Bool
+    chain_closed_this_frame::Bool
+    key_consumed::Bool
+    esc_consumed::Bool
+end
+
+function MenuChainState()
+    return MenuChainState(
+        fill(WIDGET_ID_NONE, Int(MENU_MAX_SUBMENU_DEPTH)),
+        fill(Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), Int(MENU_STACK_CAP)),
+        WIDGET_ID_NONE, Int32(0), 0.0f0, 0.0f0, false,
+        0.0f0, 0.0f0, false, false, false, false
+    )
+end
+
 """
     OverlayQueue(cap::Int = 32, str_cap::Int = 128)
 
@@ -143,19 +168,10 @@ mutable struct OverlayQueue
     menu_stack::Vector{MenuLevel}
     menu_depth::Int32
     menu_is_context::Bool
-    menu_chain_closed_this_frame::Bool
-    menu_key_consumed::Bool
-    menu_esc_consumed::Bool
-    open_sub_ids::Vector{WidgetID}
-    open_sub_rects::Vector{Rect}
-    sub_hover_cand_id::WidgetID
-    sub_hover_cand_depth::Int32
-    sub_hover_s::Float32
-    sub_close_s::Float32
-    sub_opened_by_kb::Bool
-    last_menu_mouse_x::Float32
-    last_menu_mouse_y::Float32
-    sub_touched_this_frame::Bool
+    bar_chain::MenuChainState
+    ctx_chain::MenuChainState
+    ctx_menu_emitted::Bool
+    menu_keys_captured::Bool
 end
 
 function OverlayQueue(cap::Int = 32, str_cap::Int = 128)
@@ -175,12 +191,27 @@ function OverlayQueue(cap::Int = 32, str_cap::Int = 128)
         WIDGET_ID_NONE, 0.0f0, 0.0f0, 180.0f0,
         Int32(0), Int32(0), Int32(0), Int32(0),
         WIDGET_ID_NONE, WIDGET_ID_NONE,
-        mstack, Int32(0), false, false, false, false,
-        fill(WIDGET_ID_NONE, Int(MENU_MAX_SUBMENU_DEPTH)),
-        fill(Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), Int(MENU_STACK_CAP)),
-        WIDGET_ID_NONE, Int32(0), 0.0f0, 0.0f0, false,
-        0.0f0, 0.0f0, false
+        mstack, Int32(0), false,
+        MenuChainState(), MenuChainState(), false, false
     )
+end
+
+@inline _active_menu_chain(q::OverlayQueue)::MenuChainState =
+    q.menu_is_context ? q.ctx_chain : q.bar_chain
+
+@inline function _menu_chain_begin_frame!(ch::MenuChainState)::Nothing
+    ch.sub_touched_this_frame = false
+    ch.chain_closed_this_frame = false
+    ch.key_consumed = false
+    ch.esc_consumed = false
+    return nothing
+end
+
+@inline function _menu_reset_stack_emit!(q::OverlayQueue)::Nothing
+    @inbounds for d in 1:Int(MENU_STACK_CAP)
+        q.menu_stack[d].emit_ready = false
+    end
+    return nothing
 end
 
 """
@@ -224,10 +255,12 @@ function overlay_begin_frame!(q::OverlayQueue, mp::Vec2)::Nothing
     q.str_count = Int32(0)
     q.menu_bar_hovered_id = WIDGET_ID_NONE
     q.menu_depth = Int32(0)
-    q.menu_chain_closed_this_frame = false
-    q.menu_key_consumed = false
-    q.menu_esc_consumed = false
-    q.sub_touched_this_frame = false
+    _menu_chain_begin_frame!(q.bar_chain)
+    _menu_chain_begin_frame!(q.ctx_chain)
+    q.menu_keys_captured = q.ctx_menu_emitted ||
+                           _menu_open_sub_count(q.bar_chain) > Int32(0) ||
+                           _menu_open_sub_count(q.ctx_chain) > Int32(0)
+    q.ctx_menu_emitted = false
     return nothing
 end
 
@@ -409,41 +442,41 @@ end
     return _emit_layered_shadow!(list, r, radius, theme_tokens(dark_theme()), ELEV_MD)
 end
 
-function _menu_clear_submenus_from!(q::OverlayQueue, start_sub_depth::Int32)::Nothing
+function _menu_clear_submenus_from!(ch::MenuChainState, start_sub_depth::Int32)::Nothing
     sd = max(Int(start_sub_depth), 1)
     @inbounds for k in sd:Int(MENU_MAX_SUBMENU_DEPTH)
-        q.open_sub_ids[k] = WIDGET_ID_NONE
-        q.open_sub_rects[k + 1] = Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+        ch.open_sub_ids[k] = WIDGET_ID_NONE
+        ch.open_sub_rects[k + 1] = Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
     end
-    if q.sub_hover_cand_depth >= start_sub_depth
-        q.sub_hover_cand_id = WIDGET_ID_NONE
-        q.sub_hover_cand_depth = Int32(0)
-        q.sub_hover_s = 0.0f0
+    if ch.sub_hover_cand_depth >= start_sub_depth
+        ch.sub_hover_cand_id = WIDGET_ID_NONE
+        ch.sub_hover_cand_depth = Int32(0)
+        ch.sub_hover_s = 0.0f0
     end
-    q.sub_close_s = 0.0f0
+    ch.sub_close_s = 0.0f0
     return nothing
 end
 
-function _menu_clear_submenus!(q::OverlayQueue)::Nothing
-    _menu_clear_submenus_from!(q, Int32(1))
-    @inbounds q.open_sub_rects[1] = Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
-    q.sub_opened_by_kb = false
+function _menu_clear_submenus!(ch::MenuChainState)::Nothing
+    _menu_clear_submenus_from!(ch, Int32(1))
+    @inbounds ch.open_sub_rects[1] = Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    ch.sub_opened_by_kb = false
     return nothing
 end
 
-function _menu_open_sub_count(q::OverlayQueue)::Int32
+function _menu_open_sub_count(ch::MenuChainState)::Int32
     c = Int32(0)
     @inbounds for k in 1:Int(MENU_MAX_SUBMENU_DEPTH)
-        q.open_sub_ids[k] == WIDGET_ID_NONE && break
+        ch.open_sub_ids[k] == WIDGET_ID_NONE && break
         c += Int32(1)
     end
     return c
 end
 
-function _menu_chain_hit_level(q::OverlayQueue, mp::Vec2)::Int32
-    top = 1 + Int(_menu_open_sub_count(q))
+function _menu_chain_hit_level(ch::MenuChainState, mp::Vec2)::Int32
+    top = 1 + Int(_menu_open_sub_count(ch))
     @inbounds for d in top:-1:1
-        r = q.open_sub_rects[d]
+        r = ch.open_sub_rects[d]
         if r.w > 0.0f0 && hit_test(r, mp)
             return Int32(d)
         end
@@ -454,8 +487,9 @@ end
 function _menu_chain_contains_id(q::OverlayQueue, id::WidgetID)::Bool
     id == WIDGET_ID_NONE && return false
     id == q.menu_bar_open_id && return true
+    ch = q.bar_chain
     @inbounds for k in 1:Int(MENU_MAX_SUBMENU_DEPTH)
-        q.open_sub_ids[k] == id && return true
+        ch.open_sub_ids[k] == id && return true
     end
     return false
 end

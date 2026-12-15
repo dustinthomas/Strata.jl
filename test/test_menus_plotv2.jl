@@ -286,11 +286,28 @@ end
     # Disabled item never returns true, never hover-highlights, and does not close menu
     inp.mouse_x = root_r.x + 20.0f0
     inp.mouse_y = dis_y
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[1].hovered == Int32(0)
     inp.mouse_clicked = true
     run_p3a_bar!(ui, list)
     @test !dis_clicked[]
+    @test ui.overlays.items[1].hovered == Int32(0)
     @test ui.overlays.menu_bar_open_id == Strata._scoped_id(ui, m_file)
     reset_frame_input!(inp)
+
+    # Dwell reset on leave: hover 0.10s -> leave -> return for one 0.016s frame must NOT open
+    inp.mouse_x = root_r.x + 20.0f0
+    inp.mouse_y = sub1_y
+    run_p3a_bar!(ui, list, 0.016f0)
+    run_p3a_bar!(ui, list, 0.10f0)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    inp.mouse_y = chk_y
+    run_p3a_bar!(ui, list, 0.05f0)
+    @test ui.overlays.bar_chain.sub_hover_cand_id == WIDGET_ID_NONE
+    @test ui.overlays.bar_chain.sub_hover_s == 0.0f0
+    inp.mouse_y = sub1_y
+    run_p3a_bar!(ui, list, 0.016f0)
+    @test length(_overlay_dropdown_rects(ui)) == 1
 
     # Hovering submenu row before dwell does NOT open it; after dwell (>= 0.12s) opens it
     inp.mouse_x = root_r.x + 20.0f0
@@ -512,12 +529,121 @@ end
     begin_frame!(ui_bal, vp, 0.016f0)
     begin_menu_bar!(ui_bal)
     if begin_menu!(ui_bal, widget_id("bal_m"), "File")
-        ui_bal.overlays.open_sub_ids[1] = Strata._scoped_id(ui_bal, widget_id("bal_s"))
+        ui_bal.overlays.bar_chain.open_sub_ids[1] = Strata._scoped_id(ui_bal, widget_id("bal_s"))
         @test begin_submenu!(ui_bal, widget_id("bal_s"), "Sub")
         @test_throws ErrorException end_menu!(ui_bal)
     end
     end_menu_bar!(ui_bal)
     end_frame!(ui_bal, list_bal)
+
+    # 3b. Blocker 2: Menu bar submenu + context menu open together in the same frame survive 0.2s
+    inp_dual = InputState()
+    ui_dual = UIContext(atlas, inp_dual)
+    list_dual = DrawList(4096)
+    dm_file = widget_id("dual_file")
+    dm_sub = widget_id("dual_sub")
+    dc_tgt = widget_id("dual_ctx_tgt")
+    dc_menu = widget_id("dual_ctx_m")
+    dc_sub = widget_id("dual_ctx_sub")
+    function run_dual!(u::UIContext, l::DrawList, dt::Float32 = 0.016f0)
+        reset!(l)
+        begin_frame!(u, vp, dt)
+        begin_menu_bar!(u)
+        if begin_menu!(u, dm_file, "File"; width = 160.0f0)
+            if begin_submenu!(u, dm_sub, "Recent"; width = 150.0f0)
+                ui_menu_item!(u, widget_id("dual_r1"), "R1")
+                end_submenu!(u)
+            end
+            end_menu!(u)
+        end
+        end_menu_bar!(u)
+        begin_vstack!(u; padding = Edges(60.0f0, 20.0f0, 20.0f0, 20.0f0))
+        ui_button!(u, dc_tgt, "CtxTarget"; min_w = 100.0f0, height = 32.0f0)
+        end_container!(u)
+        if begin_context_menu!(u, dc_menu, dc_tgt; width = 160.0f0)
+            if begin_submenu!(u, dc_sub, "CtxSub"; width = 150.0f0)
+                ui_menu_item!(u, widget_id("dual_c1"), "C1")
+                end_submenu!(u)
+            end
+            end_context_menu!(u)
+        end
+        end_frame!(u, l)
+        return nothing
+    end
+    run_dual!(ui_dual, list_dual)
+    dfr = widget_rect(ui_dual, dm_file)
+    dtr = widget_rect(ui_dual, dc_tgt)
+    inp_dual.mouse_x = dfr.x + 10.0f0; inp_dual.mouse_y = dfr.y + 10.0f0; inp_dual.mouse_clicked = true
+    run_dual!(ui_dual, list_dual)
+    reset_frame_input!(inp_dual)
+    inp_dual.last_key = KEY_DOWN; run_dual!(ui_dual, list_dual)
+    inp_dual.last_key = KEY_RIGHT; run_dual!(ui_dual, list_dual)
+    reset_frame_input!(inp_dual)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 2 # bar root + bar submenu
+    # Open context menu while bar submenu is open
+    inp_dual.mouse_x = dtr.x + 10.0f0; inp_dual.mouse_y = dtr.y + 10.0f0; inp_dual.mouse_right_clicked = true
+    run_dual!(ui_dual, list_dual)
+    reset_frame_input!(inp_dual)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 3 # bar(2) + ctx(1)
+    # Move pointer inside bar submenu and step 0.2s total: both popups survive
+    bar_sub_r = _overlay_dropdown_rects(ui_dual)[2]
+    inp_dual.mouse_x = bar_sub_r.x + 20.0f0; inp_dual.mouse_y = bar_sub_r.y + 15.0f0
+    run_dual!(ui_dual, list_dual, 0.10f0)
+    run_dual!(ui_dual, list_dual, 0.10f0)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 3
+    @test ui_dual.overlays.menu_bar_open_id == Strata._scoped_id(ui_dual, dm_file)
+    @test ui_dual.overlays.ctx_menu_emitted == true
+    @test ui_dual.overlays.bar_chain.open_sub_ids[1] == Strata._scoped_id(ui_dual, dm_sub)
+    @test ui_dual.overlays.ctx_chain.open_sub_ids[1] == WIDGET_ID_NONE
+    @test ui_dual.overlays.ctx_chain.sub_close_s == 0.0f0
+    @test (@allocated run_dual!(ui_dual, list_dual, 0.016f0)) == 0
+
+    # 3c. Blocker 4: Icon drawing and exact check-mark command counts
+    function _run_single_item_menu!(icon::IconKind, checkable::Bool, checked::Bool)
+        inp_i = InputState()
+        ui_i = UIContext(atlas, inp_i)
+        list_i = DrawList(2048)
+        m_id = widget_id("iso_m")
+        it_id = widget_id("iso_it")
+        fn = () -> begin
+            reset!(list_i)
+            begin_frame!(ui_i, vp, 0.016f0)
+            begin_menu_bar!(ui_i)
+            if begin_menu!(ui_i, m_id, "M"; width = 180.0f0)
+                ui_menu_item!(ui_i, it_id, "Item"; icon = icon, checkable = checkable, checked = checked)
+                end_menu!(ui_i)
+            end
+            end_menu_bar!(ui_i)
+            end_frame!(ui_i, list_i)
+        end
+        fn()
+        mr = widget_rect(ui_i, m_id)
+        inp_i.mouse_x = mr.x + 10.0f0; inp_i.mouse_y = mr.y + 10.0f0; inp_i.mouse_clicked = true
+        fn()
+        reset_frame_input!(inp_i)
+        inp_i.mouse_x = 750.0f0; inp_i.mouse_y = 550.0f0 # off all rows
+        fn()
+        return list_i
+    end
+
+    ref_folder = DrawList(64)
+    draw_icon!(ref_folder, ICON_FOLDER, 0.0f0, 0.0f0, 14.0f0, ColorRGBA(0xffffffff))
+    @test ref_folder.count > Int32(0)
+    list_plain = _run_single_item_menu!(ICON_NONE, false, false)
+    list_folder = _run_single_item_menu!(ICON_FOLDER, false, false)
+    @test Int(list_folder.count) - Int(list_plain.count) == Int(ref_folder.count)
+
+    ref_check = DrawList(64)
+    draw_icon!(ref_check, ICON_CHECK, 0.0f0, 0.0f0, 14.0f0, ColorRGBA(0xffffffff))
+    @test ref_check.count > Int32(0)
+    list_chk_off = _run_single_item_menu!(ICON_NONE, true, false)
+    list_chk_on = _run_single_item_menu!(ICON_NONE, true, true)
+    line_cnt_plain = count(i -> list_plain.commands[i].kind == Strata.CMD_STROKE_LINE, 1:Int(list_plain.count))
+    line_cnt_off = count(i -> list_chk_off.commands[i].kind == Strata.CMD_STROKE_LINE, 1:Int(list_chk_off.count))
+    line_cnt_on = count(i -> list_chk_on.commands[i].kind == Strata.CMD_STROKE_LINE, 1:Int(list_chk_on.count))
+    @test line_cnt_off == line_cnt_plain
+    @test line_cnt_on - line_cnt_off == Int(ref_check.count)
+    @test Int(list_chk_on.count) - Int(list_chk_off.count) == Int(ref_check.count)
 
     # 4. Zero dynamic dispatch audit for new/updated menu APIs
     assert_zero_dynamic_dispatch(begin_submenu!, (UIContext, WidgetID, String))
