@@ -100,6 +100,7 @@ mutable struct GalleryAppState
     dd_opts::Vector{String}
     cb_opts::Vector{String}
     playground::ThemePlaygroundState
+    headless_menu_smoke::Bool
 end
 
 function GalleryAppState()
@@ -186,6 +187,7 @@ end"""
         ["Turbo Pump", "Roughing Pump", "Ion Gauge", "RGA Head"],
         ["Dark Cobalt", "Light Slate", "Compact Density", "High Contrast AAA", "Solarized"],
         ThemePlaygroundState(),
+        false,
     )
 end
 
@@ -713,11 +715,31 @@ function _gallery_overlays!(app::GalleryAppState, ui::UIContext)::Nothing
     return nothing
 end
 
+function _gallery_apply_headless_menu_smoke!(app::GalleryAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    app.headless_menu_smoke || return nothing
+    q = ui.overlays
+    ch = q.bar_chain
+    fc = metrics.frame_count
+    if fc < Int64(6)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_file"))
+        @inbounds ch.open_sub_ids[1] = Strata._scoped_id(ui, widget_id("gal_sub_recent"))
+        ch.sub_opened_by_kb = true
+    elseif fc < Int64(12)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_view"))
+        Strata._menu_clear_submenus!(ch)
+    elseif fc == Int64(12)
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        Strata._menu_clear_submenus!(ch)
+    end
+    return nothing
+end
+
 function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    _gallery_apply_headless_menu_smoke!(app, ui, metrics)
 
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
     _gallery_menu_bar!(app, ui, metrics)
