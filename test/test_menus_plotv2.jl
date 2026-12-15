@@ -674,4 +674,10 @@ end
     assert_zero_dynamic_dispatch(end_submenu!, (UIContext,))
     assert_zero_dynamic_dispatch(ui_menu_separator!, (UIContext,))
     assert_zero_dynamic_dispatch(ui_menu_item!, (UIContext, WidgetID, String))
+    assert_zero_dynamic_dispatch(Strata._menu_first_navigable, (Strata.MenuLevel, Int))
+    assert_zero_dynamic_dispatch(Strata._menu_kb_step_down!, (Strata.MenuLevel, Strata.MenuChainState, Int))
+    assert_zero_dynamic_dispatch(Strata._menu_kb_step_up!, (Strata.MenuLevel, Strata.MenuChainState, Int))
+    assert_zero_dynamic_dispatch(Strata._menu_kb_handle_key!, (UIContext, Strata.MenuLevel, Strata.MenuChainState, Int32, Int))
+    assert_zero_dynamic_dispatch(Strata._menu_kb_sync_and_store!, (UIContext, Strata.MenuLevel, Int))
+    assert_zero_dynamic_dispatch(Strata._menu_finalize_level_kb!, (UIContext, Strata.MenuLevel, Int32, Int32))
 end

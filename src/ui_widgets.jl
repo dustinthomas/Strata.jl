@@ -1108,82 +1108,71 @@ end
 # Z_POPUP Context Menus & Hover Tooltips (M3-S4)
 # ---------------------------------------------------------------------------
 
-function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, active_kb_depth::Int32)::Bool
-    q = ui.overlays
-    ch = _active_menu_chain(q)
-    cnt = Int(lvl.item_count)
-    if cnt <= 0
-        lvl.kb_want_first = false
-        return true
+function _menu_first_navigable(lvl::MenuLevel, cnt::Int)::Int32
+    @inbounds for i in 1:cnt
+        if _menu_item_navigable(lvl.meta[i])
+            return Int32(i)
+        end
     end
+    return Int32(0)
+end
 
-    if lvl.kb_want_first
-        lvl.kb_want_first = false
-        first_nav = Int32(0)
-        @inbounds for i in 1:cnt
+function _menu_kb_step_down!(lvl::MenuLevel, ch::MenuChainState, cnt::Int)::Nothing
+    cur = clamp(Int(lvl.kb_idx), 0, cnt)
+    nxt = cur
+    @inbounds for i in (cur + 1):cnt
+        if _menu_item_navigable(lvl.meta[i])
+            nxt = i
+            break
+        end
+    end
+    lvl.kb_idx = Int32(nxt)
+    nxt > 0 && (lvl.hovered = Int32(nxt))
+    ch.key_consumed = true
+    return nothing
+end
+
+function _menu_kb_step_up!(lvl::MenuLevel, ch::MenuChainState, cnt::Int)::Nothing
+    cur = Int(lvl.kb_idx)
+    prv = cur
+    if cur <= 1
+        first_nav = _menu_first_navigable(lvl, cnt)
+        first_nav > Int32(0) && (prv = Int(first_nav))
+    else
+        @inbounds for i in min(cur - 1, cnt):-1:1
             if _menu_item_navigable(lvl.meta[i])
-                first_nav = Int32(i)
+                prv = i
                 break
             end
         end
-        lvl.kb_idx = first_nav
-        first_nav > Int32(0) && (lvl.hovered = first_nav)
-    elseif depth == active_kb_depth && !ch.key_consumed && !_menu_bar_kb_blocked(q)
-        k = ui.input.last_key
-        if k == KEY_DOWN
-            cur = clamp(Int(lvl.kb_idx), 0, cnt)
-            nxt = cur
-            @inbounds for i in (cur + 1):cnt
-                if _menu_item_navigable(lvl.meta[i])
-                    nxt = i
-                    break
-                end
-            end
-            if nxt == cur && cur == 0
-                @inbounds for i in 1:cnt
-                    if _menu_item_navigable(lvl.meta[i])
-                        nxt = i
-                        break
-                    end
-                end
-            end
-            lvl.kb_idx = Int32(nxt)
-            nxt > 0 && (lvl.hovered = Int32(nxt))
-            ch.key_consumed = true
-        elseif k == KEY_UP
-            cur = Int(lvl.kb_idx)
-            prv = cur
-            if cur <= 1
-                @inbounds for i in 1:cnt
-                    if _menu_item_navigable(lvl.meta[i])
-                        prv = i
-                        break
-                    end
-                end
-            else
-                @inbounds for i in min(cur - 1, cnt):-1:1
-                    if _menu_item_navigable(lvl.meta[i])
-                        prv = i
-                        break
-                    end
-                end
-            end
-            lvl.kb_idx = Int32(prv)
-            prv > 0 && (lvl.hovered = Int32(prv))
-            ch.key_consumed = true
-        elseif k == KEY_LEFT && depth > Int32(1)
-            _menu_clear_submenus_from!(ch, depth - Int32(1))
-            ch.key_consumed = true
-            return false
-        elseif k == KEY_ESCAPE && depth > Int32(1)
-            _menu_clear_submenus_from!(ch, depth - Int32(1))
-            ch.key_consumed = true
-            ch.esc_consumed = true
-            ui.input.quit = false
-            return false
-        end
     end
+    lvl.kb_idx = Int32(prv)
+    prv > 0 && (lvl.hovered = Int32(prv))
+    ch.key_consumed = true
+    return nothing
+end
 
+function _menu_kb_handle_key!(ui::UIContext, lvl::MenuLevel, ch::MenuChainState, depth::Int32, cnt::Int)::Bool
+    k = ui.input.last_key
+    if k == KEY_DOWN
+        _menu_kb_step_down!(lvl, ch, cnt)
+    elseif k == KEY_UP
+        _menu_kb_step_up!(lvl, ch, cnt)
+    elseif k == KEY_LEFT && depth > Int32(1)
+        _menu_clear_submenus_from!(ch, depth - Int32(1))
+        ch.key_consumed = true
+        return false
+    elseif k == KEY_ESCAPE && depth > Int32(1)
+        _menu_clear_submenus_from!(ch, depth - Int32(1))
+        ch.key_consumed = true
+        ch.esc_consumed = true
+        ui.input.quit = false
+        return false
+    end
+    return true
+end
+
+function _menu_kb_sync_and_store!(ui::UIContext, lvl::MenuLevel, cnt::Int)::Nothing
     if lvl.kb_idx > Int32(cnt)
         lvl.kb_idx = Int32(cnt)
     end
@@ -1199,6 +1188,28 @@ function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, a
         de = @inbounds ui.store.entries[dslot]
         state_update_scroll!(ui.store, lvl.drop_id, de.scroll_x, de.scroll_y, Float32(lvl.kb_idx), de.flags, ui.frame_index)
     end
+    return nothing
+end
+
+function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, active_kb_depth::Int32)::Bool
+    q = ui.overlays
+    ch = _active_menu_chain(q)
+    cnt = Int(lvl.item_count)
+    if cnt <= 0
+        lvl.kb_want_first = false
+        return true
+    end
+
+    if lvl.kb_want_first
+        lvl.kb_want_first = false
+        first_nav = _menu_first_navigable(lvl, cnt)
+        lvl.kb_idx = first_nav
+        first_nav > Int32(0) && (lvl.hovered = first_nav)
+    elseif depth == active_kb_depth && !ch.key_consumed && !_menu_bar_kb_blocked(q)
+        _menu_kb_handle_key!(ui, lvl, ch, depth, cnt) || return false
+    end
+
+    _menu_kb_sync_and_store!(ui, lvl, cnt)
     return true
 end
 
