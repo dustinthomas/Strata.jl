@@ -1013,6 +1013,12 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
         return (max(n.min_w, 52.0f0 + tw + 8.0f0), max(n.min_h, 28.0f0))
     elseif k == NODE_SLIDER
+        if (n.flags & NODE_FLAG_VERTICAL) != 0x00
+            lbl = _node_str(buf, n.text_idx)
+            val_fs = max(n.font_size - 1.0f0, 10.0f0)
+            lw = ncodeunits(lbl) > 0 ? (measure_text_width(atlas, lbl, val_fs) + 8.0f0) : 0.0f0
+            return (max(n.min_w, max(44.0f0, lw)), max(n.min_h, 120.0f0))
+        end
         return (max(n.min_w, 160.0f0), max(n.min_h, 40.0f0))
     elseif k == NODE_DROPDOWN
         return (max(n.min_w, 160.0f0), max(n.min_h, 36.0f0))
@@ -1816,7 +1822,98 @@ function _emit_toggle!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     return nothing
 end
 
+const SLIDER_MAX_TICKS = Int32(101)
+
+@inline _clamp_slider_ticks(ticks::Int32)::Int32 =
+    ticks < Int32(2) ? Int32(0) : min(ticks, SLIDER_MAX_TICKS)
+
+@inline function _vslider_track_bounds(r::Rect, font_size::Float32, has_label::Bool)::Tuple{Float32, Float32}
+    val_fs = max(font_size - 1.0f0, 10.0f0)
+    top_pad = has_label ? (val_fs + 10.0f0) : 10.0f0
+    bot_pad = val_fs + 12.0f0
+    if r.h < top_pad + bot_pad + 12.0f0
+        return (r.y + 8.0f0, max(r.y + r.h - 8.0f0, r.y + 9.0f0))
+    end
+    return (r.y + top_pad, r.y + r.h - bot_pad)
+end
+
+function _emit_slider_ticks_h!(list::DrawList, x0::Float32, w::Float32, y0::Float32, y1::Float32, nticks::Int32, col::ColorRGBA)::Nothing
+    nt = Int(nticks)
+    nt < 2 && return nothing
+    denom = Float32(nt - 1)
+    for i in 0:(nt - 1)
+        tx = x0 + w * (Float32(i) / denom)
+        draw!(list, Line(tx, y0, tx, y1), Stroke(col, 1.0f0))
+    end
+    return nothing
+end
+
+function _emit_slider_ticks_v!(list::DrawList, x0::Float32, x1::Float32, y_top::Float32, y_bot::Float32, nticks::Int32, col::ColorRGBA)::Nothing
+    nt = Int(nticks)
+    nt < 2 && return nothing
+    denom = Float32(nt - 1)
+    len = y_bot - y_top
+    for i in 0:(nt - 1)
+        ty = y_bot - len * (Float32(i) / denom)
+        draw!(list, Line(x0, ty, x1, ty), Stroke(col, 1.0f0))
+    end
+    return nothing
+end
+
+function _emit_slider_vertical!(list::DrawList, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    r = n.rect
+    (r.w <= 4.0f0 || r.h <= 8.0f0) && return nothing
+    dis = _node_disabled(n)
+    hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
+    foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    raw_frac = clamp(n.value, 0.0f0, 1.0f0)
+    frac = isnan(raw_frac) ? 0.0f0 : raw_frac
+    val_fs = max(n.font_size - 1.0f0, 10.0f0)
+    vcol = _dim_disabled(theme.text, dis)
+    has_lbl = ncodeunits(label) > 0
+    if has_lbl
+        lw = measure_text_width(atlas, label, val_fs)
+        lx = r.x + max((r.w - lw) * 0.5f0, 0.0f0)
+        draw_sdf_text!(list, atlas, lx, r.y + 1.0f0, label, val_fs, _dim_disabled(theme.text_muted, dis))
+    end
+    ry = r.y + r.h - val_fs - 2.0f0
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        if !isfinite(n.aux)
+            lbl = _nonfinite_label(n.aux)
+            lw = measure_text_width(atlas, lbl, val_fs)
+            draw_sdf_text!(list, atlas, r.x + max((r.w - lw) * 0.5f0, 0.0f0), ry, lbl, val_fs, vcol)
+        else
+            r64 = clamp(round(Float64(n.aux)), Float64(typemin(Int32)), Float64(typemax(Int32)))
+            iv = unsafe_trunc(Int32, r64)
+            iv_w = measure_int_width(atlas, iv, val_fs)
+            draw_sdf_int!(list, atlas, r.x + max((r.w - iv_w) * 0.5f0, 0.0f0), ry, iv, val_fs, vcol)
+        end
+    else
+        fw = measure_fixed2_width(atlas, n.aux, val_fs)
+        draw_sdf_fixed2!(list, atlas, r.x + max((r.w - fw) * 0.5f0, 0.0f0), ry, n.aux, val_fs, vcol)
+    end
+    track_top, track_bot = _vslider_track_bounds(r, n.font_size, has_lbl)
+    track_len = max(track_bot - track_top, 1.0f0)
+    cx = r.x + r.w * 0.5f0
+    draw!(list, RoundedRect(cx - 3.0f0, track_top, 6.0f0, track_len, 3.0f0), Fill(_dim_disabled(theme.surface_alt, dis)))
+    fill_h = min(max(track_len * frac, 6.0f0), track_len)
+    draw!(list, RoundedRect(cx - 3.0f0, track_bot - fill_h, 6.0f0, fill_h, 3.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_v!(list, cx + 6.0f0, cx + 10.0f0, track_top, track_bot, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
+    ky = track_bot - track_len * frac
+    kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
+    kr = n.radius > 0.0f0 ? n.radius : ((hov || foc) ? 8.0f0 : 7.0f0)
+    sbdr = color_a(n.color_border) > 0x00 ? n.color_border : (foc ? theme.border_focus : theme.accent)
+    draw!(list, Circle(cx, ky, kr), Fill(kcol))
+    draw!(list, Circle(cx, ky, kr), Stroke(_dim_disabled(sbdr, dis), 2.0f0))
+    return nothing
+end
+
 function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    if (n.flags & NODE_FLAG_VERTICAL) != 0x00
+        return _emit_slider_vertical!(list, n, label, atlas, theme)
+    end
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1845,6 +1942,9 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))
     fill_w = max(r.w * frac, 6.0f0)
     draw!(list, RoundedRect(r.x, track_y, fill_w, 6.0f0, 3.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_h!(list, r.x, r.w, track_y + 7.0f0, track_y + 11.0f0, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
     kx = r.x + r.w * frac
     ky = track_y + 3.0f0
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
@@ -2245,6 +2345,9 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     x_hi = tx0 + tw * t1
     fill_col = dis ? _dim_disabled(theme.accent, true) : (color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.accent_hover : theme.accent))
     draw!(list, RoundedRect(x_lo, ty - 3.0f0, max(x_hi - x_lo, 2.0f0), 6.0f0, 3.0f0), Fill(fill_col))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_h!(list, tx0, tw, ty + 5.0f0, ty + 9.0f0, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
     kr = n.radius > 0.0f0 ? n.radius : 7.0f0
     draw!(list, Circle(x_lo, ty, kr), Fill(kcol))

@@ -973,4 +973,298 @@ end
         cr, foc_c = ui_caret_rect(reg_ui)
         @test foc_c && cr.y < 6.0f0
     end
+
+    @testset "P3-C: Slider Ticks, Step Snapping & Vertical Sliders" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        inp = InputState()
+        ui = UIContext(atlas, inp)
+        list = DrawList(4096)
+
+        function _count_lines(l::DrawList)
+            c = 0
+            @inbounds for i in 1:Int(l.count)
+                l.commands[i].kind == Strata.CMD_STROKE_LINE && (c += 1)
+            end
+            return c
+        end
+        function _collect_lines(l::DrawList)
+            out = Tuple{Float32, Float32, Float32, Float32, ColorRGBA}[]
+            @inbounds for i in 1:Int(l.count)
+                cmd = l.commands[i]
+                cmd.kind == Strata.CMD_STROKE_LINE && push!(out, (cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.color))
+            end
+            return out
+        end
+
+        # 1. Step snapping via mouse drag (dividing span, non-dividing span, step > span, invalid step, plain frame)
+        function _run_h_slider!(v::Float32, lo::Float32, hi::Float32; step::Float32 = 0.0f0, ticks::Int32 = Int32(0), disabled::Bool = false)
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+            disabled && begin_disabled!(ui, true)
+            res = ui_slider!(ui, widget_id("p3c_hs"), "Gain", v, lo, hi; width = 200.0f0, step = step, ticks = ticks)
+            disabled && end_disabled!(ui)
+            end_frame!(ui, list)
+            return res
+        end
+
+        # Plain frame does not re-snap unsnapped caller value
+        reset_frame_input!(inp)
+        clear_focus!(ui)
+        @test _run_h_slider!(0.33f0, 0.0f0, 1.0f0; step = 0.1f0) == 0.33f0
+        sr = widget_rect(ui, widget_id("p3c_hs"))
+        @test sr.w >= 200.0f0
+
+        # Dividing span [0, 100], step = 10
+        val = 0.0f0
+        for frac in (0.14f0, 0.26f0, 0.74f0, 0.98f0)
+            inp.mouse_x = sr.x + sr.w * frac
+            inp.mouse_y = sr.y + sr.h * 0.5f0
+            inp.mouse_clicked = true; inp.mouse_down = true
+            val = _run_h_slider!(val, 0.0f0, 100.0f0; step = 10.0f0)
+            inp.mouse_clicked = false; inp.mouse_down = false
+            _run_h_slider!(val, 0.0f0, 100.0f0; step = 10.0f0)
+            @test isapprox(val, round(frac * 10.0f0) * 10.0f0; atol = 1.0f-4)
+        end
+
+        # Non-dividing span [0, 1], step = 0.3 -> {0.0, 0.3, 0.6, 0.9, 1.0}
+        inp.mouse_x = sr.x + sr.w * 0.28f0
+        inp.mouse_y = sr.y + sr.h * 0.5f0
+        inp.mouse_clicked = true; inp.mouse_down = true
+        v_nd = _run_h_slider!(0.0f0, 0.0f0, 1.0f0; step = 0.3f0)
+        @test isapprox(v_nd, 0.3f0; atol = 1.0f-5)
+        inp.mouse_clicked = false
+        inp.mouse_x = sr.x + sr.w * 0.98f0
+        v_nd = _run_h_slider!(v_nd, 0.0f0, 1.0f0; step = 0.3f0)
+        @test v_nd == 1.0f0
+        inp.mouse_down = false
+        _run_h_slider!(v_nd, 0.0f0, 1.0f0; step = 0.3f0)
+
+        # step > span ([0, 1], step = 2.0): snaps to endpoints 0.0 / 1.0, no NaN
+        inp.mouse_x = sr.x + sr.w * 0.3f0
+        inp.mouse_y = sr.y + sr.h * 0.5f0
+        inp.mouse_clicked = true; inp.mouse_down = true
+        v_big = _run_h_slider!(0.5f0, 0.0f0, 1.0f0; step = 2.0f0)
+        @test v_big == 0.0f0
+        inp.mouse_clicked = false
+        inp.mouse_x = sr.x + sr.w * 0.8f0
+        v_big = _run_h_slider!(v_big, 0.0f0, 1.0f0; step = 2.0f0)
+        @test v_big == 1.0f0
+        inp.mouse_down = false
+        _run_h_slider!(v_big, 0.0f0, 1.0f0; step = 2.0f0)
+
+        # Degenerate range min_v == max_v with step > 0
+        @test _run_h_slider!(5.0f0, 5.0f0, 5.0f0; step = 0.5f0) == 5.0f0
+
+        # Keyboard stepping (horizontal): stepped, non-dividing endpoint, step > span, Home/End, invalid steps
+        reset_frame_input!(inp)
+        request_focus!(ui, widget_id("p3c_hs"))
+        _run_h_slider!(0.6f0, 0.0f0, 1.0f0; step = 0.3f0)
+        inp.last_key = KEY_RIGHT
+        v_k = _run_h_slider!(0.6f0, 0.0f0, 1.0f0; step = 0.3f0)
+        @test isapprox(v_k, 0.9f0; atol = 1.0f-5)
+        v_k = _run_h_slider!(v_k, 0.0f0, 1.0f0; step = 0.3f0)
+        @test v_k == 1.0f0
+        inp.last_key = KEY_LEFT
+        v_k = _run_h_slider!(v_k, 0.0f0, 1.0f0; step = 0.3f0)
+        @test isapprox(v_k, 0.9f0; atol = 1.0f-5)
+        inp.last_key = KEY_HOME
+        @test _run_h_slider!(v_k, 0.0f0, 1.0f0; step = 0.3f0) == 0.0f0
+        inp.last_key = KEY_END
+        @test _run_h_slider!(0.0f0, 0.0f0, 1.0f0; step = 0.3f0) == 1.0f0
+        inp.last_key = KEY_RIGHT
+        @test _run_h_slider!(0.0f0, 0.0f0, 1.0f0; step = 2.0f0) == 1.0f0
+        inp.last_key = KEY_LEFT
+        @test _run_h_slider!(1.0f0, 0.0f0, 1.0f0; step = 2.0f0) == 0.0f0
+
+        # Invalid steps (0, -0.5, NaN, Inf, -Inf): fallback to 5% span
+        for bad_step in (0.0f0, -0.5f0, NaN32, Inf32, -Inf32)
+            inp.last_key = KEY_RIGHT
+            @test isapprox(_run_h_slider!(0.5f0, 0.0f0, 1.0f0; step = bad_step), 0.55f0; atol = 1.0f-5)
+        end
+        inp.last_key = Int32(0)
+
+        # 2. Ticks (0, 1, negative, 2, 11, huge clamped to 101), independent of step, hit-testing unchanged
+        clear_focus!(ui)
+        @test (_run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(0)); _count_lines(list)) == 0
+        @test (_run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(1)); _count_lines(list)) == 0
+        @test (_run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(-5)); _count_lines(list)) == 0
+        _run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(2))
+        l2 = _collect_lines(list)
+        @test length(l2) == 2
+        @test isapprox(l2[1][1], sr.x; atol = 0.01f0)
+        @test isapprox(l2[2][1], sr.x + sr.w; atol = 0.01f0)
+        _run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(11), step = 0.0f0)
+        l11 = _collect_lines(list)
+        @test length(l11) == 11
+        for i in 0:10
+            @test isapprox(l11[i + 1][1], sr.x + sr.w * (Float32(i) / 10.0f0); atol = 0.05f0)
+        end
+        _run_h_slider!(0.5f0, 0.0f0, 1.0f0; ticks = Int32(5000))
+        @test _count_lines(list) == Int(Strata.SLIDER_MAX_TICKS)
+        @test widget_rect(ui, widget_id("p3c_hs")) == sr
+
+        # 3. Vertical slider: default dimensions, bottom=min, top=max, keys, ticks, anim, focus, is_int, disabled
+        function _run_v_slider!(v::Float32, lo::Float32, hi::Float32; step::Float32 = 0.0f0, ticks::Int32 = Int32(0), is_int::Bool = false, disabled::Bool = false, dt::Float32 = 0.016f0)
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 400.0f0, 300.0f0), dt)
+            begin_vstack!(ui; align = ALIGN_START)
+            disabled && begin_disabled!(ui, true)
+            res = ui_slider!(ui, widget_id("p3c_vs"), "Level", v, lo, hi; is_int = is_int, step = step, ticks = ticks, vertical = true)
+            disabled && end_disabled!(ui)
+            end_container!(ui)
+            end_frame!(ui, list)
+            return res
+        end
+
+        reset_frame_input!(inp)
+        clear_focus!(ui)
+        _run_v_slider!(0.5f0, 0.0f0, 100.0f0; ticks = Int32(5))
+        vr = widget_rect(ui, widget_id("p3c_vs"))
+        @test vr.w < vr.h
+        @test vr.w >= 56.0f0 && vr.h >= 180.0f0
+        lv5 = _collect_lines(list)
+        @test length(lv5) == 5
+        # Vertical ticks are horizontal lines (y0 == y1) ordered bottom-to-top
+        @test isapprox(lv5[1][2], lv5[1][4]; atol = 0.01f0)
+        @test lv5[1][2] > lv5[5][2]
+
+        # Drag at bottom -> min, top -> max, mid -> ~50, stepped
+        t_top, t_bot = Strata._vslider_track_bounds(vr, ui.theme.font_sm, true)
+        inp.mouse_x = vr.x + vr.w * 0.5f0
+        inp.mouse_y = t_bot
+        inp.mouse_clicked = true; inp.mouse_down = true
+        @test _run_v_slider!(50.0f0, 0.0f0, 100.0f0) == 0.0f0
+        inp.mouse_clicked = false
+        inp.mouse_y = t_top
+        @test _run_v_slider!(0.0f0, 0.0f0, 100.0f0) == 100.0f0
+        inp.mouse_y = t_top + (t_bot - t_top) * 0.25f0
+        @test isapprox(_run_v_slider!(0.0f0, 0.0f0, 100.0f0; step = 10.0f0), 80.0f0; atol = 1.0f-4)
+        inp.mouse_down = false
+
+        # Vertical keyboard (Up/Down, Right/Left, Home/End)
+        request_focus!(ui, widget_id("p3c_vs"))
+        inp.last_key = KEY_UP
+        @test isapprox(_run_v_slider!(20.0f0, 0.0f0, 100.0f0; step = 10.0f0), 30.0f0; atol = 1.0f-4)
+        inp.last_key = KEY_DOWN
+        @test isapprox(_run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0), 20.0f0; atol = 1.0f-4)
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_v_slider!(20.0f0, 0.0f0, 100.0f0; step = 10.0f0), 30.0f0; atol = 1.0f-4)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0), 20.0f0; atol = 1.0f-4)
+        inp.last_key = KEY_HOME
+        @test _run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0) == 0.0f0
+        inp.last_key = KEY_END
+        @test _run_v_slider!(30.0f0, 0.0f0, 100.0f0; step = 10.0f0) == 100.0f0
+        inp.last_key = Int32(0)
+
+        # Hover animation & settling + focus ring on vertical slider
+        clear_focus!(ui)
+        reset_frame_input!(inp)
+        inp.mouse_x = -10.0f0; inp.mouse_y = -10.0f0
+        for _ in 1:40; _run_v_slider!(50.0f0, 0.0f0, 100.0f0; dt = 0.05f0); end
+        @test !ui_needs_redraw(ui)
+        inp.mouse_x = vr.x + vr.w * 0.5f0; inp.mouse_y = vr.y + vr.h * 0.5f0
+        _run_v_slider!(50.0f0, 0.0f0, 100.0f0; dt = 0.05f0)
+        @test ui_needs_redraw(ui)
+        for _ in 1:40; _run_v_slider!(50.0f0, 0.0f0, 100.0f0; dt = 0.05f0); end
+        @test !ui_needs_redraw(ui)
+
+        # Vertical disabled + is_int finite/NaN
+        @test _run_v_slider!(40.0f0, 0.0f0, 100.0f0; is_int = true, disabled = true) == 40.0f0
+        @test (_run_v_slider!(NaN32, 0.0f0, 100.0f0; is_int = true); Int(list.count) > 0)
+
+        # 4. Range slider step snapping + lo <= hi invariant + ticks + disabled
+        function _run_rng!(lo::Float32, hi::Float32; step::Float32 = 0.0f0, ticks::Int32 = Int32(0), disabled::Bool = false)
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+            disabled && begin_disabled!(ui, true)
+            res = ui_range_slider!(ui, widget_id("p3c_rng"), lo, hi, 0.0f0, 100.0f0; label = "Band", step = step, ticks = ticks)
+            disabled && end_disabled!(ui)
+            end_frame!(ui, list)
+            return res
+        end
+        reset_frame_input!(inp)
+        clear_focus!(ui)
+        @test _run_rng!(13.0f0, 77.0f0; step = 10.0f0, ticks = Int32(11)) == (13.0f0, 77.0f0)
+        @test _count_lines(list) == 11
+        rr = widget_rect(ui, widget_id("p3c_rng"))
+        rtx0 = rr.x + 8.0f0
+        rtw = rr.w - 16.0f0
+
+        # Drag lo thumb past hi -> clamped to <= hi, snapped to step
+        inp.mouse_x = rtx0 + rtw * 0.2f0; inp.mouse_y = rr.y + rr.h - 12.0f0
+        inp.mouse_clicked = true; inp.mouse_down = true
+        rlo, rhi = _run_rng!(20.0f0, 60.0f0; step = 10.0f0)
+        inp.mouse_clicked = false
+        inp.mouse_x = rtx0 + rtw * 0.85f0
+        rlo, rhi = _run_rng!(rlo, rhi; step = 10.0f0)
+        @test rlo == 60.0f0 && rhi == 60.0f0 && rlo <= rhi
+        inp.mouse_down = false
+        _run_rng!(rlo, rhi; step = 10.0f0)
+
+        # Drag hi thumb to max endpoint with non-dividing step = 30 on [0, 100]
+        inp.mouse_x = rtx0 + rtw * 0.6f0; inp.mouse_y = rr.y + rr.h - 12.0f0
+        inp.mouse_clicked = true; inp.mouse_down = true
+        rlo, rhi = _run_rng!(20.0f0, 60.0f0; step = 30.0f0)
+        inp.mouse_clicked = false
+        inp.mouse_x = rtx0 + rtw * 0.99f0
+        rlo, rhi = _run_rng!(rlo, rhi; step = 30.0f0)
+        @test rhi == 100.0f0 && rlo <= rhi
+        inp.mouse_down = false
+        _run_rng!(rlo, rhi; step = 30.0f0)
+
+        # Disabled range slider
+        inp.mouse_x = rtx0 + rtw * 0.5f0; inp.mouse_clicked = true; inp.mouse_down = true
+        @test _run_rng!(20.0f0, 80.0f0; step = 10.0f0, ticks = Int32(5), disabled = true) == (20.0f0, 80.0f0)
+        @test _count_lines(list) == 5
+        inp.mouse_clicked = false; inp.mouse_down = false
+
+        # 5. Default-path identity (explicit defaults vs omitted kwargs)
+        function _dump_cmds(l::DrawList)
+            return [(l.commands[i].kind, l.commands[i].p0, l.commands[i].p1, l.commands[i].p2, l.commands[i].p3, l.commands[i].color) for i in 1:Int(l.count)]
+        end
+        reset_frame_input!(inp); clear_focus!(ui)
+        l_a = DrawList(512); l_b = DrawList(512)
+        ui_a = UIContext(atlas, InputState()); ui_b = UIContext(atlas, InputState())
+        reset!(l_a); begin_frame!(ui_a, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+        va = ui_slider!(ui_a, widget_id("id_s"), "S", 0.4f0, 0.0f0, 1.0f0)
+        ra = ui_range_slider!(ui_a, widget_id("id_r"), 0.2f0, 0.8f0, 0.0f0, 1.0f0)
+        end_frame!(ui_a, l_a)
+        reset!(l_b); begin_frame!(ui_b, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)
+        vb = ui_slider!(ui_b, widget_id("id_s"), "S", 0.4f0, 0.0f0, 1.0f0; step = 0.0f0, ticks = Int32(0), vertical = false)
+        rb = ui_range_slider!(ui_b, widget_id("id_r"), 0.2f0, 0.8f0, 0.0f0, 1.0f0; step = 0.0f0, ticks = Int32(0))
+        end_frame!(ui_b, l_b)
+        @test va == vb && ra == rb
+        @test _dump_cmds(l_a) == _dump_cmds(l_b)
+
+        # 6. Zero steady-state allocations on all new paths
+        reset_frame_input!(inp); clear_focus!(ui)
+        function _steady_p3c_frame!(u::UIContext, l::DrawList)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 500.0f0, 400.0f0), 0.016f0)
+            begin_vstack!(u; gap = 6.0f0)
+            ui_slider!(u, widget_id("alloc_hs"), "H", 0.5f0, 0.0f0, 1.0f0; step = 0.1f0, ticks = Int32(11))
+            ui_slider!(u, widget_id("alloc_vs"), "V", 50.0f0, 0.0f0, 100.0f0; step = 10.0f0, ticks = Int32(11), vertical = true)
+            ui_slider!(u, widget_id("alloc_vsi"), "VI", 50.0f0, 0.0f0, 100.0f0; is_int = true, step = 10.0f0, ticks = Int32(6), vertical = true)
+            ui_range_slider!(u, widget_id("alloc_rng"), 20.0f0, 80.0f0, 0.0f0, 100.0f0; label = "R", step = 10.0f0, ticks = Int32(11))
+            end_container!(u)
+            end_frame!(u, l)
+            return Int(l.count)
+        end
+        for _ in 1:40; _steady_p3c_frame!(ui, list); end
+        @test _steady_p3c_frame!(ui, list) > 0
+        @test (@allocated _steady_p3c_frame!(ui, list)) == 0
+
+        # 7. Zero dynamic dispatch audit
+        if @isdefined(assert_zero_dynamic_dispatch)
+            assert_zero_dynamic_dispatch(Strata._snap_slider_value, (Float32, Float32, Float32, Float32))
+            assert_zero_dynamic_dispatch(Strata._step_slider_key, (Float32, Int32, Float32, Float32, Float32, Float32))
+            assert_zero_dynamic_dispatch(Strata._clamp_slider_ticks, (Int32,))
+            assert_zero_dynamic_dispatch(Strata._vslider_track_bounds, (Rect, Float32, Bool))
+            assert_zero_dynamic_dispatch(Strata._emit_slider!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
+            assert_zero_dynamic_dispatch(Strata._emit_slider_vertical!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
+            assert_zero_dynamic_dispatch(Strata._emit_range_slider!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
+            assert_zero_dynamic_dispatch(ui_range_slider!, (UIContext, WidgetID, Float32, Float32, Float32, Float32))
+        end
+    end
 end
