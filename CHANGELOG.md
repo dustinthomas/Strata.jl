@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Slider enhancements: `ui_slider!` adds `step` snapping, `ticks` mark rendering (`2..101`), and `vertical` orientation, and `ui_range_slider!` adds `step` snapping and `ticks` mark rendering (`0 B/frame`).
 - Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
 
 ### Changed
