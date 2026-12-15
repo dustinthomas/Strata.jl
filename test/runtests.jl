@@ -110,6 +110,7 @@ const _RUNTEST_FILES_PART2 = String[
     "test_gpu_export.jl",
     "test_layer_cache.jl",
     "test_gallery.jl",
+    "test_element_viewer_beam.jl",
     "test_api_freeze.jl",
 ]
 
