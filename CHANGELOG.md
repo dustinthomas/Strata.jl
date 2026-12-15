@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
 
+## [1.0.2] - 2026-12-14
+
+### Added
+- Documentation: a new "Compiling to WebAssembly" guide (WasmGC build with Julia 1.12 and WasmTarget.jl, JS host, CPU blit and WebGL2 backends, constraints, and measured Element Viewer sizes) and a live, hosted Element Viewer demo in the docs gallery (Chrome/Edge). Reproducible build tooling for the web target lives in `examples/web/element_viewer/` [#122](https://github.com/dustinthomas/Strata.jl/pull/122).
+
+### Changed
+- `examples/element_viewer/element_viewer_app.jl`: three compile-safety rewrites (`x^1.5` to `x*sqrt(x)`, a `round(...; digits=2)` rewrite, and a `10.0^decimals` branch) so the app also compiles to WebAssembly. Results are numerically identical and the library API is unchanged [#122](https://github.com/dustinthomas/Strata.jl/pull/122).
+
 ## [1.0.1] - 2026-12-13
 
 ### Added
@@ -189,7 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.3.0...v0.4.0
