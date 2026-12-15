@@ -294,6 +294,7 @@ function end_menu!(ui::UIContext)::Nothing
     q = ui.overlays
     ch = q.bar_chain
     if q.menu_depth > Int32(1)
+        _menu_clear_submenus!(ch)
         q.menu_depth = Int32(0)
         _menu_reset_stack_emit!(q)
         error("end_menu! called with unclosed submenu(s)")

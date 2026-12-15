@@ -733,7 +733,7 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         LayoutBuffer(node_cap, node_cap, 64),
         WidgetStateStore(max(node_cap, 512)),
         FocusState(256),
-        OverlayQueue(32, 128),
+        OverlayQueue(64, 256),
         fill(WIDGET_ID_NONE, 64), Int32(0),
         fill(Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), 32), Int32(0),
         UInt32(0), 0.0f0, Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),

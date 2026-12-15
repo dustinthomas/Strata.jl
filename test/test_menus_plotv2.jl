@@ -535,6 +535,69 @@ end
     end
     end_menu_bar!(ui_bal)
     end_frame!(ui_bal, list_bal)
+    # Note 6: unbalanced end_menu! clears open_sub_ids; next frame does not reopen stale submenu
+    @test Strata._menu_open_sub_count(ui_bal.overlays.bar_chain) == Int32(0)
+    @test all(==(WIDGET_ID_NONE), ui_bal.overlays.bar_chain.open_sub_ids)
+    begin_frame!(ui_bal, vp, 0.016f0)
+    begin_menu_bar!(ui_bal)
+    if begin_menu!(ui_bal, widget_id("bal_m"), "File")
+        @test !begin_submenu!(ui_bal, widget_id("bal_s"), "Sub")
+        end_menu!(ui_bal)
+    end
+    end_menu_bar!(ui_bal)
+    end_frame!(ui_bal, list_bal)
+    @test length(_overlay_dropdown_rects(ui_bal)) == 1
+
+    # Note 6: unbalanced end_context_menu! and mid-menu abort recover cleanly on next frame
+    inp_bc = InputState()
+    ui_bc = UIContext(atlas, inp_bc)
+    list_bc = DrawList(512)
+    bc_tgt = widget_id("bc_tgt")
+    bc_m = widget_id("bc_m")
+    bc_s = widget_id("bc_s")
+    begin_frame!(ui_bc, vp, 0.016f0)
+    begin_vstack!(ui_bc); ui_button!(ui_bc, bc_tgt, "T"; min_w = 80.0f0, height = 30.0f0); end_container!(ui_bc)
+    end_frame!(ui_bc, list_bc)
+    tr_bc = widget_rect(ui_bc, bc_tgt)
+    inp_bc.mouse_x = tr_bc.x + 10.0f0; inp_bc.mouse_y = tr_bc.y + 10.0f0; inp_bc.mouse_right_clicked = true
+    begin_frame!(ui_bc, vp, 0.016f0)
+    begin_vstack!(ui_bc); ui_button!(ui_bc, bc_tgt, "T"; min_w = 80.0f0, height = 30.0f0); end_container!(ui_bc)
+    if begin_context_menu!(ui_bc, bc_m, bc_tgt)
+        ui_bc.overlays.ctx_chain.open_sub_ids[1] = Strata._scoped_id(ui_bc, bc_s)
+        @test begin_submenu!(ui_bc, bc_s, "Sub")
+        @test_throws ErrorException end_context_menu!(ui_bc)
+    end
+    end_frame!(ui_bc, list_bc)
+    @test Strata._menu_open_sub_count(ui_bc.overlays.ctx_chain) == Int32(0)
+    @test all(==(WIDGET_ID_NONE), ui_bc.overlays.ctx_chain.open_sub_ids)
+    reset_frame_input!(inp_bc)
+    begin_frame!(ui_bc, vp, 0.016f0)
+    begin_vstack!(ui_bc); ui_button!(ui_bc, bc_tgt, "T"; min_w = 80.0f0, height = 30.0f0); end_container!(ui_bc)
+    if begin_context_menu!(ui_bc, bc_m, bc_tgt)
+        @test !begin_submenu!(ui_bc, bc_s, "Sub")
+        end_context_menu!(ui_bc)
+    end
+    end_frame!(ui_bc, list_bc)
+    @test length(_overlay_dropdown_rects(ui_bc)) == 1
+
+    # Mid-menu exception before end_submenu!/end_menu! -> begin_frame! clears stale submenu
+    begin_frame!(ui_bal, vp, 0.016f0)
+    begin_menu_bar!(ui_bal)
+    if begin_menu!(ui_bal, widget_id("bal_m"), "File")
+        ui_bal.overlays.bar_chain.open_sub_ids[1] = Strata._scoped_id(ui_bal, widget_id("bal_s"))
+        @test begin_submenu!(ui_bal, widget_id("bal_s"), "Sub")
+        # Simulate user callback throwing without calling end_submenu! or end_menu!
+    end
+    begin_frame!(ui_bal, vp, 0.016f0)
+    @test Strata._menu_open_sub_count(ui_bal.overlays.bar_chain) == Int32(0)
+    begin_menu_bar!(ui_bal)
+    if begin_menu!(ui_bal, widget_id("bal_m"), "File")
+        @test !begin_submenu!(ui_bal, widget_id("bal_s"), "Sub")
+        end_menu!(ui_bal)
+    end
+    end_menu_bar!(ui_bal)
+    end_frame!(ui_bal, list_bal)
+    @test length(_overlay_dropdown_rects(ui_bal)) == 1
 
     # 3b. Blocker 2: Menu bar submenu + context menu open together in the same frame survive 0.2s
     inp_dual = InputState()
@@ -775,6 +838,63 @@ end
         reset_frame_input!(inp_p)
         run_pad_ctx!()
         @test isempty(_overlay_dropdown_rects(ui_p))
+    end
+
+    # 3d. Over-capacity menus (40 items and 140 items with long labels) stay 0 B/frame (Note 4)
+    @testset "Large menu capacities and 0 B/frame" begin
+        inp_lg = InputState()
+        ui_lg = UIContext(atlas, inp_lg)
+        list_lg = DrawList(8192)
+        m_lg = widget_id("lg_m")
+        ids_40 = [widget_id("lg_it", widget_id(Int32(i))) for i in 1:40]
+        labels_40 = ["Long Menu Item Label Number $(lpad(i, 2, '0')) -- Extra Width" for i in 1:40]
+
+        run_lg40! = (u, l) -> begin
+            reset!(l)
+            begin_frame!(u, vp, 0.016f0)
+            begin_menu_bar!(u)
+            if begin_menu!(u, m_lg, "Large40"; width = 260.0f0)
+                @inbounds for i in 1:40
+                    ui_menu_item!(u, ids_40[i], labels_40[i])
+                end
+                end_menu!(u)
+            end
+            end_menu_bar!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+
+        run_lg40!(ui_lg, list_lg)
+        ui_lg.overlays.menu_bar_open_id = Strata._scoped_id(ui_lg, m_lg)
+        for _ in 1:3
+            run_lg40!(ui_lg, list_lg)
+        end
+        @test length(ui_lg.overlays.menu_stack[1].labels) == Strata.MENU_LEVEL_INIT_CAP
+        @test (@allocated run_lg40!(ui_lg, list_lg)) == 0
+
+        # Also test > old str_cap (140 items) steady-state 0 B/frame
+        ids_140 = [widget_id("lg140_it", widget_id(Int32(i))) for i in 1:140]
+        labels_140 = ["Item $(lpad(i, 3, '0')) Long Description" for i in 1:140]
+        m_lg2 = widget_id("lg_m2")
+        run_lg140! = (u, l) -> begin
+            reset!(l)
+            begin_frame!(u, vp, 0.016f0)
+            begin_menu_bar!(u)
+            if begin_menu!(u, m_lg2, "Large140"; width = 260.0f0)
+                @inbounds for i in 1:140
+                    ui_menu_item!(u, ids_140[i], labels_140[i])
+                end
+                end_menu!(u)
+            end
+            end_menu_bar!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+        ui_lg.overlays.menu_bar_open_id = Strata._scoped_id(ui_lg, m_lg2)
+        for _ in 1:4
+            run_lg140!(ui_lg, list_lg)
+        end
+        @test (@allocated run_lg140!(ui_lg, list_lg)) == 0
     end
 
     # 4. Zero dynamic dispatch audit for new/updated menu APIs

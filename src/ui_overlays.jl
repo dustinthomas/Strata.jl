@@ -57,6 +57,7 @@ end
 
 const MENU_MAX_SUBMENU_DEPTH = Int32(4)
 const MENU_STACK_CAP = Int32(5)
+const MENU_LEVEL_INIT_CAP = 64
 const SUBMENU_HOVER_DELAY_S = 0.12f0
 
 const MENU_ITEM_FLAG_SEPARATOR = 0x01
@@ -92,7 +93,7 @@ mutable struct MenuLevel
     meta::Vector{MenuItemMeta}
 end
 
-function MenuLevel(cap::Int = 32)
+function MenuLevel(cap::Int = MENU_LEVEL_INIT_CAP)
     return MenuLevel(
         WIDGET_ID_NONE, WIDGET_ID_NONE,
         0.0f0, 0.0f0, 0.0f0, 180.0f0,
@@ -131,7 +132,7 @@ function MenuChainState()
 end
 
 """
-    OverlayQueue(cap::Int = 32, str_cap::Int = 128)
+    OverlayQueue(cap::Int = 64, str_cap::Int = 256)
 
 Double-buffered Z-layer overlay queue (`Z_POPUP`, `Z_MODAL`) for dropdowns, tooltips,
 toasts, context menus, nested submenus, and modal input capture (`0 B/frame` steady-state).
@@ -175,7 +176,7 @@ mutable struct OverlayQueue
     menu_keys_captured::Bool
 end
 
-function OverlayQueue(cap::Int = 32, str_cap::Int = 128)
+function OverlayQueue(cap::Int = 64, str_cap::Int = 256)
     empty_item = OverlayItem(
         OVERLAY_RECT, Z_BASE, WIDGET_ID_NONE, Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),
         Int32(0), Int32(0), Int32(0), Int32(0),
@@ -258,6 +259,10 @@ function overlay_begin_frame!(q::OverlayQueue, mp::Vec2)::Nothing
     q.count = Int32(0)
     q.str_count = Int32(0)
     q.menu_bar_hovered_id = WIDGET_ID_NONE
+    if q.menu_depth > Int32(0)
+        _menu_clear_submenus!(_active_menu_chain(q))
+        _menu_reset_stack_emit!(q)
+    end
     q.menu_depth = Int32(0)
     _menu_chain_begin_frame!(q.bar_chain)
     _menu_chain_begin_frame!(q.ctx_chain)
