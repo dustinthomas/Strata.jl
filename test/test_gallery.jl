@@ -26,6 +26,11 @@ module _TestStarshipConsole
     include(joinpath(@__DIR__, "..", "examples", "starship_console", "console_app.jl"))
 end
 
+module _TestWidgetGallery
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "gallery", "gallery_app.jl"))
+end
+
 @testset "Showcase Gallery & ElementViewer" begin
     @testset "ElementViewer physics, interaction & 0 B/frame" begin
         @test length(_TestElementViewer.ELEMENT_TABLE) == 118
@@ -611,5 +616,37 @@ end
         @test (@allocated _emit_sdf_once!(ui_s, list_e, 1500.0f0, 0.0f0, 2400.0f0)) == 0
         @test (@allocated _emit_sdf_once!(ui_s, list_e, NaN32, 0.0f0, 100.0f0)) == 0
         @test (@allocated _emit_sdf_once!(ui_s, list_e, 1.0f20, -1.0f21, 1.0f21)) == 0
+    end
+
+    @testset "Widget Gallery & Theme Playground (Tab 5, 0 B/frame)" begin
+        atlas_g = empty_sdf_atlas()
+        ui_g = UIContext(atlas_g, InputState())
+        list_g = DrawList(16384)
+        app_g = _TestWidgetGallery.GalleryAppState()
+        metrics_g = AppMetrics()
+        @test length(app_g.tab_labels) == 5
+
+        for ti in Int32(1):Int32(5)
+            app_g.active_tab = ti
+            for _ in 1:3
+                _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)
+            end
+            @test Int(list_g.count) > 10
+            @test Int(ui_g.style_depth) == 0
+            @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)) == 0
+        end
+
+        app_g.active_tab = Int32(5)
+        for pidx in Int32(1):Int32(5)
+            _TestWidgetGallery._gal_pg_sync_preset!(app_g.playground, pidx)
+            app_g.playground.shadow_idx = Int32(clamp(Int(pidx), 1, 4))
+            for _ in 1:3
+                _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)
+            end
+            @test Int(ui_g.style_depth) == 0
+            @test ui_g.theme == dark_theme()
+            @test widget_rect(ui_g, widget_id("gal_pg_elev_card")).w > 0.0f0
+            @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)) == 0
+        end
     end
 end

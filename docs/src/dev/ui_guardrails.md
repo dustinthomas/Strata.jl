@@ -41,7 +41,8 @@ Every `_emit_*!` function must read `dis = _node_disabled(n)` and wrap foregroun
 
 - Procedural circular or non-rectangular sprites rendered with rotation (`SpriteQuad`) fill exterior pixels with `rgba(0, 0, 0, 0)`.
 - When `draw_icon!` or a similar helper dispatches on a `UInt8` enum range, tests must check that every `instances(IconKind)` (skipping `ICON_NONE`) reaches its intended helper, and `draw_icon!(list, ICON_NONE, ...)` emits 0 commands at `0 B`.
-- Keep `Theme` at its 23 existing fields; design tokens belong in `ThemeTokens` (`UIContext.tokens`).
+- Keep `Theme` at its 23 existing fields; design tokens belong in `ThemeTokens` (`UIContext.tokens`), overridden via `with_tokens` and `set_tokens!`.
+- Use `ElevationLevel` (`ELEV_NONE`..`ELEV_LG`) and `elevation_shadow(ui.tokens, level)` for elevation shadows so overlays and cards respect `shadow_color` and `shadow_blur_*`.
 - Keep `Align` for container cross-axis alignment; per-element text alignment uses `TextAlign` (`text_align` keyword, `control_size` on `ui_icon_button!`).
 
 ## Visual check before calling UI work done

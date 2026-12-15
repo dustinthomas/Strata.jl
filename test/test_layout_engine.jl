@@ -271,6 +271,8 @@
         @test (@allocated _call_contrast(dark_theme().danger, dark_theme().text)) == 0
         assert_zero_dynamic_dispatch(Strata._contrast_on, (ColorRGBA, ColorRGBA))
         assert_zero_dynamic_dispatch(Strata._srgb_relative_luminance, (ColorRGBA,))
+        assert_zero_dynamic_dispatch(elevation_shadow, (ThemeTokens, ElevationLevel))
+        assert_zero_dynamic_dispatch(with_tokens, (ThemeTokens,))
     end
 
     @testset "begin_frame! dt sanitization (#15)" begin

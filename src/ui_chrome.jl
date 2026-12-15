@@ -228,7 +228,7 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
 
     is_open = q.menu_bar_open_id == sid
     th = ui.theme
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     tidx = push_str!(ui.layout, label)
     tw = measure_text_width(ui.atlas, label, th.font_sm) + 22.0f0
@@ -317,7 +317,7 @@ function end_menu!(ui::UIContext)::Nothing
             OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
             q.ctx_menu_str_start, q.ctx_menu_item_count,
             Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
+            ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
         ))
     end
     q.ctx_menu_id = WIDGET_ID_NONE
@@ -413,7 +413,7 @@ function begin_section!(ui::UIContext, id::WidgetID, title::String;
     new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index)
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     th = ui.theme
     tidx = push_str!(ui.layout, title)

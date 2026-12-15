@@ -132,4 +132,27 @@ using Strata
         @test !ui_needs_redraw(u3)
         @test (@allocated _p1c_frame!(u3, list, 0.016f0)) == 0
     end
+
+    @testset "P2-A: Token-driven Layered Shadow & ElevationLevel (0 B)" begin
+        l_def = DrawList(128)
+        tk_def = theme_tokens(dark_theme())
+        r = Rect(40.0f0, 40.0f0, 120.0f0, 80.0f0)
+        Strata._emit_layered_shadow!(l_def, r, 6.0f0, tk_def, ELEV_MD)
+        @test Int(l_def.count) == 3
+        @test l_def.commands[1].color == ColorRGBA(0x0a000000)
+        @test l_def.commands[2].color == ColorRGBA(0x14000000)
+        @test l_def.commands[3].color == ColorRGBA(0x20000000)
+        @test (@allocated Strata._emit_layered_shadow!(l_def, r, 6.0f0, tk_def, ELEV_MD)) == 0
+
+        l_none = DrawList(64)
+        Strata._emit_layered_shadow!(l_none, r, 6.0f0, tk_def, ELEV_NONE)
+        @test Int(l_none.count) == 0
+
+        l_lg = DrawList(64)
+        tk_red = with_tokens(tk_def; shadow_color = ColorRGBA(0x40ff0000), shadow_blur_lg = 16.0f0)
+        Strata._emit_layered_shadow!(l_lg, r, 6.0f0, tk_red, ELEV_LG)
+        @test Int(l_lg.count) == 3
+        @test l_lg.commands[3].color == ColorRGBA(0x40ff0000)
+        @test l_lg.commands[1].p2 > l_def.commands[1].p2
+    end
 end

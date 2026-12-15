@@ -251,13 +251,7 @@ function _parse_hex_rgba(raw::String, fallback::ColorRGBA)::ColorRGBA
     return rgba(r, g, b, a)
 end
 
-"""
-    save_theme_ini(path::String, th::Theme) -> Bool
-
-Persist `th` colors and typography/radius metrics to an INI file at `path` (`[theme]`, `--trim=safe`).
-"""
-function save_theme_ini(path::String, th::Theme)::Bool
-    st = SettingsStore()
+function _populate_theme_ini!(st::SettingsStore, th::Theme)::Nothing
     sec = "theme"
     settings_set!(st, sec, "bg", _rgba_to_hex(th.bg))
     settings_set!(st, sec, "surface", _rgba_to_hex(th.surface))
@@ -282,17 +276,10 @@ function save_theme_ini(path::String, th::Theme)::Bool
     settings_set!(st, sec, "font_md", string(th.font_md))
     settings_set!(st, sec, "font_lg", string(th.font_lg))
     settings_set!(st, sec, "panel_header_h", string(th.panel_header_h))
-    return settings_save(st, path)
+    return nothing
 end
 
-"""
-    load_theme_ini(path::String; base = dark_theme()) -> Theme
-
-Load a [`Theme`](@ref) from an INI file at `path` under `[theme]`, falling back to `base` for missing keys (`--trim=safe`).
-"""
-function load_theme_ini(path::String; base::Theme = dark_theme())::Theme
-    st = SettingsStore()
-    settings_load!(st, path) || return base
+function _read_theme_ini(st::SettingsStore, base::Theme)::Theme
     sec = "theme"
     cget(k::String, fb::ColorRGBA) = _parse_hex_rgba(settings_get_string(st, sec, k, ""), fb)
     fget(k::String, fb::Float32) = Float32(settings_get_float(st, sec, k, Float64(fb)))
@@ -306,6 +293,134 @@ function load_theme_ini(path::String; base::Theme = dark_theme())::Theme
         fget("radius_sm", base.radius_sm), fget("radius_md", base.radius_md), fget("border_width", base.border_width),
         fget("font_sm", base.font_sm), fget("font_md", base.font_md), fget("font_lg", base.font_lg), fget("panel_header_h", base.panel_header_h)
     )
+end
+
+@inline function _text_align_h_str(h::TextAlignH)::String
+    h == TEXT_ALIGN_CENTER && return "center"
+    h == TEXT_ALIGN_END && return "end"
+    return "start"
+end
+
+@inline function _text_align_v_str(v::TextAlignV)::String
+    v == TEXT_VALIGN_TOP && return "top"
+    v == TEXT_VALIGN_BOTTOM && return "bottom"
+    return "center"
+end
+
+@inline _text_align_to_str(ta::TextAlign)::String =
+    _text_align_h_str(ta.h) * "," * _text_align_v_str(ta.v)
+
+function _parse_text_align(s::String, fb::TextAlign)::TextAlign
+    t = strip(lowercase(s))
+    isempty(t) && return fb
+    parts = split(t, ',')
+    length(parts) == 2 || return fb
+    hs = strip(parts[1])
+    vs = strip(parts[2])
+    h = hs == "start" ? TEXT_ALIGN_START :
+        hs == "center" ? TEXT_ALIGN_CENTER :
+        hs == "end" ? TEXT_ALIGN_END : return fb
+    v = vs == "top" ? TEXT_VALIGN_TOP :
+        vs == "center" ? TEXT_VALIGN_CENTER :
+        vs == "bottom" ? TEXT_VALIGN_BOTTOM : return fb
+    return TextAlign(h, v)
+end
+
+"""
+    save_theme_ini(path::String, th::Theme) -> Bool
+    save_theme_ini(path::String, th::Theme, tk::ThemeTokens) -> Bool
+
+Persist `th` colors and typography/radius metrics to an INI file at `path` (`[theme]`, `--trim=safe`).
+The 3-argument method also writes `[theme.tokens]` for [`ThemeTokens`](@ref).
+"""
+function save_theme_ini(path::String, th::Theme)::Bool
+    st = SettingsStore()
+    _populate_theme_ini!(st, th)
+    return settings_save(st, path)
+end
+
+function save_theme_ini(path::String, th::Theme, tk::ThemeTokens)::Bool
+    st = SettingsStore()
+    _populate_theme_ini!(st, th)
+    tsec = "theme.tokens"
+    settings_set!(st, tsec, "surface_elevated", _rgba_to_hex(tk.surface_elevated))
+    settings_set!(st, tsec, "surface_overlay", _rgba_to_hex(tk.surface_overlay))
+    settings_set!(st, tsec, "accent_subtle", _rgba_to_hex(tk.accent_subtle))
+    settings_set!(st, tsec, "danger_hover", _rgba_to_hex(tk.danger_hover))
+    settings_set!(st, tsec, "danger_active", _rgba_to_hex(tk.danger_active))
+    settings_set!(st, tsec, "on_accent", _rgba_to_hex(tk.on_accent))
+    settings_set!(st, tsec, "on_danger", _rgba_to_hex(tk.on_danger))
+    settings_set!(st, tsec, "space_xs", string(tk.space_xs))
+    settings_set!(st, tsec, "space_sm", string(tk.space_sm))
+    settings_set!(st, tsec, "space_md", string(tk.space_md))
+    settings_set!(st, tsec, "space_lg", string(tk.space_lg))
+    settings_set!(st, tsec, "radius_lg", string(tk.radius_lg))
+    settings_set!(st, tsec, "shadow_color", _rgba_to_hex(tk.shadow_color))
+    settings_set!(st, tsec, "shadow_blur_sm", string(tk.shadow_blur_sm))
+    settings_set!(st, tsec, "shadow_blur_md", string(tk.shadow_blur_md))
+    settings_set!(st, tsec, "shadow_blur_lg", string(tk.shadow_blur_lg))
+    settings_set!(st, tsec, "glow_color", _rgba_to_hex(tk.glow_color))
+    settings_set!(st, tsec, "glow_blur", string(tk.glow_blur))
+    settings_set!(st, tsec, "focus_ring_width", string(tk.focus_ring_width))
+    settings_set!(st, tsec, "anim_speed", string(tk.anim_speed))
+    settings_set!(st, tsec, "button_text_align", _text_align_to_str(tk.button_text_align))
+    settings_set!(st, tsec, "form_label_align", _text_align_to_str(tk.form_label_align))
+    return settings_save(st, path)
+end
+
+"""
+    load_theme_ini(path::String; base = dark_theme()) -> Theme
+
+Load a [`Theme`](@ref) from an INI file at `path` under `[theme]`, falling back to `base` for missing keys (`--trim=safe`).
+"""
+function load_theme_ini(path::String; base::Theme = dark_theme())::Theme
+    st = SettingsStore()
+    settings_load!(st, path) || return base
+    return _read_theme_ini(st, base)
+end
+
+"""
+    load_theme_ini_tokens(path::String; base = dark_theme()) -> Tuple{Theme, ThemeTokens}
+
+Load both [`Theme`](@ref) (`[theme]`) and [`ThemeTokens`](@ref) (`[theme.tokens]`) from `path`.
+Missing `[theme.tokens]` sections or keys fall back to `theme_tokens(loaded_theme)` (`--trim=safe`).
+"""
+function load_theme_ini_tokens(path::String; base::Theme = dark_theme())::Tuple{Theme, ThemeTokens}
+    st = SettingsStore()
+    settings_load!(st, path) || return (base, theme_tokens(base))
+    th = _read_theme_ini(st, base)
+    fb_tk = theme_tokens(th)
+    tsec = "theme.tokens"
+    tcget(k::String, fb::ColorRGBA) = _parse_hex_rgba(settings_get_string(st, tsec, k, ""), fb)
+    function tfget(k::String, fb::Float32; min_val::Float32 = 0.0f0)::Float32
+        v = Float32(settings_get_float(st, tsec, k, Float64(fb)))
+        return (isfinite(v) && v >= min_val) ? v : fb
+    end
+    tk = ThemeTokens(
+        tcget("surface_elevated", fb_tk.surface_elevated),
+        tcget("surface_overlay", fb_tk.surface_overlay),
+        tcget("accent_subtle", fb_tk.accent_subtle),
+        tcget("danger_hover", fb_tk.danger_hover),
+        tcget("danger_active", fb_tk.danger_active),
+        tcget("on_accent", fb_tk.on_accent),
+        tcget("on_danger", fb_tk.on_danger),
+        tfget("space_xs", fb_tk.space_xs),
+        tfget("space_sm", fb_tk.space_sm),
+        tfget("space_md", fb_tk.space_md),
+        tfget("space_lg", fb_tk.space_lg),
+        tfget("radius_lg", fb_tk.radius_lg),
+        tcget("shadow_color", fb_tk.shadow_color),
+        tfget("shadow_blur_sm", fb_tk.shadow_blur_sm),
+        tfget("shadow_blur_md", fb_tk.shadow_blur_md),
+        tfget("shadow_blur_lg", fb_tk.shadow_blur_lg),
+        tcget("glow_color", fb_tk.glow_color),
+        tfget("glow_blur", fb_tk.glow_blur),
+        tfget("focus_ring_width", fb_tk.focus_ring_width),
+        tfget("anim_speed", fb_tk.anim_speed; min_val = 0.1f0),
+        _parse_text_align(settings_get_string(st, tsec, "button_text_align", ""), fb_tk.button_text_align),
+        _parse_text_align(settings_get_string(st, tsec, "form_label_align", ""), fb_tk.form_label_align),
+    )
+    return (th, tk)
 end
 
 """

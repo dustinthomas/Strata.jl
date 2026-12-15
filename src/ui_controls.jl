@@ -204,12 +204,14 @@ end
     return (16.0f0, 34.0f0, 30.0f0, th.radius_sm)
 end
 
-@inline function _resolve_icon_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+@inline function _resolve_icon_button_colors(th::Theme, tk::ThemeTokens, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
     if v == VARIANT_PRIMARY
         return (th.surface_alt, th.accent_hover, th.accent_active, th.border, th.text)
     end
-    return _resolve_button_colors(th, v)
+    return _resolve_button_colors(th, tk, v)
 end
+
+@inline _resolve_icon_button_colors(th::Theme, v::ControlVariant) = _resolve_icon_button_colors(th, theme_tokens(th), v)
 
 """
     ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; variant = VARIANT_PRIMARY, control_size = SIZE_MD, size = ..., min_w = ..., height = ..., weight = 0.0f0, text_align = isempty(label) ? TEXT_CENTER : TEXT_START) -> Bool
@@ -245,12 +247,12 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
         clicked = true
     end
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
-    bg, bg_hov, bg_act, bdr, txt = _resolve_icon_button_colors(th, variant)
+    bg, bg_hov, bg_act, bdr, txt = _resolve_icon_button_colors(th, ui.tokens, variant)
     fill = _lerp_rgba(_lerp_rgba(bg, bg_hov, ht), bg_act, at)
     bdr_eff = foc ? th.border_focus : _lerp_rgba(bdr, with_alpha(bdr, 0xff), ht)
     rad = _resolve_icon_button_metrics(th, control_size)[4]
@@ -583,7 +585,7 @@ function ui_segmented!(ui::UIContext, id::WidgetID, labels::Vector{String}, acti
         push_str!(ui.layout, labels[i])
     end
     th = ui.theme
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, false, ui.dt, ui.frame_index)
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, false, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(

@@ -16,9 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ICON_NONE` sentinel on `IconKind` to draw buttons without an icon; buttons support a leading icon only.
 - Per-element text alignment: `TextAlign` (`TextAlignH`/`TextAlignV`, `TEXT_START`, `TEXT_CENTER`, `TEXT_END`, `TEXT_TOP_*`, `TEXT_BOTTOM_*`) with a `text_align` keyword on labels, wrapped text, buttons, icon buttons, badges, text inputs, dropdowns, comboboxes, forms and table rows, plus `label_align` on form rows. `Align` stays for container layout. Justify and baseline alignment are deferred.
 - Unified smooth `hover_t`/`active_t` hover and press transitions, with `ui_needs_redraw` settling, across the interactive controls.
+- Elevation and widened design tokens: `ElevationLevel` (`ELEV_NONE`, `ELEV_SM`, `ELEV_MD`, `ELEV_LG`) with `elevation_shadow`, and `ThemeTokens` widened to 22 fields that widgets read (spacing `space_xs` to `space_lg`, `radius_lg`, shadow color and blur, glow, `focus_ring_width`, `anim_speed`, and `button_text_align`/`form_label_align`). `with_tokens` makes a modified copy at 0 B.
+- Theme persistence for tokens: `save_theme_ini(path, theme, tokens)` writes a `[theme.tokens]` section and `load_theme_ini_tokens(path)` reads it back. INI files without that section load as before, and unknown or garbled token keys are ignored.
+- `wcag_contrast_ratio` helper for checking theme color contrast.
+- Theme Playground tab in the Showcase and Widget Gallery examples for trying presets, elevation levels and tokens live.
 
 ### Changed
 - Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
+- The focus ring width is a `ThemeTokens` field (`focus_ring_width`) that defaults to a fixed 2.4 px in every built-in theme, including `high_contrast_theme()`, so default drawing is unchanged from Phase 1. It can be overridden through tokens or the theme file.
 
 ## [1.0.2] - 2026-12-14
 

@@ -101,7 +101,7 @@ function begin_tree_node!(ui::UIContext, id::WidgetID, label::String;
     new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index)
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     th = ui.theme
     tidx = push_str!(ui.layout, label)
@@ -159,7 +159,7 @@ function ui_tree_leaf!(ui::UIContext, id::WidgetID, label::String;
     if foc && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
         clicked = true
     end
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index)
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     th = ui.theme
     tidx = push_str!(ui.layout, label)
@@ -280,7 +280,7 @@ function _combobox_popup!(ui::UIContext, sid::WidgetID, prev::Rect, st::ComboBox
         _overlay_push_item!(ui.overlays, OverlayItem(
             OVERLAY_DROPDOWN, Z_POPUP, sid, list_r,
             start_idx, Int32(max(cnt, 1)), Int32(0), hov_row,
-            item_h, ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
+            item_h, ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
         ))
     end
     return sel
@@ -349,7 +349,7 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
     end
     tidx = push_str!(ui.layout, disp)
     th = ui.theme
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, st.is_open, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, st.is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (st.is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
