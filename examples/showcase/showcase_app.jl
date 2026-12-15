@@ -1,6 +1,54 @@
 # Complete Platform Showcase — Zero-Allocation (0 B/frame), --trim=safe Flagship Demo
 # Demonstrates Milestones 1–13 + SpriteQuad across 6 interactive tabs.
 
+mutable struct ThemePlaygroundState
+    preset_idx::Int32
+    target_color_idx::Int32
+    cp_state::ColorPickerState
+    custom_theme::Theme
+    custom_tokens::ThemeTokens
+    override_active::Bool
+    ui_scale::Float32
+    radius_sm::Float32
+    radius_md::Float32
+    border_w::Float32
+    shadow_idx::Int32
+    glass_blur::Float32
+    preview_toggle::Bool
+    preview_check::Bool
+    preview_slider::Float32
+    preview_seg::Int32
+    preview_dd::Int32
+    preview_tab::Int32
+    preset_labels::Vector{String}
+    target_labels::Vector{String}
+    elev_labels::Vector{String}
+    variant_labels::Vector{String}
+    preview_seg_opts::Vector{String}
+    preview_dd_opts::Vector{String}
+    preview_tab_opts::Vector{String}
+    cr_labels::Vector{String}
+end
+
+function ThemePlaygroundState()
+    th = dark_theme()
+    tk = theme_tokens(th)
+    cr_labels = [string(round(1.0 + 0.1 * i; digits = 1), ":1") for i in 0:200]
+    return ThemePlaygroundState(
+        Int32(1), Int32(1), ColorPickerState(th.accent), th, tk, false,
+        1.0f0, th.radius_sm, th.radius_md, th.border_width, Int32(3), 10.0f0,
+        true, true, 0.65f0, Int32(1), Int32(1), Int32(1),
+        ["Dark", "Light", "Compact", "HC", "Starship"],
+        ["Accent", "Bg", "Surface", "Danger"],
+        ["None", "SM", "MD", "LG"],
+        ["Primary", "Secondary", "Outline", "Ghost", "Destructive", "Subtle"],
+        ["Alpha", "Beta", "Gamma"],
+        ["Option 1", "Option 2", "Option 3"],
+        ["Preview A", "Preview B"],
+        cr_labels
+    )
+end
+
 mutable struct ShowcaseAppState
     sim_steps::Int64
     sim_time::Float32
@@ -87,6 +135,9 @@ mutable struct ShowcaseAppState
     # DockSpace & Logs (Tab 6)
     dock_space::DockSpace
     log_buf::LogBuffer
+
+    # Theme Playground (Tab 7)
+    playground::ThemePlaygroundState
 
     # Status
     os_dark::Bool
@@ -226,6 +277,7 @@ end"""
         CommandItem(Int32(4), "Tab: Canvas, Icons & Sprites", "Jump to Tab 4", "4"),
         CommandItem(Int32(5), "Tab: Editor, MD & Unicode", "Jump to Tab 5", "5"),
         CommandItem(Int32(6), "Tab: DockSpace & Logs", "Jump to Tab 6", "6"),
+        CommandItem(Int32(7), "Tab: Theme Playground", "Jump to Tab 7", "7"),
         CommandItem(Int32(10), "Theme: Dark", "Switch to dark_theme()", ""),
         CommandItem(Int32(11), "Theme: Light", "Switch to light_theme()", ""),
         CommandItem(Int32(12), "Theme: Compact", "Switch to compact_theme()", ""),
@@ -238,8 +290,8 @@ end"""
 
     return ShowcaseAppState(
         Int64(0), 0.0f0, true, Int32(1), 1.0f0, false, Int32(1),
-        ["1 Controls & D&D", "2 Plots & Field", "3 Table v2 & Tree", "4 Canvas & Icons", "5 Editor & UTF-8", "6 Dock & Logs"],
-        Int32[1, 2, 3, 4, 5, 6],
+        ["1 Controls & D&D", "2 Plots & Field", "3 Table v2 & Tree", "4 Canvas & Icons", "5 Editor & UTF-8", "6 Dock & Logs", "7 Theme Playground"],
+        Int32[1, 2, 3, 4, 5, 6, 7],
         ["Dark", "Light", "Compact", "AAA"],
         ["Alpha", "Beta", "Gamma"], Int32(2),
         true, true, 0.65f0, 20.0f0, 80.0f0, 52.0f0, 64.0f0,
@@ -265,6 +317,7 @@ end"""
         CodeBuffer(sample_code; capacity = 8192),
         "# Markdown & Links (`0 B/frame`)\n- **Bold**, `inline code`, [Docs](https://strata.dev)\n- Click links or inspect UTF-8 below",
         ds, lb,
+        ThemePlaygroundState(),
         true,
         "Ready — Ctrl+K Command Palette | F12 Dev Mode | Drag Dock Tabs | 0 B/frame"
     )
@@ -666,6 +719,232 @@ function _sc_tab6_dock!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetric
     return nothing
 end
 
+@inline function _pg_preset_theme(idx::Int32)::Theme
+    idx == Int32(2) && return light_theme()
+    idx == Int32(3) && return compact_theme()
+    idx == Int32(4) && return high_contrast_theme()
+    idx == Int32(5) && return starship_theme()
+    return dark_theme()
+end
+
+@inline function _pg_target_color(th::Theme, idx::Int32)::ColorRGBA
+    idx == Int32(2) && return th.bg
+    idx == Int32(3) && return th.surface
+    idx == Int32(4) && return th.danger
+    return th.accent
+end
+
+@inline function _pg_apply_target_color(th::Theme, idx::Int32, col::ColorRGBA)::Theme
+    idx == Int32(2) && return with_theme(th; bg = col)
+    idx == Int32(3) && return with_theme(th; surface = col)
+    idx == Int32(4) && return with_theme(th; danger = col)
+    return with_theme(th; accent = col)
+end
+
+@inline function _pg_elevation(idx::Int32)::ElevationLevel
+    idx == Int32(1) && return ELEV_NONE
+    idx == Int32(2) && return ELEV_SM
+    idx == Int32(4) && return ELEV_LG
+    return ELEV_MD
+end
+
+@inline function _pg_set_cp_color!(cp::ColorPickerState, col::ColorRGBA)::Nothing
+    h, s, v = rgba_to_hsv(col)
+    cp.h = h
+    cp.s = s
+    cp.v = v
+    cp.alpha = color_a(col)
+    return nothing
+end
+
+function _pg_sync_preset!(pg::ThemePlaygroundState, idx::Int32)::Nothing
+    pg.preset_idx = idx
+    th = _pg_preset_theme(idx)
+    pg.custom_theme = th
+    pg.custom_tokens = theme_tokens(th)
+    pg.ui_scale = 1.0f0
+    pg.radius_sm = th.radius_sm
+    pg.radius_md = th.radius_md
+    pg.border_w = th.border_width
+    _pg_set_cp_color!(pg.cp_state, _pg_target_color(th, pg.target_color_idx))
+    return nothing
+end
+
+@inline function _pg_effective_theme(pg::ThemePlaygroundState)::Theme
+    base = with_theme(pg.custom_theme; radius_sm = pg.radius_sm, radius_md = pg.radius_md, border_width = pg.border_w)
+    return scale_theme(base, pg.ui_scale)
+end
+
+@inline function _pg_contrast_str(pg::ThemePlaygroundState, a::ColorRGBA, b::ColorRGBA)::String
+    cr = wcag_contrast_ratio(a, b)
+    idx = clamp(unsafe_trunc(Int, (cr - 1.0f0) * 10.0f0 + 0.5f0) + 1, 1, length(pg.cr_labels))
+    return @inbounds pg.cr_labels[idx]
+end
+
+function _sc_tab7_playground!(app::ShowcaseAppState, ui::UIContext)::Nothing
+    pg = app.playground
+    begin_hstack!(ui; gap = 12.0f0, weight = 1.0f0)
+
+    # Left Control Rail
+    begin_panel!(ui, "Theme Controls"; width = 340.0f0, padding = Edges(10.0f0), gap = 6.0f0)
+    begin_scroll!(ui, widget_id("sc_pg_scroll"); weight = 1.0f0, gap = 6.0f0, padding = Edges(4.0f0))
+    new_preset = ui_segmented!(ui, widget_id("sc_pg_preset"), pg.preset_labels, pg.preset_idx; height = 28.0f0)
+    if new_preset != pg.preset_idx
+        _pg_sync_preset!(pg, new_preset)
+    end
+
+    new_tgt = ui_segmented!(ui, widget_id("sc_pg_target"), pg.target_labels, pg.target_color_idx; height = 26.0f0)
+    if new_tgt != pg.target_color_idx
+        pg.target_color_idx = new_tgt
+        _pg_set_cp_color!(pg.cp_state, _pg_target_color(pg.custom_theme, new_tgt))
+    end
+
+    begin_vstack!(ui; align = ALIGN_START, gap = 4.0f0)
+    picked_col, cp_changed = ui_color_picker!(ui, widget_id("sc_pg_cp"), pg.cp_state)
+    if cp_changed
+        pg.custom_theme = _pg_apply_target_color(pg.custom_theme, pg.target_color_idx, picked_col)
+        pg.custom_tokens = theme_tokens(pg.custom_theme)
+    end
+    end_container!(ui)
+
+    if ui_button!(ui, widget_id("sc_pg_seed"), "Derive from Accent"; variant = VARIANT_SUBTLE, icon = ICON_SLIDERS, height = 30.0f0)
+        is_dark = pg.preset_idx != Int32(2)
+        is_cmp = pg.preset_idx == Int32(3)
+        pg.custom_theme = theme_from_seed(pg.custom_theme.accent; dark = is_dark, compact = is_cmp)
+        pg.custom_tokens = theme_tokens(pg.custom_theme)
+        pg.radius_sm = pg.custom_theme.radius_sm
+        pg.radius_md = pg.custom_theme.radius_md
+        pg.border_w = pg.custom_theme.border_width
+        _pg_set_cp_color!(pg.cp_state, _pg_target_color(pg.custom_theme, pg.target_color_idx))
+    end
+
+    pg.ui_scale = ui_slider!(ui, widget_id("sc_pg_scale"), "UI Scale", pg.ui_scale, 0.75f0, 1.5f0)
+    pg.radius_sm = ui_slider!(ui, widget_id("sc_pg_rsm"), "Radius SM", pg.radius_sm, 0.0f0, 16.0f0)
+    pg.radius_md = ui_slider!(ui, widget_id("sc_pg_rmd"), "Radius MD", pg.radius_md, 0.0f0, 24.0f0)
+    pg.border_w = ui_slider!(ui, widget_id("sc_pg_bw"), "Border W", pg.border_w, 0.5f0, 4.0f0)
+    pg.glass_blur = ui_slider!(ui, widget_id("sc_pg_blur"), "Glass Blur", pg.glass_blur, 2.0f0, 24.0f0)
+
+    ui_label!(ui, "Elevation Level"; size_px = ui.theme.font_sm, color = ui.theme.text_muted)
+    pg.shadow_idx = ui_segmented!(ui, widget_id("sc_pg_elev"), pg.elev_labels, pg.shadow_idx; height = 26.0f0)
+
+    preview_th = _pg_effective_theme(pg)
+    preview_tk = pg.custom_tokens
+    ui_separator!(ui; label = "WCAG Contrast")
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+    ui_label!(ui, "Text/Surf:"; size_px = ui.theme.font_sm, color = ui.theme.text_muted)
+    ui_badge!(ui, _pg_contrast_str(pg, preview_th.text, preview_th.surface);
+              variant = wcag_contrast_ratio(preview_th.text, preview_th.surface) >= 4.5f0 ? VARIANT_SUBTLE : VARIANT_DESTRUCTIVE)
+    ui_label!(ui, "OnAccent:"; size_px = ui.theme.font_sm, color = ui.theme.text_muted)
+    ui_badge!(ui, _pg_contrast_str(pg, preview_tk.on_accent, preview_th.accent);
+              variant = wcag_contrast_ratio(preview_tk.on_accent, preview_th.accent) >= 4.5f0 ? VARIANT_SUBTLE : VARIANT_DESTRUCTIVE)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 8.0f0)
+    if ui_button!(ui, widget_id("sc_pg_save"), "Save INI"; icon = ICON_SAVE, height = 30.0f0, weight = 1.0f0)
+        p = joinpath(platform_temp_dir(), "strata_playground_theme.ini")
+        ok = save_theme_ini(p, preview_th, preview_tk)
+        push_toast!(app.toasts, ok ? "Saved playground INI" : "Save failed"; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
+    end
+    if ui_button!(ui, widget_id("sc_pg_reset"), "Reset"; variant = VARIANT_OUTLINE, icon = ICON_RESET, height = 30.0f0, weight = 1.0f0)
+        _pg_sync_preset!(pg, Int32(1))
+        pg.shadow_idx = Int32(3)
+        pg.glass_blur = 10.0f0
+    end
+    end_container!(ui)
+    end_scroll!(ui)
+    end_container!(ui)
+
+    # Right Live Preview Canvas (scoped via push_theme! / pop_style!)
+    push_theme!(ui, preview_th, preview_tk)
+    begin_panel!(ui, "Live Preview Canvas"; weight = 1.0f0, padding = Edges(12.0f0), gap = 10.0f0)
+    begin_scroll!(ui, widget_id("sc_pg_prev_scroll"); weight = 1.0f0, gap = 10.0f0, padding = Edges(4.0f0))
+
+    ui_separator!(ui; label = "Button Variants x Sizes")
+    for (vi, v) in ((1, VARIANT_PRIMARY), (2, VARIANT_SECONDARY), (3, VARIANT_OUTLINE),
+                    (4, VARIANT_GHOST), (5, VARIANT_DESTRUCTIVE), (6, VARIANT_SUBTLE))
+        lbl = @inbounds pg.variant_labels[vi]
+        begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+        ui_label!(ui, lbl; size_px = preview_th.font_sm, color = preview_th.text_muted, weight = 0.0f0)
+        ui_button!(ui, widget_id("sc_pg_bsm", widget_id(Int32(vi))), lbl; variant = v, size = SIZE_SM)
+        ui_button!(ui, widget_id("sc_pg_bmd", widget_id(Int32(vi))), lbl; variant = v, size = SIZE_MD)
+        ui_button!(ui, widget_id("sc_pg_blg", widget_id(Int32(vi))), lbl; variant = v, size = SIZE_LG)
+        end_container!(ui)
+    end
+
+    begin_disabled!(ui, true)
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+    ui_label!(ui, "Disabled"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    ui_button!(ui, widget_id("sc_pg_dis1"), "Primary"; variant = VARIANT_PRIMARY, size = SIZE_SM)
+    ui_button!(ui, widget_id("sc_pg_dis2"), "Outline"; variant = VARIANT_OUTLINE, size = SIZE_SM)
+    ui_button!(ui, widget_id("sc_pg_dis3"), "Danger"; variant = VARIANT_DESTRUCTIVE, size = SIZE_SM)
+    end_container!(ui)
+    end_disabled!(ui)
+
+    ui_separator!(ui; label = "Surfaces & Glass")
+    begin_hstack!(ui; gap = 12.0f0, height = 108.0f0)
+    begin_panel!(ui, "Solid Card"; weight = 1.0f0, padding = Edges(8.0f0), gap = 4.0f0)
+    ui_label!(ui, "Standard surface fill"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_container!(ui)
+
+    ui_canvas!(ui, widget_id("sc_pg_elev_card"); width = 160.0f0, height = 104.0f0, weight = 1.0f0)
+
+    gs0 = glass_style(preview_th)
+    gs = GlassStyle(gs0.tint, pg.glass_blur, gs0.saturation, gs0.grain, gs0.radius,
+                    gs0.border_hi, gs0.border_lo, gs0.border_width,
+                    gs0.shadow_color, gs0.shadow_blur, gs0.shadow_dx, gs0.shadow_dy, gs0.shadow_spread,
+                    gs0.glow_color, gs0.glow_blur, gs0.glow_spread,
+                    gs0.fallback_alpha, gs0.blur_quality, gs0.reuse_backdrop)
+    begin_glass_panel!(ui, gs; weight = 1.0f0, padding = Edges(8.0f0), gap = 4.0f0)
+    ui_label!(ui, "Frosted Glass"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Backdrop blur + tint"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_container!(ui)
+    end_container!(ui)
+
+    ui_separator!(ui; label = "Controls & Feedback")
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER)
+    pg.preview_toggle = ui_toggle!(ui, widget_id("sc_pg_tog"), "Toggle", pg.preview_toggle)
+    pg.preview_check = ui_checkbox!(ui, widget_id("sc_pg_chk"), "Check", pg.preview_check)
+    pg.preview_seg = ui_segmented!(ui, widget_id("sc_pg_pseg"), pg.preview_seg_opts, pg.preview_seg; height = 28.0f0)
+    if ui_button!(ui, widget_id("sc_pg_toast"), "Trigger Toast"; variant = VARIANT_SUBTLE, size = SIZE_SM)
+        push_toast!(app.toasts, "Playground toast preview"; severity = TOAST_INFO)
+    end
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER)
+    pg.preview_slider = ui_slider!(ui, widget_id("sc_pg_psld"), "Level", pg.preview_slider, 0.0f0, 1.0f0; weight = 1.0f0)
+    ui_progress!(ui, pg.preview_slider; height = 16.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
+    ui_badge!(ui, "Primary"; variant = VARIANT_PRIMARY)
+    ui_badge!(ui, "Secondary"; variant = VARIANT_SECONDARY)
+    ui_badge!(ui, "Outline"; variant = VARIANT_OUTLINE)
+    ui_badge!(ui, "Subtle"; variant = VARIANT_SUBTLE)
+    ui_badge!(ui, "Danger"; variant = VARIANT_DESTRUCTIVE)
+    end_container!(ui)
+
+    end_scroll!(ui)
+    end_container!(ui)
+    pop_style!(ui)
+
+    end_container!(ui)
+    return nothing
+end
+
+function _sc_draw_playground_elev_card!(list::DrawList, app::ShowcaseAppState, ui::UIContext, r::Rect)::Nothing
+    pg = app.playground
+    th = _pg_effective_theme(pg)
+    tk = pg.custom_tokens
+    elev = _pg_elevation(pg.shadow_idx)
+    Strata._emit_layered_shadow!(list, r, th.radius_md, tk, elev)
+    rr = RoundedRect(r.x, r.y, r.w, r.h, th.radius_md)
+    draw!(list, rr, Fill(tk.surface_elevated))
+    draw!(list, rr, Stroke(th.border, th.border_width))
+    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 12.0f0, "Elevated Card", th.font_md, th.text; bold = true)
+    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 38.0f0, "Token shadow + blur", th.font_sm, th.text_muted)
+    return nothing
+end
+
 function _sc_overlays!(app::ShowcaseAppState, ui::UIContext)::Nothing
     th = ui.theme
     shortcut_pressed(ui, KEY_K) && (app.palette_st.is_open = true)
@@ -705,7 +984,7 @@ function _sc_overlays!(app::ShowcaseAppState, ui::UIContext)::Nothing
     end
 
     cmd_id = ui_command_palette!(ui, widget_id("sc_pal"), app.palette_st, app.palette_items)
-    if cmd_id >= Int32(1) && cmd_id <= Int32(6)
+    if cmd_id >= Int32(1) && cmd_id <= Int32(7)
         @inbounds for k in 1:length(app.tab_order)
             if app.tab_order[k] == cmd_id
                 app.active_tab = Int32(k)
@@ -763,8 +1042,10 @@ function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UICont
         _sc_tab4_canvas_icons!(app, ui)
     elseif active_tab_id == Int32(5)
         _sc_tab5_editor_unicode!(app, ui)
-    else
+    elseif active_tab_id == Int32(6)
         _sc_tab6_dock!(app, ui, metrics)
+    else
+        _sc_tab7_playground!(app, ui)
     end
     end_container!(ui)
 
@@ -779,6 +1060,10 @@ function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UICont
     if active_tab_id == Int32(4)
         cr, c_int = begin_canvas!(ui, list, widget_id("sc_canvas"))
         cr.w > 0.0f0 && cr.h > 0.0f0 && _sc_draw_canvas!(list, app, ui, cr, c_int)
+        end_canvas!(ui, list)
+    elseif active_tab_id == Int32(7)
+        cr, _ = begin_canvas!(ui, list, widget_id("sc_pg_elev_card"))
+        cr.w > 0.0f0 && cr.h > 0.0f0 && _sc_draw_playground_elev_card!(list, app, ui, cr)
         end_canvas!(ui, list)
     end
     end_overlays!(ui, list)
