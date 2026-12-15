@@ -987,6 +987,16 @@ function _measure_tab_bar(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas)
     return (max(n.min_w, total_w), max(n.min_h, 36.0f0))
 end
 
+@inline function _measure_slider(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas)::Tuple{Float32, Float32}
+    if (n.flags & NODE_FLAG_VERTICAL) != 0x00
+        lbl = _node_str(buf, n.text_idx)
+        val_fs = max(n.font_size - 1.0f0, 10.0f0)
+        lw = ncodeunits(lbl) > 0 ? (measure_text_width(atlas, lbl, val_fs) + 8.0f0) : 0.0f0
+        return (max(n.min_w, max(44.0f0, lw)), max(n.min_h, 120.0f0))
+    end
+    return (max(n.min_w, 160.0f0), max(n.min_h, 40.0f0))
+end
+
 function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Tuple{Float32, Float32}
     k = n.kind
     if k == NODE_LABEL
@@ -1013,13 +1023,7 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
         return (max(n.min_w, 52.0f0 + tw + 8.0f0), max(n.min_h, 28.0f0))
     elseif k == NODE_SLIDER
-        if (n.flags & NODE_FLAG_VERTICAL) != 0x00
-            lbl = _node_str(buf, n.text_idx)
-            val_fs = max(n.font_size - 1.0f0, 10.0f0)
-            lw = ncodeunits(lbl) > 0 ? (measure_text_width(atlas, lbl, val_fs) + 8.0f0) : 0.0f0
-            return (max(n.min_w, max(44.0f0, lw)), max(n.min_h, 120.0f0))
-        end
-        return (max(n.min_w, 160.0f0), max(n.min_h, 40.0f0))
+        return _measure_slider(n, buf, atlas)
     elseif k == NODE_DROPDOWN
         return (max(n.min_w, 160.0f0), max(n.min_h, 36.0f0))
     elseif k == NODE_TAB_BAR

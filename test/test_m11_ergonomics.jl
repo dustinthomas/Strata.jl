@@ -1289,11 +1289,16 @@ end
         if @isdefined(assert_zero_dynamic_dispatch)
             assert_zero_dynamic_dispatch(Strata._snap_slider_value, (Float32, Float32, Float32, Float32))
             assert_zero_dynamic_dispatch(Strata._step_slider_key, (Float32, Int32, Float32, Float32, Float32, Float32))
+            assert_zero_dynamic_dispatch(Strata._slider_drag_value, (UIContext, Rect, Vec2, Bool, Bool, Float32, Float32, Float32, Float32, Float32, Bool))
+            assert_zero_dynamic_dispatch(Strata._slider_key_value, (Int32, Bool, Float32, Float32, Float32, Float32, Float32))
+            assert_zero_dynamic_dispatch(Strata._slider_node_flags, (Bool, Bool, Bool, Bool))
+            assert_zero_dynamic_dispatch(Strata._measure_slider, (Strata.LayoutNode, Strata.LayoutBuffer, SDFFontAtlas))
             assert_zero_dynamic_dispatch(Strata._clamp_slider_ticks, (Int32,))
             assert_zero_dynamic_dispatch(Strata._vslider_track_bounds, (Rect, Float32, Bool))
             assert_zero_dynamic_dispatch(Strata._emit_slider!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
             assert_zero_dynamic_dispatch(Strata._emit_slider_vertical!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
             assert_zero_dynamic_dispatch(Strata._emit_range_slider!, (DrawList, Strata.LayoutNode, String, SDFFontAtlas, Theme))
+            assert_zero_dynamic_dispatch(ui_slider!, (UIContext, WidgetID, String, Float32, Float32, Float32))
             assert_zero_dynamic_dispatch(ui_range_slider!, (UIContext, WidgetID, Float32, Float32, Float32, Float32))
         end
     end

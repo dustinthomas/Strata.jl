@@ -683,6 +683,46 @@ end
     end
 end
 
+@inline function _slider_drag_value(ui::UIContext, prev::Rect, mp::Vec2, has_label::Bool,
+                                    vertical::Bool, v::Float32, min_v::Float32, max_v::Float32,
+                                    span::Float32, step::Float32, has_step::Bool)::Float32
+    if vertical
+        track_top, track_bot = _vslider_track_bounds(prev, ui.theme.font_sm, has_label)
+        track_len = track_bot - track_top
+        track_len > 1.0f0 || return v
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((track_bot - mp.y) / track_len, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    elseif prev.w > 1.0f0
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    end
+    return v
+end
+
+@inline function _slider_key_value(k::Int32, vertical::Bool, v::Float32,
+                                   min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
+    if k == KEY_HOME
+        return min_v
+    elseif k == KEY_END
+        return max_v
+    elseif k == KEY_LEFT || (vertical && k == KEY_DOWN)
+        return _step_slider_key(v, Int32(-1), min_v, max_v, span, step)
+    elseif k == KEY_RIGHT || (vertical && k == KEY_UP)
+        return _step_slider_key(v, Int32(1), min_v, max_v, span, step)
+    end
+    return v
+end
+
+@inline _slider_node_flags(hov::Bool, foc::Bool, is_int::Bool, vertical::Bool)::UInt8 =
+    (hov ? NODE_FLAG_HOVERED : 0x00) |
+    (foc ? NODE_FLAG_FOCUSED : 0x00) |
+    (is_int ? NODE_FLAG_IS_INT : 0x00) |
+    (vertical ? NODE_FLAG_VERTICAL : 0x00)
+
 """
     ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; vertical = false, width = vertical ? 56.0f0 : 180.0f0, height = vertical ? 180.0f0 : 40.0f0, weight = 0.0f0, is_int = false, step = 0.0f0, ticks = Int32(0)) -> Float32
 
@@ -721,56 +761,18 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
         end
     end
     if ui.active_id == sid && (ui.input.mouse_down || (hov && ui.input.mouse_clicked)) && !ui_is_disabled(ui)
-        if vertical
-            track_top, track_bot = _vslider_track_bounds(prev, ui.theme.font_sm, ncodeunits(label) > 0)
-            track_len = track_bot - track_top
-            if track_len > 1.0f0
-                ui_set_cursor!(ui, CURSOR_HAND)
-                frac = clamp((track_bot - mp.y) / track_len, 0.0f0, 1.0f0)
-                raw_v = min_v + frac * span
-                v = has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
-            end
-        elseif prev.w > 1.0f0
-            ui_set_cursor!(ui, CURSOR_HAND)
-            frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
-            raw_v = min_v + frac * span
-            v = has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
-        end
+        v = _slider_drag_value(ui, prev, mp, ncodeunits(label) > 0, vertical, v, min_v, max_v, span, step, has_step)
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
     if foc
-        k = ui.input.last_key
-        if vertical
-            if k == KEY_DOWN || k == KEY_LEFT
-                v = _step_slider_key(v, Int32(-1), min_v, max_v, span, step)
-            elseif k == KEY_UP || k == KEY_RIGHT
-                v = _step_slider_key(v, Int32(1), min_v, max_v, span, step)
-            elseif k == KEY_HOME
-                v = min_v
-            elseif k == KEY_END
-                v = max_v
-            end
-        else
-            if k == KEY_LEFT
-                v = _step_slider_key(v, Int32(-1), min_v, max_v, span, step)
-            elseif k == KEY_RIGHT
-                v = _step_slider_key(v, Int32(1), min_v, max_v, span, step)
-            elseif k == KEY_HOME
-                v = min_v
-            elseif k == KEY_END
-                v = max_v
-            end
-        end
+        v = _slider_key_value(ui.input.last_key, vertical, v, min_v, max_v, span, step)
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
     dragging = (ui.active_id == sid && ui.input.mouse_down)
     ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00) |
-            (is_int ? NODE_FLAG_IS_INT : 0x00) |
-            (vertical ? NODE_FLAG_VERTICAL : 0x00)
+    flags = _slider_node_flags(hov, foc, is_int, vertical)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     anim_t = max(ht, at)
