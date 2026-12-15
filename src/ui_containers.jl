@@ -356,6 +356,10 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
         ui.active_id = WIDGET_ID_NONE
     end
     overlay_begin_frame!(ui.overlays, Vec2(ui.input.mouse_x, ui.input.mouse_y))
+    if !ui.overlays.modal_active && ui.input.mouse_right_clicked
+        ui.overlays.menu_keys_captured = true
+        ui.overlays.ctx_menu_prev_active = true
+    end
     _step_tab_focus!(ui)
     if ui.ime_owner != WIDGET_ID_NONE && ui.focus.focused_id != ui.ime_owner
         _ui_clear_ime!(ui)

@@ -342,6 +342,63 @@ end
         @test text_buffer_string(st14.pal_st.query) == ""
     end
 
+    @testset "ComboBox keys gated while context menu open (Note 8)" begin
+        inp_cb = InputState()
+        ui_cb = UIContext(empty_sdf_atlas(), inp_cb)
+        list_cb = DrawList(2048)
+        vp_cb = Rect(0.0f0, 0.0f0, 600.0f0, 400.0f0)
+        cb_st = ComboBoxState()
+        cb_opts = ["Alpha", "Beta", "Gamma"]
+        cb_sel = Ref(Int32(1))
+        cb_id = widget_id("cb_gate")
+        tgt_id = widget_id("cb_ctx_tgt")
+        cm_id = widget_id("cb_ctx_m")
+        function _run_cb_ctx!()
+            reset!(list_cb)
+            begin_frame!(ui_cb, vp_cb, 0.016f0)
+            begin_vstack!(ui_cb; padding = Edges(10.0f0), gap = 10.0f0)
+            cb_sel[] = ui_combobox!(ui_cb, cb_id, cb_st, cb_opts, cb_sel[]; width = 180.0f0)
+            ui_button!(ui_cb, tgt_id, "T"; min_w = 80.0f0, height = 28.0f0)
+            end_container!(ui_cb)
+            if begin_context_menu!(ui_cb, cm_id, tgt_id)
+                ui_menu_item!(ui_cb, widget_id("cb_ci1"), "One")
+                end_context_menu!(ui_cb)
+            end
+            end_frame!(ui_cb, list_cb)
+        end
+        _run_cb_ctx!()
+        cbr = widget_rect(ui_cb, cb_id)
+        tr_cb = widget_rect(ui_cb, tgt_id)
+        # Focus combobox, open it and type "Be" to match Beta (index 2)
+        inp_cb.mouse_x = cbr.x + 10.0f0; inp_cb.mouse_y = cbr.y + 10.0f0; inp_cb.mouse_clicked = true
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        input_push_text!(inp_cb, "Be")
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        @test cb_st.is_open && cb_st.match_count == Int32(1) && cb_sel[] == Int32(1)
+
+        # Open context menu; UP/DOWN/RETURN must NOT change combobox selection
+        inp_cb.mouse_x = tr_cb.x + 10.0f0; inp_cb.mouse_y = tr_cb.y + 10.0f0; inp_cb.mouse_right_clicked = true
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        @test ui_cb.overlays.ctx_menu_emitted
+        for k in (KEY_RETURN, KEY_UP, KEY_DOWN)
+            inp_cb.last_key = k
+            _run_cb_ctx!()
+            @test cb_sel[] == Int32(1)
+        end
+
+        # Close context menu via Escape, then KEY_RETURN commits match (Beta = 2)
+        inp_cb.last_key = KEY_ESCAPE
+        _run_cb_ctx!()
+        reset_frame_input!(inp_cb)
+        @test !ui_cb.overlays.ctx_menu_emitted
+        inp_cb.last_key = KEY_RETURN
+        _run_cb_ctx!()
+        @test cb_sel[] == Int32(2)
+    end
+
     if @isdefined(assert_zero_dynamic_dispatch)
         @testset "Zero dynamic dispatch (code_typed)" begin
             assert_zero_dynamic_dispatch(begin_grid!, (UIContext, Int))

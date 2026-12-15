@@ -546,7 +546,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     changed = false
     if foc
         tb.blink_t += ui.dt
-        if ui.input.last_key == KEY_ESCAPE
+        if !ui.overlays.menu_keys_captured && ui.input.last_key == KEY_ESCAPE
             ui.focus.focused_id = WIDGET_ID_NONE
             ui.input.quit = false
             _ui_clear_ime!(ui)
@@ -1243,11 +1243,14 @@ function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
     q = ui.overlays
     ch = q.ctx_chain
 
-    if !q.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
+    opened_now = !q.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
+    if opened_now
         is_open = true
         mx = mp.x
         my = mp.y
         _menu_clear_submenus!(ch)
+        q.menu_keys_captured = true
+        q.ctx_menu_prev_active = true
     end
 
     if is_open
@@ -1269,12 +1272,13 @@ function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
     end
 
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
-    state_update_scroll!(ui.store, sid, mx, my, e.drag_offset, new_flags, ui.frame_index)
+    new_drag = opened_now ? 0.0f0 : e.drag_offset
+    state_update_scroll!(ui.store, sid, mx, my, new_drag, new_flags, ui.frame_index)
 
     if is_open
         _menu_reset_stack_emit!(q)
         ch.open_sub_rects[1] = e.last_rect
-        kb_idx = Int32(round(e.drag_offset))
+        kb_idx = Int32(round(new_drag))
         lvl = @inbounds q.menu_stack[1]
         _menu_level_reset!(lvl, sid, sid, mx, my, mx, width, e.last_rect, kb_idx)
         lvl.kb_want_first = false

@@ -842,6 +842,33 @@ end
         inp_ctx.last_key = KEY_DOWN
         _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
         @test cb_ctx.cursor > Int32(5)
+
+        # Note 7: Right-click + KEY_DOWN/KEY_RETURN in the SAME frame -> buffer & cursor unchanged
+        cb_ctx.sel_anchor = Int32(0)
+        cb_ctx.cursor = Int32(5)
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+        @test ui_ctx.overlays.ctx_menu_emitted
+
+        # Close menu via Escape, then test right-click + KEY_RETURN in the SAME frame
+        inp_ctx.last_key = KEY_ESCAPE
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_RETURN
+        @test !_render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+        @test ui_ctx.overlays.ctx_menu_emitted
     end
 
     if @isdefined(assert_zero_dynamic_dispatch)

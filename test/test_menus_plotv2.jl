@@ -685,6 +685,33 @@ end
     @test ui_dual.overlays.menu_bar_open_id == Strata._scoped_id(ui_dual, dm_file)
     @test length(_overlay_dropdown_rects(ui_dual)) == 2
 
+    # Note 7: Right-click context target + KEY_DOWN / KEY_RETURN in the SAME frame
+    # must NOT move bar submenu kb_idx or double-act on bar/context items
+    bar_r1_clicked[] = false; bar_r2_clicked[] = false; ctx_leaf_clicked[] = false
+    inp_dual.mouse_x = dtr.x + 10.0f0; inp_dual.mouse_y = dtr.y + 10.0f0
+    inp_dual.mouse_right_clicked = true
+    inp_dual.last_key = KEY_DOWN
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test Int32(round(ui_dual.store.entries[bar_sub_slot].drag_offset)) == Int32(1)
+    @test !bar_r1_clicked[] && !bar_r2_clicked[] && !ctx_leaf_clicked[]
+    @test length(_overlay_dropdown_rects(ui_dual)) == 3
+
+    # Close context menu, then right-click + KEY_RETURN in the SAME frame
+    inp_dual.last_key = KEY_ESCAPE
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 2
+    inp_dual.mouse_x = dtr.x + 10.0f0; inp_dual.mouse_y = dtr.y + 10.0f0
+    inp_dual.mouse_right_clicked = true
+    inp_dual.last_key = KEY_RETURN
+    run_dual!(ui_dual, list_dual, 0.016f0)
+    reset_frame_input!(inp_dual)
+    @test Int32(round(ui_dual.store.entries[bar_sub_slot].drag_offset)) == Int32(1)
+    @test !bar_r1_clicked[] && !bar_r2_clicked[] && !ctx_leaf_clicked[]
+    @test ui_dual.overlays.menu_bar_open_id == Strata._scoped_id(ui_dual, dm_file)
+    @test length(_overlay_dropdown_rects(ui_dual)) == 3
+
     # 3c. Blocker 4: Icon drawing and exact check-mark command counts
     function _run_single_item_menu!(icon::IconKind, checkable::Bool, checked::Bool)
         inp_i = InputState()
@@ -973,6 +1000,58 @@ end
                         if list_plain_hov.commands[i].kind == Strata.CMD_SDF_GLYPH]
         @test lth.text in plain_glyphs
         @test !(hov_fg in plain_glyphs)
+    end
+
+    # 3f. Focused ui_text_input! + open context menu captures KEY_LEFT/KEY_RIGHT (Note 8)
+    @testset "Text input LEFT/RIGHT gated while context menu open" begin
+        inp_ti = InputState()
+        ui_ti = UIContext(atlas, inp_ti)
+        list_ti = DrawList(2048)
+        tb_ti = TextBuffer("hello")
+        ti_id = widget_id("ti_ctx_gate")
+        run_ti! = () -> begin
+            reset!(list_ti)
+            begin_frame!(ui_ti, vp, 0.016f0)
+            begin_vstack!(ui_ti; padding = Edges(20.0f0))
+            ui_text_input!(ui_ti, ti_id, tb_ti; width = 200.0f0, height = 30.0f0)
+            end_container!(ui_ti)
+            end_frame!(ui_ti, list_ti)
+        end
+        run_ti!()
+        tr = widget_rect(ui_ti, ti_id)
+        inp_ti.mouse_x = tr.x + 10.0f0; inp_ti.mouse_y = tr.y + 10.0f0; inp_ti.mouse_clicked = true
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test is_focused(ui_ti, ti_id)
+        tb_ti.cursor = Int32(3)
+
+        # Open context menu via right-click
+        inp_ti.mouse_x = tr.x + 10.0f0; inp_ti.mouse_y = tr.y + 10.0f0; inp_ti.mouse_right_clicked = true
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test ui_ti.overlays.ctx_menu_emitted
+
+        # KEY_LEFT / KEY_RIGHT must NOT move text input caret while context menu is open
+        inp_ti.last_key = KEY_LEFT
+        run_ti!()
+        @test tb_ti.cursor == Int32(3)
+        inp_ti.last_key = KEY_RIGHT
+        run_ti!()
+        @test tb_ti.cursor == Int32(3)
+
+        # Close menu via Escape, then KEY_LEFT and KEY_RIGHT move caret again
+        inp_ti.last_key = KEY_ESCAPE
+        run_ti!()
+        reset_frame_input!(inp_ti)
+        @test !ui_ti.overlays.ctx_menu_emitted
+        @test is_focused(ui_ti, ti_id)
+
+        inp_ti.last_key = KEY_LEFT
+        run_ti!()
+        @test tb_ti.cursor == Int32(2)
+        inp_ti.last_key = KEY_RIGHT
+        run_ti!()
+        @test tb_ti.cursor == Int32(3)
     end
 
     # 4. Zero dynamic dispatch audit for new/updated menu APIs
