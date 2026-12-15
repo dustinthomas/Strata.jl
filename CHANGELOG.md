@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
 ### Added
 - Control variants and sizes: `ControlVariant` (`VARIANT_PRIMARY`, `VARIANT_SECONDARY`, `VARIANT_OUTLINE`, `VARIANT_GHOST`, `VARIANT_DESTRUCTIVE`, `VARIANT_SUBTLE`, `VARIANT_GLASS`) and `ControlSize` (`SIZE_XS`, `SIZE_SM`, `SIZE_MD`, `SIZE_LG`), with `variant`/`size` keywords on `ui_button!` and `ui_badge!` and `variant`/`control_size` on `ui_icon_button!`. Buttons default to `VARIANT_PRIMARY` and `SIZE_MD`, which render identically to 1.0.x.
 - Theme presets and design tokens: `starship_theme()`, `theme_from_seed()`, the separate `ThemeTokens` struct with `theme_tokens` and `set_tokens!`, and `push_theme!`.
@@ -20,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Theme persistence for tokens: `save_theme_ini(path, theme, tokens)` writes a `[theme.tokens]` section and `load_theme_ini_tokens(path)` reads it back. INI files without that section load as before, and unknown or garbled token keys are ignored.
 - `wcag_contrast_ratio` helper for checking theme color contrast.
 - Theme Playground tab in the Showcase and Widget Gallery examples for trying presets, elevation levels and tokens live.
+- Element Viewer: Electron Beam, a separate native example at `examples/element_viewer_beam` that simulates electron-beam interaction (electron trajectories and penetration) for the periodic-table elements. The physics runs in a separate, untrimmed [NeXLCore](https://github.com/usnistgov/NeXLCore.jl) worker process that exchanges commands and results with the viewer through `ShmBridge`, so the viewer itself stays `--trim=safe` compatible. Beam energy ranges from 1 to 30 keV (presets 2/5/10/20/30 keV, default 20 keV), densities are taken at 298 K, and superheavy elements are simulated and marked ESTIMATED. The original Element Viewer, `src/` and the root `Project.toml` are unchanged [#125](https://github.com/dustinthomas/Strata.jl/pull/125).
 
 ### Changed
 - Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
@@ -202,7 +205,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/dustinthomas/Strata.jl/compare/v0.4.0...v1.0.0
