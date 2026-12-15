@@ -194,3 +194,334 @@
     assert_zero_dynamic_dispatch(Strata._emit_plot_markers!, (DrawList, SDFFontAtlas, Rect, PlotDomain, PlotConfig))
     assert_zero_dynamic_dispatch(Strata._emit_plot_legend!, (DrawList, SDFFontAtlas, Theme, Rect, Vector{PlotSeriesView}))
 end
+
+@testset "P3-A: Nested Submenus, Separators & Rich Menu Items" begin
+    atlas = empty_sdf_atlas()
+    vp = Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0)
+
+    function _overlay_dropdown_rects(u::UIContext)::Vector{Rect}
+        rs = Rect[]
+        for i in 1:Int(u.overlays.count)
+            it = u.overlays.items[i]
+            it.kind == OVERLAY_DROPDOWN && push!(rs, it.rect)
+        end
+        return rs
+    end
+
+    # 1. Menu Bar: hover dwell, diagonal move, click open, leaf click closes chain,
+    #    separator, disabled, checkable, icon, 3-level chain, z-order, and 0 B/frame
+    inp = InputState()
+    ui = UIContext(atlas, inp)
+    list = DrawList(4096)
+
+    m_file = widget_id("p3a_file")
+    mi_open = widget_id("p3a_open")
+    mi_dis = widget_id("p3a_dis")
+    mi_chk = widget_id("p3a_chk")
+    sub_1 = widget_id("p3a_sub1")
+    sub_2 = widget_id("p3a_sub2")
+    mi_s1_a = widget_id("p3a_s1a")
+    mi_s2_leaf = widget_id("p3a_s2leaf")
+
+    chk_val = Ref(false)
+    leaf_clicked = Ref(false)
+    dis_clicked = Ref(false)
+    open_clicked = Ref(false)
+
+    function run_p3a_bar!(u::UIContext, l::DrawList, dt::Float32 = 0.016f0)
+        reset!(l)
+        begin_frame!(u, vp, dt)
+        begin_menu_bar!(u)
+        if begin_menu!(u, m_file, "File"; width = 180.0f0)
+            ui_menu_item!(u, mi_open, "Open"; icon = ICON_FOLDER, shortcut = "Ctrl+O") && (open_clicked[] = true)
+            ui_menu_separator!(u)
+            ui_menu_item!(u, mi_dis, "Disabled"; disabled = true) && (dis_clicked[] = true)
+            ui_menu_item!(u, mi_chk, "Auto Save"; checkable = true, checked = chk_val[]) && (chk_val[] = !chk_val[])
+            if begin_submenu!(u, sub_1, "Recent"; icon = ICON_FILE, width = 160.0f0)
+                ui_menu_item!(u, mi_s1_a, "Item A")
+                if begin_submenu!(u, sub_2, "More"; width = 150.0f0)
+                    ui_menu_item!(u, mi_s2_leaf, "Deep Leaf"; icon = ICON_SAVE) && (leaf_clicked[] = true)
+                    end_submenu!(u)
+                end
+                end_submenu!(u)
+            end
+            end_menu!(u)
+        end
+        end_menu_bar!(u)
+        end_frame!(u, l)
+        return nothing
+    end
+
+    # Establish rects and open File menu by click
+    run_p3a_bar!(ui, list)
+    fr = widget_rect(ui, m_file)
+    reset_frame_input!(inp)
+    inp.mouse_x = fr.x + 10.0f0
+    inp.mouse_y = fr.y + 10.0f0
+    inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.menu_bar_open_id == Strata._scoped_id(ui, m_file)
+    rects = _overlay_dropdown_rects(ui)
+    @test length(rects) == 1
+    root_r = rects[1]
+
+    # Row positions inside root_r:
+    # row 1: Open (30px), row 2: separator (2*4+1 = 9px), row 3: Disabled (30px),
+    # row 4: Auto Save (30px), row 5: Recent submenu (30px)
+    sep_y = root_r.y + 4.0f0 + 30.0f0 + 4.5f0
+    dis_y = root_r.y + 4.0f0 + 30.0f0 + 9.0f0 + 15.0f0
+    chk_y = dis_y + 30.0f0
+    sub1_y = chk_y + 30.0f0
+
+    # Separator is non-clickable & non-hoverable
+    inp.mouse_x = root_r.x + 20.0f0
+    inp.mouse_y = sep_y
+    inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.menu_bar_open_id == Strata._scoped_id(ui, m_file)
+    reset_frame_input!(inp)
+
+    # Disabled item never returns true, never hover-highlights, and does not close menu
+    inp.mouse_x = root_r.x + 20.0f0
+    inp.mouse_y = dis_y
+    inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    @test !dis_clicked[]
+    @test ui.overlays.menu_bar_open_id == Strata._scoped_id(ui, m_file)
+    reset_frame_input!(inp)
+
+    # Hovering submenu row before dwell does NOT open it; after dwell (>= 0.12s) opens it
+    inp.mouse_x = root_r.x + 20.0f0
+    inp.mouse_y = sub1_y
+    run_p3a_bar!(ui, list, 0.04f0)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    run_p3a_bar!(ui, list, 0.05f0)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    run_p3a_bar!(ui, list, 0.08f0)
+    rects = _overlay_dropdown_rects(ui)
+    @test length(rects) == 2
+    sub1_r = rects[2]
+    @test sub1_r.x >= root_r.x + root_r.w - 3.0f0
+
+    # Diagonal move across sibling row (< dwell) then into child keeps child open
+    inp.mouse_x = root_r.x + 20.0f0
+    inp.mouse_y = chk_y
+    run_p3a_bar!(ui, list, 0.03f0)
+    @test length(_overlay_dropdown_rects(ui)) == 2
+    inp.mouse_x = sub1_r.x + 20.0f0
+    inp.mouse_y = sub1_r.y + 4.0f0 + 30.0f0 + 15.0f0 # More submenu row
+    run_p3a_bar!(ui, list, 0.05f0)
+    @test length(_overlay_dropdown_rects(ui)) == 2
+
+    # Click opens depth-2 submenu immediately; verify Z-order parent -> child -> grandchild
+    inp.mouse_clicked = true
+    run_p3a_bar!(ui, list, 0.016f0)
+    reset_frame_input!(inp)
+    run_p3a_bar!(ui, list, 0.016f0)
+    rects = _overlay_dropdown_rects(ui)
+    @test length(rects) == 3
+    @test rects[1] == root_r
+    @test rects[2].x > rects[1].x
+    @test rects[3].x > rects[2].x
+    # Verify 0 B/frame with an open 3-level submenu chain + separator + disabled + checkable + icon
+    @test (@allocated run_p3a_bar!(ui, list, 0.016f0)) == 0
+
+    # Escape closes innermost level one at a time
+    inp.last_key = KEY_ESCAPE
+    inp.quit = true
+    run_p3a_bar!(ui, list)
+    @test !inp.quit
+    @test length(_overlay_dropdown_rects(ui)) == 2
+    inp.last_key = KEY_ESCAPE
+    run_p3a_bar!(ui, list)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    inp.last_key = KEY_ESCAPE
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.menu_bar_open_id == WIDGET_ID_NONE
+    reset_frame_input!(inp)
+
+    # Re-open, open both submenus via click, and click Deep Leaf -> returns true & closes whole chain
+    inp.mouse_x = fr.x + 10.0f0; inp.mouse_y = fr.y + 10.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    inp.mouse_x = root_r.x + 20.0f0; inp.mouse_y = sub1_y; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    rects = _overlay_dropdown_rects(ui)
+    sub1_r = rects[2]
+    inp.mouse_x = sub1_r.x + 20.0f0; inp.mouse_y = sub1_r.y + 4.0f0 + 30.0f0 + 15.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    rects = _overlay_dropdown_rects(ui)
+    @test length(rects) == 3
+    sub2_r = rects[3]
+    inp.mouse_x = sub2_r.x + 20.0f0; inp.mouse_y = sub2_r.y + 15.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    @test leaf_clicked[]
+    @test ui.overlays.menu_bar_open_id == WIDGET_ID_NONE
+    @test length(_overlay_dropdown_rects(ui)) == 0
+    reset_frame_input!(inp)
+
+    # Leave-dwell closes open submenu when pointer leaves menu chain
+    inp.mouse_x = fr.x + 10.0f0; inp.mouse_y = fr.y + 10.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    inp.mouse_x = root_r.x + 20.0f0; inp.mouse_y = sub1_y; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    @test length(_overlay_dropdown_rects(ui)) == 2
+    inp.mouse_x = 750.0f0; inp.mouse_y = 550.0f0
+    run_p3a_bar!(ui, list, 0.15f0)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    # Outside click closes root menu
+    inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.menu_bar_open_id == WIDGET_ID_NONE
+    reset_frame_input!(inp)
+
+    # Checkable item: draws ICON_CHECK only when checked = true, and clicking returns true
+    inp.mouse_x = fr.x + 10.0f0; inp.mouse_y = fr.y + 10.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    run_p3a_bar!(ui, list)
+    cmds_unchecked = Int(list.count)
+    inp.mouse_x = root_r.x + 20.0f0; inp.mouse_y = chk_y; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    @test chk_val[] == true
+    reset_frame_input!(inp)
+    inp.mouse_x = fr.x + 10.0f0; inp.mouse_y = fr.y + 10.0f0; inp.mouse_clicked = true
+    run_p3a_bar!(ui, list)
+    reset_frame_input!(inp)
+    run_p3a_bar!(ui, list)
+    cmds_checked = Int(list.count)
+    @test cmds_checked > cmds_unchecked
+
+    # Keyboard traversal: KEY_UP/KEY_DOWN skip separator (2) and disabled (3),
+    # KEY_RIGHT opens submenu & focuses first item, KEY_LEFT closes child and returns focus to parent row
+    # Currently kb_idx == 5 (from Recent submenu above)
+    inp.last_key = KEY_UP # 5 -> 4 (Auto Save)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[1].hovered == Int32(4)
+    inp.last_key = KEY_UP # 4 -> skips disabled (3) and sep (2) -> 1 (Open)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[1].hovered == Int32(1)
+    inp.last_key = KEY_DOWN # 1 -> skips sep (2) and disabled (3) -> 4 (Auto Save)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[1].hovered == Int32(4)
+    inp.last_key = KEY_DOWN # -> row 5 (Recent submenu)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[1].hovered == Int32(5)
+    inp.last_key = KEY_RIGHT # opens Recent & focuses first item (1)
+    run_p3a_bar!(ui, list)
+    rects = _overlay_dropdown_rects(ui)
+    @test length(rects) == 2
+    @test ui.overlays.items[2].hovered == Int32(1)
+    inp.last_key = KEY_UP # stays on 1 (or skips leading disabled)
+    run_p3a_bar!(ui, list)
+    @test ui.overlays.items[2].hovered == Int32(1)
+    inp.last_key = KEY_LEFT # closes Recent, returns focus to parent row 5
+    run_p3a_bar!(ui, list)
+    @test length(_overlay_dropdown_rects(ui)) == 1
+    @test ui.overlays.items[1].hovered == Int32(5)
+    reset_frame_input!(inp)
+
+    # 2. Context menu submenus: depth 2..4 work, depth 5 (> 4) degrades safely, flip-left near right edge
+    inp2 = InputState()
+    ui2 = UIContext(atlas, inp2)
+    list2 = DrawList(4096)
+    ctx_tgt = widget_id("p3a_ctx_tgt")
+    ctx_menu = widget_id("p3a_ctx_m")
+    d5_opened = Ref(false)
+
+    function run_p3a_ctx!(u::UIContext, l::DrawList, tgt_pad_l::Float32 = 20.0f0)
+        reset!(l)
+        begin_frame!(u, vp, 0.016f0)
+        begin_vstack!(u; padding = Edges(20.0f0, 20.0f0, 0.0f0, tgt_pad_l))
+        ui_button!(u, ctx_tgt, "Target"; min_w = 100.0f0, height = 32.0f0)
+        end_container!(u)
+        if begin_context_menu!(u, ctx_menu, ctx_tgt; width = 160.0f0)
+            if begin_submenu!(u, widget_id("d1"), "Depth 1"; width = 160.0f0)
+                if begin_submenu!(u, widget_id("d2"), "Depth 2"; width = 160.0f0)
+                    if begin_submenu!(u, widget_id("d3"), "Depth 3"; width = 160.0f0)
+                        if begin_submenu!(u, widget_id("d4"), "Depth 4"; width = 160.0f0)
+                            if begin_submenu!(u, widget_id("d5"), "Depth 5"; width = 160.0f0)
+                                d5_opened[] = true
+                                ui_menu_item!(u, widget_id("d5_i"), "Unreachable")
+                                end_submenu!(u)
+                            end
+                            end_submenu!(u)
+                        end
+                        end_submenu!(u)
+                    end
+                    end_submenu!(u)
+                end
+                end_submenu!(u)
+            end
+            end_context_menu!(u)
+        end
+        end_frame!(u, l)
+        return nothing
+    end
+
+    run_p3a_ctx!(ui2, list2, 20.0f0)
+    tr = widget_rect(ui2, ctx_tgt)
+    inp2.mouse_x = tr.x + 10.0f0; inp2.mouse_y = tr.y + 10.0f0; inp2.mouse_right_clicked = true
+    run_p3a_ctx!(ui2, list2, 20.0f0)
+    reset_frame_input!(inp2)
+    # Open depths 1..4 via KEY_RIGHT, then verify depth 5 does NOT open
+    for _ in 1:4
+        inp2.last_key = KEY_DOWN
+        run_p3a_ctx!(ui2, list2, 20.0f0)
+        inp2.last_key = KEY_RIGHT
+        run_p3a_ctx!(ui2, list2, 20.0f0)
+    end
+    @test length(_overlay_dropdown_rects(ui2)) == 5 # root + 4 submenus
+    inp2.last_key = KEY_RIGHT
+    run_p3a_ctx!(ui2, list2, 20.0f0)
+    @test !d5_opened[]
+    @test length(_overlay_dropdown_rects(ui2)) == 5
+    @test (@allocated run_p3a_ctx!(ui2, list2, 20.0f0)) == 0
+
+    # Flip-left near right viewport edge
+    inp3 = InputState()
+    ui3 = UIContext(atlas, inp3)
+    list3 = DrawList(4096)
+    run_p3a_ctx!(ui3, list3, 660.0f0)
+    tr3 = widget_rect(ui3, ctx_tgt)
+    inp3.mouse_x = tr3.x + 10.0f0; inp3.mouse_y = tr3.y + 10.0f0; inp3.mouse_right_clicked = true
+    run_p3a_ctx!(ui3, list3, 660.0f0)
+    reset_frame_input!(inp3)
+    inp3.last_key = KEY_DOWN; run_p3a_ctx!(ui3, list3, 660.0f0)
+    inp3.last_key = KEY_RIGHT; run_p3a_ctx!(ui3, list3, 660.0f0)
+    rs3 = _overlay_dropdown_rects(ui3)
+    @test length(rs3) == 2
+    @test rs3[2].x < rs3[1].x # flipped to the left!
+    @test rs3[2].x >= vp.x + 4.0f0
+
+    # 3. Begin/end balance checks
+    inp_bal = InputState()
+    ui_bal = UIContext(atlas, inp_bal)
+    list_bal = DrawList(512)
+    begin_frame!(ui_bal, vp, 0.016f0)
+    @test_throws ErrorException end_submenu!(ui_bal)
+    end_frame!(ui_bal, list_bal)
+
+    ui_bal.overlays.menu_bar_open_id = Strata._scoped_id(ui_bal, widget_id("bal_m"))
+    begin_frame!(ui_bal, vp, 0.016f0)
+    begin_menu_bar!(ui_bal)
+    if begin_menu!(ui_bal, widget_id("bal_m"), "File")
+        ui_bal.overlays.open_sub_ids[1] = Strata._scoped_id(ui_bal, widget_id("bal_s"))
+        @test begin_submenu!(ui_bal, widget_id("bal_s"), "Sub")
+        @test_throws ErrorException end_menu!(ui_bal)
+    end
+    end_menu_bar!(ui_bal)
+    end_frame!(ui_bal, list_bal)
+
+    # 4. Zero dynamic dispatch audit for new/updated menu APIs
+    assert_zero_dynamic_dispatch(begin_submenu!, (UIContext, WidgetID, String))
+    assert_zero_dynamic_dispatch(end_submenu!, (UIContext,))
+    assert_zero_dynamic_dispatch(ui_menu_separator!, (UIContext,))
+    assert_zero_dynamic_dispatch(ui_menu_item!, (UIContext, WidgetID, String))
+end

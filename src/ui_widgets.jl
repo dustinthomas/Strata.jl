@@ -1106,11 +1106,105 @@ end
 # Z_POPUP Context Menus & Hover Tooltips (M3-S4)
 # ---------------------------------------------------------------------------
 
+function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, active_kb_depth::Int32)::Bool
+    q = ui.overlays
+    cnt = Int(lvl.item_count)
+    if cnt <= 0
+        lvl.kb_want_first = false
+        return true
+    end
+
+    if lvl.kb_want_first
+        lvl.kb_want_first = false
+        first_nav = Int32(0)
+        @inbounds for i in 1:cnt
+            if _menu_item_navigable(lvl.meta[i])
+                first_nav = Int32(i)
+                break
+            end
+        end
+        lvl.kb_idx = first_nav
+        first_nav > Int32(0) && (lvl.hovered = first_nav)
+    elseif depth == active_kb_depth && !q.menu_key_consumed
+        k = ui.input.last_key
+        if k == KEY_DOWN
+            cur = clamp(Int(lvl.kb_idx), 0, cnt)
+            nxt = cur
+            @inbounds for i in (cur + 1):cnt
+                if _menu_item_navigable(lvl.meta[i])
+                    nxt = i
+                    break
+                end
+            end
+            if nxt == cur && cur == 0
+                @inbounds for i in 1:cnt
+                    if _menu_item_navigable(lvl.meta[i])
+                        nxt = i
+                        break
+                    end
+                end
+            end
+            lvl.kb_idx = Int32(nxt)
+            nxt > 0 && (lvl.hovered = Int32(nxt))
+            q.menu_key_consumed = true
+        elseif k == KEY_UP
+            cur = Int(lvl.kb_idx)
+            prv = cur
+            if cur <= 1
+                @inbounds for i in 1:cnt
+                    if _menu_item_navigable(lvl.meta[i])
+                        prv = i
+                        break
+                    end
+                end
+            else
+                @inbounds for i in min(cur - 1, cnt):-1:1
+                    if _menu_item_navigable(lvl.meta[i])
+                        prv = i
+                        break
+                    end
+                end
+            end
+            lvl.kb_idx = Int32(prv)
+            prv > 0 && (lvl.hovered = Int32(prv))
+            q.menu_key_consumed = true
+        elseif k == KEY_LEFT && depth > Int32(1)
+            _menu_clear_submenus_from!(q, depth - Int32(1))
+            q.menu_key_consumed = true
+            return false
+        elseif k == KEY_ESCAPE && depth > Int32(1)
+            _menu_clear_submenus_from!(q, depth - Int32(1))
+            q.menu_key_consumed = true
+            q.menu_esc_consumed = true
+            ui.input.quit = false
+            return false
+        end
+    end
+
+    if lvl.kb_idx > Int32(cnt)
+        lvl.kb_idx = Int32(cnt)
+    end
+    if lvl.hovered == Int32(0) && lvl.kb_idx > Int32(0)
+        idx = Int(lvl.kb_idx)
+        if @inbounds _menu_item_navigable(lvl.meta[idx])
+            lvl.hovered = lvl.kb_idx
+        end
+    end
+
+    dslot = state_get_or_insert!(ui.store, lvl.drop_id, ui.frame_index)
+    if dslot > Int32(0)
+        de = @inbounds ui.store.entries[dslot]
+        state_update_scroll!(ui.store, lvl.drop_id, de.scroll_x, de.scroll_y, Float32(lvl.kb_idx), de.flags, ui.frame_index)
+    end
+    return true
+end
+
 """
     begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID; width = 180.0f0) -> Bool
 
 Open a right-click `Z_POPUP` context menu anchored to `target_id`.
-When `true`, emit items with [`ui_menu_item!`](@ref) and close with [`end_context_menu!`](@ref).
+When `true`, emit items with [`ui_menu_item!`](@ref), [`ui_menu_separator!`](@ref),
+or [`begin_submenu!`](@ref) and close with [`end_context_menu!`](@ref).
 """
 function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
                              width::Float32 = 180.0f0)::Bool
@@ -1124,64 +1218,277 @@ function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
     is_open = (e.flags & ENTRY_FLAG_OPEN) != UInt32(0)
     mx = e.scroll_x
     my = e.scroll_y
+    q = ui.overlays
 
-    if !ui.overlays.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
+    if !q.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
         is_open = true
         mx = mp.x
         my = mp.y
+        _menu_clear_submenus!(q)
     end
 
-    hov_idx = Int32(0)
-    clicked_idx = Int32(0)
     if is_open
-        if ui.input.last_key == KEY_ESCAPE
+        if q.sub_opened_by_kb && (abs(mp.x - q.last_menu_mouse_x) > 1.0f0 || abs(mp.y - q.last_menu_mouse_y) > 1.0f0)
+            q.sub_opened_by_kb = false
+        end
+        if ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(q) == Int32(0)
             is_open = false
             ui.input.quit = false
-        else
-            prev = e.last_rect
-            if prev.w > 0.0f0 && hit_test(prev, mp)
-                if mp.y >= prev.y + 4.0f0 && mp.y < prev.y + prev.h - 4.0f0
-                    hov_idx = unsafe_trunc(Int32, floor((mp.y - (prev.y + 4.0f0)) / 30.0f0)) + Int32(1)
-                end
-                if ui.input.mouse_clicked
-                    clicked_idx = hov_idx
-                    is_open = false
-                end
-            elseif ui.input.mouse_clicked || (ui.input.mouse_right_clicked && !hit_test(target_r, mp))
-                is_open = false
-            end
+            q.menu_esc_consumed = true
+            _menu_clear_submenus!(q)
+        elseif ui.input.mouse_clicked && _menu_chain_hit_level(q, mp) == Int32(0)
+            is_open = false
+            _menu_clear_submenus!(q)
+        elseif ui.input.mouse_right_clicked && !hit_test(target_r, mp)
+            is_open = false
+            _menu_clear_submenus!(q)
         end
     end
 
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
     state_update_scroll!(ui.store, sid, mx, my, e.drag_offset, new_flags, ui.frame_index)
 
-    q = ui.overlays
-    if is_open || clicked_idx > Int32(0)
+    if is_open
+        q.open_sub_rects[1] = e.last_rect
+        kb_idx = Int32(round(e.drag_offset))
+        lvl = @inbounds q.menu_stack[1]
+        _menu_level_reset!(lvl, sid, sid, mx, my, mx, width, e.last_rect, kb_idx)
+        lvl.kb_want_first = false
+        q.menu_depth = Int32(1)
+        q.menu_is_context = true
         q.ctx_menu_id = sid
         q.ctx_menu_x = mx
         q.ctx_menu_y = my
         q.ctx_menu_w = width
         q.ctx_menu_str_start = q.str_count + Int32(1)
         q.ctx_menu_item_count = Int32(0)
-        q.ctx_menu_hovered = hov_idx
-        q.ctx_menu_clicked_item = clicked_idx
+        q.ctx_menu_hovered = Int32(0)
+        q.ctx_menu_clicked_item = Int32(0)
         return true
     end
     return false
 end
 
 """
-    ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut = "") -> Bool
+    ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut = "", icon = ICON_NONE, checked = false, checkable = false, disabled = false) -> Bool
 
-Emit a menu item inside [`begin_context_menu!`](@ref) or [`begin_menu!`](@ref) and return `true` on click.
+Emit a menu item inside [`begin_context_menu!`](@ref), [`begin_menu!`](@ref), or
+[`begin_submenu!`](@ref) and return `true` on click or `Enter` activation.
+
+- `checkable = true` reserves a leading check column and draws a check mark when `checked = true`
+  (the caller owns the `Bool` and toggles it when this returns `true`).
+- `icon != ICON_NONE` draws a leading vector icon on this row.
+- `disabled = true` dims the row, suppresses hover/click, and skips keyboard navigation.
 """
-function ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut::String = "")::Bool
+function ui_menu_item!(ui::UIContext, id::WidgetID, label::String;
+                       shortcut::String = "",
+                       icon::IconKind = ICON_NONE,
+                       checked::Bool = false,
+                       checkable::Bool = false,
+                       disabled::Bool = false)::Bool
     q = ui.overlays
-    q.ctx_menu_item_count += Int32(1)
-    idx = q.ctx_menu_item_count
-    _overlay_push_str!(q, label, shortcut)
-    return idx == q.ctx_menu_clicked_item
+    q.menu_depth < Int32(1) && return false
+    lvl = @inbounds q.menu_stack[Int(q.menu_depth)]
+    row_h = 30.0f0
+    row_y = lvl.cur_y
+    flags = (disabled ? MENU_ITEM_FLAG_DISABLED : 0x00) |
+            (checkable ? MENU_ITEM_FLAG_CHECKABLE : 0x00) |
+            (checked ? MENU_ITEM_FLAG_CHECKED : 0x00)
+    idx = _menu_level_push!(lvl, label, shortcut, MenuItemMeta(flags, UInt8(icon), row_h))
+    lvl.cur_y += row_h
+    lvl.total_h += row_h
+
+    disabled && return false
+
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    clicked = false
+    if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(q, mp) == q.menu_depth
+        row_r = Rect(lvl.prev_rect.x + 4.0f0, row_y, max(lvl.prev_rect.w - 8.0f0, 0.0f0), row_h)
+        if hit_test(row_r, mp)
+            if !q.sub_opened_by_kb
+                lvl.hovered = idx
+                lvl.kb_idx = idx
+            end
+            if ui.input.mouse_clicked
+                clicked = true
+            end
+        end
+    end
+
+    active_kb_depth = Int32(1) + _menu_open_sub_count(q)
+    if !clicked && q.menu_depth == active_kb_depth && lvl.kb_idx == idx &&
+       !q.menu_key_consumed && ui.input.last_key == KEY_RETURN
+        clicked = true
+        q.menu_key_consumed = true
+    end
+
+    if clicked
+        q.menu_chain_closed_this_frame = true
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        _menu_clear_submenus!(q)
+    end
+    return clicked
+end
+
+"""
+    ui_menu_separator!(ui::UIContext)
+
+Emit a non-interactive horizontal separator rule inside an open menu or submenu (`0 B/frame`).
+"""
+function ui_menu_separator!(ui::UIContext)::Nothing
+    q = ui.overlays
+    q.menu_depth < Int32(1) && return nothing
+    lvl = @inbounds q.menu_stack[Int(q.menu_depth)]
+    sh = 2.0f0 * ui.tokens.space_xs + 1.0f0
+    _menu_level_push!(lvl, "", "", MenuItemMeta(MENU_ITEM_FLAG_SEPARATOR, 0x00, sh))
+    lvl.cur_y += sh
+    lvl.total_h += sh
+    return nothing
+end
+
+"""
+    begin_submenu!(ui::UIContext, id::WidgetID, label::String; icon = ICON_NONE, width = 180.0f0) -> Bool
+
+Emit a submenu row inside an open [`begin_menu!`](@ref), [`begin_context_menu!`](@ref), or
+parent [`begin_submenu!`](@ref). Returns `true` while the child submenu is open; the caller must
+then emit child items and close with [`end_submenu!`](@ref). Supports up to 4 nested submenu
+levels; deeper levels degrade safely as disabled rows.
+"""
+function begin_submenu!(ui::UIContext, id::WidgetID, label::String;
+                        icon::IconKind = ICON_NONE, width::Float32 = 180.0f0)::Bool
+    q = ui.overlays
+    q.menu_depth < Int32(1) && return false
+    parent_depth = q.menu_depth
+    sub_depth = parent_depth
+    depth_exceeded = sub_depth > MENU_MAX_SUBMENU_DEPTH
+    lvl = @inbounds q.menu_stack[Int(parent_depth)]
+    row_h = 30.0f0
+    row_y = lvl.cur_y
+    flags = MENU_ITEM_FLAG_SUBMENU | (depth_exceeded ? MENU_ITEM_FLAG_DISABLED : 0x00)
+    idx = _menu_level_push!(lvl, label, "", MenuItemMeta(flags, UInt8(icon), row_h))
+    lvl.cur_y += row_h
+    lvl.total_h += row_h
+
+    depth_exceeded && return false
+
+    sid = _scoped_id(ui, id)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    row_hov = false
+    if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(q, mp) == parent_depth
+        row_r = Rect(lvl.prev_rect.x + 4.0f0, row_y, max(lvl.prev_rect.w - 8.0f0, 0.0f0), row_h)
+        if hit_test(row_r, mp)
+            row_hov = true
+            if !q.sub_opened_by_kb
+                lvl.hovered = idx
+                lvl.kb_idx = idx
+            end
+        end
+    end
+
+    sd = Int(sub_depth)
+    if row_hov
+        if @inbounds q.open_sub_ids[sd] == sid
+            q.sub_touched_this_frame = true
+            q.sub_close_s = 0.0f0
+            if q.sub_hover_cand_id == sid
+                q.sub_hover_cand_id = WIDGET_ID_NONE
+                q.sub_hover_s = 0.0f0
+            end
+        elseif ui.input.mouse_clicked
+            @inbounds q.open_sub_ids[sd] = sid
+            _menu_clear_submenus_from!(q, sub_depth + Int32(1))
+            q.sub_touched_this_frame = true
+            q.sub_opened_by_kb = false
+            q.sub_hover_cand_id = WIDGET_ID_NONE
+            q.sub_hover_s = 0.0f0
+        else
+            if q.sub_hover_cand_id == sid
+                q.sub_hover_s += ui.dt
+            else
+                q.sub_hover_cand_id = sid
+                q.sub_hover_cand_depth = sub_depth
+                q.sub_hover_s = 0.0f0
+            end
+            if q.sub_hover_s >= SUBMENU_HOVER_DELAY_S
+                @inbounds q.open_sub_ids[sd] = sid
+                _menu_clear_submenus_from!(q, sub_depth + Int32(1))
+                q.sub_touched_this_frame = true
+                q.sub_opened_by_kb = false
+                q.sub_hover_cand_id = WIDGET_ID_NONE
+                q.sub_hover_s = 0.0f0
+            else
+                ui.animating = true
+            end
+        end
+    end
+
+    active_kb_depth = Int32(1) + _menu_open_sub_count(q)
+    if parent_depth == active_kb_depth && lvl.kb_idx == idx && !q.menu_key_consumed &&
+       (ui.input.last_key == KEY_RIGHT || ui.input.last_key == KEY_RETURN)
+        @inbounds q.open_sub_ids[sd] = sid
+        _menu_clear_submenus_from!(q, sub_depth + Int32(1))
+        q.menu_key_consumed = true
+        q.sub_opened_by_kb = true
+        q.last_menu_mouse_x = mp.x
+        q.last_menu_mouse_y = mp.y
+        child = @inbounds q.menu_stack[Int(parent_depth) + 1]
+        child.kb_want_first = true
+    end
+
+    if (@inbounds q.open_sub_ids[sd] == sid) && !q.menu_chain_closed_this_frame
+        if _menu_chain_hit_level(q, mp) > parent_depth
+            q.sub_touched_this_frame = true
+            q.sub_close_s = 0.0f0
+        end
+        lvl.hovered == Int32(0) && (lvl.hovered = idx)
+        sub_drop_id = _scoped_id(ui, widget_id(Int32(78), sid))
+        dslot = state_get_or_insert!(ui.store, sub_drop_id, ui.frame_index)
+        de = dslot > Int32(0) ? (@inbounds ui.store.entries[dslot]) : _empty_widget_entry()
+        child_kb = Int32(round(de.drag_offset))
+        cx = lvl.prev_rect.x + lvl.prev_rect.w - 2.0f0
+        cy = row_y - 4.0f0
+        child = @inbounds q.menu_stack[Int(parent_depth) + 1]
+        want_first = child.kb_want_first
+        _menu_level_reset!(child, sid, sub_drop_id, cx, cy, lvl.prev_rect.x, width, de.last_rect, child_kb)
+        child.kb_want_first = want_first
+        @inbounds q.open_sub_rects[Int(parent_depth) + 1] = de.last_rect
+        q.menu_depth = parent_depth + Int32(1)
+        return true
+    end
+    return false
+end
+
+"""
+    end_submenu!(ui::UIContext)
+
+Close an open [`begin_submenu!`](@ref) block (`0 B/frame`). Must be called whenever
+`begin_submenu!` returns `true`.
+"""
+function end_submenu!(ui::UIContext)::Nothing
+    q = ui.overlays
+    q.menu_depth <= Int32(1) && error("end_submenu! called without a matching open begin_submenu!")
+    d = q.menu_depth
+    lvl = @inbounds q.menu_stack[Int(d)]
+    active_kb_depth = Int32(1) + _menu_open_sub_count(q)
+    keep = _menu_finalize_level_kb!(ui, lvl, d, active_kb_depth)
+    if keep && !q.menu_chain_closed_this_frame && lvl.item_count > Int32(0)
+        menu_h = lvl.total_h + 8.0f0
+        menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
+        vp_r = ui.viewport.x + ui.viewport.w - 4.0f0
+        raw_x = (lvl.x + menu_w > vp_r) ? (lvl.parent_x - menu_w + 2.0f0) : lvl.x
+        px = clamp(raw_x, ui.viewport.x + 4.0f0, max(vp_r - menu_w, ui.viewport.x + 4.0f0))
+        py = clamp(lvl.y, ui.viewport.y + 4.0f0,
+                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+        final_r = Rect(px, py, menu_w, menu_h)
+        lvl.final_rect = final_r
+        lvl.emit_ready = true
+        state_update_rect!(ui.store, lvl.drop_id, final_r, ui.frame_index)
+        @inbounds q.open_sub_rects[Int(d)] = final_r
+    else
+        lvl.emit_ready = false
+    end
+    q.menu_depth = d - Int32(1)
+    return nothing
 end
 
 """
@@ -1191,29 +1498,53 @@ Close an open [`begin_context_menu!`](@ref) popup (`0 B` allocation).
 """
 function end_context_menu!(ui::UIContext)::Nothing
     q = ui.overlays
-    cnt = Int(q.ctx_menu_item_count)
-    if cnt > 0 && q.ctx_menu_clicked_item == Int32(0)
-        item_h = 30.0f0
-        menu_h = Float32(cnt) * item_h + 8.0f0
-        menu_w = _menu_required_width(q, ui.atlas, ui.theme.font_sm, q.ctx_menu_w)
-        px = clamp(q.ctx_menu_x, ui.viewport.x + 4.0f0,
-                   max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
-        py = clamp(q.ctx_menu_y, ui.viewport.y + 4.0f0,
-                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
-        menu_r = Rect(px, py, menu_w, menu_h)
-        state_update_rect!(ui.store, q.ctx_menu_id, menu_r, ui.frame_index)
-        _overlay_push_item!(q, OverlayItem(
-            OVERLAY_MODAL_CAPTURE, Z_POPUP, q.ctx_menu_id, ui.viewport,
-            Int32(0), Int32(0), Int32(0), Int32(0),
-            0.0f0, 15.0f0, ColorRGBA(0x00000000), ColorRGBA(0x00000000)
-        ))
-        _overlay_push_item!(q, OverlayItem(
-            OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
-            q.ctx_menu_str_start, q.ctx_menu_item_count,
-            Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
-        ))
+    if q.menu_depth > Int32(1)
+        q.menu_depth = Int32(0)
+        error("end_context_menu! called with unclosed submenu(s)")
     end
+    if q.menu_depth == Int32(1)
+        lvl = @inbounds q.menu_stack[1]
+        if _menu_open_sub_count(q) > Int32(0) && !q.sub_touched_this_frame && !q.sub_opened_by_kb && !q.menu_chain_closed_this_frame
+            q.sub_close_s += ui.dt
+            ui.animating = true
+            if q.sub_close_s >= SUBMENU_HOVER_DELAY_S
+                mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+                hit_lvl = _menu_chain_hit_level(q, mp)
+                close_from = hit_lvl >= Int32(1) ? hit_lvl : Int32(1)
+                _menu_clear_submenus_from!(q, close_from)
+                @inbounds for k in (Int(close_from) + 1):Int(MENU_STACK_CAP)
+                    q.menu_stack[k].emit_ready = false
+                end
+            end
+        end
+
+        if q.menu_chain_closed_this_frame
+            slot = state_find_slot(ui.store, lvl.id)
+            if slot > Int32(0)
+                e = @inbounds ui.store.entries[slot]
+                state_update_scroll!(ui.store, lvl.id, e.scroll_x, e.scroll_y, e.drag_offset,
+                                     e.flags & ~ENTRY_FLAG_OPEN, ui.frame_index)
+            end
+            _menu_clear_submenus!(q)
+        elseif lvl.item_count > Int32(0)
+            active_kb_depth = Int32(1) + _menu_open_sub_count(q)
+            _menu_finalize_level_kb!(ui, lvl, Int32(1), active_kb_depth)
+            menu_h = lvl.total_h + 8.0f0
+            menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
+            px = clamp(lvl.x, ui.viewport.x + 4.0f0,
+                       max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
+            py = clamp(lvl.y, ui.viewport.y + 4.0f0,
+                       max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+            menu_r = Rect(px, py, menu_w, menu_h)
+            lvl.final_rect = menu_r
+            lvl.emit_ready = true
+            state_update_rect!(ui.store, lvl.id, menu_r, ui.frame_index)
+            @inbounds q.open_sub_rects[1] = menu_r
+            _menu_flush_chain!(q, true, ui.viewport, ui.theme.font_sm,
+                               ui.tokens.surface_elevated, ui.theme.border_focus)
+        end
+    end
+    q.menu_depth = Int32(0)
     q.ctx_menu_id = WIDGET_ID_NONE
     q.ctx_menu_item_count = Int32(0)
     q.ctx_menu_clicked_item = Int32(0)

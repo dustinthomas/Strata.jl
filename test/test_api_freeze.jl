@@ -180,6 +180,7 @@ using Strata
         :TextAlign, :TEXT_START, :TEXT_CENTER, :TEXT_END,
         :TEXT_TOP_START, :TEXT_TOP_CENTER, :TEXT_TOP_END,
         :TEXT_BOTTOM_START, :TEXT_BOTTOM_CENTER, :TEXT_BOTTOM_END,
+        :begin_submenu!, :end_submenu!, :ui_menu_separator!,
     )
         @test n in public_names
         @test Base.isexported(Strata, n)
