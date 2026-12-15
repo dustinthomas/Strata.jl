@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Theme persistence for tokens: `save_theme_ini(path, theme, tokens)` writes a `[theme.tokens]` section and `load_theme_ini_tokens(path)` reads it back. INI files without that section load as before, and unknown or garbled token keys are ignored.
 - `wcag_contrast_ratio` helper for checking theme color contrast.
 - Theme Playground tab in the Showcase and Widget Gallery examples for trying presets, elevation levels and tokens live.
+- Interactive pill chips (`ui_chip!`) returning `(clicked, closed)` with selectable accent styling, optional leading icon, independent trailing close hit rect, and keyboard activation (`Enter`/`Space` to click, `Delete`/`Backspace` to close).
+- Connected button groups (`begin_button_group!` / `end_button_group!`) supporting horizontal and vertical layouts, collapsed inner corners with shared 1px dividers at `gap = 0`, and separate spacing at `gap > 0`.
+- Elevation card containers (`begin_card!` / `end_card!`) using `ThemeTokens.radius_lg`, `ElevationLevel` drop shadows (`ELEV_NONE` omits shadow), `VARIANT_OUTLINE` border-only mode, and `VARIANT_GLASS` frosted glass mode.
 
 ### Changed
 - Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
