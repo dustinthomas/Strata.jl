@@ -453,7 +453,9 @@ end
 
         self_pid = Int32(getpid())
         @test _TestElementViewerBeam._beam_pid_is_alive(self_pid) == true
-        @test _TestElementViewerBeam._beam_pid_is_alive(Int32(1)) == true # init / EPERM foreign-user PID
+        if Sys.isunix()
+            @test _TestElementViewerBeam._beam_pid_is_alive(Int32(1)) == true # init / EPERM foreign-user PID
+        end
         @test _TestElementViewerBeam._beam_pid_is_alive(Int32(0)) == false
         @test _TestElementViewerBeam._beam_pid_is_alive(Int32(-1)) == false
 

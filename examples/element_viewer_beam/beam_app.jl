@@ -773,8 +773,26 @@ function _beam_pid_is_alive(pid::Int32)::Bool
         isdir("/proc/" * string(pid)) && return true
         isdir("/proc") && return false
     end
+    Sys.iswindows() && return _beam_pid_is_alive_windows(pid)
     rc = ccall(:kill, Cint, (Cint, Cint), pid, Cint(0))
     return rc == Cint(0) || Libc.errno() == Cint(1) # EPERM means live process owned by another user
+end
+
+# Windows has no libc kill(2); query the process handle instead.
+function _beam_pid_is_alive_windows(pid::Int32)::Bool
+    PROCESS_QUERY_LIMITED_INFORMATION = UInt32(0x1000)
+    ERROR_ACCESS_DENIED = UInt32(5)
+    STILL_ACTIVE = UInt32(259)
+    h = ccall((:OpenProcess, "kernel32"), stdcall, Ptr{Cvoid}, (UInt32, Int32, UInt32),
+              PROCESS_QUERY_LIMITED_INFORMATION, Int32(0), UInt32(pid))
+    if h == C_NULL
+        # Access denied means the process exists but belongs to another user.
+        return ccall((:GetLastError, "kernel32"), stdcall, UInt32, ()) == ERROR_ACCESS_DENIED
+    end
+    code = Ref{UInt32}(0)
+    ok = ccall((:GetExitCodeProcess, "kernel32"), stdcall, Int32, (Ptr{Cvoid}, Ptr{UInt32}), h, code)
+    ccall((:CloseHandle, "kernel32"), stdcall, Int32, (Ptr{Cvoid},), h)
+    return ok != Int32(0) && code[] == STILL_ACTIVE
 end
 
 function _beam_shm_unlink(shm_name::String)::Cint
