@@ -39,6 +39,7 @@ makedocs(
             "Windows Setup" => "windows_setup.md",
             "Windows Standalone Demos" => "windows_demos.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
+            "Theming & Design Tokens" => "guides/theming_and_styles.md",
             "Glassmorphism" => "guides/glassmorphism.md",
             "GPU Command Export" => "guides/gpu_command_export.md",
             "CPU Raster Layer Cache" => "guides/layer_cache.md",
