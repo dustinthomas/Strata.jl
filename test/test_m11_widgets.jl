@@ -458,6 +458,96 @@ end
         end_container!(ui)
         end_frame!(ui, list)
 
+        # Card nodes must NOT use LayoutNode.flags bits that collide with HOVERED/PRESSED/IS_INT/FOCUSED/CHECKED
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_card!(ui; id = widget_id("card_def"))
+        end_card!(ui)
+        begin_card!(ui; elevation = ELEV_LG, variant = VARIANT_SECONDARY, id = widget_id("card_lg"))
+        end_card!(ui)
+        begin_card!(ui; elevation = ELEV_MD, variant = VARIANT_GLASS, id = widget_id("card_glass"))
+        end_card!(ui)
+        begin_card!(ui; elevation = ELEV_LG, variant = VARIANT_OUTLINE, id = widget_id("card_out"))
+        end_card!(ui)
+        end_frame!(ui, list)
+        cnodes = ui.layout.nodes
+        ccnt = Int(ui.layout.count)
+        forbidden_mask = Strata.NODE_FLAG_HOVERED | Strata.NODE_FLAG_PRESSED |
+                         Strata.NODE_FLAG_IS_INT | Strata.NODE_FLAG_FOCUSED | Strata.NODE_FLAG_CHECKED
+        for cname in ("card_def", "card_lg", "card_glass", "card_out")
+            cidx = findfirst(k -> cnodes[k].id == Strata._scoped_id(ui, widget_id(cname)), 1:ccnt)
+            @test cidx !== nothing
+            @test (cnodes[cidx].flags & forbidden_mask) == 0x00
+            @test cnodes[cidx].flags == 0x00
+        end
+
+        # Concrete DrawCommand verification for each card variant & elevation
+        # ELEV_NONE, ELEV_SM, ELEV_MD, ELEV_LG (VARIANT_SECONDARY)
+        for (elev, expect_shadow) in ((ELEV_NONE, false), (ELEV_SM, true), (ELEV_MD, true), (ELEV_LG, true))
+            reset!(list)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_hstack!(ui; align = ALIGN_START)
+            begin_card!(ui; elevation = elev, variant = VARIANT_SECONDARY, width = 160.0f0, height = 90.0f0)
+            end_card!(ui)
+            end_container!(ui)
+            end_frame!(ui, list)
+            cmds_ev = list.commands[1:list.count]
+            expected_bg = elev == ELEV_NONE ? ui.theme.surface : ui.tokens.surface_elevated
+            if expect_shadow
+                scol, sblur, sdy = elevation_shadow(ui.tokens, elev)
+                @test length(cmds_ev) == 3
+                @test cmds_ev[1].kind == Strata.CMD_DROP_SHADOW
+                @test cmds_ev[1].p0 == 0.0f0 && cmds_ev[1].p1 == 0.0f0
+                @test cmds_ev[1].p2 == 160.0f0 && cmds_ev[1].p3 == 90.0f0
+                @test cmds_ev[1].p4 ≈ sblur
+                @test cmds_ev[1].aux ≈ ui.tokens.radius_lg
+                @test cmds_ev[1].color == scol
+                @test cmds_ev[1]._pad2 == reinterpret(UInt8, Int8(round(Int8, sdy)))
+                fill_idx, stroke_idx = 2, 3
+            else
+                @test length(cmds_ev) == 2
+                fill_idx, stroke_idx = 1, 2
+            end
+            @test cmds_ev[fill_idx].kind == Strata.CMD_FILL_ROUNDED_RECT
+            @test cmds_ev[fill_idx].p2 == 160.0f0 && cmds_ev[fill_idx].p3 == 90.0f0
+            @test cmds_ev[fill_idx].aux ≈ ui.tokens.radius_lg
+            @test cmds_ev[fill_idx].color == expected_bg
+            @test cmds_ev[stroke_idx].kind == Strata.CMD_STROKE_ROUNDED_RECT
+            @test cmds_ev[stroke_idx].p2 == 160.0f0 && cmds_ev[stroke_idx].p3 == 90.0f0
+            @test cmds_ev[stroke_idx].p4 ≈ ui.tokens.radius_lg
+            @test cmds_ev[stroke_idx].aux ≈ ui.theme.border_width
+            @test cmds_ev[stroke_idx].color == ui.theme.border
+        end
+
+        # VARIANT_OUTLINE concrete DrawCommand check
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_hstack!(ui; align = ALIGN_START)
+        begin_card!(ui; elevation = ELEV_LG, variant = VARIANT_OUTLINE, width = 160.0f0, height = 90.0f0)
+        end_card!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+        cmds_vo = list.commands[1:list.count]
+        @test length(cmds_vo) == 1
+        @test cmds_vo[1].kind == Strata.CMD_STROKE_ROUNDED_RECT
+        @test cmds_vo[1].p2 == 160.0f0 && cmds_vo[1].p3 == 90.0f0
+        @test cmds_vo[1].p4 ≈ ui.tokens.radius_lg
+        @test cmds_vo[1].aux ≈ ui.theme.border_width
+        @test cmds_vo[1].color == ui.theme.border
+
+        # VARIANT_GLASS concrete DrawCommand check (shadow + blur backdrop + glass border)
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_hstack!(ui; align = ALIGN_START)
+        begin_card!(ui; elevation = ELEV_MD, variant = VARIANT_GLASS, width = 160.0f0, height = 90.0f0)
+        end_card!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+        cmds_vg = list.commands[1:list.count]
+        scol_md, sblur_md, _ = elevation_shadow(ui.tokens, ELEV_MD)
+        @test any(c -> c.kind == Strata.CMD_DROP_SHADOW && c.p4 ≈ sblur_md && c.color == scol_md && c.aux ≈ ui.tokens.radius_lg, cmds_vg)
+        @test any(c -> c.kind == Strata.CMD_BLUR_BACKDROP && c.p2 == 160.0f0 && c.p3 == 90.0f0 && c.aux ≈ ui.tokens.radius_lg, cmds_vg)
+
         # 0 B/frame steady state
         for _ in 1:3
             render_cards!()

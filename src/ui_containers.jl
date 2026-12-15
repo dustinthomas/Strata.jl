@@ -1627,7 +1627,6 @@ function begin_card!(ui::UIContext;
     th = ui.theme
     tk = ui.tokens
     rad = tk.radius_lg
-    flags = (UInt8(variant) & 0x0f) | ((UInt8(elevation) & 0x03) << 4)
     gidx = Int32(0)
     bg = ColorRGBA(0x00000000)
     bdr = ColorRGBA(0x00000000)
@@ -1660,9 +1659,11 @@ function begin_card!(ui::UIContext;
         bg, bdr = _resolve_card_colors(th, tk, variant, elevation)
     end
     idx = push_node!(ui.layout, _make_node(
-        NODE_CARD; align = align, flags = flags, gap = gap, padding = padding,
+        NODE_CARD; align = align, flags = UInt8(0), gap = gap, padding = padding,
         id = _opt_scoped_id(ui, id), weight = weight, fixed_w = width, fixed_h = height,
-        tb_idx = gidx, radius = rad, color_bg = bg, color_border = bdr
+        tb_idx = gidx, radius = rad,
+        value = Float32(UInt8(variant)), aux = Float32(UInt8(elevation)),
+        color_bg = bg, color_border = bdr
     ))
     _push_parent!(ui.layout, idx)
     return nothing

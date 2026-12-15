@@ -2755,8 +2755,8 @@ function _emit_card!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, theme::Th
     r = n.rect
     (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
     dis = _node_disabled(n)
-    v = ControlVariant(n.flags & 0x0f)
-    elev = ElevationLevel((n.flags >> 4) & 0x03)
+    v = ControlVariant(unsafe_trunc(UInt8, n.value) & 0x0f)
+    elev = ElevationLevel(unsafe_trunc(UInt8, n.aux) & 0x03)
     if v == VARIANT_GLASS
         idx = Int(n.tb_idx)
         style = (idx >= 1 && idx <= Int(buf.glass_count) && idx <= length(buf.glass_styles)) ?
