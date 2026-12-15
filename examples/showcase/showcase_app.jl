@@ -79,6 +79,7 @@ mutable struct ShowcaseAppState
     chk_val::Bool
     tog_val::Bool
     slider_val::Float32
+    vslider_val::Float32
     range_lo::Float32
     range_hi::Float32
     knob_gain::Float32
@@ -308,7 +309,7 @@ end"""
         Int32[1, 2, 3, 4, 5, 6, 7],
         ["Dark", "Light", "Compact", "AAA"],
         ["Alpha", "Beta", "Gamma"], Int32(2),
-        true, true, 0.65f0, 20.0f0, 80.0f0, 52.0f0, 64.0f0,
+        true, true, 0.65f0, 50.0f0, 20.0f0, 80.0f0, 52.0f0, 64.0f0,
         SpinBoxState(24.0; scientific = false), 24.0,
         Int32(1), ["Turbo Pump", "Ion Gauge", "RGA Head", "Cryo Trap"],
         ComboBoxState(), Int32(1), ["Dark Cobalt", "Light Slate", "Compact", "High Contrast"],
@@ -464,8 +465,13 @@ function _sc_tab1_controls!(app::ShowcaseAppState, ui::UIContext)::Nothing
     app.dd_sel = ui_dropdown!(ui, widget_id("sc_dd"), app.dd_sel, app.dd_opts; width = 160.0f0)
     app.cb_sel = ui_combobox!(ui, widget_id("sc_cb"), app.cb_st, app.cb_opts, app.cb_sel; width = 185.0f0)
     end_container!(ui)
-    app.slider_val = ui_slider!(ui, widget_id("sc_sld"), "Master Level", app.slider_val, 0.0f0, 1.0f0)
-    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("sc_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Threshold Band")
+    begin_hstack!(ui; gap = 12.0f0, align = ALIGN_START)
+    begin_vstack!(ui; gap = 8.0f0, weight = 1.0f0)
+    app.slider_val = ui_slider!(ui, widget_id("sc_sld"), "Master Level", app.slider_val, 0.0f0, 1.0f0; step = 0.1f0, ticks = Int32(11))
+    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("sc_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Threshold Band", step = 10.0f0, ticks = Int32(11))
+    end_container!(ui)
+    app.vslider_val = ui_slider!(ui, widget_id("sc_vsld"), "Trim", app.vslider_val, 0.0f0, 100.0f0; height = 120.0f0, is_int = true, step = 10.0f0, ticks = Int32(11), vertical = true)
+    end_container!(ui)
     end_disabled!(ui)
 
     ui_separator!(ui; label = "Wrap, Spinner & Breadcrumbs")

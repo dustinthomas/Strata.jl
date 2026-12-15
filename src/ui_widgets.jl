@@ -639,16 +639,109 @@ Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`
                    height::Float32 = 28.0f0, weight::Float32 = 0.0f0)::Bool =
     _bool_widget!(ui, NODE_TOGGLE, id, label, on, height, weight)
 
-"""
-    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 180.0f0, height = 40.0f0, weight = 0.0f0, is_int = false) -> Float32
+@inline _slider_step_valid(step::Float32)::Bool = isfinite(step) && step > 0.0f0
 
-Emit a horizontal slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
-Set `is_int = true` to display the readout rounded as an integer instead of two decimals.
+@inline function _snap_slider_value(v::Float32, min_v::Float32, max_v::Float32, step::Float32)::Float32
+    vc = clamp(v, min_v, max_v)
+    (_slider_step_valid(step) && isfinite(vc) && isfinite(min_v) && isfinite(max_v) && max_v > min_v) || return vc
+    min64 = Float64(min_v)
+    max64 = Float64(max_v)
+    step64 = Float64(step)
+    k_max = floor((max64 - min64) / step64)
+    k = clamp(round((Float64(vc) - min64) / step64), 0.0, k_max)
+    grid_v = min64 + k * step64
+    isfinite(grid_v) || return vc
+    snapped = abs(max64 - Float64(vc)) <= abs(Float64(vc) - grid_v) ? max64 : grid_v
+    return clamp(Float32(snapped), min_v, max_v)
+end
+
+@inline function _step_slider_key(v::Float32, dir::Int32, min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
+    if _slider_step_valid(step) && isfinite(v) && isfinite(min_v) && isfinite(max_v) && max_v > min_v
+        if dir < Int32(0) && v >= max_v
+            min64 = Float64(min_v)
+            max64 = Float64(max_v)
+            step64 = Float64(step)
+            k_max = floor((max64 - min64) / step64)
+            if isfinite(k_max) && k_max >= 0.0
+                k = k_max
+                for _ in 1:64
+                    cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
+                    if cand32 < max_v
+                        return cand32
+                    end
+                    k <= 0.0 && break
+                    k -= 1.0
+                end
+                return max(prevfloat(max_v), min_v)
+            end
+        end
+        cand = clamp(Float32(Float64(v) + Float64(dir) * Float64(step)), min_v, max_v)
+        return _snap_slider_value(cand, min_v, max_v, step)
+    else
+        kb_step = span * 0.05f0
+        return dir < Int32(0) ? clamp(v - kb_step, min_v, max_v) : clamp(v + kb_step, min_v, max_v)
+    end
+end
+
+@inline function _slider_drag_value(ui::UIContext, prev::Rect, mp::Vec2, has_label::Bool,
+                                    vertical::Bool, v::Float32, min_v::Float32, max_v::Float32,
+                                    span::Float32, step::Float32, has_step::Bool)::Float32
+    if vertical
+        track_top, track_bot = _vslider_track_bounds(prev, ui.theme.font_sm, has_label)
+        track_len = track_bot - track_top
+        track_len > 1.0f0 || return v
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((track_bot - mp.y) / track_len, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    elseif prev.w > 1.0f0
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    end
+    return v
+end
+
+@inline function _slider_key_value(k::Int32, vertical::Bool, v::Float32,
+                                   min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
+    if k == KEY_HOME
+        return min_v
+    elseif k == KEY_END
+        return max_v
+    elseif k == KEY_LEFT || (vertical && k == KEY_DOWN)
+        return _step_slider_key(v, Int32(-1), min_v, max_v, span, step)
+    elseif k == KEY_RIGHT || (vertical && k == KEY_UP)
+        return _step_slider_key(v, Int32(1), min_v, max_v, span, step)
+    end
+    return v
+end
+
+@inline _slider_node_flags(hov::Bool, foc::Bool, is_int::Bool, vertical::Bool)::UInt8 =
+    (hov ? NODE_FLAG_HOVERED : 0x00) |
+    (foc ? NODE_FLAG_FOCUSED : 0x00) |
+    (is_int ? NODE_FLAG_IS_INT : 0x00) |
+    (vertical ? NODE_FLAG_VERTICAL : 0x00)
+
+"""
+    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; vertical = false, width = vertical ? 56.0f0 : 180.0f0, height = vertical ? 180.0f0 : 40.0f0, weight = 0.0f0, is_int = false, step = 0.0f0, ticks = Int32(0)) -> Float32
+
+Emit a horizontal or vertical slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
+
+- `is_int = true` displays the readout rounded as an integer instead of two decimals.
+- `step > 0` (finite): mouse drag/click and keyboard steps snap to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]`, while keeping `max_v` reachable as an endpoint even when `max_v - min_v` is not a multiple of `step`. Incoming `value` is not re-snapped on frames without user interaction. `step <= 0`, `NaN`, or `Inf` disables snapping and uses 5% of span for keyboard steps.
+- `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
+- `vertical = true`: draws a vertical track with `min_v` at the bottom and `max_v` at the top (default `56×180`), maps pointer `y`, and supports `Up`/`Down` (as well as `Right`/`Left`) and `Home`/`End` keys.
 """
 function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
-                    min_v::Float32, max_v::Float32; width::Float32 = 180.0f0,
-                    height::Float32 = 40.0f0, weight::Float32 = 0.0f0,
-                    is_int::Bool = false)::Float32
+                    min_v::Float32, max_v::Float32;
+                    vertical::Bool = false,
+                    width::Float32 = vertical ? 56.0f0 : 180.0f0,
+                    height::Float32 = vertical ? 180.0f0 : 40.0f0,
+                    weight::Float32 = 0.0f0,
+                    is_int::Bool = false,
+                    step::Float32 = 0.0f0,
+                    ticks::Int32 = Int32(0))::Float32
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -656,6 +749,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     hov = _hit_visible(ui, prev, mp)
     span = max(max_v - min_v, 1.0f-5)
     v = clamp(value, min_v, max_v)
+    has_step = _slider_step_valid(step)
 
     if hov
         ui.hot_id = sid
@@ -666,32 +760,19 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
             ui.focus.clicked_any_focusable = true
         end
     end
-    if ui.active_id == sid && (ui.input.mouse_down || (hov && ui.input.mouse_clicked)) && prev.w > 1.0f0
-        ui_set_cursor!(ui, CURSOR_HAND)
-        frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
-        v = min_v + frac * span
+    if ui.active_id == sid && (ui.input.mouse_down || (hov && ui.input.mouse_clicked)) && !ui_is_disabled(ui)
+        v = _slider_drag_value(ui, prev, mp, ncodeunits(label) > 0, vertical, v, min_v, max_v, span, step, has_step)
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
     if foc
-        step = span * 0.05f0
-        if ui.input.last_key == KEY_LEFT
-            v = clamp(v - step, min_v, max_v)
-        elseif ui.input.last_key == KEY_RIGHT
-            v = clamp(v + step, min_v, max_v)
-        elseif ui.input.last_key == KEY_HOME
-            v = min_v
-        elseif ui.input.last_key == KEY_END
-            v = max_v
-        end
+        v = _slider_key_value(ui.input.last_key, vertical, v, min_v, max_v, span, step)
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
     dragging = (ui.active_id == sid && ui.input.mouse_down)
     ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00) |
-            (is_int ? NODE_FLAG_IS_INT : 0x00)
+    flags = _slider_node_flags(hov, foc, is_int, vertical)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     anim_t = max(ht, at)
@@ -699,7 +780,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     bcol = foc ? th.border_focus : th.accent
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
-        weight = weight, text_idx = tidx, font_size = th.font_sm,
+        weight = weight, text_idx = tidx, tb_idx = _clamp_slider_ticks(ticks), font_size = th.font_sm,
         radius = thumb_r, value = frac_out, aux = v, color_border = bcol, color_text = th.text
     ))
     return v
@@ -1488,13 +1569,17 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
 end
 
 """
-    ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32, min_v::Float32, max_v::Float32; label = "", height = 38.0f0, weight = 0.0f0) -> Tuple{Float32, Float32}
+    ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32, min_v::Float32, max_v::Float32; label = "", height = 38.0f0, weight = 0.0f0, step = 0.0f0, ticks = Int32(0)) -> Tuple{Float32, Float32}
 
 Emit a dual-thumb `[lo, hi]` interval slider returning the updated `(lo, hi)` tuple (`0 B/frame`).
+
+- `step > 0` (finite): mouse drag snaps the active thumb to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` with `max_v` reachable as an endpoint, while preserving `lo <= hi`. Incoming `(lo, hi)` are not re-snapped on frames without drag interaction.
+- `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
 """
 function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
                           min_v::Float32, max_v::Float32; label::String = "",
-                          height::Float32 = 38.0f0, weight::Float32 = 0.0f0)::Tuple{Float32, Float32}
+                          height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                          step::Float32 = 0.0f0, ticks::Int32 = Int32(0))::Tuple{Float32, Float32}
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -1504,6 +1589,7 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     vhi = clamp(max(lo, hi), vlo, max_v)
     t0 = clamp((vlo - min_v) / span, 0.0f0, 1.0f0)
     t1 = clamp((vhi - min_v) / span, t0, 1.0f0)
+    has_step = _slider_step_valid(step)
 
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
     flags = slot > Int32(0) ? (@inbounds ui.store.entries[slot].flags) : UInt32(0)
@@ -1531,10 +1617,22 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
         ui.active_id = sid
         ui_set_cursor!(ui, CURSOR_HAND)
         frac = clamp((mp.x - (prev.x + 8.0f0)) / max(prev.w - 16.0f0, 10.0f0), 0.0f0, 1.0f0)
-        if drag_lo
-            t0 = min(frac, t1)
+        if has_step
+            raw_v = min_v + frac * span
+            snapped_v = _snap_slider_value(raw_v, min_v, max_v, step)
+            if drag_lo
+                vlo = min(snapped_v, vhi)
+                t0 = clamp((vlo - min_v) / span, 0.0f0, t1)
+            else
+                vhi = max(snapped_v, vlo)
+                t1 = clamp((vhi - min_v) / span, t0, 1.0f0)
+            end
         else
-            t1 = max(frac, t0)
+            if drag_lo
+                t0 = min(frac, t1)
+            else
+                t1 = max(frac, t0)
+            end
         end
     else
         drag_lo = false; drag_hi = false
@@ -1550,11 +1648,11 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     anim_t = max(ht, at)
     push_node!(ui.layout, _make_node(
         NODE_RANGE_SLIDER; flags = nflags, id = sid, min_w = 160.0f0, min_h = height,
-        fixed_h = height, weight = weight, text_idx = tidx,
+        fixed_h = height, weight = weight, text_idx = tidx, tb_idx = _clamp_slider_ticks(ticks),
         radius = 7.0f0, value = t0, aux = t1,
         color_bg = _lerp_rgba(th.accent, th.accent_hover, anim_t)
     ))
-    return (min_v + t0 * span, min_v + t1 * span)
+    return has_step ? (vlo, vhi) : (min_v + t0 * span, min_v + t1 * span)
 end
 
 """
