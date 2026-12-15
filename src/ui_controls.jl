@@ -192,14 +192,38 @@ function ui_icon!(ui::UIContext, icon::IconKind; size::Float32 = 16.0f0,
     return nothing
 end
 
+@inline function _resolve_icon_button_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (icon_px, min_w, height, radius)
+    if sz == SIZE_XS
+        return (12.0f0, 26.0f0, 24.0f0, max(th.radius_sm * 0.75f0, 3.0f0))
+    elseif sz == SIZE_SM
+        return (14.0f0, 30.0f0, 28.0f0, th.radius_sm)
+    elseif sz == SIZE_LG
+        return (20.0f0, 42.0f0, 38.0f0, th.radius_md * 0.85f0)
+    end
+    return (16.0f0, 34.0f0, 30.0f0, th.radius_sm)
+end
+
+@inline function _resolve_icon_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    if v == VARIANT_PRIMARY
+        return (th.surface_alt, th.accent_hover, th.accent_active, th.border, th.text)
+    end
+    return _resolve_button_colors(th, v)
+end
+
 """
-    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; size = 16.0f0, height = 28.0f0, width = 0.0f0, weight = 0.0f0, bg = ColorRGBA(0x00000000)) -> Bool
+    ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = ""; variant = VARIANT_PRIMARY, control_size = SIZE_MD, size = ..., min_w = ..., height = ..., weight = 0.0f0, text_align = isempty(label) ? TEXT_CENTER : TEXT_START) -> Bool
 
 Emit a button displaying [`IconKind`](@ref) (with optional `label`) and return `true` on click (`0 B/frame`).
 """
 function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = "";
-                         size::Float32 = 16.0f0, min_w::Float32 = 34.0f0,
-                         height::Float32 = 30.0f0, weight::Float32 = 0.0f0)::Bool
+                         variant::ControlVariant = VARIANT_PRIMARY,
+                         control_size::ControlSize = SIZE_MD,
+                         size::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[1],
+                         min_w::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[2],
+                         height::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[3],
+                         weight::Float32 = 0.0f0,
+                         text_align::TextAlign = isempty(label) ? TEXT_CENTER : TEXT_START)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -221,14 +245,21 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
         clicked = true
     end
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
+    bg, bg_hov, bg_act, bdr, txt = _resolve_icon_button_colors(th, variant)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hov, ht), bg_act, at)
+    bdr_eff = foc ? th.border_focus : _lerp_rgba(bdr, with_alpha(bdr, 0xff), ht)
+    rad = _resolve_icon_button_metrics(th, control_size)[4]
     push_node!(ui.layout, _make_node(
-        NODE_ICON_BUTTON; flags = flags, id = sid, min_w = min_w, min_h = height,
+        NODE_ICON_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = min_w, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)),
-        font_size = size, radius = th.radius_sm,
-        color_bg = th.accent, color_text = th.text
+        font_size = size, radius = rad,
+        color_bg = fill, color_border = bdr_eff, color_text = txt
     ))
     return clicked
 end
@@ -552,11 +583,15 @@ function ui_segmented!(ui::UIContext, id::WidgetID, labels::Vector{String}, acti
         push_str!(ui.layout, labels[i])
     end
     th = ui.theme
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, false, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_SEGMENTED; flags = flags, id = sid, min_w = Float32(n) * 60.0f0, min_h = height,
         weight = weight, text_idx = start_idx, tb_idx = act, aux = Float32(n),
-        font_size = th.font_sm, radius = th.radius_sm
+        font_size = th.font_sm, radius = th.radius_sm,
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.35f0),
+        color_border = _lerp_rgba(th.border, th.border_focus, ht * 0.5f0)
     ))
     return act
 end
@@ -568,7 +603,8 @@ function _emit_segmented!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atla
     dis = _node_disabled(n)
     act = Int(n.tb_idx)
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(theme.surface_alt, dis)))
+    seg_bg = color_a(n.color_bg) > 0x00 ? n.color_bg : theme.surface_alt
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(seg_bg, dis)))
     seg_w = r.w / Float32(cnt)
     start_i = Int(n.text_idx)
     act_tcol = _contrast_on(theme.accent, rgba(255, 255, 255))
@@ -586,7 +622,8 @@ function _emit_segmented!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atla
         tcol = _dim_disabled(i == act ? act_tcol : theme.text, dis)
         draw_sdf_text!(list, atlas, tx, ty, lbl, n.font_size, tcol; bold = (i == act))
     end
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(foc ? theme.border_focus : theme.border, dis), foc ? 2.0f0 : 1.0f0))
+    seg_bdr = foc ? theme.border_focus : (color_a(n.color_border) > 0x00 ? n.color_border : theme.border)
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(seg_bdr, dis), foc ? 2.0f0 : 1.0f0))
     return nothing
 end
 

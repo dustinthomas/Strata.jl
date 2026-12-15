@@ -329,6 +329,194 @@ Return a copy of `th` with any specified color or metric keyword arguments overr
     )
 end
 
+@enum ControlVariant::UInt8 begin
+    VARIANT_PRIMARY     = 0x00
+    VARIANT_SECONDARY   = 0x01
+    VARIANT_OUTLINE     = 0x02
+    VARIANT_GHOST       = 0x03
+    VARIANT_DESTRUCTIVE = 0x04
+    VARIANT_SUBTLE      = 0x05
+    VARIANT_GLASS       = 0x06
+end
+"""
+    ControlVariant
+    VARIANT_PRIMARY
+    VARIANT_SECONDARY
+    VARIANT_OUTLINE
+    VARIANT_GHOST
+    VARIANT_DESTRUCTIVE
+    VARIANT_SUBTLE
+    VARIANT_GLASS
+
+Semantic visual style variant (`UInt8` enum) for interactive controls such as [`ui_button!`](@ref), [`ui_icon_button!`](@ref), and [`ui_badge!`](@ref).
+"""
+ControlVariant, VARIANT_PRIMARY, VARIANT_SECONDARY, VARIANT_OUTLINE, VARIANT_GHOST, VARIANT_DESTRUCTIVE, VARIANT_SUBTLE, VARIANT_GLASS
+
+@enum ControlSize::UInt8 begin
+    SIZE_XS = 0x00
+    SIZE_SM = 0x01
+    SIZE_MD = 0x02
+    SIZE_LG = 0x03
+end
+"""
+    ControlSize
+    SIZE_XS
+    SIZE_SM
+    SIZE_MD
+    SIZE_LG
+
+Preset density and sizing scale (`UInt8` enum) for controls such as [`ui_button!`](@ref), [`ui_icon_button!`](@ref), and [`ui_badge!`](@ref).
+"""
+ControlSize, SIZE_XS, SIZE_SM, SIZE_MD, SIZE_LG
+
+"""
+    starship_theme() -> Theme
+
+Return a deep-space FUI/sci-fi [`Theme`](@ref) preset with cyan accents and hairline borders (`0 B`).
+"""
+function starship_theme()::Theme
+    return Theme(
+        rgba(6, 13, 26),          # bg
+        rgba(14, 26, 48, 224),    # surface
+        rgba(10, 20, 38, 240),    # surface_alt
+        rgba(56, 189, 248, 96),   # border
+        rgba(125, 211, 252, 235), # border_focus
+        rgba(14, 165, 233, 235),  # accent
+        rgba(56, 189, 248, 255),  # accent_hover
+        rgba(2, 132, 199, 255),   # accent_active
+        rgba(16, 185, 129, 235),  # accent_alt
+        rgba(52, 211, 153, 255),  # accent_alt_hover
+        rgba(5, 150, 105, 255),   # accent_alt_active
+        rgba(226, 242, 255),      # text
+        rgba(125, 162, 196),      # text_muted
+        rgba(52, 211, 153),       # success
+        rgba(250, 204, 21),       # warning
+        rgba(248, 113, 113),      # danger
+        6.0f0, 12.0f0, 1.5f0,     # radius_sm, radius_md, border_width
+        15.0f0, 18.0f0, 26.0f0, 36.0f0
+    )
+end
+
+"""
+    theme_from_seed(accent::ColorRGBA; dark = true, compact = false) -> Theme
+
+Derive a full [`Theme`](@ref) from a single `accent` color on top of [`dark_theme`](@ref), [`light_theme`](@ref), or [`compact_theme`](@ref) (`0 B`).
+"""
+function theme_from_seed(accent::ColorRGBA; dark::Bool = true, compact::Bool = false)::Theme
+    base = compact ? compact_theme() : (dark ? dark_theme() : light_theme())
+    hov = _lerp_rgba(accent, dark ? rgba(255, 255, 255) : rgba(0, 0, 0), 0.18f0)
+    act = _lerp_rgba(accent, rgba(0, 0, 0), 0.22f0)
+    foc = _lerp_rgba(accent, rgba(255, 255, 255), 0.35f0)
+    return with_theme(base; accent = accent, accent_hover = hov, accent_active = act, border_focus = foc)
+end
+
+@enum TextAlignH::UInt8 begin
+    TEXT_ALIGN_START  = 0x00
+    TEXT_ALIGN_CENTER = 0x01
+    TEXT_ALIGN_END    = 0x02
+    # 0x03 reserved for future TEXT_ALIGN_JUSTIFY
+end
+"""
+    TextAlignH
+    TEXT_ALIGN_START
+    TEXT_ALIGN_CENTER
+    TEXT_ALIGN_END
+
+Horizontal text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignH, TEXT_ALIGN_START, TEXT_ALIGN_CENTER, TEXT_ALIGN_END
+
+@enum TextAlignV::UInt8 begin
+    TEXT_VALIGN_TOP    = 0x00
+    TEXT_VALIGN_CENTER = 0x01
+    TEXT_VALIGN_BOTTOM = 0x02
+    # 0x03 reserved for future TEXT_VALIGN_BASELINE
+end
+"""
+    TextAlignV
+    TEXT_VALIGN_TOP
+    TEXT_VALIGN_CENTER
+    TEXT_VALIGN_BOTTOM
+
+Vertical text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignV, TEXT_VALIGN_TOP, TEXT_VALIGN_CENTER, TEXT_VALIGN_BOTTOM
+
+"""
+    TextAlign(h::TextAlignH, v::TextAlignV = TEXT_VALIGN_CENTER)
+
+Concrete 2-byte `isbits` per-element text alignment combining horizontal [`TextAlignH`](@ref) and vertical [`TextAlignV`](@ref).
+"""
+struct TextAlign
+    h::TextAlignH
+    v::TextAlignV
+end
+@inline TextAlign(h::TextAlignH) = TextAlign(h, TEXT_VALIGN_CENTER)
+
+"""
+    TEXT_START
+    TEXT_CENTER
+    TEXT_END
+    TEXT_TOP_START
+    TEXT_TOP_CENTER
+    TEXT_TOP_END
+    TEXT_BOTTOM_START
+    TEXT_BOTTOM_CENTER
+    TEXT_BOTTOM_END
+
+Convenience [`TextAlign`](@ref) constants for common horizontal/vertical text alignments.
+"""
+const TEXT_START         = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_CENTER)
+const TEXT_CENTER        = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_CENTER)
+const TEXT_END           = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_CENTER)
+const TEXT_TOP_START     = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_TOP)
+const TEXT_TOP_CENTER    = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_TOP)
+const TEXT_TOP_END       = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_TOP)
+const TEXT_BOTTOM_START  = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_CENTER = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_END    = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_BOTTOM)
+
+@inline _pack_text_align(ta::TextAlign)::UInt8 = UInt8(ta.h) | (UInt8(ta.v) << 0x02)
+@inline _unpack_text_align_h(b::UInt8)::TextAlignH = TextAlignH(b & 0x03)
+@inline _unpack_text_align_v(b::UInt8)::TextAlignV = TextAlignV((b >> 0x02) & 0x03)
+@inline _align_to_text_align_h(a::Align)::TextAlignH =
+    a == ALIGN_END ? TEXT_ALIGN_END : (a == ALIGN_CENTER ? TEXT_ALIGN_CENTER : TEXT_ALIGN_START)
+
+"""
+    ThemeTokens
+
+Concrete `isbits` design tokens (spacing, radius, focus-ring, and alignment defaults) paired with [`Theme`](@ref) on [`UIContext`](@ref).
+Construct via [`theme_tokens`](@ref) and apply via [`set_tokens!`](@ref) or [`set_theme!`](@ref).
+"""
+struct ThemeTokens
+    space_xs::Float32
+    space_sm::Float32
+    space_md::Float32
+    space_lg::Float32
+    radius_lg::Float32
+    focus_ring_width::Float32
+    button_text_align::TextAlign
+    form_label_align::TextAlign
+end
+
+"""
+    theme_tokens(th::Theme) -> ThemeTokens
+
+Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
+"""
+@inline function theme_tokens(th::Theme)::ThemeTokens
+    return ThemeTokens(
+        4.0f0,
+        6.0f0,
+        8.0f0,
+        14.0f0,
+        max(th.radius_md * 1.25f0, th.radius_md),
+        max(th.border_width + 0.9f0, 2.4f0),
+        TEXT_CENTER,
+        TEXT_START
+    )
+end
+
 const ENTRY_FLAG_SPLIT_INIT   = UInt32(0x01)
 const ENTRY_FLAG_OPEN         = UInt32(0x02)
 const ENTRY_FLAG_DRAGGING     = UInt32(0x04)

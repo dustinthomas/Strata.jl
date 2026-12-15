@@ -71,4 +71,65 @@ using Strata
         # Layered shadow emits 3 RoundedRect commands before the tooltip box
         @test Int(list.count) >= 6
     end
+
+    @testset "P1-C: Unified hover_t / active_t Settling Across All Interactive Controls (0 B)" begin
+        chk_v = Ref(false)
+        seg_v = Ref(Int32(1))
+        tab_v = Ref(Int32(1))
+        dd_v = Ref(Int32(1))
+        sld_v = Ref(0.4f0)
+        seg_opts = ["One", "Two", "Three"]
+        tab_opts = ["TabA", "TabB"]
+        dd_opts = ["Item1", "Item2"]
+
+        function _p1c_frame!(u::UIContext, l::DrawList, dt::Float32)
+            reset!(l)
+            begin_frame!(u, Rect(0.0f0, 0.0f0, 640.0f0, 480.0f0), dt)
+            begin_vstack!(u; gap = 4.0f0, padding = Edges(8.0f0))
+            chk_v[] = ui_checkbox!(u, widget_id("p1c_chk"), "Check", chk_v[])
+            seg_v[] = ui_segmented!(u, widget_id("p1c_seg"), seg_opts, seg_v[])
+            tab_v[] = ui_tab_bar!(u, widget_id("p1c_tab"), tab_v[], tab_opts)
+            dd_v[] = ui_dropdown!(u, widget_id("p1c_dd"), dd_v[], dd_opts)
+            sld_v[] = ui_slider!(u, widget_id("p1c_sld"), "Gain", sld_v[], 0.0f0, 1.0f0)
+            if begin_section!(u, widget_id("p1c_sec"), "Section")
+                open_t, _ = begin_tree_node!(u, widget_id("p1c_tree"), "Root")
+                open_t && end_tree_node!(u)
+                end_section!(u)
+            end
+            end_container!(u)
+            end_frame!(u, l)
+            return nothing
+        end
+
+        u3 = UIContext(atlas, InputState())
+        _p1c_frame!(u3, list, 0.016f0)
+        for _ in 1:40
+            _p1c_frame!(u3, list, 0.05f0)
+        end
+        @test !ui_needs_redraw(u3)
+
+        for wid in (
+            widget_id("p1c_chk"), widget_id("p1c_seg"), widget_id("p1c_tab"),
+            widget_id("p1c_dd"), widget_id("p1c_sld"), widget_id("p1c_sec"),
+            widget_id("p1c_tree"),
+        )
+            r = widget_rect(u3, wid)
+            @test r.w > 0.0f0 && r.h > 0.0f0
+            u3.input.mouse_x = r.x + r.w * 0.5f0
+            u3.input.mouse_y = r.y + r.h * 0.5f0
+            _p1c_frame!(u3, list, 0.016f0)
+            @test ui_needs_redraw(u3)
+            for _ in 1:40
+                _p1c_frame!(u3, list, 0.05f0)
+            end
+            @test !ui_needs_redraw(u3)
+        end
+
+        u3.input.mouse_x = -10.0f0; u3.input.mouse_y = -10.0f0
+        for _ in 1:40
+            _p1c_frame!(u3, list, 0.05f0)
+        end
+        @test !ui_needs_redraw(u3)
+        @test (@allocated _p1c_frame!(u3, list, 0.016f0)) == 0
+    end
 end

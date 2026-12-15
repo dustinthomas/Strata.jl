@@ -624,18 +624,24 @@ function _render_scene4_controls!(st::DemoState, ui::UIContext)::Nothing
     end
     end_container!(ui)
     begin_hstack!(ui; gap = 8.0f0)
-    if ui_button!(ui, widget_id("btn_pause"), st.paused ? "Resume Anim" : "Pause Anim"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0)
-        st.paused = !st.paused
+    with_style!(ui; radius_sm = th.radius_sm) do
+        if ui_button!(ui, widget_id("btn_pause"), st.paused ? "Resume Anim" : "Pause Anim"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0)
+            st.paused = !st.paused
+        end
     end
-    if ui_button!(ui, widget_id("btn_stress"), "Stress Scene"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0,
-                  bg = th.accent_alt, bg_hover = th.accent_alt_hover, bg_active = th.accent_alt_active)
-        st.scene = Int32(2)
+    @with_style ui radius_sm = th.radius_sm begin
+        if ui_button!(ui, widget_id("btn_stress"), "Stress Scene"; min_w = 110.0f0, height = 38.0f0, weight = 1.0f0,
+                      bg = th.accent_alt, bg_hover = th.accent_alt_hover, bg_active = th.accent_alt_active)
+            st.scene = Int32(2)
+        end
     end
     end_container!(ui)
-    if ui_button!(ui, widget_id("btn_modal"), "Inspect Modal"; min_w = 140.0f0, height = 34.0f0,
-                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
-        st.show_modal = true
-        push_log_line!(st.log_buf, "[MODAL] Opened inspector dialog")
+    with_style!(ui, (radius_sm = th.radius_sm,)) do
+        if ui_button!(ui, widget_id("btn_modal"), "Inspect Modal"; min_w = 140.0f0, height = 34.0f0,
+                      variant = VARIANT_SECONDARY)
+            st.show_modal = true
+            push_log_line!(st.log_buf, "[MODAL] Opened inspector dialog")
+        end
     end
     ui_tooltip!(ui, widget_id("btn_modal"), "Open Z_MODAL telemetry inspector")
 

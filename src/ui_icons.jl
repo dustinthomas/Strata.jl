@@ -2,6 +2,7 @@
 # Zero external assets, zero I/O, zero heap allocations, 100% --trim=safe.
 
 @enum IconKind::UInt8 begin
+    ICON_NONE          = 0x00
     ICON_PLAY          = 0x01
     ICON_PAUSE         = 0x02
     ICON_STOP          = 0x03
@@ -69,6 +70,7 @@
 end
 """
     IconKind
+    ICON_NONE
     ICON_PLAY
     ICON_PAUSE
     ICON_STOP
@@ -410,6 +412,7 @@ Draw a pure-Core geometric vector [`IconKind`](@ref) directly into `list` (`0 B`
 """
 function draw_icon!(list::DrawList, icon::IconKind, x::Float32, y::Float32,
                     size::Float32, color::ColorRGBA)::Nothing
+    icon == ICON_NONE && return nothing
     s = max(size, 6.0f0)
     v = UInt8(icon)
     if v <= UInt8(ICON_STOP) || (v >= UInt8(ICON_PLUS) && v <= UInt8(ICON_CLOSE)) || icon == ICON_RESET

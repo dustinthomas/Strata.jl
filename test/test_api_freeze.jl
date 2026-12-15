@@ -165,4 +165,27 @@ using Strata
     @test Integer(Strata.CMD_SCROLL_HINT) == 0x16
     @test Strata.SCROLL_HINT_BEGIN == 0x01
     @test Strata.SCROLL_HINT_END == 0x02
+
+    # P1-A styling enums, presets, tokens, and scoped style API
+    for n in (
+        :ControlVariant, :VARIANT_PRIMARY, :VARIANT_SECONDARY, :VARIANT_OUTLINE,
+        :VARIANT_GHOST, :VARIANT_DESTRUCTIVE, :VARIANT_SUBTLE, :VARIANT_GLASS,
+        :ControlSize, :SIZE_XS, :SIZE_SM, :SIZE_MD, :SIZE_LG,
+        :ThemeTokens, :theme_tokens, :set_tokens!,
+        :starship_theme, :theme_from_seed, :push_theme!, :with_style!, Symbol("@with_style"),
+        :ICON_NONE,
+        :TextAlignH, :TEXT_ALIGN_START, :TEXT_ALIGN_CENTER, :TEXT_ALIGN_END,
+        :TextAlignV, :TEXT_VALIGN_TOP, :TEXT_VALIGN_CENTER, :TEXT_VALIGN_BOTTOM,
+        :TextAlign, :TEXT_START, :TEXT_CENTER, :TEXT_END,
+        :TEXT_TOP_START, :TEXT_TOP_CENTER, :TEXT_TOP_END,
+        :TEXT_BOTTOM_START, :TEXT_BOTTOM_CENTER, :TEXT_BOTTOM_END,
+    )
+        @test n in public_names
+        @test Base.isexported(Strata, n)
+        @test isdefined(pin, n)
+    end
+    for deferred in (:TEXT_ALIGN_JUSTIFY, :TEXT_VALIGN_BASELINE)
+        @test !isdefined(Strata, deferred)
+        @test !(deferred in public_names)
+    end
 end

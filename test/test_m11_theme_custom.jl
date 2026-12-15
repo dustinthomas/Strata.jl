@@ -81,4 +81,167 @@ using Strata
     @test Strata._apply_ui_zoom!(ui, base_th, inp) == true
     @test ui.ui_scale == 1.0f0
     @test ui.theme.font_sm == base_th.font_sm
+
+    @testset "P1-A: ControlVariant, ControlSize, starship_theme, theme_from_seed, ThemeTokens, push_theme!, with_style!" begin
+        @test isbitstype(ControlVariant) && sizeof(ControlVariant) == 1
+        @test isbitstype(ControlSize) && sizeof(ControlSize) == 1
+        @test isbitstype(ThemeTokens)
+        @test UInt8(VARIANT_PRIMARY) == 0x00
+        @test UInt8(VARIANT_GLASS) == 0x06
+        @test UInt8(SIZE_XS) == 0x00
+        @test UInt8(SIZE_LG) == 0x03
+
+        st = starship_theme()
+        @test st isa Theme
+        @test st.bg == rgba(6, 13, 26)
+        @test (@allocated starship_theme()) == 0
+        lum(c) = Strata._srgb_relative_luminance(c)
+        @test Strata._wcag_contrast_ratio(lum(st.text), lum(st.bg)) >= 4.5f0
+        @test Strata._wcag_contrast_ratio(lum(st.text), lum(st.surface)) >= 4.5f0
+
+        seed_dark = theme_from_seed(rgba(236, 72, 153); dark = true)
+        seed_light = theme_from_seed(rgba(37, 99, 235); dark = false)
+        seed_cmp = theme_from_seed(rgba(16, 185, 129); compact = true)
+        @test seed_dark.accent == rgba(236, 72, 153)
+        @test seed_light.bg == light_theme().bg
+        @test seed_cmp.panel_header_h == compact_theme().panel_header_h
+        @test Strata._wcag_contrast_ratio(lum(seed_dark.text), lum(seed_dark.surface)) >= 4.5f0
+        @test Strata._wcag_contrast_ratio(lum(seed_light.text), lum(seed_light.surface)) >= 4.5f0
+        @test (@allocated theme_from_seed(rgba(236, 72, 153))) == 0
+
+        tk = theme_tokens(st)
+        @test tk isa ThemeTokens
+        @test tk.space_md == 8.0f0
+        @test tk.focus_ring_width >= 2.4f0
+        @test (@allocated theme_tokens(st)) == 0
+
+        ui2 = UIContext(atlas, InputState())
+        set_theme!(ui2, st)
+        @test ui2.theme == st
+        @test ui2.tokens == theme_tokens(st)
+        custom_tk = ThemeTokens(2.0f0, 4.0f0, 6.0f0, 10.0f0, 16.0f0, 3.0f0, TEXT_CENTER, TEXT_START)
+        set_tokens!(ui2, custom_tk)
+        @test ui2.tokens == custom_tk
+        @test (@allocated set_tokens!(ui2, custom_tk)) == 0
+
+        # push_theme! / pop_style! nesting keeps theme & tokens consistent
+        push_theme!(ui2, l)
+        @test ui2.theme == l
+        @test ui2.tokens == theme_tokens(l)
+        @test Int(ui2.style_depth) == 1
+        pop_style!(ui2)
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        # Warmup push_theme! / pop_style! then check 0 B
+        function _test_push_pop!(u::UIContext, th::Theme)
+            push_theme!(u, th)
+            pop_style!(u)
+            return nothing
+        end
+        _test_push_pop!(ui2, l)
+        @test (@allocated _test_push_pop!(ui2, l)) == 0
+
+        # with_style! zero-alloc (no capture, captured mutable local, nested, early return)
+        function _ws_nocap!(u::UIContext)
+            return with_style!(u; accent = rgba(255, 100, 0), radius_sm = 10.0f0) do
+                u.theme.accent
+            end
+        end
+        @test _ws_nocap!(ui2) == rgba(255, 100, 0)
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_nocap!(ui2)) == 0
+
+        function _ws_kw_nested!(u::UIContext)
+            return with_style!(u; accent = rgba(10, 200, 100)) do
+                with_style!(u; radius_sm = 4.0f0) do
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0
+                end
+            end
+        end
+        @test _ws_kw_nested!(ui2) == true
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_kw_nested!(ui2)) == 0
+
+        function _ws_nt_nested!(u::UIContext)
+            return with_style!(u, (accent = rgba(10, 200, 100),)) do
+                with_style!(u, (radius_sm = 4.0f0,)) do
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0
+                end
+            end
+        end
+        @test _ws_nt_nested!(ui2) == true
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_nt_nested!(ui2)) == 0
+
+        # Mutated captured local boxes identically to a hand-written try/finally closure (Core.Box = 16 B)
+        @noinline function _hand_try(f::F) where {F}
+            try
+                return f()
+            finally
+            end
+        end
+        function _mutcap_hand()
+            hits = 0
+            _hand_try() do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        function _mutcap_ws(u::UIContext)
+            hits = 0
+            with_style!(u; accent = rgba(10, 200, 100)) do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        _mutcap_hand(); _mutcap_ws(ui2)
+        @test (@allocated _mutcap_ws(ui2)) == (@allocated _mutcap_hand())
+
+        function _ws_macro_mutcap!(u::UIContext)
+            hits = 0
+            @with_style u accent = rgba(10, 200, 100) begin
+                @with_style u radius_sm = 4.0f0 begin
+                    hits += 1
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0 || return -1
+                end
+            end
+            return hits
+        end
+        @test _ws_macro_mutcap!(ui2) == 1
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_macro_mutcap!(ui2)) == 0
+
+        # Exception-path restoration for both with_style! (kwargs) and @with_style
+        @test_throws ErrorException with_style!(ui2; accent = rgba(255, 0, 0)) do
+            error("boom_kw")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        @test_throws ErrorException @with_style ui2 accent = rgba(255, 0, 0) begin
+            error("boom_macro")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        function _ws_early!(u::UIContext)
+            with_style!(u; accent = rgba(1, 2, 3)) do
+                return 42
+            end
+        end
+        @test _ws_early!(ui2) == 42
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_early!(ui2)) == 0
+    end
 end

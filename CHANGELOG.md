@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Control variants and sizes: `ControlVariant` (`VARIANT_PRIMARY`, `VARIANT_SECONDARY`, `VARIANT_OUTLINE`, `VARIANT_GHOST`, `VARIANT_DESTRUCTIVE`, `VARIANT_SUBTLE`, `VARIANT_GLASS`) and `ControlSize` (`SIZE_XS`, `SIZE_SM`, `SIZE_MD`, `SIZE_LG`), with `variant`/`size` keywords on `ui_button!` and `ui_badge!` and `variant`/`control_size` on `ui_icon_button!`. Buttons default to `VARIANT_PRIMARY` and `SIZE_MD`, which render identically to 1.0.x.
+- Theme presets and design tokens: `starship_theme()`, `theme_from_seed()`, the separate `ThemeTokens` struct with `theme_tokens` and `set_tokens!`, and `push_theme!`.
+- Scoped styling in core: `with_style!` and the `@with_style` macro apply zero-allocation scoped `Theme`/`ThemeTokens` overrides that restore on normal exit, early `return` and exceptions.
+- `ICON_NONE` sentinel on `IconKind` to draw buttons without an icon; buttons support a leading icon only.
+- Per-element text alignment: `TextAlign` (`TextAlignH`/`TextAlignV`, `TEXT_START`, `TEXT_CENTER`, `TEXT_END`, `TEXT_TOP_*`, `TEXT_BOTTOM_*`) with a `text_align` keyword on labels, wrapped text, buttons, icon buttons, badges, text inputs, dropdowns, comboboxes, forms and table rows, plus `label_align` on form rows. `Align` stays for container layout. Justify and baseline alignment are deferred.
+- Unified smooth `hover_t`/`active_t` hover and press transitions, with `ui_needs_redraw` settling, across the interactive controls.
+
+### Changed
+- Settled hover colors on segmented controls, dropdowns and comboboxes differ slightly from 1.0.x because of the new hover animation. For example, the dropdown hover fill changes from `0xf50f172a` to `0xf2182234` and its border from `0xff475569` to `0xff6d8db3`; the segmented control's hovered track changes from `0xf50f172a` to `0xf3141d30` and its border from `0xff475569` to `0xee6d8db3`. Rest, pressed and focused colors and all geometry are unchanged.
+
 ## [1.0.2] - 2026-12-14
 
 ### Added

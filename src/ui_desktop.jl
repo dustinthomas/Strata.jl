@@ -22,6 +22,9 @@ function _emit_tree_row!(list::DrawList, n::LayoutNode, label::String, atlas::SD
     if sel
         draw!(list, RoundedRect(r.x, r.y + 1.0f0, r.w, max(r.h - 2.0f0, 2.0f0), 4.0f0),
               Fill(with_alpha(theme.accent, 0x55)))
+    elseif color_a(n.color_bg) > 0x00
+        draw!(list, RoundedRect(r.x, r.y + 1.0f0, r.w, max(r.h - 2.0f0, 2.0f0), 4.0f0),
+              Fill(n.color_bg))
     elseif hov
         draw!(list, RoundedRect(r.x, r.y + 1.0f0, r.w, max(r.h - 2.0f0, 2.0f0), 4.0f0),
               Fill(with_alpha(theme.surface_alt, 0xd0)))
@@ -98,6 +101,9 @@ function begin_tree_node!(ui::UIContext, id::WidgetID, label::String;
     new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
+    th = ui.theme
     tidx = push_str!(ui.layout, label)
     nflags = NODE_FLAG_HAS_BORDER |
              (hov ? NODE_FLAG_HOVERED : 0x00) |
@@ -106,8 +112,10 @@ function begin_tree_node!(ui::UIContext, id::WidgetID, label::String;
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TREE_ROW; flags = nflags, id = sid, min_h = 26.0f0, fixed_h = 26.0f0,
-        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(ui.theme.font_sm - 2.0f0, 14.0f0),
-        aux = Float32(ui.tree_depth), color_text = ui.theme.text_muted
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(th.font_sm - 2.0f0, 14.0f0),
+        aux = Float32(ui.tree_depth),
+        color_bg = _lerp_rgba(ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xd0), ht),
+        color_text = th.text_muted
     ))
     if is_open
         ui.tree_depth += Int32(1)
@@ -151,14 +159,19 @@ function ui_tree_leaf!(ui::UIContext, id::WidgetID, label::String;
     if foc && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
         clicked = true
     end
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, selected, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
+    th = ui.theme
     tidx = push_str!(ui.layout, label)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) |
              (selected ? NODE_FLAG_CHECKED : 0x00) |
              (foc ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TREE_ROW; flags = nflags, id = sid, min_h = 26.0f0, fixed_h = 26.0f0,
-        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(ui.theme.font_sm - 2.0f0, 14.0f0),
-        aux = Float32(ui.tree_depth), color_text = ui.theme.text_muted
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(th.font_sm - 2.0f0, 14.0f0),
+        aux = Float32(ui.tree_depth),
+        color_bg = _lerp_rgba(ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xd0), ht),
+        color_text = th.text_muted
     ))
     return clicked
 end
@@ -289,7 +302,7 @@ function _combobox_handle_keys!(ui::UIContext, st::ComboBoxState, sel::Int32)::I
 end
 
 """
-    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, options::Vector{String}, selected::Int32; placeholder = "Filter...", width = 220.0f0, height = 30.0f0, weight = 0.0f0) -> Int32
+    ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState, options::Vector{String}, selected::Int32; placeholder = "Filter...", width = 220.0f0, height = 30.0f0, weight = 0.0f0, text_align = TEXT_START) -> Int32
 
 Emit a searchable dropdown combobox backed by [`ComboBoxState`](@ref) and return the selected 1-based index (`0 B/frame`).
 
@@ -299,7 +312,8 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
                       options::Vector{String}, selected::Int32;
                       placeholder::String = "Filter...",
                       width::Float32 = 220.0f0, height::Float32 = 30.0f0,
-                      weight::Float32 = 0.0f0)::Int32
+                      weight::Float32 = 0.0f0,
+                      text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
     sel = n > 0 ? clamp(selected, Int32(1), Int32(n)) : Int32(0)
     sid = _scoped_id(ui, id)
@@ -335,11 +349,15 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
     end
     tidx = push_str!(ui.layout, disp)
     th = ui.theme
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, st.is_open, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (st.is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, id = sid, min_w = width, min_h = height,
+        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
-        color_bg = th.surface_alt, color_border = th.border,
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.6f0),
+        color_border = _lerp_rgba(th.border, th.border_focus, max(ht * 0.5f0, at)),
         color_text = (st.is_open && st.filter.len == Int32(0)) ? th.text_muted : th.text
     ))
     return sel

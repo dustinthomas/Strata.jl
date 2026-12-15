@@ -626,16 +626,18 @@ Close the open [`begin_form!`](@ref) container (`0 B` allocation).
 end
 
 """
-    begin_form_row!(ui::UIContext, label::String; height = 0.0f0)
+    begin_form_row!(ui::UIContext, label::String; height = 0.0f0, label_align = ui.tokens.form_label_align)
 
 Open a labeled row inside [`begin_form!`](@ref). Must be closed with [`end_form_row!`](@ref).
 """
-function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0)::Nothing
+function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0,
+                         label_align::TextAlign = ui.tokens.form_label_align)::Nothing
     lw = ui.form_depth > Int32(0) ? (@inbounds ui.form_label_stack[ui.form_depth]) : 130.0f0
     begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = height)
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_LABEL; fixed_w = lw, min_w = lw, text_idx = tidx,
+        text_align = _pack_text_align(label_align),
         font_size = ui.theme.font_sm, color_text = ui.theme.text_muted
     ))
     return nothing
@@ -648,6 +650,29 @@ Close the open [`begin_form_row!`](@ref) row (`0 B` allocation).
 """
 @inline function end_form_row!(ui::UIContext)::Nothing
     end_container!(ui)
+    return nothing
+end
+
+@inline function _push_style_raw!(ui::UIContext, th::Theme)::Nothing
+    d = Int(ui.style_depth) + 1
+    if d > length(ui.style_stack)
+        old = length(ui.style_stack)
+        resize!(ui.style_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.style_stack)
+            ui.style_stack[k] = ui.theme
+        end
+    end
+    if d > length(ui.tokens_stack)
+        old = length(ui.tokens_stack)
+        resize!(ui.tokens_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.tokens_stack)
+            ui.tokens_stack[k] = ui.tokens
+        end
+    end
+    @inbounds ui.style_stack[d] = ui.theme
+    @inbounds ui.tokens_stack[d] = ui.tokens
+    ui.style_depth = Int32(d)
+    ui.theme = th
     return nothing
 end
 
@@ -681,6 +706,23 @@ function push_style!(ui::UIContext;
                      font_md::Float32 = ui.theme.font_md,
                      font_lg::Float32 = ui.theme.font_lg,
                      panel_header_h::Float32 = ui.theme.panel_header_h)::Nothing
+    return _push_style_raw!(ui, Theme(
+        bg, surface, surface_alt, border, border_focus,
+        accent, accent_hover, accent_active,
+        accent_alt, accent_alt_hover, accent_alt_active,
+        text, text_muted, success, warning, danger,
+        radius_sm, radius_md, border_width,
+        font_sm, font_md, font_lg, panel_header_h
+    ))
+end
+
+"""
+    push_theme!(ui::UIContext, th::Theme)
+
+Push the current [`Theme`](@ref) and [`ThemeTokens`](@ref) onto `ui`'s style stack and activate `th` with `theme_tokens(th)`.
+Must be paired with [`pop_style!`](@ref) (`0 B` steady-state allocation).
+"""
+function push_theme!(ui::UIContext, th::Theme)::Nothing
     d = Int(ui.style_depth) + 1
     if d > length(ui.style_stack)
         old = length(ui.style_stack)
@@ -689,71 +731,215 @@ function push_style!(ui::UIContext;
             ui.style_stack[k] = ui.theme
         end
     end
+    if d > length(ui.tokens_stack)
+        old = length(ui.tokens_stack)
+        resize!(ui.tokens_stack, max(d, old * 2))
+        @inbounds for k in (old + 1):length(ui.tokens_stack)
+            ui.tokens_stack[k] = ui.tokens
+        end
+    end
     @inbounds ui.style_stack[d] = ui.theme
+    @inbounds ui.tokens_stack[d] = ui.tokens
     ui.style_depth = Int32(d)
-    ui.theme = Theme(
-        bg, surface, surface_alt, border, border_focus,
-        accent, accent_hover, accent_active,
-        accent_alt, accent_alt_hover, accent_alt_active,
-        text, text_muted, success, warning, danger,
-        radius_sm, radius_md, border_width,
-        font_sm, font_md, font_lg, panel_header_h
-    )
+    ui.theme = th
+    ui.tokens = theme_tokens(th)
     return nothing
 end
 
 """
     pop_style!(ui::UIContext)
 
-Restore the previous [`Theme`](@ref) pushed by [`push_style!`](@ref) (`0 B` allocation).
+Restore the previous [`Theme`](@ref) and [`ThemeTokens`](@ref) pushed by [`push_style!`](@ref) or [`push_theme!`](@ref) (`0 B` allocation).
 """
 function pop_style!(ui::UIContext)::Nothing
     if ui.style_depth > Int32(0)
         @inbounds ui.theme = ui.style_stack[ui.style_depth]
+        @inbounds ui.tokens = ui.tokens_stack[ui.style_depth]
         ui.style_depth -= Int32(1)
     end
     return nothing
 end
 
 """
+    with_style!(f::F, ui::UIContext; kwargs...) where {F}
+    with_style!(f::F, ui::UIContext, overrides::NamedTuple) where {F}
+
+Execute `f()` with temporary [`Theme`](@ref) overrides via [`push_style!`](@ref),
+guaranteed to restore via [`pop_style!`](@ref) even on early return or exception (`0 B` single, nested, and early return).
+For closures that mutate local variables (`hits += 1`, which Julia lowers to `Core.Box` across `try ... finally`),
+prefer [`@with_style`](@ref) or [`push_style!`](@ref)/[`pop_style!`](@ref) for `0 B`.
+"""
+@inline function with_style!(f::F, ui::UIContext;
+                             bg::ColorRGBA = ui.theme.bg,
+                             surface::ColorRGBA = ui.theme.surface,
+                             surface_alt::ColorRGBA = ui.theme.surface_alt,
+                             border::ColorRGBA = ui.theme.border,
+                             border_focus::ColorRGBA = ui.theme.border_focus,
+                             accent::ColorRGBA = ui.theme.accent,
+                             accent_hover::ColorRGBA = ui.theme.accent_hover,
+                             accent_active::ColorRGBA = ui.theme.accent_active,
+                             accent_alt::ColorRGBA = ui.theme.accent_alt,
+                             accent_alt_hover::ColorRGBA = ui.theme.accent_alt_hover,
+                             accent_alt_active::ColorRGBA = ui.theme.accent_alt_active,
+                             text::ColorRGBA = ui.theme.text,
+                             text_muted::ColorRGBA = ui.theme.text_muted,
+                             success::ColorRGBA = ui.theme.success,
+                             warning::ColorRGBA = ui.theme.warning,
+                             danger::ColorRGBA = ui.theme.danger,
+                             radius_sm::Float32 = ui.theme.radius_sm,
+                             radius_md::Float32 = ui.theme.radius_md,
+                             border_width::Float32 = ui.theme.border_width,
+                             font_sm::Float32 = ui.theme.font_sm,
+                             font_md::Float32 = ui.theme.font_md,
+                             font_lg::Float32 = ui.theme.font_lg,
+                             panel_header_h::Float32 = ui.theme.panel_header_h) where {F}
+    _push_style_raw!(ui, Theme(
+        bg, surface, surface_alt, border, border_focus,
+        accent, accent_hover, accent_active,
+        accent_alt, accent_alt_hover, accent_alt_active,
+        text, text_muted, success, warning, danger,
+        radius_sm, radius_md, border_width,
+        font_sm, font_md, font_lg, panel_header_h
+    ))
+    try
+        return f()
+    finally
+        pop_style!(ui)
+    end
+end
+
+@inline function with_style!(f::F, ui::UIContext, overrides::NamedTuple) where {F}
+    push_style!(ui; overrides...)
+    try
+        return f()
+    finally
+        pop_style!(ui)
+    end
+end
+
+"""
+    @with_style ui key=val ... body
+
+Execute `body` with temporary [`Theme`](@ref) overrides via [`push_style!`](@ref) and [`pop_style!`](@ref)
+in a `try ... finally` block without creating a closure (`0 B` even with nested blocks, mutated locals, and early `return`).
+"""
+macro with_style(ui, args...)
+    isempty(args) && error("@with_style requires a body expression")
+    blk = args[end]
+    kws = args[1:(end - 1)]
+    kw_exprs = Expr[]
+    for kw in kws
+        if kw isa Expr && (kw.head === :(=) || kw.head === :kw) && kw.args[1] isa Symbol
+            push!(kw_exprs, Expr(:kw, kw.args[1], esc(kw.args[2])))
+        else
+            error("@with_style expects `key = value` overrides before the body, got: $kw")
+        end
+    end
+    u_sym = gensym(:ui)
+    return quote
+        local $u_sym = $(esc(ui))
+        push_style!($u_sym; $(kw_exprs...))
+        try
+            $(esc(blk))
+        finally
+            pop_style!($u_sym)
+        end
+    end
+end
+
+"""
     set_theme!(ui::UIContext, th::Theme)
 
-Replace `ui.theme` with `th` (`0 B` allocation).
+Replace `ui.theme` with `th` and update `ui.tokens` via [`theme_tokens`](@ref) (`0 B` allocation).
 """
 @inline function set_theme!(ui::UIContext, th::Theme)::Nothing
     ui.theme = th
+    ui.tokens = theme_tokens(th)
     return nothing
 end
 
 """
-    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false)
+    set_tokens!(ui::UIContext, tk::ThemeTokens)
+
+Replace `ui.tokens` with `tk` (`0 B` allocation).
+"""
+@inline function set_tokens!(ui::UIContext, tk::ThemeTokens)::Nothing
+    ui.tokens = tk
+    return nothing
+end
+
+"""
+    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_TOP_START)
 
 Emit a text label leaf node (`0 B/frame`).
 """
 function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font_md,
                    color::ColorRGBA = ui.theme.text, weight::Float32 = 0.0f0,
-                   mono::Bool = false, bold::Bool = false)::Nothing
+                   mono::Bool = false, bold::Bool = false,
+                   text_align::TextAlign = TEXT_TOP_START)::Nothing
     tidx = push_str!(ui.layout, text)
     flags = (mono ? NODE_FLAG_MONO : 0x00) | (bold ? NODE_FLAG_BOLD : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_LABEL; flags = flags, weight = weight, text_idx = tidx, font_size = size_px, color_text = color
+        NODE_LABEL; flags = flags, text_align = _pack_text_align(text_align),
+        weight = weight, text_idx = tidx, font_size = size_px, color_text = color
     ))
     return nothing
 end
 
+@inline function _resolve_control_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (height, min_w, font_size, radius)
+    if sz == SIZE_XS
+        return (24.0f0, 64.0f0, max(th.font_sm - 2.0f0, 11.0f0), max(th.radius_sm * 0.75f0, 3.0f0))
+    elseif sz == SIZE_SM
+        return (28.0f0, 80.0f0, th.font_sm, th.radius_sm)
+    elseif sz == SIZE_LG
+        return (44.0f0, 116.0f0, th.font_lg * 0.8f0, th.radius_md * 0.85f0)
+    end
+    return (36.0f0, 96.0f0, th.font_md, th.radius_sm)
+end
+
+@inline function _resolve_button_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    # returns (bg, bg_hover, bg_active, border, text_color)
+    if v == VARIANT_SECONDARY
+        return (th.surface_alt, th.surface, th.border, th.border, th.text)
+    elseif v == VARIANT_OUTLINE
+        return (ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xb0), th.surface_alt, th.border, th.text)
+    elseif v == VARIANT_GHOST
+        return (ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0x90), th.surface_alt, ColorRGBA(0x00000000), th.text)
+    elseif v == VARIANT_DESTRUCTIVE
+        dh = _lerp_rgba(th.danger, rgba(255, 255, 255), 0.16f0)
+        da = _lerp_rgba(th.danger, rgba(0, 0, 0), 0.18f0)
+        return (th.danger, dh, da, th.danger, _contrast_on(th.danger, th.text))
+    elseif v == VARIANT_SUBTLE
+        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64),
+                with_alpha(th.accent, 0x60), th.accent_hover)
+    elseif v == VARIANT_GLASS
+        return (with_alpha(th.surface, 0x98), with_alpha(th.surface, 0xc8), with_alpha(th.surface_alt, 0xe0),
+                with_alpha(th.text, 0x48), th.text)
+    end
+    return (th.accent, th.accent_hover, th.accent_active, th.border_focus, _contrast_on(th.accent, th.text))
+end
+
 """
-    ui_button!(ui::UIContext, id::WidgetID, label::String; min_w = 96.0f0, height = 36.0f0, weight = 0.0f0, bg = ui.theme.accent, bg_hover = ui.theme.accent_hover, bg_active = ui.theme.accent_active, border = ui.theme.border_focus, text_color = ui.theme.text) -> Bool
+    ui_button!(ui::UIContext, id::WidgetID, label::String; variant = VARIANT_PRIMARY, size = SIZE_MD, icon = ICON_NONE, min_w = ..., fixed_w = 0.0f0, height = ..., weight = 0.0f0, font_size = ..., bg = ..., bg_hover = ..., bg_active = ..., border = ..., text_color = ...) -> Bool
 
 Emit an interactive push button identified by `id` and return `true` on click (`0 B/frame`).
 """
 function ui_button!(ui::UIContext, id::WidgetID, label::String;
-                    min_w::Float32 = 96.0f0, fixed_w::Float32 = 0.0f0,
-                    height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
-                    font_size::Float32 = ui.theme.font_md,
-                    bg::ColorRGBA = ui.theme.accent, bg_hover::ColorRGBA = ui.theme.accent_hover,
-                    bg_active::ColorRGBA = ui.theme.accent_active,
-                    border::ColorRGBA = ui.theme.border_focus,
-                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, ui.theme.text) : ui.theme.text)::Bool
+                    variant::ControlVariant = VARIANT_PRIMARY,
+                    size::ControlSize = SIZE_MD,
+                    icon::IconKind = ICON_NONE,
+                    min_w::Float32 = _resolve_control_metrics(ui.theme, size)[2],
+                    fixed_w::Float32 = 0.0f0,
+                    height::Float32 = _resolve_control_metrics(ui.theme, size)[1],
+                    weight::Float32 = 0.0f0,
+                    font_size::Float32 = _resolve_control_metrics(ui.theme, size)[3],
+                    bg::ColorRGBA = _resolve_button_colors(ui.theme, variant)[1],
+                    bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, variant)[2],
+                    bg_active::ColorRGBA = _resolve_button_colors(ui.theme, variant)[3],
+                    border::ColorRGBA = _resolve_button_colors(ui.theme, variant)[4],
+                    text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, variant)[5]) : _resolve_button_colors(ui.theme, variant)[5],
+                    text_align::TextAlign = ui.tokens.button_text_align)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -772,18 +958,20 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
     key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
-    ht, _, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index)
     moving && (ui.animating = true)
-    fill = pressed ? bg_active : _lerp_rgba(bg, bg_hover, ht)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00)
 
+    rad = _resolve_control_metrics(ui.theme, size)[4]
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
-        NODE_BUTTON; flags = flags, id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
-        weight = weight, text_idx = tidx, font_size = font_size,
-        radius = ui.theme.radius_sm, color_bg = fill, color_border = border, color_text = text_color
+        NODE_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
+        weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = font_size,
+        radius = rad, color_bg = fill, color_border = border, color_text = text_color
     ))
     return clicked
 end

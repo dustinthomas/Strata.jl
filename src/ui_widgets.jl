@@ -496,18 +496,21 @@ function _tb_context_menu!(ui::UIContext, id::WidgetID, tb::TextBuffer)::Bool
 end
 
 """
-    ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer; width = 200.0f0, height = 30.0f0, weight = 0.0f0, placeholder = "") -> Bool
+    ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer; width = 200.0f0, height = 30.0f0, weight = 0.0f0, placeholder = "", text_align = TEXT_START) -> Bool
 
 Emit a single-line editable text input backed by `tb`, returning `true` when the text changed (`0 B/frame`).
 """
 function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
                         placeholder::String = "", width::Float32 = 220.0f0,
-                        height::Float32 = 38.0f0, weight::Float32 = 0.0f0)::Bool
+                        height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                        text_align::TextAlign = TEXT_START)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = _hit_visible(ui, prev, mp)
+    clip_w = max(prev.w - 20.0f0, 0.0f0)
+    dx = _text_input_dx(ui.atlas, tb, placeholder, clip_w, ui.theme.font_md, text_align.h)
 
     if hov
         ui.hot_id = sid
@@ -516,7 +519,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
             ui.active_id = sid
             ui.focus.focused_id = sid
             ui.focus.clicked_any_focusable = true
-            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0), ui.theme.font_md)
+            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
             if ui.input.mouse_triple_clicked
                 text_buffer_select_all!(tb)
                 tb.dragging_sel = false
@@ -535,7 +538,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     if !ui.input.mouse_down
         tb.dragging_sel = false
     elseif tb.dragging_sel
-        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0), ui.theme.font_md)
+        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
         text_buffer_move_cursor!(tb, cpos, true)
     end
 
@@ -568,7 +571,8 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     tbidx = push_text_buffer!(ui.layout, tb)
     th = ui.theme
     push_node!(ui.layout, _make_node(
-        NODE_TEXT_INPUT; flags = flags, id = sid, min_w = width, min_h = height,
+        NODE_TEXT_INPUT; flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = pidx, tb_idx = tbidx, font_size = th.font_md,
         radius = th.radius_sm, color_bg = th.surface_alt, color_border = th.border,
         color_text = th.text
@@ -603,8 +607,8 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
         toggled = true
     end
     new_val = toggled ? !state_val : state_val
-    _, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index)
-    moving && kind == NODE_TOGGLE && (ui.animating = true)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
             (new_val ? NODE_FLAG_CHECKED : 0x00)
@@ -612,7 +616,7 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
     th = ui.theme
     push_node!(ui.layout, _make_node(
         kind; flags = flags, id = sid, min_h = height, weight = weight,
-        text_idx = tidx, font_size = th.font_sm, value = at, color_text = th.text
+        text_idx = tidx, font_size = th.font_sm, value = at, aux = ht, color_text = th.text
     ))
     return new_val
 end
@@ -682,15 +686,21 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
+    dragging = (ui.active_id == sid && ui.input.mouse_down)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00) |
             (is_int ? NODE_FLAG_IS_INT : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
+    anim_t = max(ht, at)
+    thumb_r = 7.0f0 + anim_t * 1.0f0
+    bcol = foc ? th.border_focus : th.accent
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm,
-        value = frac_out, aux = v, color_text = th.text
+        radius = thumb_r, value = frac_out, aux = v, color_border = bcol, color_text = th.text
     ))
     return v
 end
@@ -901,11 +911,14 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     if _tab_bar_push_labels!(ui.layout, labels, n, Int(ui.tab_swap_from), Int(ui.tab_swap_to))
         hov_tab = ui.tab_swap_to
     end
+    ht, _, moving = state_step_anim!(ui.store, sid, hov_tab > Int32(0), act > Int32(0), ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TAB_BAR; flags = flags, id = sid, min_h = height, weight = weight,
         text_idx = start_idx, tb_idx = Int32(n), font_size = th.font_sm,
-        value = Float32(act), aux = Float32(hov_tab)
+        value = Float32(act), aux = Float32(hov_tab),
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht)
     ))
     return act
 end
@@ -954,12 +967,13 @@ function _dropdown_open_step!(ui::UIContext, sid::WidgetID, prev::Rect, width::F
 end
 
 """
-    ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String}; width = 200.0f0, height = 36.0f0, weight = 0.0f0) -> Int32
+    ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String}; width = 200.0f0, height = 36.0f0, weight = 0.0f0, text_align = TEXT_START) -> Int32
 
 Emit a dropdown selector with `Z_POPUP` menu and return the selected 1-based index (`0 B/frame`).
 """
 function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String};
-                      width::Float32 = 200.0f0, height::Float32 = 36.0f0, weight::Float32 = 0.0f0)::Int32
+                      width::Float32 = 200.0f0, height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
+                      text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
@@ -998,15 +1012,20 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     disp = (sel >= Int32(1) && sel <= Int32(n)) ? (@inbounds options[sel]) : ""
     tidx = push_str!(ui.layout, disp)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) |
              (foc ? NODE_FLAG_FOCUSED : 0x00) |
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, id = sid, min_w = width, min_h = height,
+        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
-        color_bg = th.surface_alt, color_border = th.border, color_text = th.text
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.6f0),
+        color_border = _lerp_rgba(th.border, th.border_focus, max(ht * 0.5f0, at)),
+        color_text = th.text
     ))
     return sel
 end
@@ -1355,21 +1374,57 @@ function ui_separator!(ui::UIContext; label::String = "", vertical::Bool = false
     return nothing
 end
 
+@inline function _resolve_badge_size_px(th::Theme, sz::ControlSize)::Float32
+    if sz == SIZE_XS
+        return max(th.font_sm - 4.0f0, 10.0f0)
+    elseif sz == SIZE_MD
+        return th.font_sm
+    elseif sz == SIZE_LG
+        return th.font_md
+    end
+    return max(th.font_sm - 2.0f0, 11.0f0)
+end
+
+@inline function _resolve_badge_colors(th::Theme, v::ControlVariant)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA}
+    # returns (bg, border, text_color)
+    if v == VARIANT_SECONDARY
+        return (th.surface_alt, th.border, th.text)
+    elseif v == VARIANT_OUTLINE
+        return (ColorRGBA(0x00000000), th.border, th.text)
+    elseif v == VARIANT_GHOST
+        return (ColorRGBA(0x00000000), ColorRGBA(0x00000000), th.text_muted)
+    elseif v == VARIANT_DESTRUCTIVE
+        return (th.danger, ColorRGBA(0x00000000), _contrast_on(th.danger, rgba(255, 255, 255)))
+    elseif v == VARIANT_SUBTLE
+        return (with_alpha(th.accent, 0x2c), with_alpha(th.accent, 0x60), th.accent_hover)
+    elseif v == VARIANT_GLASS
+        return (with_alpha(th.surface, 0x98), with_alpha(th.text, 0x48), th.text)
+    end
+    return (th.accent, ColorRGBA(0x00000000), _contrast_on(th.accent, rgba(255, 255, 255)))
+end
+
 """
-    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, color = ui.theme.accent, text_color = _contrast_on(color, rgba(255, 255, 255)), size_px = max(ui.theme.font_sm - 2.0f0, 11.0f0))
+    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ..., text_align = TEXT_CENTER)
 
 Emit a compact rounded status pill auto-sized to `text` (`0 B/frame`).
 """
 function ui_badge!(ui::UIContext, text::String;
                    id::WidgetID = WIDGET_ID_NONE,
-                   color::ColorRGBA = ui.theme.accent,
-                   text_color::ColorRGBA = _contrast_on(color, rgba(255, 255, 255)),
-                   size_px::Float32 = max(ui.theme.font_sm - 2.0f0, 11.0f0))::Nothing
+                   variant::ControlVariant = VARIANT_PRIMARY,
+                   size::ControlSize = SIZE_SM,
+                   icon::IconKind = ICON_NONE,
+                   color::ColorRGBA = _resolve_badge_colors(ui.theme, variant)[1],
+                   text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, variant)[3]) : _resolve_badge_colors(ui.theme, variant)[3],
+                   size_px::Float32 = _resolve_badge_size_px(ui.theme, size),
+                   text_align::TextAlign = TEXT_CENTER)::Nothing
+    bdr = _resolve_badge_colors(ui.theme, variant)[2]
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
-        NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START, min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
-        text_idx = tidx, font_size = size_px, radius = size_px * 0.75f0,
-        color_bg = color, color_text = text_color
+        NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START,
+        text_align = _pack_text_align(text_align),
+        min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = size_px, radius = size_px * 0.75f0,
+        color_bg = color, color_border = bdr, color_text = text_color
     ))
     return nothing
 end
@@ -1414,13 +1469,16 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
                 out = Int32(i)
             end
         end
-        nflags = (out == Int32(i) ? NODE_FLAG_CHECKED : 0x00) |
+        is_sel = out == Int32(i)
+        ht, at, moving = state_step_anim!(ui.store, oid, hov, is_sel, ui.dt, ui.frame_index)
+        moving && (ui.animating = true)
+        nflags = (is_sel ? NODE_FLAG_CHECKED : 0x00) |
                  (hov ? NODE_FLAG_HOVERED : 0x00) |
                  (foc ? NODE_FLAG_FOCUSED : 0x00)
         tidx = push_str!(ui.layout, options[i])
         push_node!(ui.layout, _make_node(
             NODE_RADIO; flags = nflags, id = oid, min_h = 26.0f0, fixed_h = 26.0f0,
-            text_idx = tidx, font_size = ui.theme.font_sm, color_text = ui.theme.text
+            text_idx = tidx, font_size = ui.theme.font_sm, value = at, aux = ht, color_text = ui.theme.text
         ))
     end
     end_container!(ui)
@@ -1482,17 +1540,23 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     new_flags = (drag_lo ? ENTRY_FLAG_DRAGGING : UInt32(0)) | (drag_hi ? ENTRY_FLAG_OPEN : UInt32(0))
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, drag_lo || drag_hi, ui.dt, ui.frame_index)
+    moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00)
     tidx = ncodeunits(label) > 0 ? push_str!(ui.layout, label) : Int32(0)
+    th = ui.theme
+    anim_t = max(ht, at)
     push_node!(ui.layout, _make_node(
         NODE_RANGE_SLIDER; flags = nflags, id = sid, min_w = 160.0f0, min_h = height,
-        fixed_h = height, weight = weight, text_idx = tidx, value = t0, aux = t1
+        fixed_h = height, weight = weight, text_idx = tidx,
+        radius = 7.0f0, value = t0, aux = t1,
+        color_bg = _lerp_rgba(th.accent, th.accent_hover, anim_t)
     ))
     return (min_v + t0 * span, min_v + t1 * span)
 end
 
 """
-    ui_text_wrapped!(ui::UIContext, text::String; size_px = ui.theme.font_sm, color = ui.theme.text, width = 240.0f0, max_lines = 0, weight = 0.0f0)
+    ui_text_wrapped!(ui::UIContext, text::String; size_px = ui.theme.font_sm, color = ui.theme.text, width = 240.0f0, max_lines = 0, weight = 0.0f0, text_align = TEXT_TOP_START)
 
 Emit greedy word-wrapped SDF text (`0 B/frame`, zero substring allocation).
 """
@@ -1501,10 +1565,12 @@ function ui_text_wrapped!(ui::UIContext, text::String;
                           color::ColorRGBA = ui.theme.text,
                           width::Float32 = 240.0f0,
                           max_lines::Int = 0,
-                          weight::Float32 = 0.0f0)::Nothing
+                          weight::Float32 = 0.0f0,
+                          text_align::TextAlign = TEXT_TOP_START)::Nothing
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
-        NODE_TEXT_WRAPPED; min_w = max(width, 40.0f0), weight = weight,
+        NODE_TEXT_WRAPPED; text_align = _pack_text_align(text_align),
+        min_w = max(width, 40.0f0), weight = weight,
         text_idx = tidx, font_size = size_px, aux = Float32(max_lines), color_text = color
     ))
     return nothing
