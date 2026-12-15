@@ -59,6 +59,7 @@ mutable struct GalleryAppState
     chk_val::Bool
     tog_val::Bool
     slider_val::Float32
+    vslider_val::Float32
     range_lo::Float32
     range_hi::Float32
     knob_gain::Float32
@@ -163,7 +164,7 @@ end"""
 
     return GalleryAppState(
         Int32(1), 1.0f0, false, Int32(1), Int32(2), Int32(2), true,
-        true, true, 0.62f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
+        true, true, 0.62f0, 50.0f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
         SpinBoxState(25.0; scientific = false), 25.0,
         Int32(1), ComboBoxState(), Int32(2), false, false, false,
         DateValue(Int32(2026), Int32(11), Int32(26)),
@@ -314,8 +315,13 @@ function _gallery_tab_controls!(app::GalleryAppState, ui::UIContext)::Nothing
 
     begin_panel!(ui, "Knobs, Range Slider, Badges & Popover"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
     begin_disabled!(ui, app.locked)
-    app.slider_val = ui_slider!(ui, widget_id("gal_sld"), "Scalar Gain", app.slider_val, 0.0f0, 1.0f0)
-    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("gal_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Dual-Thumb Band [0..100]")
+    begin_hstack!(ui; gap = 12.0f0, align = ALIGN_START)
+    begin_vstack!(ui; gap = 8.0f0, weight = 1.0f0)
+    app.slider_val = ui_slider!(ui, widget_id("gal_sld"), "Scalar Gain", app.slider_val, 0.0f0, 1.0f0; step = 0.1f0, ticks = Int32(11))
+    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("gal_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Dual-Thumb Band [0..100]", step = 10.0f0, ticks = Int32(11))
+    end_container!(ui)
+    app.vslider_val = ui_slider!(ui, widget_id("gal_vsld"), "Trim", app.vslider_val, 0.0f0, 100.0f0; height = 120.0f0, is_int = true, step = 10.0f0, ticks = Int32(11), vertical = true)
+    end_container!(ui)
     begin_hstack!(ui; gap = 22.0f0, height = 108.0f0)
     app.knob_gain = ui_knob!(ui, widget_id("gal_k1"), app.knob_gain, 0.0f0, 100.0f0; label = "Gain", units = "%", size = 64.0f0, color = th.accent)
     app.knob_freq = ui_knob!(ui, widget_id("gal_k2"), app.knob_freq, 10.0f0, 200.0f0; label = "Frequency", units = "Hz", size = 64.0f0, color = th.accent_alt)

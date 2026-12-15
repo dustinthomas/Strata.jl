@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Slider enhancements: `ui_slider!` adds `step` snapping, `ticks` mark rendering (`2..101`), and `vertical` orientation, and `ui_range_slider!` adds `step` snapping and `ticks` mark rendering (`0 B/frame`).
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
