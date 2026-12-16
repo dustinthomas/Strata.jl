@@ -91,7 +91,9 @@ def plan(mode, changes, out, jobs, shards):
         add("e2e-ui")
         add("visual-check")
         if mode == "integration":
-            add("package", JULIA + ["-e", "using Pkg; Pkg.test()"], needs=["test", *coverage])
+            for index in range(1, shards + 1):
+                add(f"package-{index}", JULIA + ["-e", "using Pkg; Pkg.test()"],
+                    env={"STRATA_TEST_SHARD": f"{index}/{shards}"})
     if selected is None or "docs" in selected:
         add("docs")
     for target in TRIMS:
@@ -114,7 +116,10 @@ def save(out, report):
 def metrics(log):
     text = log.read_text(errors="replace")
     timings = re.findall(r"^STRATA_TEST_TIME file=(\S+) seconds=([0-9.eE+-]+)", text, re.M)
-    return dict(file_seconds={name: float(seconds) for name, seconds in timings},
+    files = {}
+    for name, seconds in timings:
+        files[name] = max(files.get(name, 0.0), float(seconds))
+    return dict(file_seconds=files,
                 allocations=[int(n) for n in re.findall(r"max_frame_alloc_bytes=(\d+)", text)],
                 summary=[line for line in text.splitlines() if re.search(
                     r"^Union Totals:|max_CRAP=|MiB|^STRATA_WORKER_SUMMARY ", line)])

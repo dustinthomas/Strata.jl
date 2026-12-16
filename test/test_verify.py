@@ -26,7 +26,16 @@ class Verification(unittest.TestCase):
                          {"prepush", "scheduler", "docs", "example-vacuum", "vacuum-trim"})
         for paths in [[], ["test/runtests.jl"], ["src/types.jl", "examples/rga/a.jl"], ["unknown"]]:
             self.assertEqual(self.plan("affected", paths), self.plan())
-        self.assertEqual(set(self.plan("integration")) - set(self.plan()), {"package"})
+        integration = self.plan("integration")
+        self.assertEqual(set(integration) - set(self.plan()), {"package-1", "package-2", "package-3"})
+        for i in range(1, 4):
+            self.assertEqual(integration[f"package-{i}"]["env"], {"STRATA_TEST_SHARD": f"{i}/3"})
+
+    def test_timing_cannot_be_overwritten_by_mock(self):
+        log = self.out / "test.log"
+        log.write_text("STRATA_TEST_TIME file=test_live_edit.jl seconds=112.4\n"
+                       "STRATA_TEST_TIME file=test_live_edit.jl seconds=3.0e-8\n")
+        self.assertEqual(verify.metrics(log)["file_seconds"], {"test_live_edit.jl": 112.4})
 
     def test_matrix(self):
         plan = self.plan()

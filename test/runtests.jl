@@ -192,7 +192,9 @@ _should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, I
     (shard_idx == 0 || shard_map[String(file)] == shard_idx)
 
 function _timed_include(include_fn, file)
-    get(ENV, "STRATA_TEST_TIMINGS", "") == "1" || return include_fn(file)
+    # The sharding tests also exercise this helper with a mock include function.
+    (include_fn === Main.include && get(ENV, "STRATA_TEST_TIMINGS", "") == "1") ||
+        return include_fn(file)
     started = time_ns()
     try
         return include_fn(file)

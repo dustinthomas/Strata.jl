@@ -122,7 +122,7 @@ The ordinary Julia and Windows entry points remain independent of Python.
 | `./run.sh check-fast` | Pre-push hygiene and scheduler regression tests |
 | `./run.sh check-affected` | Fast checks plus known standalone examples and their trims, or docs for prose under docs/src. Unknown, shared, or empty changes expand to the full plan. |
 | `./run.sh check-full` | Fast checks, uninstrumented suite, PNG bounds, sharded coverage with visual regression, Core CRAP, app, visual check, E2E replay, docs, seven example suites and all eleven Linux CI trims |
-| `./run.sh check-integration` | Full plan plus a separate Pkg.test() after suite and coverage. Requires a clean checkout. |
+| `./run.sh check-integration` | Full plan plus parallel Pkg.test() shards. Requires a clean checkout. |
 
 Use `--dry-run` to inspect a plan. The defaults are `--slots 8 --jobs 4 --shards 3 --timeout 1800`.
 Slots limit concurrent work within one checkout. Standard test workers and the
