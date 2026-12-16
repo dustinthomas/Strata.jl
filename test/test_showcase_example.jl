@@ -138,6 +138,12 @@ include(joinpath(@__DIR__, "..", "examples", "showcase", "showcase_app.jl"))
         @test Int(ui_pg.style_depth) == 0
         @test ui_pg.theme == dark_theme()
         @test widget_rect(ui_pg, widget_id("sc_pg_elev_card")).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_chip", widget_id(Int32(1)))).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_bgrp_h")).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_bgrp_v")).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_card_elev")).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_card_out")).w > 0.0f0
+        @test widget_rect(ui_pg, widget_id("sc_pg_card_glass")).w > 0.0f0
         @test (@allocated build_showcase_frame!(list_pg, app_pg, ui_pg, 1280.0f0, 800.0f0, metrics)) == 0
     end
 

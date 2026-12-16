@@ -28,6 +28,14 @@ mutable struct ThemePlaygroundState
     preview_dd_opts::Vector{String}
     preview_tab_opts::Vector{String}
     cr_labels::Vector{String}
+    # P3-B demo state (preallocated, 0 B/frame)
+    chip_labels::Vector{String}
+    chip_selected::Vector{Bool}
+    chip_visible::Vector{Bool}
+    bgrp_h_active::Int32
+    bgrp_v_active::Int32
+    bgrp_h_labels::Vector{String}
+    bgrp_v_labels::Vector{String}
 end
 
 function ThemePlaygroundState()
@@ -45,7 +53,13 @@ function ThemePlaygroundState()
         ["Alpha", "Beta", "Gamma"],
         ["Option 1", "Option 2", "Option 3"],
         ["Preview A", "Preview B"],
-        cr_labels
+        cr_labels,
+        ["Julia", "Zero-Alloc", "OpenGL", "Trim-Safe"],
+        [true, false, true, false],
+        [true, true, true, true],
+        Int32(1), Int32(1),
+        ["Left", "Center", "Right"],
+        ["Top", "Mid", "Bot"]
     )
 end
 
@@ -942,6 +956,65 @@ function _sc_tab7_playground!(app::ShowcaseAppState, ui::UIContext)::Nothing
     ui_badge!(ui, "Outline"; variant = VARIANT_OUTLINE)
     ui_badge!(ui, "Subtle"; variant = VARIANT_SUBTLE)
     ui_badge!(ui, "Danger"; variant = VARIANT_DESTRUCTIVE)
+    end_container!(ui)
+
+    # P3-B: Chips, Button Groups & Cards
+    ui_separator!(ui; label = "Chips, Button Groups & Cards")
+    begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0)
+    any_closed = false
+    for ci in 1:4
+        if @inbounds pg.chip_visible[ci]
+            ic = ci == 1 ? ICON_CODE : (ci == 2 ? ICON_GAUGE : ICON_NONE)
+            clk, cls = ui_chip!(ui, widget_id("sc_pg_chip", widget_id(Int32(ci))),
+                                (@inbounds pg.chip_labels[ci]);
+                                selected = (@inbounds pg.chip_selected[ci]),
+                                closable = (ci > 1), icon = ic)
+            clk && (@inbounds pg.chip_selected[ci] = !pg.chip_selected[ci])
+            cls && (@inbounds pg.chip_visible[ci] = false)
+        else
+            any_closed = true
+        end
+    end
+    if any_closed && ui_button!(ui, widget_id("sc_pg_chip_rst"), "Reset Chips"; variant = VARIANT_GHOST, size = SIZE_XS)
+        for ci in 1:4
+            @inbounds pg.chip_visible[ci] = true
+        end
+    end
+    end_wrap!(ui)
+
+    begin_hstack!(ui; gap = 14.0f0, align = ALIGN_START)
+    begin_button_group!(ui; id = widget_id("sc_pg_bgrp_h"))
+    for bi in 1:3
+        v = pg.bgrp_h_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("sc_pg_bgh", widget_id(Int32(bi))), (@inbounds pg.bgrp_h_labels[bi]); variant = v, size = SIZE_SM)
+            pg.bgrp_h_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+
+    begin_button_group!(ui; vertical = true, id = widget_id("sc_pg_bgrp_v"))
+    for bi in 1:3
+        v = pg.bgrp_v_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("sc_pg_bgv", widget_id(Int32(bi))), (@inbounds pg.bgrp_v_labels[bi]); variant = v, size = SIZE_XS)
+            pg.bgrp_v_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 12.0f0)
+    begin_card!(ui; elevation = _pg_elevation(pg.shadow_idx), variant = VARIANT_SECONDARY, weight = 1.0f0, id = widget_id("sc_pg_card_elev"))
+    ui_label!(ui, "Elevated Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "radius_lg + DropShadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; variant = VARIANT_OUTLINE, weight = 1.0f0, id = widget_id("sc_pg_card_out"))
+    ui_label!(ui, "Outline Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Border only, no shadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; elevation = _pg_elevation(pg.shadow_idx), variant = VARIANT_GLASS, weight = 1.0f0, id = widget_id("sc_pg_card_glass"))
+    ui_label!(ui, "Glass Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Backdrop blur surface"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
     end_container!(ui)
 
     end_scroll!(ui)

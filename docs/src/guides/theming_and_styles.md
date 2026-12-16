@@ -53,3 +53,10 @@ Every [`UIContext`](@ref) stores `ui.tokens::ThemeTokens`, initialized by [`set_
 ## Theme Playground
 
 Both the **Platform Showcase** (`examples/showcase.jl`, Tab 7) and **Widget Gallery** (`examples/widget_gallery.jl`, Tab 5) include a live **Theme Playground** tab for experimenting with presets, accent derivation, color targets, radii/scale/blur sliders, elevation levels, WCAG contrast badges, and INI export without affecting the surrounding app chrome.
+
+
+## Chips, Button Groups & Cards
+
+- [`ui_chip!`](@ref)`(ui, id, label; selected, closable, variant, size, icon)` emits a pill-shaped interactive tag returning `(clicked, closed)::Tuple{Bool, Bool}`. Selected chips use `accent_subtle` / `accent` tokens; when `closable = true`, the trailing close icon has its own hit rect (and `Delete`/`Backspace` closes when focused).
+- [`begin_button_group!`](@ref) / [`end_button_group!`](@ref) connects adjacent buttons or chips horizontally or vertically (`vertical = true`). With `gap = 0.0f0`, inner corners collapse to square, double borders are omitted, and a single 1px divider separates siblings.
+- [`begin_card!`](@ref) / [`end_card!`](@ref) opens a vertical surface container with `ui.tokens.radius_lg`, `surface` / `surface_elevated` fill, and [`ElevationLevel`](@ref) [`DropShadow`](@ref) (`ELEV_NONE` omits the shadow; `VARIANT_OUTLINE` draws a border with no shadow; `VARIANT_GLASS` delegates to [`draw_glass!`](@ref)).
