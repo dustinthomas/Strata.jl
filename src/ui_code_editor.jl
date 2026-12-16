@@ -987,7 +987,7 @@ function ui_code_editor!(ui::UIContext, id::WidgetID, cb::CodeBuffer;
         ui.focus.focused_id = sid
     end
 
-    changed = code_buffer_handle_input!(cb, ui.input, foc; read_only = read_only)
+    changed = code_buffer_handle_input!(cb, ui.input, foc && !ui.overlays.menu_keys_captured; read_only = read_only)
     ctx_target = cb.find_open ? widget_id("ce_body", id) : id
     changed |= _code_context_menu!(ui, id, ctx_target, cb, read_only)
 

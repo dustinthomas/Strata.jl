@@ -115,6 +115,7 @@ mutable struct GalleryAppState
     dd_opts::Vector{String}
     cb_opts::Vector{String}
     playground::ThemePlaygroundState
+    headless_menu_smoke::Bool
 end
 
 function GalleryAppState()
@@ -201,6 +202,7 @@ end"""
         ["Turbo Pump", "Roughing Pump", "Ion Gauge", "RGA Head"],
         ["Dark Cobalt", "Light Slate", "Compact Density", "High Contrast AAA", "Solarized"],
         ThemePlaygroundState(),
+        false,
     )
 end
 
@@ -247,13 +249,28 @@ function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMet
             app.status_msg = ok ? "Exported Plot PNG to temp dir" : "Plot PNG export failed"
             push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
         end
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("gal_sub_recent"), "Recent"; icon = ICON_FOLDER)
+            if ui_menu_item!(ui, widget_id("gal_rec_1"), "gallery_dark.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_dark.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            if ui_menu_item!(ui, widget_id("gal_rec_2"), "gallery_starship.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_starship.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("gal_rec_clr"), "Clear Recent"; icon = ICON_TRASH, disabled = true)
+            end_submenu!(ui)
+        end
         end_menu!(ui)
     end
     if begin_menu!(ui, widget_id("gal_m_view"), "Theme")
-        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark") && (app.theme_idx = Int32(1))
-        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light") && (app.theme_idx = Int32(2))
-        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact") && (app.theme_idx = Int32(3))
-        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark"; checkable = true, checked = (app.theme_idx == Int32(1))) && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light"; checkable = true, checked = (app.theme_idx == Int32(2))) && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact"; checkable = true, checked = (app.theme_idx == Int32(3))) && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast"; checkable = true, checked = (app.theme_idx == Int32(4))) && (app.theme_idx = Int32(4))
+        ui_menu_separator!(ui)
         ui_menu_item!(ui, widget_id("gal_mi_rstz"), "Reset Zoom (100%)") && (app.ui_scale = 1.0f0)
         end_menu!(ui)
     end
@@ -777,11 +794,31 @@ function _gallery_overlays!(app::GalleryAppState, ui::UIContext)::Nothing
     return nothing
 end
 
+function _gallery_apply_headless_menu_smoke!(app::GalleryAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    app.headless_menu_smoke || return nothing
+    q = ui.overlays
+    ch = q.bar_chain
+    fc = metrics.frame_count
+    if fc < Int64(6)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_file"))
+        @inbounds ch.open_sub_ids[1] = Strata._scoped_id(ui, widget_id("gal_sub_recent"))
+        ch.sub_opened_by_kb = true
+    elseif fc < Int64(12)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_view"))
+        Strata._menu_clear_submenus!(ch)
+    elseif fc == Int64(12)
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        Strata._menu_clear_submenus!(ch)
+    end
+    return nothing
+end
+
 function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    _gallery_apply_headless_menu_smoke!(app, ui, metrics)
 
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
     _gallery_menu_bar!(app, ui, metrics)

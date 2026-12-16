@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Interactive pill chips (`ui_chip!`) returning `(clicked, closed)` with selectable accent styling, optional leading icon, independent trailing close hit rect, and keyboard activation (`Enter`/`Space` to click, `Delete`/`Backspace` to close).
 - Connected button groups (`begin_button_group!` / `end_button_group!`) supporting horizontal and vertical layouts, collapsed inner corners with shared 1px dividers at `gap = 0`, and separate spacing at `gap > 0`.
 - Elevation card containers (`begin_card!` / `end_card!`) using `ThemeTokens.radius_lg`, `ElevationLevel` drop shadows (`ELEV_NONE` omits shadow), `VARIANT_OUTLINE` border-only mode, and `VARIANT_GLASS` frosted glass mode.
+- Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
+
+### Changed
+- Context menus (`begin_context_menu!`), which previously handled only `KEY_ESCAPE`, now navigate items with `KEY_UP`/`KEY_DOWN` and activate with `KEY_RETURN`. While a context menu or submenu is open (including the opening right-click frame), menu keys route exclusively to the topmost menu and are suppressed on focused `ui_text_input!`, `ui_code_editor!`, `ui_spinbox!`, and `ui_combobox!` controls.
 
 ## [1.1.0] - 2026-12-15
 

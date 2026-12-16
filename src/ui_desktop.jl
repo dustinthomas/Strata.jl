@@ -287,6 +287,7 @@ function _combobox_popup!(ui::UIContext, sid::WidgetID, prev::Rect, st::ComboBox
 end
 
 function _combobox_handle_keys!(ui::UIContext, st::ComboBoxState, sel::Int32)::Int32
+    ui.overlays.menu_keys_captured && return sel
     if ui.input.last_key == KEY_ESCAPE && st.is_open
         st.is_open = false
         ui.input.quit = false

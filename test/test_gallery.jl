@@ -654,5 +654,27 @@ end
             @test widget_rect(ui_g, widget_id("gal_pg_card_glass")).w > 0.0f0
             @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)) == 0
         end
+
+        # Headless menu smoke exercises open File + Recent submenu, Theme checkable menu, and close at 0 B/frame
+        app_gsm = _TestWidgetGallery.GalleryAppState()
+        app_gsm.headless_menu_smoke = true
+        ui_gsm = UIContext(atlas_g, InputState())
+        list_gsm = DrawList(16384)
+        metrics_gsm = AppMetrics()
+        _gal_dd_count(u) = count(i -> u.overlays.items[i].kind == OVERLAY_DROPDOWN, 1:Int(u.overlays.count))
+        for _ in 1:3
+            _TestWidgetGallery.build_gallery_frame!(list_gsm, app_gsm, ui_gsm, 1280.0f0, 800.0f0, metrics_gsm)
+        end
+        @test _gal_dd_count(ui_gsm) == 2
+        @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_gsm, app_gsm, ui_gsm, 1280.0f0, 800.0f0, metrics_gsm)) == 0
+        metrics_gsm.frame_count = Int64(6)
+        for _ in 1:3
+            _TestWidgetGallery.build_gallery_frame!(list_gsm, app_gsm, ui_gsm, 1280.0f0, 800.0f0, metrics_gsm)
+        end
+        @test _gal_dd_count(ui_gsm) == 1
+        @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_gsm, app_gsm, ui_gsm, 1280.0f0, 800.0f0, metrics_gsm)) == 0
+        metrics_gsm.frame_count = Int64(12)
+        _TestWidgetGallery.build_gallery_frame!(list_gsm, app_gsm, ui_gsm, 1280.0f0, 800.0f0, metrics_gsm)
+        @test _gal_dd_count(ui_gsm) == 0
     end
 end

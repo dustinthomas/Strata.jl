@@ -146,4 +146,26 @@ include(joinpath(@__DIR__, "..", "examples", "showcase", "showcase_app.jl"))
         @test widget_rect(ui_pg, widget_id("sc_pg_card_glass")).w > 0.0f0
         @test (@allocated build_showcase_frame!(list_pg, app_pg, ui_pg, 1280.0f0, 800.0f0, metrics)) == 0
     end
+
+    # Headless menu smoke exercises open File + Recent submenu, Theme checkable menu, and close at 0 B/frame
+    app_sm = ShowcaseAppState()
+    app_sm.headless_menu_smoke = true
+    ui_sm = UIContext(empty_sdf_atlas(), InputState())
+    list_sm = DrawList(16384)
+    metrics_sm = AppMetrics()
+    _sc_dd_count(u) = count(i -> u.overlays.items[i].kind == OVERLAY_DROPDOWN, 1:Int(u.overlays.count))
+    for _ in 1:3
+        build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)
+    end
+    @test _sc_dd_count(ui_sm) == 2
+    @test (@allocated build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)) == 0
+    metrics_sm.frame_count = Int64(6)
+    for _ in 1:3
+        build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)
+    end
+    @test _sc_dd_count(ui_sm) == 1
+    @test (@allocated build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)) == 0
+    metrics_sm.frame_count = Int64(12)
+    build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)
+    @test _sc_dd_count(ui_sm) == 0
 end
