@@ -1259,6 +1259,56 @@ end
         end
     end
 
+    @testset "Reattaching the sole reader preserves frame ownership" begin
+        for pending in (false, true), frames in 1:3
+            name = Strata._shm_unique_name("reader")
+            # Keep the mapping alive without consuming frames from the owner.
+            owner = shm_create(name, ShmSpec(; n_scalars = 1))
+            try
+                writer = shm_attach(name)
+                try
+                    reader = shm_attach(name)
+                    try
+                        for frame in 1:frames
+                            shm_writer_scalars(writer)[1] = frame
+                            shm_publish!(writer)
+                            @test shm_acquire!(reader)
+                        end
+                    finally
+                        shm_close!(reader)
+                    end
+
+                    if pending
+                        shm_writer_scalars(writer)[1] = frames + 1
+                        shm_publish!(writer)
+                    end
+                    reader = shm_attach(name)
+                    try
+                        @test shm_reader_scalars(reader)[1] == frames
+                        @test shm_acquire!(reader) == pending
+                        last_frame = frames + pending
+                        @test shm_reader_scalars(reader)[1] == last_frame
+                        for frame in (last_frame + 1):(last_frame + 3)
+                            shm_writer_scalars(writer)[1] = frame
+                            shm_publish!(writer)
+                            # A write in progress must never reach the reader.
+                            shm_writer_scalars(writer)[1] = -1
+                            @test shm_reader_scalars(reader)[1] == frame - 1
+                            @test shm_acquire!(reader)
+                            @test shm_reader_scalars(reader)[1] == frame
+                        end
+                    finally
+                        shm_close!(reader)
+                    end
+                finally
+                    shm_close!(writer)
+                end
+            finally
+                shm_close!(owner)
+            end
+        end
+    end
+
     @testset "F4a: Race-Proof Worker-Restart Slot Recovery" begin
         @test Strata.SHM_OFF_HOST_READ_SLOT == Int64(104)
 

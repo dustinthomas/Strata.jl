@@ -526,6 +526,9 @@ function _shm_recover_attach_slot!(b::ShmBridge)::Bool
         (r1 > UInt64(3) || (ts & UInt64(3)) > UInt64(2)) && return false
         ok, rec_w, rec_seq = _shm_recover_worker_slot(r1, ts)
         if ok
+            # A reconnecting UI must return its previous read slot on the
+            # next acquire. Slot 3 may now belong to the producer.
+            b.read_idx = r1 == 0 ? Int32(3) : Int32(r1)
             b.write_idx = rec_w
             b.prod_seq = rec_seq
             return true
@@ -536,9 +539,12 @@ function _shm_recover_attach_slot!(b::ShmBridge)::Bool
 end
 
 """
-    shm_attach(name::String; role = SHM_WORKER, series_colors = ColorRGBA[]) -> ShmBridge
+    shm_attach(name::String; series_labels = String[], series_colors = ColorRGBA[]) -> ShmBridge
 
 Attach to an existing shared-memory [`ShmBridge`](@ref) region created by [`shm_create`](@ref).
+A replacement reader resumes from the last acquired slot on updated hosts.
+Use only one active reader and one active publisher per region. Stop the
+previous reader or publisher before replacing it.
 """
 function shm_attach(name::String;
                     series_labels::Vector{String} = String[],
