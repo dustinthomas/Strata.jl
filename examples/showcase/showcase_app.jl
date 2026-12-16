@@ -28,6 +28,14 @@ mutable struct ThemePlaygroundState
     preview_dd_opts::Vector{String}
     preview_tab_opts::Vector{String}
     cr_labels::Vector{String}
+    # P3-B demo state (preallocated, 0 B/frame)
+    chip_labels::Vector{String}
+    chip_selected::Vector{Bool}
+    chip_visible::Vector{Bool}
+    bgrp_h_active::Int32
+    bgrp_v_active::Int32
+    bgrp_h_labels::Vector{String}
+    bgrp_v_labels::Vector{String}
 end
 
 function ThemePlaygroundState()
@@ -45,7 +53,13 @@ function ThemePlaygroundState()
         ["Alpha", "Beta", "Gamma"],
         ["Option 1", "Option 2", "Option 3"],
         ["Preview A", "Preview B"],
-        cr_labels
+        cr_labels,
+        ["Julia", "Zero-Alloc", "OpenGL", "Trim-Safe"],
+        [true, false, true, false],
+        [true, true, true, true],
+        Int32(1), Int32(1),
+        ["Left", "Center", "Right"],
+        ["Top", "Mid", "Bot"]
     )
 end
 
@@ -65,6 +79,7 @@ mutable struct ShowcaseAppState
     chk_val::Bool
     tog_val::Bool
     slider_val::Float32
+    vslider_val::Float32
     range_lo::Float32
     range_hi::Float32
     knob_gain::Float32
@@ -142,6 +157,7 @@ mutable struct ShowcaseAppState
     # Status
     os_dark::Bool
     status_msg::String
+    headless_menu_smoke::Bool
 end
 
 function _make_showcase_texture(w::Int, h::Int)::Texture2D
@@ -294,7 +310,7 @@ end"""
         Int32[1, 2, 3, 4, 5, 6, 7],
         ["Dark", "Light", "Compact", "AAA"],
         ["Alpha", "Beta", "Gamma"], Int32(2),
-        true, true, 0.65f0, 20.0f0, 80.0f0, 52.0f0, 64.0f0,
+        true, true, 0.65f0, 50.0f0, 20.0f0, 80.0f0, 52.0f0, 64.0f0,
         SpinBoxState(24.0; scientific = false), 24.0,
         Int32(1), ["Turbo Pump", "Ion Gauge", "RGA Head", "Cryo Trap"],
         ComboBoxState(), Int32(1), ["Dark Cobalt", "Light Slate", "Compact", "High Contrast"],
@@ -319,7 +335,8 @@ end"""
         ds, lb,
         ThemePlaygroundState(),
         true,
-        "Ready — Ctrl+K Command Palette | F12 Dev Mode | Drag Dock Tabs | 0 B/frame"
+        "Ready — Ctrl+K Command Palette | F12 Dev Mode | Drag Dock Tabs | 0 B/frame",
+        false
     )
 end
 
@@ -381,13 +398,26 @@ function _sc_menu_bar!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetrics
         if ui_menu_item!(ui, widget_id("sc_mi_alert"), "Native OS Alert")
             ui_alert_box("Strata Showcase", "Native SDL2 alert box from trimmed/JIT Julia.")
         end
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("sc_sub_recent"), "Recent"; icon = ICON_FOLDER)
+            if ui_menu_item!(ui, widget_id("sc_rec_1"), "chamber_run_042.ini"; icon = ICON_FILE)
+                push_toast!(app.toasts, "Opened chamber_run_042.ini"; severity = TOAST_INFO)
+            end
+            if ui_menu_item!(ui, widget_id("sc_rec_2"), "starship_telemetry.ini"; icon = ICON_FILE)
+                push_toast!(app.toasts, "Opened starship_telemetry.ini"; severity = TOAST_INFO)
+            end
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("sc_rec_clr"), "Clear Recent"; icon = ICON_TRASH, disabled = true)
+            end_submenu!(ui)
+        end
         end_menu!(ui)
     end
     if begin_menu!(ui, widget_id("sc_m_view"), "Theme")
-        ui_menu_item!(ui, widget_id("sc_th_d"), "Dark") && (app.theme_idx = Int32(1))
-        ui_menu_item!(ui, widget_id("sc_th_l"), "Light") && (app.theme_idx = Int32(2))
-        ui_menu_item!(ui, widget_id("sc_th_c"), "Compact") && (app.theme_idx = Int32(3))
-        ui_menu_item!(ui, widget_id("sc_th_h"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("sc_th_d"), "Dark"; checkable = true, checked = (app.theme_idx == Int32(1))) && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("sc_th_l"), "Light"; checkable = true, checked = (app.theme_idx == Int32(2))) && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("sc_th_c"), "Compact"; checkable = true, checked = (app.theme_idx == Int32(3))) && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("sc_th_h"), "High Contrast"; checkable = true, checked = (app.theme_idx == Int32(4))) && (app.theme_idx = Int32(4))
+        ui_menu_separator!(ui)
         if ui_menu_item!(ui, widget_id("sc_th_os"), "Toggle Dark / Light")
             app.os_dark = !app.os_dark
             app.theme_idx = app.os_dark ? Int32(1) : Int32(2)
@@ -450,8 +480,13 @@ function _sc_tab1_controls!(app::ShowcaseAppState, ui::UIContext)::Nothing
     app.dd_sel = ui_dropdown!(ui, widget_id("sc_dd"), app.dd_sel, app.dd_opts; width = 160.0f0)
     app.cb_sel = ui_combobox!(ui, widget_id("sc_cb"), app.cb_st, app.cb_opts, app.cb_sel; width = 185.0f0)
     end_container!(ui)
-    app.slider_val = ui_slider!(ui, widget_id("sc_sld"), "Master Level", app.slider_val, 0.0f0, 1.0f0)
-    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("sc_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Threshold Band")
+    begin_hstack!(ui; gap = 12.0f0, align = ALIGN_START)
+    begin_vstack!(ui; gap = 8.0f0, weight = 1.0f0)
+    app.slider_val = ui_slider!(ui, widget_id("sc_sld"), "Master Level", app.slider_val, 0.0f0, 1.0f0; step = 0.1f0, ticks = Int32(11))
+    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("sc_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Threshold Band", step = 10.0f0, ticks = Int32(11))
+    end_container!(ui)
+    app.vslider_val = ui_slider!(ui, widget_id("sc_vsld"), "Trim", app.vslider_val, 0.0f0, 100.0f0; height = 120.0f0, is_int = true, step = 10.0f0, ticks = Int32(11), vertical = true)
+    end_container!(ui)
     end_disabled!(ui)
 
     ui_separator!(ui; label = "Wrap, Spinner & Breadcrumbs")
@@ -923,6 +958,65 @@ function _sc_tab7_playground!(app::ShowcaseAppState, ui::UIContext)::Nothing
     ui_badge!(ui, "Danger"; variant = VARIANT_DESTRUCTIVE)
     end_container!(ui)
 
+    # P3-B: Chips, Button Groups & Cards
+    ui_separator!(ui; label = "Chips, Button Groups & Cards")
+    begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0)
+    any_closed = false
+    for ci in 1:4
+        if @inbounds pg.chip_visible[ci]
+            ic = ci == 1 ? ICON_CODE : (ci == 2 ? ICON_GAUGE : ICON_NONE)
+            clk, cls = ui_chip!(ui, widget_id("sc_pg_chip", widget_id(Int32(ci))),
+                                (@inbounds pg.chip_labels[ci]);
+                                selected = (@inbounds pg.chip_selected[ci]),
+                                closable = (ci > 1), icon = ic)
+            clk && (@inbounds pg.chip_selected[ci] = !pg.chip_selected[ci])
+            cls && (@inbounds pg.chip_visible[ci] = false)
+        else
+            any_closed = true
+        end
+    end
+    if any_closed && ui_button!(ui, widget_id("sc_pg_chip_rst"), "Reset Chips"; variant = VARIANT_GHOST, size = SIZE_XS)
+        for ci in 1:4
+            @inbounds pg.chip_visible[ci] = true
+        end
+    end
+    end_wrap!(ui)
+
+    begin_hstack!(ui; gap = 14.0f0, align = ALIGN_START)
+    begin_button_group!(ui; id = widget_id("sc_pg_bgrp_h"))
+    for bi in 1:3
+        v = pg.bgrp_h_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("sc_pg_bgh", widget_id(Int32(bi))), (@inbounds pg.bgrp_h_labels[bi]); variant = v, size = SIZE_SM)
+            pg.bgrp_h_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+
+    begin_button_group!(ui; vertical = true, id = widget_id("sc_pg_bgrp_v"))
+    for bi in 1:3
+        v = pg.bgrp_v_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("sc_pg_bgv", widget_id(Int32(bi))), (@inbounds pg.bgrp_v_labels[bi]); variant = v, size = SIZE_XS)
+            pg.bgrp_v_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 12.0f0)
+    begin_card!(ui; elevation = _pg_elevation(pg.shadow_idx), variant = VARIANT_SECONDARY, weight = 1.0f0, id = widget_id("sc_pg_card_elev"))
+    ui_label!(ui, "Elevated Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "radius_lg + DropShadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; variant = VARIANT_OUTLINE, weight = 1.0f0, id = widget_id("sc_pg_card_out"))
+    ui_label!(ui, "Outline Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Border only, no shadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; elevation = _pg_elevation(pg.shadow_idx), variant = VARIANT_GLASS, weight = 1.0f0, id = widget_id("sc_pg_card_glass"))
+    ui_label!(ui, "Glass Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Backdrop blur surface"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    end_container!(ui)
+
     end_scroll!(ui)
     end_container!(ui)
     pop_style!(ui)
@@ -1011,12 +1105,32 @@ function _sc_overlays!(app::ShowcaseAppState, ui::UIContext)::Nothing
     return nothing
 end
 
+function _sc_apply_headless_menu_smoke!(app::ShowcaseAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    app.headless_menu_smoke || return nothing
+    q = ui.overlays
+    ch = q.bar_chain
+    fc = metrics.frame_count
+    if fc < Int64(6)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("sc_m_file"))
+        @inbounds ch.open_sub_ids[1] = Strata._scoped_id(ui, widget_id("sc_sub_recent"))
+        ch.sub_opened_by_kb = true
+    elseif fc < Int64(12)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("sc_m_view"))
+        Strata._menu_clear_submenus!(ch)
+    elseif fc == Int64(12)
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        Strata._menu_clear_submenus!(ch)
+    end
+    return nothing
+end
+
 function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     set_theme!(ui, scale_theme(_sc_base_theme(app.theme_idx), app.ui_scale))
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
     app.live_running && Strata.ui_request_frame!(ui)
+    _sc_apply_headless_menu_smoke!(app, ui, metrics)
 
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
     _sc_menu_bar!(app, ui, metrics)

@@ -323,6 +323,71 @@ end
         sb_inp.last_key = KEY_Z; sb_inp.key_mod = MOD_CTRL
         sb_val = _sb14_step!(sb_val)
         @test text_buffer_string(sb_st.tb) == "10"
+
+        # 4) Note 8: focused ui_spinbox! ignores UP/DOWN/RETURN while menu_keys_captured
+        reset_frame_input!(sb_inp)
+        sb_inp.key_mod = MOD_NONE
+        sb_inp.mouse_x = sb_r.x + 12.0f0; sb_inp.mouse_y = sb_r.y + sb_r.h * 0.5f0
+        sb_inp.mouse_clicked = true
+        sb_val = _sb14_step!(sb_val)
+        reset_frame_input!(sb_inp)
+        ctx_tgt_id = widget_id("sb_ctx_tgt")
+        ctx_m_id = widget_id("sb_ctx_m")
+        function _sb_with_ctx!(v::Float64)
+            reset!(sb_dl)
+            begin_frame!(sb_ui, sb_vp, 0.016f0)
+            begin_vstack!(sb_ui)
+            out_v, _ = ui_spinbox!(sb_ui, sb_id, sb_st, v, -100.0, 1000.0; step = 1.0, width = 180.0f0)
+            ui_button!(sb_ui, ctx_tgt_id, "T"; min_w = 80.0f0, height = 24.0f0)
+            end_container!(sb_ui)
+            if begin_context_menu!(sb_ui, ctx_m_id, ctx_tgt_id)
+                ui_menu_item!(sb_ui, widget_id("sb_ctx_i1"), "Item1")
+                end_context_menu!(sb_ui)
+            end
+            end_frame!(sb_ui, sb_dl)
+            return out_v
+        end
+        sb_val = _sb_with_ctx!(sb_val)
+        tr_sb = widget_rect(sb_ui, ctx_tgt_id)
+        sb_inp.mouse_x = tr_sb.x + 10.0f0; sb_inp.mouse_y = tr_sb.y + 10.0f0
+        sb_inp.mouse_right_clicked = true
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test sb_ui.overlays.ctx_menu_emitted
+        v_before = sb_val
+        for k in (KEY_RETURN, KEY_UP, KEY_DOWN)
+            sb_inp.last_key = k
+            sb_val = _sb_with_ctx!(sb_val)
+            @test sb_val == v_before
+        end
+        # Close context menu, then KEY_UP steps spinbox again
+        sb_inp.last_key = KEY_ESCAPE
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test !sb_ui.overlays.ctx_menu_emitted
+        sb_inp.last_key = KEY_UP
+        sb_val = _sb_with_ctx!(sb_val)
+        @test sb_val == v_before + 1.0
+
+        # CR5 Note 1: Right-click OUTSIDE context target (opens NO menu) + KEY_UP or wheel_y
+        # in the SAME frame must NOT be dropped by spinbox
+        reset_frame_input!(sb_inp)
+        sb_inp.mouse_x = 500.0f0; sb_inp.mouse_y = 350.0f0
+        sb_inp.mouse_right_clicked = true
+        sb_inp.last_key = KEY_UP
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test !sb_ui.overlays.ctx_menu_emitted
+        @test sb_val == v_before + 2.0
+
+        sb_r_ctx = widget_rect(sb_ui, sb_id)
+        sb_inp.mouse_x = sb_r_ctx.x + 12.0f0; sb_inp.mouse_y = sb_r_ctx.y + sb_r_ctx.h * 0.5f0
+        sb_inp.mouse_right_clicked = true
+        sb_inp.wheel_y = 1.0f0
+        sb_val = _sb_with_ctx!(sb_val)
+        reset_frame_input!(sb_inp)
+        @test !sb_ui.overlays.ctx_menu_emitted
+        @test sb_val == v_before + 3.0
     end
 
     @testset "P1-B: ui_icon_button! variant & control_size (0 B)" begin

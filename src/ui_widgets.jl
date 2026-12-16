@@ -546,7 +546,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     changed = false
     if foc
         tb.blink_t += ui.dt
-        if ui.input.last_key == KEY_ESCAPE
+        if !ui.overlays.menu_keys_captured && ui.input.last_key == KEY_ESCAPE
             ui.focus.focused_id = WIDGET_ID_NONE
             ui.input.quit = false
             _ui_clear_ime!(ui)
@@ -555,7 +555,9 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
             if ui.input.mouse_clicked || (ui.input.text_len > Int32(0) && (ui.input.key_mod & MOD_CTRL) == UInt16(0))
                 _ui_clear_ime!(ui)
             end
-            changed = text_buffer_handle_input!(tb, ui.input)
+            if !ui.overlays.menu_keys_captured
+                changed = text_buffer_handle_input!(tb, ui.input)
+            end
             if ui.input.text_edit_updated
                 _ui_apply_ime!(ui, sid, ui.input)
                 tb.blink_t = 0.0f0
@@ -639,16 +641,109 @@ Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`
                    height::Float32 = 28.0f0, weight::Float32 = 0.0f0)::Bool =
     _bool_widget!(ui, NODE_TOGGLE, id, label, on, height, weight)
 
-"""
-    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; width = 180.0f0, height = 40.0f0, weight = 0.0f0, is_int = false) -> Float32
+@inline _slider_step_valid(step::Float32)::Bool = isfinite(step) && step > 0.0f0
 
-Emit a horizontal slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
-Set `is_int = true` to display the readout rounded as an integer instead of two decimals.
+@inline function _snap_slider_value(v::Float32, min_v::Float32, max_v::Float32, step::Float32)::Float32
+    vc = clamp(v, min_v, max_v)
+    (_slider_step_valid(step) && isfinite(vc) && isfinite(min_v) && isfinite(max_v) && max_v > min_v) || return vc
+    min64 = Float64(min_v)
+    max64 = Float64(max_v)
+    step64 = Float64(step)
+    k_max = floor((max64 - min64) / step64)
+    k = clamp(round((Float64(vc) - min64) / step64), 0.0, k_max)
+    grid_v = min64 + k * step64
+    isfinite(grid_v) || return vc
+    snapped = abs(max64 - Float64(vc)) <= abs(Float64(vc) - grid_v) ? max64 : grid_v
+    return clamp(Float32(snapped), min_v, max_v)
+end
+
+@inline function _step_slider_key(v::Float32, dir::Int32, min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
+    if _slider_step_valid(step) && isfinite(v) && isfinite(min_v) && isfinite(max_v) && max_v > min_v
+        if dir < Int32(0) && v >= max_v
+            min64 = Float64(min_v)
+            max64 = Float64(max_v)
+            step64 = Float64(step)
+            k_max = floor((max64 - min64) / step64)
+            if isfinite(k_max) && k_max >= 0.0
+                k = k_max
+                for _ in 1:64
+                    cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
+                    if cand32 < max_v
+                        return cand32
+                    end
+                    k <= 0.0 && break
+                    k -= 1.0
+                end
+                return max(prevfloat(max_v), min_v)
+            end
+        end
+        cand = clamp(Float32(Float64(v) + Float64(dir) * Float64(step)), min_v, max_v)
+        return _snap_slider_value(cand, min_v, max_v, step)
+    else
+        kb_step = span * 0.05f0
+        return dir < Int32(0) ? clamp(v - kb_step, min_v, max_v) : clamp(v + kb_step, min_v, max_v)
+    end
+end
+
+@inline function _slider_drag_value(ui::UIContext, prev::Rect, mp::Vec2, has_label::Bool,
+                                    vertical::Bool, v::Float32, min_v::Float32, max_v::Float32,
+                                    span::Float32, step::Float32, has_step::Bool)::Float32
+    if vertical
+        track_top, track_bot = _vslider_track_bounds(prev, ui.theme.font_sm, has_label)
+        track_len = track_bot - track_top
+        track_len > 1.0f0 || return v
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((track_bot - mp.y) / track_len, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    elseif prev.w > 1.0f0
+        ui_set_cursor!(ui, CURSOR_HAND)
+        frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
+        raw_v = min_v + frac * span
+        return has_step ? _snap_slider_value(raw_v, min_v, max_v, step) : raw_v
+    end
+    return v
+end
+
+@inline function _slider_key_value(k::Int32, vertical::Bool, v::Float32,
+                                   min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
+    if k == KEY_HOME
+        return min_v
+    elseif k == KEY_END
+        return max_v
+    elseif k == KEY_LEFT || (vertical && k == KEY_DOWN)
+        return _step_slider_key(v, Int32(-1), min_v, max_v, span, step)
+    elseif k == KEY_RIGHT || (vertical && k == KEY_UP)
+        return _step_slider_key(v, Int32(1), min_v, max_v, span, step)
+    end
+    return v
+end
+
+@inline _slider_node_flags(hov::Bool, foc::Bool, is_int::Bool, vertical::Bool)::UInt8 =
+    (hov ? NODE_FLAG_HOVERED : 0x00) |
+    (foc ? NODE_FLAG_FOCUSED : 0x00) |
+    (is_int ? NODE_FLAG_IS_INT : 0x00) |
+    (vertical ? NODE_FLAG_VERTICAL : 0x00)
+
+"""
+    ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32, min_v::Float32, max_v::Float32; vertical = false, width = vertical ? 56.0f0 : 180.0f0, height = vertical ? 180.0f0 : 40.0f0, weight = 0.0f0, is_int = false, step = 0.0f0, ticks = Int32(0)) -> Float32
+
+Emit a horizontal or vertical slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
+
+- `is_int = true` displays the readout rounded as an integer instead of two decimals.
+- `step > 0` (finite): mouse drag/click and keyboard steps snap to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]`, while keeping `max_v` reachable as an endpoint even when `max_v - min_v` is not a multiple of `step`. Incoming `value` is not re-snapped on frames without user interaction. `step <= 0`, `NaN`, or `Inf` disables snapping and uses 5% of span for keyboard steps.
+- `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
+- `vertical = true`: draws a vertical track with `min_v` at the bottom and `max_v` at the top (default `56×180`), maps pointer `y`, and supports `Up`/`Down` (as well as `Right`/`Left`) and `Home`/`End` keys.
 """
 function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
-                    min_v::Float32, max_v::Float32; width::Float32 = 180.0f0,
-                    height::Float32 = 40.0f0, weight::Float32 = 0.0f0,
-                    is_int::Bool = false)::Float32
+                    min_v::Float32, max_v::Float32;
+                    vertical::Bool = false,
+                    width::Float32 = vertical ? 56.0f0 : 180.0f0,
+                    height::Float32 = vertical ? 180.0f0 : 40.0f0,
+                    weight::Float32 = 0.0f0,
+                    is_int::Bool = false,
+                    step::Float32 = 0.0f0,
+                    ticks::Int32 = Int32(0))::Float32
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -656,6 +751,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     hov = _hit_visible(ui, prev, mp)
     span = max(max_v - min_v, 1.0f-5)
     v = clamp(value, min_v, max_v)
+    has_step = _slider_step_valid(step)
 
     if hov
         ui.hot_id = sid
@@ -666,32 +762,19 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
             ui.focus.clicked_any_focusable = true
         end
     end
-    if ui.active_id == sid && (ui.input.mouse_down || (hov && ui.input.mouse_clicked)) && prev.w > 1.0f0
-        ui_set_cursor!(ui, CURSOR_HAND)
-        frac = clamp((mp.x - prev.x) / prev.w, 0.0f0, 1.0f0)
-        v = min_v + frac * span
+    if ui.active_id == sid && (ui.input.mouse_down || (hov && ui.input.mouse_clicked)) && !ui_is_disabled(ui)
+        v = _slider_drag_value(ui, prev, mp, ncodeunits(label) > 0, vertical, v, min_v, max_v, span, step, has_step)
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
     if foc
-        step = span * 0.05f0
-        if ui.input.last_key == KEY_LEFT
-            v = clamp(v - step, min_v, max_v)
-        elseif ui.input.last_key == KEY_RIGHT
-            v = clamp(v + step, min_v, max_v)
-        elseif ui.input.last_key == KEY_HOME
-            v = min_v
-        elseif ui.input.last_key == KEY_END
-            v = max_v
-        end
+        v = _slider_key_value(ui.input.last_key, vertical, v, min_v, max_v, span, step)
     end
 
     frac_out = clamp((v - min_v) / span, 0.0f0, 1.0f0)
     dragging = (ui.active_id == sid && ui.input.mouse_down)
     ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00) |
-            (is_int ? NODE_FLAG_IS_INT : 0x00)
+    flags = _slider_node_flags(hov, foc, is_int, vertical)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     anim_t = max(ht, at)
@@ -699,7 +782,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     bcol = foc ? th.border_focus : th.accent
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
-        weight = weight, text_idx = tidx, font_size = th.font_sm,
+        weight = weight, text_idx = tidx, tb_idx = _clamp_slider_ticks(ticks), font_size = th.font_sm,
         radius = thumb_r, value = frac_out, aux = v, color_border = bcol, color_text = th.text
     ))
     return v
@@ -1106,17 +1189,132 @@ end
 # Z_POPUP Context Menus & Hover Tooltips (M3-S4)
 # ---------------------------------------------------------------------------
 
+function _menu_first_navigable(lvl::MenuLevel, cnt::Int)::Int32
+    @inbounds for i in 1:cnt
+        if _menu_item_navigable(lvl.meta[i])
+            return Int32(i)
+        end
+    end
+    return Int32(0)
+end
+
+function _menu_kb_step_down!(lvl::MenuLevel, ch::MenuChainState, cnt::Int)::Nothing
+    cur = clamp(Int(lvl.kb_idx), 0, cnt)
+    nxt = cur
+    @inbounds for i in (cur + 1):cnt
+        if _menu_item_navigable(lvl.meta[i])
+            nxt = i
+            break
+        end
+    end
+    lvl.kb_idx = Int32(nxt)
+    nxt > 0 && (lvl.hovered = Int32(nxt))
+    ch.key_consumed = true
+    return nothing
+end
+
+function _menu_kb_step_up!(lvl::MenuLevel, ch::MenuChainState, cnt::Int)::Nothing
+    cur = Int(lvl.kb_idx)
+    prv = cur
+    if cur <= 1
+        first_nav = _menu_first_navigable(lvl, cnt)
+        first_nav > Int32(0) && (prv = Int(first_nav))
+    else
+        @inbounds for i in min(cur - 1, cnt):-1:1
+            if _menu_item_navigable(lvl.meta[i])
+                prv = i
+                break
+            end
+        end
+    end
+    lvl.kb_idx = Int32(prv)
+    prv > 0 && (lvl.hovered = Int32(prv))
+    ch.key_consumed = true
+    return nothing
+end
+
+function _menu_kb_handle_key!(ui::UIContext, lvl::MenuLevel, ch::MenuChainState, depth::Int32, cnt::Int)::Bool
+    k = ui.input.last_key
+    if k == KEY_DOWN
+        _menu_kb_step_down!(lvl, ch, cnt)
+    elseif k == KEY_UP
+        _menu_kb_step_up!(lvl, ch, cnt)
+    elseif k == KEY_LEFT && depth > Int32(1)
+        _menu_clear_submenus_from!(ch, depth - Int32(1))
+        ch.key_consumed = true
+        return false
+    elseif k == KEY_ESCAPE && depth > Int32(1)
+        _menu_clear_submenus_from!(ch, depth - Int32(1))
+        ch.key_consumed = true
+        ch.esc_consumed = true
+        ui.input.quit = false
+        return false
+    end
+    return true
+end
+
+function _menu_kb_sync_and_store!(ui::UIContext, lvl::MenuLevel, cnt::Int)::Nothing
+    if lvl.kb_idx > Int32(cnt)
+        lvl.kb_idx = Int32(cnt)
+    end
+    if lvl.hovered == Int32(0) && lvl.kb_idx > Int32(0)
+        idx = Int(lvl.kb_idx)
+        if @inbounds _menu_item_navigable(lvl.meta[idx])
+            lvl.hovered = lvl.kb_idx
+        end
+    end
+
+    dslot = state_get_or_insert!(ui.store, lvl.drop_id, ui.frame_index)
+    if dslot > Int32(0)
+        de = @inbounds ui.store.entries[dslot]
+        state_update_scroll!(ui.store, lvl.drop_id, de.scroll_x, de.scroll_y, Float32(lvl.kb_idx), de.flags, ui.frame_index)
+    end
+    return nothing
+end
+
+function _menu_finalize_level_kb!(ui::UIContext, lvl::MenuLevel, depth::Int32, active_kb_depth::Int32)::Bool
+    q = ui.overlays
+    ch = _active_menu_chain(q)
+    cnt = Int(lvl.item_count)
+    if cnt <= 0
+        lvl.kb_want_first = false
+        return true
+    end
+
+    if lvl.kb_want_first
+        lvl.kb_want_first = false
+        first_nav = _menu_first_navigable(lvl, cnt)
+        lvl.kb_idx = first_nav
+        first_nav > Int32(0) && (lvl.hovered = first_nav)
+    elseif depth == active_kb_depth && !ch.key_consumed && !_menu_bar_kb_blocked(q)
+        _menu_kb_handle_key!(ui, lvl, ch, depth, cnt) || return false
+    end
+
+    _menu_kb_sync_and_store!(ui, lvl, cnt)
+    return true
+end
+
+@inline function _menu_click_in_padding(ch::MenuChainState, lvl::MenuLevel, depth::Int32, ui::UIContext)::Bool
+    ui.input.mouse_clicked || return false
+    lvl.prev_rect.w > 0.0f0 || return false
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    _menu_chain_hit_level(ch, mp) == depth || return false
+    return mp.y < lvl.prev_rect.y + 4.0f0 || mp.y >= lvl.cur_y
+end
+
 """
     begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID; width = 180.0f0) -> Bool
 
 Open a right-click `Z_POPUP` context menu anchored to `target_id`.
-When `true`, emit items with [`ui_menu_item!`](@ref) and close with [`end_context_menu!`](@ref).
+When `true`, emit items with [`ui_menu_item!`](@ref), [`ui_menu_separator!`](@ref),
+or [`begin_submenu!`](@ref) and close with [`end_context_menu!`](@ref).
 """
 function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
                              width::Float32 = 180.0f0)::Bool
     ui.disabled_depth > Int32(0) && return false
     sid = _scoped_id(ui, id)
     tsid = _scoped_id(ui, target_id)
+    _overlay_record_ctx_target!(ui.overlays, tsid)
     target_r = widget_rect(ui, tsid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
@@ -1124,64 +1322,298 @@ function begin_context_menu!(ui::UIContext, id::WidgetID, target_id::WidgetID;
     is_open = (e.flags & ENTRY_FLAG_OPEN) != UInt32(0)
     mx = e.scroll_x
     my = e.scroll_y
+    q = ui.overlays
+    ch = q.ctx_chain
 
-    if !ui.overlays.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
+    opened_now = !q.modal_active && ui.input.mouse_right_clicked && hit_test(target_r, mp)
+    if opened_now
         is_open = true
         mx = mp.x
         my = mp.y
+        _menu_clear_submenus!(ch)
+        q.menu_keys_captured = true
+        q.ctx_menu_prev_active = true
     end
 
-    hov_idx = Int32(0)
-    clicked_idx = Int32(0)
     if is_open
-        if ui.input.last_key == KEY_ESCAPE
+        if ch.sub_opened_by_kb && (abs(mp.x - ch.last_menu_mouse_x) > 1.0f0 || abs(mp.y - ch.last_menu_mouse_y) > 1.0f0)
+            ch.sub_opened_by_kb = false
+        end
+        if ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(ch) == Int32(0)
             is_open = false
             ui.input.quit = false
-        else
-            prev = e.last_rect
-            if prev.w > 0.0f0 && hit_test(prev, mp)
-                if mp.y >= prev.y + 4.0f0 && mp.y < prev.y + prev.h - 4.0f0
-                    hov_idx = unsafe_trunc(Int32, floor((mp.y - (prev.y + 4.0f0)) / 30.0f0)) + Int32(1)
-                end
-                if ui.input.mouse_clicked
-                    clicked_idx = hov_idx
-                    is_open = false
-                end
-            elseif ui.input.mouse_clicked || (ui.input.mouse_right_clicked && !hit_test(target_r, mp))
-                is_open = false
-            end
+            ch.esc_consumed = true
+            _menu_clear_submenus!(ch)
+        elseif ui.input.mouse_clicked && _menu_chain_hit_level(ch, mp) == Int32(0)
+            is_open = false
+            _menu_clear_submenus!(ch)
+        elseif ui.input.mouse_right_clicked && !hit_test(target_r, mp)
+            is_open = false
+            _menu_clear_submenus!(ch)
         end
     end
 
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
-    state_update_scroll!(ui.store, sid, mx, my, e.drag_offset, new_flags, ui.frame_index)
+    new_drag = opened_now ? 0.0f0 : e.drag_offset
+    state_update_scroll!(ui.store, sid, mx, my, new_drag, new_flags, ui.frame_index)
 
-    q = ui.overlays
-    if is_open || clicked_idx > Int32(0)
+    if is_open
+        _menu_reset_stack_emit!(q)
+        ch.open_sub_rects[1] = e.last_rect
+        kb_idx = Int32(round(new_drag))
+        lvl = @inbounds q.menu_stack[1]
+        _menu_level_reset!(lvl, sid, sid, mx, my, mx, width, e.last_rect, kb_idx)
+        lvl.kb_want_first = false
+        q.menu_depth = Int32(1)
+        q.menu_is_context = true
         q.ctx_menu_id = sid
         q.ctx_menu_x = mx
         q.ctx_menu_y = my
         q.ctx_menu_w = width
         q.ctx_menu_str_start = q.str_count + Int32(1)
         q.ctx_menu_item_count = Int32(0)
-        q.ctx_menu_hovered = hov_idx
-        q.ctx_menu_clicked_item = clicked_idx
+        q.ctx_menu_hovered = Int32(0)
+        q.ctx_menu_clicked_item = Int32(0)
         return true
     end
     return false
 end
 
 """
-    ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut = "") -> Bool
+    ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut = "", icon = ICON_NONE, checked = false, checkable = false, disabled = false) -> Bool
 
-Emit a menu item inside [`begin_context_menu!`](@ref) or [`begin_menu!`](@ref) and return `true` on click.
+Emit a menu item inside [`begin_context_menu!`](@ref), [`begin_menu!`](@ref), or
+[`begin_submenu!`](@ref) and return `true` on click or `Enter` activation.
+
+- `checkable = true` reserves a leading check column and draws a check mark when `checked = true`
+  (the caller owns the `Bool` and toggles it when this returns `true`).
+- `icon != ICON_NONE` draws a leading vector icon on this row.
+- `disabled = true` dims the row, suppresses hover/click, and skips keyboard navigation.
 """
-function ui_menu_item!(ui::UIContext, id::WidgetID, label::String; shortcut::String = "")::Bool
+function ui_menu_item!(ui::UIContext, id::WidgetID, label::String;
+                       shortcut::String = "",
+                       icon::IconKind = ICON_NONE,
+                       checked::Bool = false,
+                       checkable::Bool = false,
+                       disabled::Bool = false)::Bool
     q = ui.overlays
-    q.ctx_menu_item_count += Int32(1)
-    idx = q.ctx_menu_item_count
-    _overlay_push_str!(q, label, shortcut)
-    return idx == q.ctx_menu_clicked_item
+    q.menu_depth < Int32(1) && return false
+    ch = _active_menu_chain(q)
+    lvl = @inbounds q.menu_stack[Int(q.menu_depth)]
+    row_h = 30.0f0
+    row_y = lvl.cur_y
+    flags = (disabled ? MENU_ITEM_FLAG_DISABLED : 0x00) |
+            (checkable ? MENU_ITEM_FLAG_CHECKABLE : 0x00) |
+            (checked ? MENU_ITEM_FLAG_CHECKED : 0x00)
+    idx = _menu_level_push!(lvl, label, shortcut, MenuItemMeta(flags, UInt8(icon), row_h))
+    lvl.cur_y += row_h
+    lvl.total_h += row_h
+
+    disabled && return false
+
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    clicked = false
+    if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(ch, mp) == q.menu_depth
+        row_r = Rect(lvl.prev_rect.x, row_y, lvl.prev_rect.w, row_h)
+        if hit_test(row_r, mp)
+            if !ch.sub_opened_by_kb
+                lvl.hovered = idx
+                lvl.kb_idx = idx
+            end
+            if ui.input.mouse_clicked
+                clicked = true
+            end
+        end
+    end
+
+    active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
+    if !clicked && q.menu_depth == active_kb_depth && lvl.kb_idx == idx &&
+       !ch.key_consumed && !_menu_bar_kb_blocked(q) && ui.input.last_key == KEY_RETURN
+        clicked = true
+        ch.key_consumed = true
+    end
+
+    if clicked
+        ch.chain_closed_this_frame = true
+        !q.menu_is_context && (q.menu_bar_open_id = WIDGET_ID_NONE)
+        _menu_clear_submenus!(ch)
+    end
+    return clicked
+end
+
+"""
+    ui_menu_separator!(ui::UIContext)
+
+Emit a non-interactive horizontal separator rule inside an open menu or submenu (`0 B/frame`).
+"""
+function ui_menu_separator!(ui::UIContext)::Nothing
+    q = ui.overlays
+    q.menu_depth < Int32(1) && return nothing
+    lvl = @inbounds q.menu_stack[Int(q.menu_depth)]
+    sh = 2.0f0 * ui.tokens.space_xs + 1.0f0
+    _menu_level_push!(lvl, "", "", MenuItemMeta(MENU_ITEM_FLAG_SEPARATOR, 0x00, sh))
+    lvl.cur_y += sh
+    lvl.total_h += sh
+    return nothing
+end
+
+"""
+    begin_submenu!(ui::UIContext, id::WidgetID, label::String; icon = ICON_NONE, width = 180.0f0) -> Bool
+
+Emit a submenu row inside an open [`begin_menu!`](@ref), [`begin_context_menu!`](@ref), or
+parent [`begin_submenu!`](@ref). Returns `true` while the child submenu is open; the caller must
+then emit child items and close with [`end_submenu!`](@ref). Supports up to 4 nested submenu
+levels; deeper levels degrade safely as disabled rows.
+"""
+function begin_submenu!(ui::UIContext, id::WidgetID, label::String;
+                        icon::IconKind = ICON_NONE, width::Float32 = 180.0f0)::Bool
+    q = ui.overlays
+    q.menu_depth < Int32(1) && return false
+    ch = _active_menu_chain(q)
+    parent_depth = q.menu_depth
+    sub_depth = parent_depth
+    depth_exceeded = sub_depth > MENU_MAX_SUBMENU_DEPTH
+    lvl = @inbounds q.menu_stack[Int(parent_depth)]
+    row_h = 30.0f0
+    row_y = lvl.cur_y
+    flags = MENU_ITEM_FLAG_SUBMENU | (depth_exceeded ? MENU_ITEM_FLAG_DISABLED : 0x00)
+    idx = _menu_level_push!(lvl, label, "", MenuItemMeta(flags, UInt8(icon), row_h))
+    lvl.cur_y += row_h
+    lvl.total_h += row_h
+
+    depth_exceeded && return false
+
+    sid = _scoped_id(ui, id)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    row_hov = false
+    if lvl.prev_rect.w > 0.0f0 && _menu_chain_hit_level(ch, mp) == parent_depth
+        row_r = Rect(lvl.prev_rect.x, row_y, lvl.prev_rect.w, row_h)
+        if hit_test(row_r, mp)
+            row_hov = true
+            if !ch.sub_opened_by_kb
+                lvl.hovered = idx
+                lvl.kb_idx = idx
+            end
+        end
+    end
+
+    sd = Int(sub_depth)
+    if row_hov
+        if @inbounds ch.open_sub_ids[sd] == sid
+            ch.sub_touched_this_frame = true
+            ch.sub_close_s = 0.0f0
+            if ch.sub_hover_cand_id == sid
+                ch.sub_hover_cand_id = WIDGET_ID_NONE
+                ch.sub_hover_cand_depth = Int32(0)
+                ch.sub_hover_s = 0.0f0
+            end
+        elseif ui.input.mouse_clicked
+            @inbounds ch.open_sub_ids[sd] = sid
+            _menu_clear_submenus_from!(ch, sub_depth + Int32(1))
+            ch.sub_touched_this_frame = true
+            ch.sub_opened_by_kb = false
+            ch.sub_hover_cand_id = WIDGET_ID_NONE
+            ch.sub_hover_cand_depth = Int32(0)
+            ch.sub_hover_s = 0.0f0
+        else
+            if ch.sub_hover_cand_id == sid
+                ch.sub_hover_s += ui.dt
+            else
+                ch.sub_hover_cand_id = sid
+                ch.sub_hover_cand_depth = sub_depth
+                ch.sub_hover_s = 0.0f0
+            end
+            if ch.sub_hover_s >= SUBMENU_HOVER_DELAY_S
+                @inbounds ch.open_sub_ids[sd] = sid
+                _menu_clear_submenus_from!(ch, sub_depth + Int32(1))
+                ch.sub_touched_this_frame = true
+                ch.sub_opened_by_kb = false
+                ch.sub_hover_cand_id = WIDGET_ID_NONE
+                ch.sub_hover_cand_depth = Int32(0)
+                ch.sub_hover_s = 0.0f0
+            else
+                ui.animating = true
+            end
+        end
+    elseif ch.sub_hover_cand_id == sid
+        ch.sub_hover_cand_id = WIDGET_ID_NONE
+        ch.sub_hover_cand_depth = Int32(0)
+        ch.sub_hover_s = 0.0f0
+    end
+
+    active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
+    if parent_depth == active_kb_depth && lvl.kb_idx == idx && !ch.key_consumed &&
+       !_menu_bar_kb_blocked(q) && (ui.input.last_key == KEY_RIGHT || ui.input.last_key == KEY_RETURN)
+        @inbounds ch.open_sub_ids[sd] = sid
+        _menu_clear_submenus_from!(ch, sub_depth + Int32(1))
+        ch.key_consumed = true
+        ch.sub_opened_by_kb = true
+        ch.last_menu_mouse_x = mp.x
+        ch.last_menu_mouse_y = mp.y
+        child = @inbounds q.menu_stack[Int(parent_depth) + 1]
+        child.kb_want_first = true
+    end
+
+    if (@inbounds ch.open_sub_ids[sd] == sid) && !ch.chain_closed_this_frame
+        if _menu_chain_hit_level(ch, mp) > parent_depth
+            ch.sub_touched_this_frame = true
+            ch.sub_close_s = 0.0f0
+        end
+        lvl.hovered == Int32(0) && (lvl.hovered = idx)
+        sub_drop_id = _scoped_id(ui, widget_id(Int32(78), sid))
+        dslot = state_get_or_insert!(ui.store, sub_drop_id, ui.frame_index)
+        de = dslot > Int32(0) ? (@inbounds ui.store.entries[dslot]) : _empty_widget_entry()
+        child_kb = Int32(round(de.drag_offset))
+        cx = lvl.prev_rect.x + lvl.prev_rect.w - 2.0f0
+        cy = row_y - 4.0f0
+        child = @inbounds q.menu_stack[Int(parent_depth) + 1]
+        want_first = child.kb_want_first
+        _menu_level_reset!(child, sid, sub_drop_id, cx, cy, lvl.prev_rect.x, width, de.last_rect, child_kb)
+        child.kb_want_first = want_first
+        @inbounds ch.open_sub_rects[Int(parent_depth) + 1] = de.last_rect
+        q.menu_depth = parent_depth + Int32(1)
+        return true
+    end
+    return false
+end
+
+"""
+    end_submenu!(ui::UIContext)
+
+Close an open [`begin_submenu!`](@ref) block (`0 B/frame`). Must be called whenever
+`begin_submenu!` returns `true`.
+"""
+function end_submenu!(ui::UIContext)::Nothing
+    q = ui.overlays
+    q.menu_depth <= Int32(1) && error("end_submenu! called without a matching open begin_submenu!")
+    ch = _active_menu_chain(q)
+    d = q.menu_depth
+    lvl = @inbounds q.menu_stack[Int(d)]
+    active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
+    keep = _menu_finalize_level_kb!(ui, lvl, d, active_kb_depth)
+    if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, d, ui)
+        ch.chain_closed_this_frame = true
+        !q.menu_is_context && (q.menu_bar_open_id = WIDGET_ID_NONE)
+        _menu_clear_submenus!(ch)
+    end
+    if keep && !ch.chain_closed_this_frame && lvl.item_count > Int32(0)
+        menu_h = lvl.total_h + 8.0f0
+        menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
+        vp_r = ui.viewport.x + ui.viewport.w - 4.0f0
+        raw_x = (lvl.x + menu_w > vp_r) ? (lvl.parent_x - menu_w + 2.0f0) : lvl.x
+        px = clamp(raw_x, ui.viewport.x + 4.0f0, max(vp_r - menu_w, ui.viewport.x + 4.0f0))
+        py = clamp(lvl.y, ui.viewport.y + 4.0f0,
+                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+        final_r = Rect(px, py, menu_w, menu_h)
+        lvl.final_rect = final_r
+        lvl.emit_ready = true
+        state_update_rect!(ui.store, lvl.drop_id, final_r, ui.frame_index)
+        @inbounds ch.open_sub_rects[Int(d)] = final_r
+    else
+        lvl.emit_ready = false
+    end
+    q.menu_depth = d - Int32(1)
+    return nothing
 end
 
 """
@@ -1191,29 +1623,61 @@ Close an open [`begin_context_menu!`](@ref) popup (`0 B` allocation).
 """
 function end_context_menu!(ui::UIContext)::Nothing
     q = ui.overlays
-    cnt = Int(q.ctx_menu_item_count)
-    if cnt > 0 && q.ctx_menu_clicked_item == Int32(0)
-        item_h = 30.0f0
-        menu_h = Float32(cnt) * item_h + 8.0f0
-        menu_w = _menu_required_width(q, ui.atlas, ui.theme.font_sm, q.ctx_menu_w)
-        px = clamp(q.ctx_menu_x, ui.viewport.x + 4.0f0,
-                   max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
-        py = clamp(q.ctx_menu_y, ui.viewport.y + 4.0f0,
-                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
-        menu_r = Rect(px, py, menu_w, menu_h)
-        state_update_rect!(ui.store, q.ctx_menu_id, menu_r, ui.frame_index)
-        _overlay_push_item!(q, OverlayItem(
-            OVERLAY_MODAL_CAPTURE, Z_POPUP, q.ctx_menu_id, ui.viewport,
-            Int32(0), Int32(0), Int32(0), Int32(0),
-            0.0f0, 15.0f0, ColorRGBA(0x00000000), ColorRGBA(0x00000000)
-        ))
-        _overlay_push_item!(q, OverlayItem(
-            OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
-            q.ctx_menu_str_start, q.ctx_menu_item_count,
-            Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.tokens.surface_elevated, ui.theme.border_focus
-        ))
+    ch = q.ctx_chain
+    if q.menu_depth > Int32(1)
+        _menu_clear_submenus!(ch)
+        q.menu_depth = Int32(0)
+        _menu_reset_stack_emit!(q)
+        error("end_context_menu! called with unclosed submenu(s)")
     end
+    if q.menu_depth == Int32(1)
+        lvl = @inbounds q.menu_stack[1]
+        if _menu_open_sub_count(ch) > Int32(0) && !ch.sub_touched_this_frame && !ch.sub_opened_by_kb && !ch.chain_closed_this_frame
+            ch.sub_close_s += ui.dt
+            ui.animating = true
+            if ch.sub_close_s >= SUBMENU_HOVER_DELAY_S
+                mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+                hit_lvl = _menu_chain_hit_level(ch, mp)
+                close_from = hit_lvl >= Int32(1) ? hit_lvl : Int32(1)
+                _menu_clear_submenus_from!(ch, close_from)
+                @inbounds for k in (Int(close_from) + 1):Int(MENU_STACK_CAP)
+                    q.menu_stack[k].emit_ready = false
+                end
+            end
+        end
+
+        if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, Int32(1), ui)
+            ch.chain_closed_this_frame = true
+        end
+        if ch.chain_closed_this_frame
+            slot = state_find_slot(ui.store, lvl.id)
+            if slot > Int32(0)
+                e = @inbounds ui.store.entries[slot]
+                state_update_scroll!(ui.store, lvl.id, e.scroll_x, e.scroll_y, e.drag_offset,
+                                     e.flags & ~ENTRY_FLAG_OPEN, ui.frame_index)
+            end
+            _menu_clear_submenus!(ch)
+        elseif lvl.item_count > Int32(0)
+            active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
+            _menu_finalize_level_kb!(ui, lvl, Int32(1), active_kb_depth)
+            menu_h = lvl.total_h + 8.0f0
+            menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
+            px = clamp(lvl.x, ui.viewport.x + 4.0f0,
+                       max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
+            py = clamp(lvl.y, ui.viewport.y + 4.0f0,
+                       max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+            menu_r = Rect(px, py, menu_w, menu_h)
+            lvl.final_rect = menu_r
+            lvl.emit_ready = true
+            state_update_rect!(ui.store, lvl.id, menu_r, ui.frame_index)
+            @inbounds ch.open_sub_rects[1] = menu_r
+            _menu_flush_chain!(q, true, ui.viewport, ui.theme.font_sm,
+                               ui.tokens.surface_elevated, ui.theme.border_focus)
+            q.ctx_menu_emitted = true
+        end
+    end
+    _menu_reset_stack_emit!(q)
+    q.menu_depth = Int32(0)
     q.ctx_menu_id = WIDGET_ID_NONE
     q.ctx_menu_item_count = Int32(0)
     q.ctx_menu_clicked_item = Int32(0)
@@ -1488,13 +1952,17 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
 end
 
 """
-    ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32, min_v::Float32, max_v::Float32; label = "", height = 38.0f0, weight = 0.0f0) -> Tuple{Float32, Float32}
+    ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32, min_v::Float32, max_v::Float32; label = "", height = 38.0f0, weight = 0.0f0, step = 0.0f0, ticks = Int32(0)) -> Tuple{Float32, Float32}
 
 Emit a dual-thumb `[lo, hi]` interval slider returning the updated `(lo, hi)` tuple (`0 B/frame`).
+
+- `step > 0` (finite): mouse drag snaps the active thumb to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` with `max_v` reachable as an endpoint, while preserving `lo <= hi`. Incoming `(lo, hi)` are not re-snapped on frames without drag interaction.
+- `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
 """
 function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
                           min_v::Float32, max_v::Float32; label::String = "",
-                          height::Float32 = 38.0f0, weight::Float32 = 0.0f0)::Tuple{Float32, Float32}
+                          height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                          step::Float32 = 0.0f0, ticks::Int32 = Int32(0))::Tuple{Float32, Float32}
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
     prev = widget_rect(ui, sid)
@@ -1504,6 +1972,7 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     vhi = clamp(max(lo, hi), vlo, max_v)
     t0 = clamp((vlo - min_v) / span, 0.0f0, 1.0f0)
     t1 = clamp((vhi - min_v) / span, t0, 1.0f0)
+    has_step = _slider_step_valid(step)
 
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
     flags = slot > Int32(0) ? (@inbounds ui.store.entries[slot].flags) : UInt32(0)
@@ -1531,10 +2000,22 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
         ui.active_id = sid
         ui_set_cursor!(ui, CURSOR_HAND)
         frac = clamp((mp.x - (prev.x + 8.0f0)) / max(prev.w - 16.0f0, 10.0f0), 0.0f0, 1.0f0)
-        if drag_lo
-            t0 = min(frac, t1)
+        if has_step
+            raw_v = min_v + frac * span
+            snapped_v = _snap_slider_value(raw_v, min_v, max_v, step)
+            if drag_lo
+                vlo = min(snapped_v, vhi)
+                t0 = clamp((vlo - min_v) / span, 0.0f0, t1)
+            else
+                vhi = max(snapped_v, vlo)
+                t1 = clamp((vhi - min_v) / span, t0, 1.0f0)
+            end
         else
-            t1 = max(frac, t0)
+            if drag_lo
+                t0 = min(frac, t1)
+            else
+                t1 = max(frac, t0)
+            end
         end
     else
         drag_lo = false; drag_hi = false
@@ -1550,11 +2031,11 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     anim_t = max(ht, at)
     push_node!(ui.layout, _make_node(
         NODE_RANGE_SLIDER; flags = nflags, id = sid, min_w = 160.0f0, min_h = height,
-        fixed_h = height, weight = weight, text_idx = tidx,
+        fixed_h = height, weight = weight, text_idx = tidx, tb_idx = _clamp_slider_ticks(ticks),
         radius = 7.0f0, value = t0, aux = t1,
         color_bg = _lerp_rgba(th.accent, th.accent_hover, anim_t)
     ))
-    return (min_v + t0 * span, min_v + t1 * span)
+    return has_step ? (vlo, vhi) : (min_v + t0 * span, min_v + t1 * span)
 end
 
 """
@@ -1834,4 +2315,121 @@ function ui_breadcrumbs!(ui::UIContext, id::WidgetID, parts::Vector{String}; hei
     end_container!(ui)
     pop_id!(ui)
     return clicked
+end
+
+
+# ---------------------------------------------------------------------------
+# P3-B: Interactive & Closable Pill Chip
+# ---------------------------------------------------------------------------
+
+@inline function _resolve_chip_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (height, font_size, pad_x, close_sz)
+    if sz == SIZE_XS
+        return (22.0f0, max(th.font_sm - 2.0f0, 11.0f0), 8.0f0, 10.0f0)
+    elseif sz == SIZE_SM
+        return (26.0f0, th.font_sm, 10.0f0, 11.0f0)
+    elseif sz == SIZE_LG
+        return (38.0f0, th.font_lg * 0.8f0, 14.0f0, 14.0f0)
+    end
+    return (32.0f0, th.font_md, 12.0f0, 13.0f0)
+end
+
+@inline function _resolve_chip_colors(th::Theme, tk::ThemeTokens, v::ControlVariant,
+                                      selected::Bool)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    if selected
+        if v == VARIANT_DESTRUCTIVE
+            return (th.danger, tk.danger_hover, tk.danger_active, th.danger, tk.on_danger)
+        elseif v == VARIANT_PRIMARY
+            return (th.accent, th.accent_hover, th.accent_active, th.border_focus, tk.on_accent)
+        end
+        return (tk.accent_subtle, with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64), th.accent, th.accent_hover)
+    end
+    return _resolve_button_colors(th, tk, v)
+end
+
+@inline function _chip_close_rect(r::Rect, close_sz::Float32, pad_x::Float32)::Rect
+    hit_w = close_sz + pad_x + 3.0f0
+    cx = max(r.x, r.x + r.w - hit_w)
+    return Rect(cx, r.y, max(r.x + r.w - cx, 0.0f0), r.h)
+end
+
+"""
+    ui_chip!(ui::UIContext, id::WidgetID, label::String; selected = false, closable = false, variant = VARIANT_SECONDARY, size = SIZE_SM, icon = ICON_NONE, text_align = TEXT_CENTER) -> Tuple{Bool, Bool}
+
+Emit an interactive pill-shaped chip returning `(clicked, closed)` (`0 B/frame`).
+
+When `closable = true`, draws a trailing close (`×`) button with its own hit rect: clicking
+the close icon returns `(false, true)` without triggering `clicked`, and clicking the body
+returns `(true, false)`. Keyboard activation when focused: `Enter`/`Space` returns
+`(true, false)`, and `Delete`/`Backspace` on a closable chip returns `(false, true)`.
+`ui_chip!` never returns `(true, true)`: if a click action and a close action happen in
+the same frame, close wins and `(false, true)` is returned.
+"""
+function ui_chip!(ui::UIContext, id::WidgetID, label::String;
+                  selected::Bool = false,
+                  closable::Bool = false,
+                  variant::ControlVariant = VARIANT_SECONDARY,
+                  size::ControlSize = SIZE_SM,
+                  icon::IconKind = ICON_NONE,
+                  text_align::TextAlign = TEXT_CENTER)::Tuple{Bool, Bool}
+    sid = _scoped_id(ui, id)
+    _register_focusable!(ui, sid)
+    th = ui.theme
+    tk = ui.tokens
+    h, fs, pad_x, close_sz = _resolve_chip_metrics(th, size)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = _hit_visible(ui, prev, mp)
+    close_r = closable ? _chip_close_rect(prev, close_sz, pad_x) : Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    close_hov = closable && hov && _hit_visible(ui, close_r, mp)
+    body_hov = hov && !close_hov
+    clicked = false
+    closed = false
+    if hov
+        ui.hot_id = sid
+        ui_set_cursor!(ui, CURSOR_HAND)
+        if ui.input.mouse_clicked
+            ui.active_id = sid
+            ui.focus.focused_id = sid
+            ui.focus.clicked_any_focusable = true
+            if close_hov
+                closed = true
+            else
+                clicked = true
+            end
+        end
+    end
+    foc = ui.focus.focused_id == sid
+    if foc && _keys_allowed(ui)
+        lk = ui.input.last_key
+        if lk == KEY_RETURN || lk == KEY_SPACE
+            clicked = true
+        elseif closable && (lk == KEY_DELETE || lk == KEY_BACKSPACE)
+            closed = true
+        end
+    end
+    pressed = body_hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, tk.anim_speed)
+    moving && (ui.animating = true)
+
+    bg, bg_hov, bg_act, bdr, txt = _resolve_chip_colors(th, tk, variant, selected)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hov, ht), bg_act, at)
+    txt_eff = color_a(bg) >= 0x80 ? _contrast_on(bg, txt) : txt
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+            (pressed ? NODE_FLAG_PRESSED : 0x00) |
+            (foc ? NODE_FLAG_FOCUSED : 0x00) |
+            (selected ? NODE_FLAG_CHECKED : 0x00) |
+            (closable ? NODE_FLAG_OPEN : 0x00) |
+            (close_hov ? NODE_FLAG_HAS_BORDER : 0x00)
+
+    tidx = push_str!(ui.layout, label)
+    push_node!(ui.layout, _make_node(
+        NODE_CHIP; align = ALIGN_START, flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_h = h, fixed_h = h,
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = fs,
+        radius = h * 0.5f0, value = close_sz, aux = pad_x,
+        color_bg = fill, color_border = bdr, color_text = txt_eff
+    ))
+    clicked &= !closed
+    return (clicked, closed)
 end

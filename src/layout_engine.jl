@@ -53,6 +53,9 @@
     NODE_WRAP       = 0x30
     NODE_SPINNER    = 0x31
     NODE_GLASS_PANEL = 0x32
+    NODE_CHIP       = 0x33
+    NODE_BUTTON_GROUP = 0x34
+    NODE_CARD       = 0x35
 end
 """
     NodeKind
@@ -733,7 +736,7 @@ function UIContext(atlas::SDFFontAtlas, input::InputState;
         LayoutBuffer(node_cap, node_cap, 64),
         WidgetStateStore(max(node_cap, 512)),
         FocusState(256),
-        OverlayQueue(32, 128),
+        OverlayQueue(64, 256),
         fill(WIDGET_ID_NONE, 64), Int32(0),
         fill(Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), 32), Int32(0),
         UInt32(0), 0.0f0, Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),
@@ -987,6 +990,16 @@ function _measure_tab_bar(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas)
     return (max(n.min_w, total_w), max(n.min_h, 36.0f0))
 end
 
+@inline function _measure_slider(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas)::Tuple{Float32, Float32}
+    if (n.flags & NODE_FLAG_VERTICAL) != 0x00
+        lbl = _node_str(buf, n.text_idx)
+        val_fs = max(n.font_size - 1.0f0, 10.0f0)
+        lw = ncodeunits(lbl) > 0 ? (measure_text_width(atlas, lbl, val_fs) + 8.0f0) : 0.0f0
+        return (max(n.min_w, max(44.0f0, lw)), max(n.min_h, 120.0f0))
+    end
+    return (max(n.min_w, 160.0f0), max(n.min_h, 40.0f0))
+end
+
 function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Tuple{Float32, Float32}
     k = n.kind
     if k == NODE_LABEL
@@ -1013,7 +1026,7 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
         return (max(n.min_w, 52.0f0 + tw + 8.0f0), max(n.min_h, 28.0f0))
     elseif k == NODE_SLIDER
-        return (max(n.min_w, 160.0f0), max(n.min_h, 40.0f0))
+        return _measure_slider(n, buf, atlas)
     elseif k == NODE_DROPDOWN
         return (max(n.min_w, 160.0f0), max(n.min_h, 36.0f0))
     elseif k == NODE_TAB_BAR
@@ -1089,6 +1102,14 @@ function _measure_ext_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas
     elseif k == NODE_SPINNER
         sz = max(n.font_size, 16.0f0)
         return (max(n.min_w, sz + 4.0f0), max(n.min_h, sz + 4.0f0))
+    elseif k == NODE_CHIP
+        tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
+        pad_x = n.aux
+        isz = n.tb_idx > Int32(0) ? clamp(n.font_size * 0.85f0, 10.0f0, 18.0f0) : 0.0f0
+        icon_w = n.tb_idx > Int32(0) ? (isz + 5.0f0) : 0.0f0
+        closable = (n.flags & NODE_FLAG_OPEN) != 0x00
+        close_w = closable ? (n.value + 6.0f0) : 0.0f0
+        return (max(n.min_w, pad_x * 2.0f0 + icon_w + tw + close_w), max(n.min_h, n.font_size * 1.5f0))
     else
         # NODE_RECT, NODE_SPACER, NODE_IMAGE, NODE_ICON
         return (n.min_w, n.min_h)
@@ -1291,8 +1312,10 @@ function _measure_node!(buf::LayoutBuffer, i::Int32, atlas::SDFFontAtlas, theme:
     end
     w, h = if k == NODE_HSTACK || k == NODE_BAR
         _measure_hstack(n, buf.nodes)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL || k == NODE_CARD
         _measure_vstack(n, buf.nodes)
+    elseif k == NODE_BUTTON_GROUP
+        (n.flags & NODE_FLAG_VERTICAL) != 0x00 ? _measure_vstack(n, buf.nodes) : _measure_hstack(n, buf.nodes)
     elseif k == NODE_GRID
         _measure_grid(n, buf.nodes)
     elseif k == NODE_WRAP
@@ -1385,7 +1408,7 @@ function _place_vstack_in!(nodes::Vector{LayoutNode}, n::LayoutNode, inner::Rect
             nodes[c] = _with_rect(cn, Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0))
         else
             ch = cn.weight > 0.0f0 ? max(cn.weight * flex_unit, 0.0f0) : cn.meas_h
-            exp_w = ((cn._pad & NODE_PAD_EXPLICIT_W) != 0x00) || cn.kind == NODE_BADGE
+            exp_w = ((cn._pad & NODE_PAD_EXPLICIT_W) != 0x00) || cn.kind == NODE_BADGE || cn.kind == NODE_CHIP
             al = (n.align == ALIGN_STRETCH && exp_w) ? ALIGN_START : n.align
             cx, cw = _align_cross(inner.x, inner.w, cn.meas_w, al)
             nodes[c] = _with_rect(cn, Rect(cx, y, cw, ch))
@@ -1432,7 +1455,7 @@ function _place_scroll!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
     @inbounds while c > Int32(0)
         cn = nodes[c]
         ch = cn.meas_h
-        al = (n.align == ALIGN_STRETCH && cn.kind == NODE_BADGE) ? ALIGN_START : n.align
+        al = (n.align == ALIGN_STRETCH && (cn.kind == NODE_BADGE || cn.kind == NODE_CHIP)) ? ALIGN_START : n.align
         cx, cw = _align_cross(inner.x, inner.w, cn.meas_w, al)
         nodes[c] = _with_rect(cn, Rect(cx - sx, y, cw, ch))
         y += ch + n.gap
@@ -1525,8 +1548,10 @@ function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
     k = n.kind
     if k == NODE_HSTACK || k == NODE_BAR
         _place_hstack!(buf.nodes, n)
-    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL
+    elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL || k == NODE_CARD
         _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding))
+    elseif k == NODE_BUTTON_GROUP
+        (n.flags & NODE_FLAG_VERTICAL) != 0x00 ? _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding)) : _place_hstack!(buf.nodes, n)
     elseif k == NODE_GRID
         _place_grid!(buf.nodes, n)
     elseif k == NODE_WRAP
@@ -1611,16 +1636,24 @@ function _emit_panel!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, title::S
 end
 
 function _emit_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme,
-                       tokens::ThemeTokens = theme_tokens(theme))::Nothing
+                       tokens::ThemeTokens = theme_tokens(theme), ni::Int32 = Int32(0))::Nothing
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
-    rr = RoundedRect(r.x, r.y, r.w, r.h, n.radius)
-    draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
-    bcol = foc ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
-    bw = foc ? tokens.focus_ring_width : (hov ? 2.0f0 : 1.2f0)
-    draw!(list, rr, Stroke(_dim_disabled(bcol, dis), bw))
+    slot = _button_group_slot(buf, n, ni)
+    if slot == 0x00
+        rr = RoundedRect(r.x, r.y, r.w, r.h, n.radius)
+        draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
+        bcol = foc ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
+        bw = foc ? tokens.focus_ring_width : (hov ? 2.0f0 : 1.2f0)
+        draw!(list, rr, Stroke(_dim_disabled(bcol, dis), bw))
+    else
+        _emit_grouped_fill!(list, buf, r, n.radius, _dim_disabled(n.color_bg, dis), slot)
+        if foc
+            _emit_grouped_stroke!(list, buf, r, n.radius, _dim_disabled(theme.border_focus, dis), tokens.focus_ring_width, slot)
+        end
+    end
     fs = n.font_size
     tw = measure_text_width(atlas, label, fs)
     has_icon = n.tb_idx > Int32(0)
@@ -1816,7 +1849,98 @@ function _emit_toggle!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     return nothing
 end
 
+const SLIDER_MAX_TICKS = Int32(101)
+
+@inline _clamp_slider_ticks(ticks::Int32)::Int32 =
+    ticks < Int32(2) ? Int32(0) : min(ticks, SLIDER_MAX_TICKS)
+
+@inline function _vslider_track_bounds(r::Rect, font_size::Float32, has_label::Bool)::Tuple{Float32, Float32}
+    val_fs = max(font_size - 1.0f0, 10.0f0)
+    top_pad = has_label ? (val_fs + 10.0f0) : 10.0f0
+    bot_pad = val_fs + 12.0f0
+    if r.h < top_pad + bot_pad + 12.0f0
+        return (r.y + 8.0f0, max(r.y + r.h - 8.0f0, r.y + 9.0f0))
+    end
+    return (r.y + top_pad, r.y + r.h - bot_pad)
+end
+
+function _emit_slider_ticks_h!(list::DrawList, x0::Float32, w::Float32, y0::Float32, y1::Float32, nticks::Int32, col::ColorRGBA)::Nothing
+    nt = Int(nticks)
+    nt < 2 && return nothing
+    denom = Float32(nt - 1)
+    for i in 0:(nt - 1)
+        tx = x0 + w * (Float32(i) / denom)
+        draw!(list, Line(tx, y0, tx, y1), Stroke(col, 1.0f0))
+    end
+    return nothing
+end
+
+function _emit_slider_ticks_v!(list::DrawList, x0::Float32, x1::Float32, y_top::Float32, y_bot::Float32, nticks::Int32, col::ColorRGBA)::Nothing
+    nt = Int(nticks)
+    nt < 2 && return nothing
+    denom = Float32(nt - 1)
+    len = y_bot - y_top
+    for i in 0:(nt - 1)
+        ty = y_bot - len * (Float32(i) / denom)
+        draw!(list, Line(x0, ty, x1, ty), Stroke(col, 1.0f0))
+    end
+    return nothing
+end
+
+function _emit_slider_vertical!(list::DrawList, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    r = n.rect
+    (r.w <= 4.0f0 || r.h <= 8.0f0) && return nothing
+    dis = _node_disabled(n)
+    hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
+    foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    raw_frac = clamp(n.value, 0.0f0, 1.0f0)
+    frac = isnan(raw_frac) ? 0.0f0 : raw_frac
+    val_fs = max(n.font_size - 1.0f0, 10.0f0)
+    vcol = _dim_disabled(theme.text, dis)
+    has_lbl = ncodeunits(label) > 0
+    if has_lbl
+        lw = measure_text_width(atlas, label, val_fs)
+        lx = r.x + max((r.w - lw) * 0.5f0, 0.0f0)
+        draw_sdf_text!(list, atlas, lx, r.y + 1.0f0, label, val_fs, _dim_disabled(theme.text_muted, dis))
+    end
+    ry = r.y + r.h - val_fs - 2.0f0
+    if (n.flags & NODE_FLAG_IS_INT) != 0x00
+        if !isfinite(n.aux)
+            lbl = _nonfinite_label(n.aux)
+            lw = measure_text_width(atlas, lbl, val_fs)
+            draw_sdf_text!(list, atlas, r.x + max((r.w - lw) * 0.5f0, 0.0f0), ry, lbl, val_fs, vcol)
+        else
+            r64 = clamp(round(Float64(n.aux)), Float64(typemin(Int32)), Float64(typemax(Int32)))
+            iv = unsafe_trunc(Int32, r64)
+            iv_w = measure_int_width(atlas, iv, val_fs)
+            draw_sdf_int!(list, atlas, r.x + max((r.w - iv_w) * 0.5f0, 0.0f0), ry, iv, val_fs, vcol)
+        end
+    else
+        fw = measure_fixed2_width(atlas, n.aux, val_fs)
+        draw_sdf_fixed2!(list, atlas, r.x + max((r.w - fw) * 0.5f0, 0.0f0), ry, n.aux, val_fs, vcol)
+    end
+    track_top, track_bot = _vslider_track_bounds(r, n.font_size, has_lbl)
+    track_len = max(track_bot - track_top, 1.0f0)
+    cx = r.x + r.w * 0.5f0
+    draw!(list, RoundedRect(cx - 3.0f0, track_top, 6.0f0, track_len, 3.0f0), Fill(_dim_disabled(theme.surface_alt, dis)))
+    fill_h = min(max(track_len * frac, 6.0f0), track_len)
+    draw!(list, RoundedRect(cx - 3.0f0, track_bot - fill_h, 6.0f0, fill_h, 3.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_v!(list, cx + 6.0f0, cx + 10.0f0, track_top, track_bot, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
+    ky = track_bot - track_len * frac
+    kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
+    kr = n.radius > 0.0f0 ? n.radius : ((hov || foc) ? 8.0f0 : 7.0f0)
+    sbdr = color_a(n.color_border) > 0x00 ? n.color_border : (foc ? theme.border_focus : theme.accent)
+    draw!(list, Circle(cx, ky, kr), Fill(kcol))
+    draw!(list, Circle(cx, ky, kr), Stroke(_dim_disabled(sbdr, dis), 2.0f0))
+    return nothing
+end
+
 function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+    if (n.flags & NODE_FLAG_VERTICAL) != 0x00
+        return _emit_slider_vertical!(list, n, label, atlas, theme)
+    end
     r = n.rect
     dis = _node_disabled(n)
     hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
@@ -1845,6 +1969,9 @@ function _emit_slider!(list::DrawList, n::LayoutNode, label::String, atlas::SDFF
     draw!(list, track, Fill(_dim_disabled(theme.surface_alt, dis)))
     fill_w = max(r.w * frac, 6.0f0)
     draw!(list, RoundedRect(r.x, track_y, fill_w, 6.0f0, 3.0f0), Fill(_dim_disabled(theme.accent, dis)))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_h!(list, r.x, r.w, track_y + 7.0f0, track_y + 11.0f0, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
     kx = r.x + r.w * frac
     ky = track_y + 3.0f0
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
@@ -2009,14 +2136,22 @@ function _emit_split_divider!(list::DrawList, n::LayoutNode, theme::Theme)::Noth
     return nothing
 end
 
-function _emit_icon_button!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_icon_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme, ni::Int32 = Int32(0))::Nothing
     r = n.rect
     (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
     dis = _node_disabled(n)
     foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(n.color_bg, dis)))
-    bcol = foc ? theme.border_focus : n.color_border
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), foc ? 2.0f0 : 1.0f0))
+    slot = _button_group_slot(buf, n, ni)
+    if slot == 0x00
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(n.color_bg, dis)))
+        bcol = foc ? theme.border_focus : n.color_border
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), foc ? 2.0f0 : 1.0f0))
+    else
+        _emit_grouped_fill!(list, buf, r, n.radius, _dim_disabled(n.color_bg, dis), slot)
+        if foc
+            _emit_grouped_stroke!(list, buf, r, n.radius, _dim_disabled(theme.border_focus, dis), 2.0f0, slot)
+        end
+    end
     has_icon = n.tb_idx > Int32(0)
     isz = has_icon ? clamp(n.font_size, 10.0f0, min(r.w, r.h) - 6.0f0) : 0.0f0
     has_lbl = ncodeunits(lbl) > 0
@@ -2245,6 +2380,9 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     x_hi = tx0 + tw * t1
     fill_col = dis ? _dim_disabled(theme.accent, true) : (color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.accent_hover : theme.accent))
     draw!(list, RoundedRect(x_lo, ty - 3.0f0, max(x_hi - x_lo, 2.0f0), 6.0f0, 3.0f0), Fill(fill_col))
+    if n.tb_idx >= Int32(2)
+        _emit_slider_ticks_h!(list, tx0, tw, ty + 5.0f0, ty + 9.0f0, n.tb_idx, _dim_disabled(theme.border, dis))
+    end
     kcol = _dim_disabled(_contrast_on(theme.accent, theme.text), dis)
     kr = n.radius > 0.0f0 ? n.radius : 7.0f0
     draw!(list, Circle(x_lo, ty, kr), Fill(kcol))
@@ -2254,7 +2392,7 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     return nothing
 end
 
-function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme, ni::Int32 = Int32(0))::Nothing
     k = n.kind
     if k == NODE_IMAGE
         idx = Int(n.tb_idx)
@@ -2265,7 +2403,7 @@ function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas
     elseif k == NODE_ICON
         draw_icon!(list, IconKind(UInt8(n.tb_idx)), n.rect.x, n.rect.y, min(n.rect.w, n.rect.h), n.color_text)
     elseif k == NODE_ICON_BUTTON
-        _emit_icon_button!(list, n, _node_str(buf, n.text_idx), atlas, theme)
+        _emit_icon_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, ni)
     elseif k == NODE_SPINBOX
         _emit_spinbox!(list, n, buf, atlas, theme)
     elseif k == NODE_GAUGE
@@ -2337,7 +2475,7 @@ end
 end
 
 function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme,
-                     tokens::ThemeTokens = theme_tokens(theme))::Nothing
+                     tokens::ThemeTokens = theme_tokens(theme), ni::Int32 = Int32(0))::Nothing
     k = n.kind
     if k == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme)
@@ -2372,7 +2510,9 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
                            n.font_size, lcol; mono = is_mono, bold = is_bold)
         end
     elseif k == NODE_BUTTON
-        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens)
+        _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens, ni)
+    elseif k == NODE_CHIP
+        _emit_chip!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens, ni)
     elseif k == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_PROGRESS
@@ -2399,7 +2539,7 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
             _emit_plot!(list, buf, atlas, theme, n.rect, (@inbounds buf.plot_reqs[idx]))
         end
     else
-        _emit_ext_node!(list, n, buf, atlas, theme)
+        _emit_ext_node!(list, n, buf, atlas, theme, ni)
     end
     return nothing
 end
@@ -2411,7 +2551,7 @@ end
     return h == UInt32(0) ? UInt32(1) : h
 end
 
-@inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext)::Nothing
+@inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext, ni::Int32 = Int32(0))::Nothing
     if n.kind == NODE_SCROLL
         n.id.raw != UInt64(0) && state_update_content_h!(ui.store, n.id, n.value, ui.frame_index)
         rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
@@ -2446,12 +2586,14 @@ end
     elseif n.kind == NODE_GLASS_PANEL
         _emit_glass_panel!(list, buf, n, ui.theme)
         (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)
+    elseif n.kind == NODE_CARD
+        _emit_card!(list, buf, n, ui.theme, ui.tokens)
     elseif _needs_rect_clip(n.kind)
         _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
     else
-        _emit_node!(list, n, buf, ui.atlas, ui.theme, ui.tokens)
+        _emit_node!(list, n, buf, ui.atlas, ui.theme, ui.tokens, ni)
     end
     return nothing
 end
@@ -2471,6 +2613,8 @@ end
         didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_drag_overlay!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme)
     elseif n.kind == NODE_SPLIT
         _emit_split_divider!(list, n, ui.theme)
+    elseif n.kind == NODE_BUTTON_GROUP
+        _emit_button_group_exit!(list, buf, n, ui.theme)
     end
     return nothing
 end
@@ -2506,7 +2650,7 @@ function emit_layout!(list::DrawList, ui::UIContext)::Nothing
             if n.id.raw != UInt64(0)
                 state_update_rect!(ui.store, n.id, n.rect, ui.frame_index)
             end
-            _emit_node_enter!(list, n, buf, ui)
+            _emit_node_enter!(list, n, buf, ui, ni)
             cstack[depth] = n.first_child
         elseif ch > Int32(0)
             cstack[depth] = nodes[ch].next_sibling
@@ -2520,6 +2664,228 @@ function emit_layout!(list::DrawList, ui::UIContext)::Nothing
         else
             _emit_node_exit!(list, n, buf, ui)
             depth -= 1
+        end
+    end
+    return nothing
+end
+
+
+# ---------------------------------------------------------------------------
+# P3-B: Chips, Connected Button Groups & Cards
+# ---------------------------------------------------------------------------
+
+@inline function _button_group_slot(buf::LayoutBuffer, n::LayoutNode, ni::Int32)::UInt8
+    (ni <= Int32(0) || n.parent <= Int32(0)) && return 0x00
+    p = @inbounds buf.nodes[n.parent]
+    (p.kind != NODE_BUTTON_GROUP || p.gap > 0.0f0) && return 0x00
+    has_prev = false
+    has_next = false
+    seen_self = false
+    c = p.first_child
+    @inbounds while c > Int32(0)
+        cn = buf.nodes[c]
+        if c == ni
+            seen_self = true
+        elseif !_node_hidden(cn)
+            if seen_self
+                has_next = true
+                break
+            else
+                has_prev = true
+            end
+        end
+        c = cn.next_sibling
+    end
+    (!seen_self || (!has_prev && !has_next)) && return 0x00
+    vert = (p.flags & NODE_FLAG_VERTICAL) != 0x00
+    if !vert
+        return !has_prev ? 0x01 : (!has_next ? 0x03 : 0x02)
+    else
+        return !has_prev ? 0x04 : (!has_next ? 0x06 : 0x05)
+    end
+end
+
+@inline function _emit_grouped_fill!(list::DrawList, buf::LayoutBuffer, r::Rect, rad::Float32,
+                                     fill::ColorRGBA, slot::UInt8)::Nothing
+    if slot == 0x02 || slot == 0x05
+        draw!(list, Rect(r.x, r.y, r.w, r.h), Fill(fill))
+        return nothing
+    end
+    _push_clip!(list, buf, r)
+    if slot == 0x01
+        draw!(list, RoundedRect(r.x, r.y, r.w + rad, r.h, rad), Fill(fill))
+    elseif slot == 0x03
+        draw!(list, RoundedRect(r.x - rad, r.y, r.w + rad, r.h, rad), Fill(fill))
+    elseif slot == 0x04
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h + rad, rad), Fill(fill))
+    else
+        draw!(list, RoundedRect(r.x, r.y - rad, r.w, r.h + rad, rad), Fill(fill))
+    end
+    _pop_clip!(list, buf)
+    return nothing
+end
+
+@inline function _emit_grouped_stroke!(list::DrawList, buf::LayoutBuffer, r::Rect, rad::Float32,
+                                       col::ColorRGBA, bw::Float32, slot::UInt8)::Nothing
+    if slot == 0x02 || slot == 0x05
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 0.0f0), Stroke(col, bw))
+        return nothing
+    end
+    _push_clip!(list, buf, r)
+    if slot == 0x01
+        draw!(list, RoundedRect(r.x, r.y, r.w + rad, r.h, rad), Stroke(col, bw))
+    elseif slot == 0x03
+        draw!(list, RoundedRect(r.x - rad, r.y, r.w + rad, r.h, rad), Stroke(col, bw))
+    elseif slot == 0x04
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h + rad, rad), Stroke(col, bw))
+    else
+        draw!(list, RoundedRect(r.x, r.y - rad, r.w, r.h + rad, rad), Stroke(col, bw))
+    end
+    _pop_clip!(list, buf)
+    return nothing
+end
+
+function _emit_button_group_exit!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, theme::Theme)::Nothing
+    n.gap > 0.0f0 && return nothing
+    vert = (n.flags & NODE_FLAG_VERTICAL) != 0x00
+    dis = _node_disabled(n)
+    div_col = _dim_disabled(theme.border, dis)
+    vis_cnt = 0
+    min_x = 0.0f0
+    min_y = 0.0f0
+    max_x = 0.0f0
+    max_y = 0.0f0
+    outer_rad = theme.radius_sm
+    c = n.first_child
+    @inbounds while c > Int32(0)
+        cn = buf.nodes[c]
+        if !_node_hidden(cn) && cn.rect.w > 0.0f0 && cn.rect.h > 0.0f0
+            cr = cn.rect
+            if vis_cnt == 0
+                min_x = cr.x
+                min_y = cr.y
+                max_x = cr.x + cr.w
+                max_y = cr.y + cr.h
+                outer_rad = cn.radius
+            else
+                cr.x < min_x && (min_x = cr.x)
+                cr.y < min_y && (min_y = cr.y)
+                (cr.x + cr.w) > max_x && (max_x = cr.x + cr.w)
+                (cr.y + cr.h) > max_y && (max_y = cr.y + cr.h)
+                if !vert
+                    draw!(list, Line(cr.x, cr.y + 1.0f0, cr.x, cr.y + cr.h - 1.0f0), Stroke(div_col, 1.0f0))
+                else
+                    draw!(list, Line(cr.x + 1.0f0, cr.y, cr.x + cr.w - 1.0f0, cr.y), Stroke(div_col, 1.0f0))
+                end
+            end
+            vis_cnt += 1
+        end
+        c = cn.next_sibling
+    end
+    if vis_cnt >= 2 && max_x > min_x && max_y > min_y
+        draw!(list, RoundedRect(min_x, min_y, max_x - min_x, max_y - min_y, outer_rad), Stroke(div_col, 1.2f0))
+    end
+    return nothing
+end
+
+function _emit_chip!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::String,
+                     atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens,
+                     ni::Int32 = Int32(0))::Nothing
+    r = n.rect
+    (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
+    dis = _node_disabled(n)
+    hov = !dis && (n.flags & NODE_FLAG_HOVERED) != 0x00
+    foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0x00
+    closable = (n.flags & NODE_FLAG_OPEN) != 0x00
+    close_hov = !dis && (n.flags & NODE_FLAG_HAS_BORDER) != 0x00
+    rad = min(r.w, r.h) * 0.5f0
+    slot = _button_group_slot(buf, n, ni)
+    if slot == 0x00
+        rr = RoundedRect(r.x, r.y, r.w, r.h, rad)
+        draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
+        bcol = foc ? theme.border_focus : (hov ? with_alpha(n.color_border, 0xff) : n.color_border)
+        bw = foc ? tokens.focus_ring_width : (hov ? 1.5f0 : 1.0f0)
+        if color_a(bcol) > 0x00
+            draw!(list, rr, Stroke(_dim_disabled(bcol, dis), bw))
+        end
+    else
+        _emit_grouped_fill!(list, buf, r, rad, _dim_disabled(n.color_bg, dis), slot)
+        if foc
+            _emit_grouped_stroke!(list, buf, r, rad, _dim_disabled(theme.border_focus, dis), tokens.focus_ring_width, slot)
+        end
+    end
+
+    pad_x = n.aux
+    close_sz = n.value
+    close_reserve = closable ? (close_sz + 6.0f0) : 0.0f0
+    fs = n.font_size
+    has_icon = n.tb_idx > Int32(0)
+    isz = has_icon ? clamp(fs * 0.85f0, 10.0f0, min(18.0f0, max(r.h - 6.0f0, 10.0f0))) : 0.0f0
+    igap = has_icon ? 5.0f0 : 0.0f0
+    icon_reserve = isz + igap
+
+    content_x = r.x + pad_x
+    content_w = max(r.w - pad_x * 2.0f0 - close_reserve, 0.0f0)
+    tw = measure_text_width(atlas, lbl, fs)
+    group_w = icon_reserve + tw
+    ta_h = _unpack_text_align_h(n.text_align)
+    ta_v = _unpack_text_align_v(n.text_align)
+    gx = _text_align_x(content_x, content_w, min(group_w, content_w), ta_h)
+    ty = _text_align_y(r.y, r.h, fs * 1.15f0, ta_v)
+    tcol = _dim_disabled(n.color_text, dis)
+
+    if has_icon
+        iy = _text_align_y(r.y, r.h, isz, ta_v)
+        draw_icon!(list, IconKind(UInt8(n.tb_idx)), gx, iy, isz, tcol)
+    end
+    tx = gx + icon_reserve
+    avail_tw = max(content_x + content_w - tx, 0.0f0)
+    if tw > avail_tw
+        draw_sdf_text_ellipsis!(list, atlas, tx, ty, lbl, fs, tcol, avail_tw)
+    else
+        draw_sdf_text!(list, atlas, tx, ty, lbl, fs, tcol)
+    end
+
+    if closable
+        cx = r.x + r.w - pad_x - close_sz
+        cy = r.y + (r.h - close_sz) * 0.5f0
+        if close_hov
+            draw!(list, Circle(cx + close_sz * 0.5f0, cy + close_sz * 0.5f0, close_sz * 0.65f0),
+                  Fill(_dim_disabled(with_alpha(n.color_text, 0x28), dis)))
+        end
+        draw_icon!(list, ICON_CLOSE, cx, cy, close_sz, tcol)
+    end
+    return nothing
+end
+
+function _emit_card!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, theme::Theme, tokens::ThemeTokens)::Nothing
+    r = n.rect
+    (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
+    dis = _node_disabled(n)
+    v = ControlVariant(unsafe_trunc(UInt8, n.value) & 0x0f)
+    elev = ElevationLevel(unsafe_trunc(UInt8, n.aux) & 0x03)
+    if v == VARIANT_GLASS
+        idx = Int(n.tb_idx)
+        style = (idx >= 1 && idx <= Int(buf.glass_count) && idx <= length(buf.glass_styles)) ?
+                (@inbounds buf.glass_styles[idx]) : glass_style(theme)
+        draw_glass!(list, r, style)
+    elseif v == VARIANT_OUTLINE
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius),
+              Stroke(_dim_disabled(n.color_border, dis), theme.border_width))
+    else
+        if elev != ELEV_NONE
+            scol, sblur, sdy = elevation_shadow(tokens, elev)
+            if sblur > 0.0f0 && color_a(scol) > 0x00
+                draw!(list, DropShadow(r.x, r.y, r.w, r.h, n.radius, sblur, 0.0f0, 0.0f0, sdy, true),
+                      Fill(_dim_disabled(scol, dis)))
+            end
+        end
+        rr = RoundedRect(r.x, r.y, r.w, r.h, n.radius)
+        if color_a(n.color_bg) > 0x00
+            draw!(list, rr, Fill(_dim_disabled(n.color_bg, dis)))
+        end
+        if color_a(n.color_border) > 0x00
+            draw!(list, rr, Stroke(_dim_disabled(n.color_border, dis), theme.border_width))
         end
     end
     return nothing

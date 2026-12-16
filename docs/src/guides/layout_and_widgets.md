@@ -70,6 +70,9 @@ ui_button!(ui, widget_id("gw_btn"), "Primary Action")
 ui_checkbox!(ui, widget_id("gw_chk"), "Enable Interlock", true)
 ui_toggle!(ui, widget_id("gw_tog"), "Auto-Zero", true)
 ui_slider!(ui, widget_id("gw_sld"), "Gain", 0.68f0, 0.0f0, 1.0f0; width = 260.0f0)
+# Optional step snapping, tick marks, and vertical orientation:
+ui_slider!(ui, widget_id("gw_sld_step"), "Trim", 50.0f0, 0.0f0, 100.0f0; step = 10.0f0, ticks = Int32(11), vertical = true)
+ui_range_slider!(ui, widget_id("gw_rng"), 20.0f0, 80.0f0, 0.0f0, 100.0f0; label = "Band", step = 10.0f0, ticks = Int32(11))
 ui_text_input!(ui, widget_id("gw_txt"), tb; width = 260.0f0)
 ui_dropdown!(ui, widget_id("gw_dd"), Int32(2), ["Linear", "Log10", "Normalized"]; width = 220.0f0)
 ui_segmented!(ui, widget_id("gw_seg"), ["OFF", "IDLE", "RUN", "AUTO"], Int32(3))
@@ -154,11 +157,34 @@ url = ui_markdown!(ui, widget_id("md"), "## Notes\n- **Bold**, `code`, [Docs](ht
 
 ```julia
 begin_menu_bar!(ui)
-    begin_menu!(ui, widget_id("gm_f"), "File") && end_menu!(ui)
-    begin_menu!(ui, widget_id("gm_v"), "View") && end_menu!(ui)
+    if begin_menu!(ui, widget_id("gm_f"), "File")
+        ui_menu_item!(ui, widget_id("gm_open"), "Open"; icon = ICON_FOLDER, shortcut = "Ctrl+O")
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("gm_recent"), "Recent"; icon = ICON_FILE)
+            ui_menu_item!(ui, widget_id("gm_r1"), "session_01.ini")
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("gm_rclr"), "Clear Recent"; disabled = true)
+            end_submenu!(ui)
+        end
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id("gm_v"), "View")
+        ui_menu_item!(ui, widget_id("gm_grid"), "Show Grid"; checkable = true, checked = show_grid) && (show_grid = !show_grid)
+        end_menu!(ui)
+    end
     begin_menu!(ui, widget_id("gm_h"), "Help") && end_menu!(ui)
 end_menu_bar!(ui)
+```
 
+### Nested Submenus, Separators, and Rich Menu Items
+
+[`begin_submenu!`](@ref) and [`end_submenu!`](@ref) work inside both [`begin_menu!`](@ref) and [`begin_context_menu!`](@ref) up to 4 nested submenu levels (`0 B/frame`); deeper nesting degrades safely as a disabled row. Child popups render at `Z_POPUP` in parent-to-child order, flip left when they would cross the right viewport edge, and clamp vertically.
+
+- **Hover & dwell:** Hovering a submenu row opens it after a short dwell (`0.12 s`), and clicking opens it immediately. Moving diagonally across a sibling row into the open child rect keeps the child open; leaving the chain for the dwell closes it. Clicking outside closes the chain, and `KEY_ESCAPE` closes one level at a time.
+- **Keyboard traversal:** `KEY_RIGHT` on a focused submenu row opens it and focuses its first enabled item; `KEY_LEFT` closes the child and returns focus to its parent row; `KEY_UP` and `KEY_DOWN` skip [`ui_menu_separator!`](@ref) and `disabled = true` items.
+- **Rich items & column reservation:** `ui_menu_item!` accepts `icon`, `checkable`, `checked`, and `disabled` (the caller owns the `Bool` and toggles it when `ui_menu_item!` returns `true`). Leading check and icon columns are reserved only on items that set `checkable = true` or `icon != ICON_NONE`, keeping plain and shortcut-only menus byte-identical.
+
+```julia
 if begin_section!(ui, widget_id("gm_sec1"), "Vacuum Chamber Parameters"; default_open = true)
     ui_label!(ui, "Base Pressure: 1.4e-7 Torr"; mono = true)
     end_section!(ui)

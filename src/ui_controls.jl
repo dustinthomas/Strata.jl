@@ -286,6 +286,7 @@ function _spinbox_handle_keys!(st::SpinBoxState, ui::UIContext, out_val::Float64
                                min_v::Float64, max_v::Float64, step::Float64,
                                scientific::Bool, live::Bool, hov::Bool)::Tuple{Float64, Bool}
     st.tb.blink_t += ui.dt
+    ui.overlays.menu_keys_captured && return (out_val, false)
     committed = false
     k = ui.input.last_key
     if ui.input.wheel_y != 0.0f0 && hov

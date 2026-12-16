@@ -27,6 +27,14 @@ mutable struct ThemePlaygroundState
     preview_dd_opts::Vector{String}
     preview_tab_opts::Vector{String}
     cr_labels::Vector{String}
+    # P3-B demo state (preallocated, 0 B/frame)
+    chip_labels::Vector{String}
+    chip_selected::Vector{Bool}
+    chip_visible::Vector{Bool}
+    bgrp_h_active::Int32
+    bgrp_v_active::Int32
+    bgrp_h_labels::Vector{String}
+    bgrp_v_labels::Vector{String}
 end
 
 function ThemePlaygroundState()
@@ -44,7 +52,13 @@ function ThemePlaygroundState()
         ["Alpha", "Beta", "Gamma"],
         ["Option 1", "Option 2", "Option 3"],
         ["Preview A", "Preview B"],
-        cr_labels
+        cr_labels,
+        ["Julia", "Zero-Alloc", "OpenGL", "Trim-Safe"],
+        [true, false, true, false],
+        [true, true, true, true],
+        Int32(1), Int32(1),
+        ["Left", "Center", "Right"],
+        ["Top", "Mid", "Bot"]
     )
 end
 
@@ -59,6 +73,7 @@ mutable struct GalleryAppState
     chk_val::Bool
     tog_val::Bool
     slider_val::Float32
+    vslider_val::Float32
     range_lo::Float32
     range_hi::Float32
     knob_gain::Float32
@@ -100,6 +115,7 @@ mutable struct GalleryAppState
     dd_opts::Vector{String}
     cb_opts::Vector{String}
     playground::ThemePlaygroundState
+    headless_menu_smoke::Bool
 end
 
 function GalleryAppState()
@@ -163,7 +179,7 @@ end"""
 
     return GalleryAppState(
         Int32(1), 1.0f0, false, Int32(1), Int32(2), Int32(2), true,
-        true, true, 0.62f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
+        true, true, 0.62f0, 50.0f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
         SpinBoxState(25.0; scientific = false), 25.0,
         Int32(1), ComboBoxState(), Int32(2), false, false, false,
         DateValue(Int32(2026), Int32(11), Int32(26)),
@@ -186,6 +202,7 @@ end"""
         ["Turbo Pump", "Roughing Pump", "Ion Gauge", "RGA Head"],
         ["Dark Cobalt", "Light Slate", "Compact Density", "High Contrast AAA", "Solarized"],
         ThemePlaygroundState(),
+        false,
     )
 end
 
@@ -232,13 +249,28 @@ function _gallery_menu_bar!(app::GalleryAppState, ui::UIContext, metrics::AppMet
             app.status_msg = ok ? "Exported Plot PNG to temp dir" : "Plot PNG export failed"
             push_toast!(app.toasts, app.status_msg; severity = ok ? TOAST_SUCCESS : TOAST_ERROR)
         end
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("gal_sub_recent"), "Recent"; icon = ICON_FOLDER)
+            if ui_menu_item!(ui, widget_id("gal_rec_1"), "gallery_dark.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_dark.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            if ui_menu_item!(ui, widget_id("gal_rec_2"), "gallery_starship.ini"; icon = ICON_FILE)
+                app.status_msg = "Selected gallery_starship.ini"
+                push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+            end
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("gal_rec_clr"), "Clear Recent"; icon = ICON_TRASH, disabled = true)
+            end_submenu!(ui)
+        end
         end_menu!(ui)
     end
     if begin_menu!(ui, widget_id("gal_m_view"), "Theme")
-        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark") && (app.theme_idx = Int32(1))
-        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light") && (app.theme_idx = Int32(2))
-        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact") && (app.theme_idx = Int32(3))
-        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast") && (app.theme_idx = Int32(4))
+        ui_menu_item!(ui, widget_id("gal_mi_dark"), "Dark"; checkable = true, checked = (app.theme_idx == Int32(1))) && (app.theme_idx = Int32(1))
+        ui_menu_item!(ui, widget_id("gal_mi_light"), "Light"; checkable = true, checked = (app.theme_idx == Int32(2))) && (app.theme_idx = Int32(2))
+        ui_menu_item!(ui, widget_id("gal_mi_comp"), "Compact"; checkable = true, checked = (app.theme_idx == Int32(3))) && (app.theme_idx = Int32(3))
+        ui_menu_item!(ui, widget_id("gal_mi_hc"), "High Contrast"; checkable = true, checked = (app.theme_idx == Int32(4))) && (app.theme_idx = Int32(4))
+        ui_menu_separator!(ui)
         ui_menu_item!(ui, widget_id("gal_mi_rstz"), "Reset Zoom (100%)") && (app.ui_scale = 1.0f0)
         end_menu!(ui)
     end
@@ -314,8 +346,13 @@ function _gallery_tab_controls!(app::GalleryAppState, ui::UIContext)::Nothing
 
     begin_panel!(ui, "Knobs, Range Slider, Badges & Popover"; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
     begin_disabled!(ui, app.locked)
-    app.slider_val = ui_slider!(ui, widget_id("gal_sld"), "Scalar Gain", app.slider_val, 0.0f0, 1.0f0)
-    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("gal_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Dual-Thumb Band [0..100]")
+    begin_hstack!(ui; gap = 12.0f0, align = ALIGN_START)
+    begin_vstack!(ui; gap = 8.0f0, weight = 1.0f0)
+    app.slider_val = ui_slider!(ui, widget_id("gal_sld"), "Scalar Gain", app.slider_val, 0.0f0, 1.0f0; step = 0.1f0, ticks = Int32(11))
+    app.range_lo, app.range_hi = ui_range_slider!(ui, widget_id("gal_rng"), app.range_lo, app.range_hi, 0.0f0, 100.0f0; label = "Dual-Thumb Band [0..100]", step = 10.0f0, ticks = Int32(11))
+    end_container!(ui)
+    app.vslider_val = ui_slider!(ui, widget_id("gal_vsld"), "Trim", app.vslider_val, 0.0f0, 100.0f0; height = 120.0f0, is_int = true, step = 10.0f0, ticks = Int32(11), vertical = true)
+    end_container!(ui)
     begin_hstack!(ui; gap = 22.0f0, height = 108.0f0)
     app.knob_gain = ui_knob!(ui, widget_id("gal_k1"), app.knob_gain, 0.0f0, 100.0f0; label = "Gain", units = "%", size = 64.0f0, color = th.accent)
     app.knob_freq = ui_knob!(ui, widget_id("gal_k2"), app.knob_freq, 10.0f0, 200.0f0; label = "Frequency", units = "Hz", size = 64.0f0, color = th.accent_alt)
@@ -641,6 +678,65 @@ function _gallery_tab_playground!(app::GalleryAppState, ui::UIContext)::Nothing
     ui_badge!(ui, "Danger"; variant = VARIANT_DESTRUCTIVE)
     end_container!(ui)
 
+    # P3-B: Chips, Button Groups & Cards
+    ui_separator!(ui; label = "Chips, Button Groups & Cards")
+    begin_wrap!(ui; gap = 6.0f0, row_gap = 6.0f0)
+    any_closed = false
+    for ci in 1:4
+        if @inbounds pg.chip_visible[ci]
+            ic = ci == 1 ? ICON_CODE : (ci == 2 ? ICON_GAUGE : ICON_NONE)
+            clk, cls = ui_chip!(ui, widget_id("gal_pg_chip", widget_id(Int32(ci))),
+                                (@inbounds pg.chip_labels[ci]);
+                                selected = (@inbounds pg.chip_selected[ci]),
+                                closable = (ci > 1), icon = ic)
+            clk && (@inbounds pg.chip_selected[ci] = !pg.chip_selected[ci])
+            cls && (@inbounds pg.chip_visible[ci] = false)
+        else
+            any_closed = true
+        end
+    end
+    if any_closed && ui_button!(ui, widget_id("gal_pg_chip_rst"), "Reset Chips"; variant = VARIANT_GHOST, size = SIZE_XS)
+        for ci in 1:4
+            @inbounds pg.chip_visible[ci] = true
+        end
+    end
+    end_wrap!(ui)
+
+    begin_hstack!(ui; gap = 14.0f0, align = ALIGN_START)
+    begin_button_group!(ui; id = widget_id("gal_pg_bgrp_h"))
+    for bi in 1:3
+        v = pg.bgrp_h_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("gal_pg_bgh", widget_id(Int32(bi))), (@inbounds pg.bgrp_h_labels[bi]); variant = v, size = SIZE_SM)
+            pg.bgrp_h_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+
+    begin_button_group!(ui; vertical = true, id = widget_id("gal_pg_bgrp_v"))
+    for bi in 1:3
+        v = pg.bgrp_v_active == Int32(bi) ? VARIANT_PRIMARY : VARIANT_SECONDARY
+        if ui_button!(ui, widget_id("gal_pg_bgv", widget_id(Int32(bi))), (@inbounds pg.bgrp_v_labels[bi]); variant = v, size = SIZE_XS)
+            pg.bgrp_v_active = Int32(bi)
+        end
+    end
+    end_button_group!(ui)
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 12.0f0)
+    begin_card!(ui; elevation = _gal_pg_elevation(pg.shadow_idx), variant = VARIANT_SECONDARY, weight = 1.0f0, id = widget_id("gal_pg_card_elev"))
+    ui_label!(ui, "Elevated Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "radius_lg + DropShadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; variant = VARIANT_OUTLINE, weight = 1.0f0, id = widget_id("gal_pg_card_out"))
+    ui_label!(ui, "Outline Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Border only, no shadow"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    begin_card!(ui; elevation = _gal_pg_elevation(pg.shadow_idx), variant = VARIANT_GLASS, weight = 1.0f0, id = widget_id("gal_pg_card_glass"))
+    ui_label!(ui, "Glass Card"; size_px = preview_th.font_md, color = preview_th.text, bold = true)
+    ui_label!(ui, "Backdrop blur surface"; size_px = preview_th.font_sm, color = preview_th.text_muted)
+    end_card!(ui)
+    end_container!(ui)
+
     end_scroll!(ui)
     end_container!(ui)
     pop_style!(ui)
@@ -698,11 +794,31 @@ function _gallery_overlays!(app::GalleryAppState, ui::UIContext)::Nothing
     return nothing
 end
 
+function _gallery_apply_headless_menu_smoke!(app::GalleryAppState, ui::UIContext, metrics::AppMetrics)::Nothing
+    app.headless_menu_smoke || return nothing
+    q = ui.overlays
+    ch = q.bar_chain
+    fc = metrics.frame_count
+    if fc < Int64(6)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_file"))
+        @inbounds ch.open_sub_ids[1] = Strata._scoped_id(ui, widget_id("gal_sub_recent"))
+        ch.sub_opened_by_kb = true
+    elseif fc < Int64(12)
+        q.menu_bar_open_id = Strata._scoped_id(ui, widget_id("gal_m_view"))
+        Strata._menu_clear_submenus!(ch)
+    elseif fc == Int64(12)
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        Strata._menu_clear_submenus!(ch)
+    end
+    return nothing
+end
+
 function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    _gallery_apply_headless_menu_smoke!(app, ui, metrics)
 
     begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
     _gallery_menu_bar!(app, ui, metrics)
