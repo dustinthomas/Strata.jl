@@ -273,6 +273,11 @@
         assert_zero_dynamic_dispatch(Strata._srgb_relative_luminance, (ColorRGBA,))
         assert_zero_dynamic_dispatch(elevation_shadow, (ThemeTokens, ElevationLevel))
         assert_zero_dynamic_dispatch(with_tokens, (ThemeTokens,))
+        assert_zero_dynamic_dispatch(ui_chip!, (UIContext, WidgetID, String))
+        assert_zero_dynamic_dispatch(begin_button_group!, (UIContext,))
+        assert_zero_dynamic_dispatch(end_button_group!, (UIContext,))
+        assert_zero_dynamic_dispatch(begin_card!, (UIContext,))
+        assert_zero_dynamic_dispatch(end_card!, (UIContext,))
     end
 
     @testset "begin_frame! dt sanitization (#15)" begin

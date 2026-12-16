@@ -646,6 +646,12 @@ end
             @test Int(ui_g.style_depth) == 0
             @test ui_g.theme == dark_theme()
             @test widget_rect(ui_g, widget_id("gal_pg_elev_card")).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_chip", widget_id(Int32(1)))).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_bgrp_h")).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_bgrp_v")).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_card_elev")).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_card_out")).w > 0.0f0
+            @test widget_rect(ui_g, widget_id("gal_pg_card_glass")).w > 0.0f0
             @test (@allocated _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280.0f0, 800.0f0, metrics_g)) == 0
         end
     end

@@ -1933,3 +1933,120 @@ function ui_breadcrumbs!(ui::UIContext, id::WidgetID, parts::Vector{String}; hei
     pop_id!(ui)
     return clicked
 end
+
+
+# ---------------------------------------------------------------------------
+# P3-B: Interactive & Closable Pill Chip
+# ---------------------------------------------------------------------------
+
+@inline function _resolve_chip_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
+    # returns (height, font_size, pad_x, close_sz)
+    if sz == SIZE_XS
+        return (22.0f0, max(th.font_sm - 2.0f0, 11.0f0), 8.0f0, 10.0f0)
+    elseif sz == SIZE_SM
+        return (26.0f0, th.font_sm, 10.0f0, 11.0f0)
+    elseif sz == SIZE_LG
+        return (38.0f0, th.font_lg * 0.8f0, 14.0f0, 14.0f0)
+    end
+    return (32.0f0, th.font_md, 12.0f0, 13.0f0)
+end
+
+@inline function _resolve_chip_colors(th::Theme, tk::ThemeTokens, v::ControlVariant,
+                                      selected::Bool)::Tuple{ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA, ColorRGBA}
+    if selected
+        if v == VARIANT_DESTRUCTIVE
+            return (th.danger, tk.danger_hover, tk.danger_active, th.danger, tk.on_danger)
+        elseif v == VARIANT_PRIMARY
+            return (th.accent, th.accent_hover, th.accent_active, th.border_focus, tk.on_accent)
+        end
+        return (tk.accent_subtle, with_alpha(th.accent, 0x48), with_alpha(th.accent, 0x64), th.accent, th.accent_hover)
+    end
+    return _resolve_button_colors(th, tk, v)
+end
+
+@inline function _chip_close_rect(r::Rect, close_sz::Float32, pad_x::Float32)::Rect
+    hit_w = close_sz + pad_x + 3.0f0
+    cx = max(r.x, r.x + r.w - hit_w)
+    return Rect(cx, r.y, max(r.x + r.w - cx, 0.0f0), r.h)
+end
+
+"""
+    ui_chip!(ui::UIContext, id::WidgetID, label::String; selected = false, closable = false, variant = VARIANT_SECONDARY, size = SIZE_SM, icon = ICON_NONE, text_align = TEXT_CENTER) -> Tuple{Bool, Bool}
+
+Emit an interactive pill-shaped chip returning `(clicked, closed)` (`0 B/frame`).
+
+When `closable = true`, draws a trailing close (`×`) button with its own hit rect: clicking
+the close icon returns `(false, true)` without triggering `clicked`, and clicking the body
+returns `(true, false)`. Keyboard activation when focused: `Enter`/`Space` returns
+`(true, false)`, and `Delete`/`Backspace` on a closable chip returns `(false, true)`.
+`ui_chip!` never returns `(true, true)`: if a click action and a close action happen in
+the same frame, close wins and `(false, true)` is returned.
+"""
+function ui_chip!(ui::UIContext, id::WidgetID, label::String;
+                  selected::Bool = false,
+                  closable::Bool = false,
+                  variant::ControlVariant = VARIANT_SECONDARY,
+                  size::ControlSize = SIZE_SM,
+                  icon::IconKind = ICON_NONE,
+                  text_align::TextAlign = TEXT_CENTER)::Tuple{Bool, Bool}
+    sid = _scoped_id(ui, id)
+    _register_focusable!(ui, sid)
+    th = ui.theme
+    tk = ui.tokens
+    h, fs, pad_x, close_sz = _resolve_chip_metrics(th, size)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = _hit_visible(ui, prev, mp)
+    close_r = closable ? _chip_close_rect(prev, close_sz, pad_x) : Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    close_hov = closable && hov && _hit_visible(ui, close_r, mp)
+    body_hov = hov && !close_hov
+    clicked = false
+    closed = false
+    if hov
+        ui.hot_id = sid
+        ui_set_cursor!(ui, CURSOR_HAND)
+        if ui.input.mouse_clicked
+            ui.active_id = sid
+            ui.focus.focused_id = sid
+            ui.focus.clicked_any_focusable = true
+            if close_hov
+                closed = true
+            else
+                clicked = true
+            end
+        end
+    end
+    foc = ui.focus.focused_id == sid
+    if foc && _keys_allowed(ui)
+        lk = ui.input.last_key
+        if lk == KEY_RETURN || lk == KEY_SPACE
+            clicked = true
+        elseif closable && (lk == KEY_DELETE || lk == KEY_BACKSPACE)
+            closed = true
+        end
+    end
+    pressed = body_hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, tk.anim_speed)
+    moving && (ui.animating = true)
+
+    bg, bg_hov, bg_act, bdr, txt = _resolve_chip_colors(th, tk, variant, selected)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hov, ht), bg_act, at)
+    txt_eff = color_a(bg) >= 0x80 ? _contrast_on(bg, txt) : txt
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+            (pressed ? NODE_FLAG_PRESSED : 0x00) |
+            (foc ? NODE_FLAG_FOCUSED : 0x00) |
+            (selected ? NODE_FLAG_CHECKED : 0x00) |
+            (closable ? NODE_FLAG_OPEN : 0x00) |
+            (close_hov ? NODE_FLAG_HAS_BORDER : 0x00)
+
+    tidx = push_str!(ui.layout, label)
+    push_node!(ui.layout, _make_node(
+        NODE_CHIP; align = ALIGN_START, flags = flags, text_align = _pack_text_align(text_align),
+        id = sid, min_h = h, fixed_h = h,
+        text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = fs,
+        radius = h * 0.5f0, value = close_sz, aux = pad_x,
+        color_bg = fill, color_border = bdr, color_text = txt_eff
+    ))
+    clicked &= !closed
+    return (clicked, closed)
+end

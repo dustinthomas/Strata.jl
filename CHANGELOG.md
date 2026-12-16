@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Slider enhancements: `ui_slider!` adds `step` snapping, `ticks` mark rendering (`2..101`), and `vertical` orientation, and `ui_range_slider!` adds `step` snapping and `ticks` mark rendering (`0 B/frame`).
+- Interactive pill chips (`ui_chip!`) returning `(clicked, closed)` with selectable accent styling, optional leading icon, independent trailing close hit rect, and keyboard activation (`Enter`/`Space` to click, `Delete`/`Backspace` to close).
+- Connected button groups (`begin_button_group!` / `end_button_group!`) supporting horizontal and vertical layouts, collapsed inner corners with shared 1px dividers at `gap = 0`, and separate spacing at `gap > 0`.
+- Elevation card containers (`begin_card!` / `end_card!`) using `ThemeTokens.radius_lg`, `ElevationLevel` drop shadows (`ELEV_NONE` omits shadow), `VARIANT_OUTLINE` border-only mode, and `VARIANT_GLASS` frosted glass mode.
 
 ## [1.1.0] - 2026-12-15
 

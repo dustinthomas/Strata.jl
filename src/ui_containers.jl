@@ -1545,3 +1545,142 @@ Close the open [`begin_dock_space!`](@ref) container (`0 B` allocation).
     end_container!(ui)
     return nothing
 end
+
+
+# ---------------------------------------------------------------------------
+# P3-B: Connected Button Groups & Elevation Cards
+# ---------------------------------------------------------------------------
+
+"""
+    begin_button_group!(ui::UIContext; vertical = false, gap = 0.0f0, align = ALIGN_STRETCH, weight = 0.0f0, width = 0.0f0, height = 0.0f0, id = WIDGET_ID_NONE)
+
+Open a connected button group container (`0 B/frame`). When `gap == 0.0f0`, adjacent child
+buttons or chips collapse their inner corner radii, omit double borders, share a single 1px
+divider, and share an outer rounded border. When `gap > 0.0f0`, children render as separate
+controls with `gap` spacing. Must be closed with [`end_button_group!`](@ref).
+"""
+function begin_button_group!(ui::UIContext; vertical::Bool = false, gap::Float32 = 0.0f0,
+                             align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
+                             width::Float32 = 0.0f0, height::Float32 = 0.0f0,
+                             id::WidgetID = WIDGET_ID_NONE)::Nothing
+    g = (isfinite(gap) && gap > 0.0f0) ? gap : 0.0f0
+    flags = vertical ? NODE_FLAG_VERTICAL : 0x00
+    idx = push_node!(ui.layout, _make_node(
+        NODE_BUTTON_GROUP; align = align, flags = flags, gap = g,
+        id = _opt_scoped_id(ui, id), weight = weight, fixed_w = width, fixed_h = height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_button_group!(ui::UIContext)
+
+Close the matching [`begin_button_group!`](@ref) container (`0 B` allocation). Safe no-op if
+no button group is currently on top of the container stack.
+"""
+@inline function end_button_group!(ui::UIContext)::Nothing
+    if ui.layout.stack_depth > Int32(0)
+        pidx = @inbounds ui.layout.parent_stack[ui.layout.stack_depth]
+        if pidx > Int32(0) && (@inbounds ui.layout.nodes[pidx].kind) == NODE_BUTTON_GROUP
+            end_container!(ui)
+        end
+    end
+    return nothing
+end
+
+@inline function _resolve_card_colors(th::Theme, tk::ThemeTokens, v::ControlVariant,
+                                      elev::ElevationLevel)::Tuple{ColorRGBA, ColorRGBA}
+    if v == VARIANT_OUTLINE
+        return (ColorRGBA(0x00000000), th.border)
+    elseif v == VARIANT_GHOST
+        return (ColorRGBA(0x00000000), ColorRGBA(0x00000000))
+    elseif v == VARIANT_PRIMARY
+        return (elev == ELEV_NONE ? th.surface : tk.surface_elevated, th.accent)
+    elseif v == VARIANT_SUBTLE
+        return (tk.accent_subtle, with_alpha(th.accent, 0x60))
+    elseif v == VARIANT_DESTRUCTIVE
+        return (with_alpha(th.danger, 0x24), th.danger)
+    end
+    return (elev == ELEV_NONE ? th.surface : tk.surface_elevated, th.border)
+end
+
+"""
+    begin_card!(ui::UIContext; elevation = ELEV_SM, variant = VARIANT_SECONDARY, padding = Edges(ui.tokens.space_lg), gap = ui.tokens.space_md, align = ALIGN_STRETCH, width = 0.0f0, height = 0.0f0, weight = 0.0f0, id = WIDGET_ID_NONE)
+
+Open a vertical card surface container styled with [`ThemeTokens`](@ref) `radius_lg`,
+`surface`/`surface_elevated` fill, and [`ElevationLevel`](@ref) drop shadow (`0 B/frame`).
+`VARIANT_OUTLINE` draws border only with no shadow; `VARIANT_GLASS` renders a frosted glass
+card via [`draw_glass!`](@ref); `ELEV_NONE` omits the drop shadow. Must be closed with
+[`end_card!`](@ref).
+"""
+function begin_card!(ui::UIContext;
+                     elevation::ElevationLevel = ELEV_SM,
+                     variant::ControlVariant = VARIANT_SECONDARY,
+                     padding::Edges = Edges(ui.tokens.space_lg),
+                     gap::Float32 = ui.tokens.space_md,
+                     align::Align = ALIGN_STRETCH,
+                     width::Float32 = 0.0f0,
+                     height::Float32 = 0.0f0,
+                     weight::Float32 = 0.0f0,
+                     id::WidgetID = WIDGET_ID_NONE)::Nothing
+    th = ui.theme
+    tk = ui.tokens
+    rad = tk.radius_lg
+    gidx = Int32(0)
+    bg = ColorRGBA(0x00000000)
+    bdr = ColorRGBA(0x00000000)
+    if variant == VARIANT_GLASS
+        gs0 = glass_style(th)
+        scol, sblur, sdy = elevation_shadow(tk, elevation)
+        gs = GlassStyle(
+            tint = gs0.tint,
+            blur_radius = gs0.blur_radius,
+            saturation = gs0.saturation,
+            grain = gs0.grain,
+            radius = rad,
+            border_hi = gs0.border_hi,
+            border_lo = gs0.border_lo,
+            border_width = gs0.border_width,
+            shadow_color = elevation == ELEV_NONE ? ColorRGBA(0x00000000) : scol,
+            shadow_blur = elevation == ELEV_NONE ? 0.0f0 : sblur,
+            shadow_dx = 0.0f0,
+            shadow_dy = elevation == ELEV_NONE ? 0.0f0 : sdy,
+            shadow_spread = 0.0f0,
+            glow_color = gs0.glow_color,
+            glow_blur = gs0.glow_blur,
+            glow_spread = gs0.glow_spread,
+            fallback_alpha = gs0.fallback_alpha,
+            blur_quality = gs0.blur_quality,
+            reuse_backdrop = gs0.reuse_backdrop,
+        )
+        gidx = _push_glass_style!(ui.layout, gs)
+    else
+        bg, bdr = _resolve_card_colors(th, tk, variant, elevation)
+    end
+    idx = push_node!(ui.layout, _make_node(
+        NODE_CARD; align = align, flags = UInt8(0), gap = gap, padding = padding,
+        id = _opt_scoped_id(ui, id), weight = weight, fixed_w = width, fixed_h = height,
+        tb_idx = gidx, radius = rad,
+        value = Float32(UInt8(variant)), aux = Float32(UInt8(elevation)),
+        color_bg = bg, color_border = bdr
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    end_card!(ui::UIContext)
+
+Close the matching [`begin_card!`](@ref) container (`0 B` allocation). Safe no-op if no card
+is currently on top of the container stack.
+"""
+@inline function end_card!(ui::UIContext)::Nothing
+    if ui.layout.stack_depth > Int32(0)
+        pidx = @inbounds ui.layout.parent_stack[ui.layout.stack_depth]
+        if pidx > Int32(0) && (@inbounds ui.layout.nodes[pidx].kind) == NODE_CARD
+            end_container!(ui)
+        end
+    end
+    return nothing
+end
