@@ -1027,6 +1027,43 @@ end
         for d in 1:3
             @test length(ui_cap.overlays.menu_stack[d].labels) == init_lvl_cap
         end
+
+        # Context-menu target capacity (CTX_TARGET_INIT_CAP = 64):
+        # First frame recording 40 targets (> old cap 32, <= 64) after small warmup must be 0 B and not resize.
+        ui_ctx_cap = UIContext(atlas, InputState())
+        list_ctx_cap = DrawList(4096)
+        @test length(ui_ctx_cap.overlays.ctx_target_ids) == 64
+        @test length(ui_ctx_cap.overlays.prev_ctx_target_ids) == 64
+        ctx_mids = [widget_id("ctx_cap_m", widget_id(Int32(i))) for i in 1:70]
+        ctx_tids = [widget_id("ctx_cap_t", widget_id(Int32(i))) for i in 1:70]
+        run_ctx_targets! = (u, l, n::Int) -> begin
+            reset!(l)
+            begin_frame!(u, vp, 0.016f0)
+            @inbounds for i in 1:n
+                if begin_context_menu!(u, ctx_mids[i], ctx_tids[i])
+                    end_context_menu!(u)
+                end
+            end
+            end_frame!(u, l)
+            return nothing
+        end
+        for _ in 1:3
+            run_ctx_targets!(ui_ctx_cap, list_ctx_cap, 4)
+        end
+        @test (@allocated run_ctx_targets!(ui_ctx_cap, list_ctx_cap, 40)) == 0
+        @test length(ui_ctx_cap.overlays.ctx_target_ids) == 64
+        @test length(ui_ctx_cap.overlays.prev_ctx_target_ids) == 64
+        @test ui_ctx_cap.overlays.ctx_target_count == Int32(40)
+        @test ui_ctx_cap.overlays.prev_ctx_target_count == Int32(40)
+
+        # Growth fallback beyond 64 targets still works and settles back to 0 B/frame
+        run_ctx_targets!(ui_ctx_cap, list_ctx_cap, 70)
+        @test ui_ctx_cap.overlays.ctx_target_count == Int32(70)
+        @test ui_ctx_cap.overlays.prev_ctx_target_count == Int32(70)
+        @test length(ui_ctx_cap.overlays.ctx_target_ids) >= 70
+        @test length(ui_ctx_cap.overlays.prev_ctx_target_ids) >= 70
+        run_ctx_targets!(ui_ctx_cap, list_ctx_cap, 70)
+        @test (@allocated run_ctx_targets!(ui_ctx_cap, list_ctx_cap, 70)) == 0
     end
 
     # 3e. Disabled and hovered rich-item colors (Note 5)
