@@ -1107,6 +1107,22 @@ end
         @test _run_h_slider!(0.95f0, 0.0f0, 1.0f0; step = 0.3f0) == 1.0f0
         inp.last_key = KEY_LEFT
         @test isapprox(_run_h_slider!(0.95f0, 0.0f0, 1.0f0; step = 0.3f0), 0.9f0; atol = 1.0f-5)
+        # 1-ulp near-grid decimal literals must step to the next mark instead of stalling
+        inp.last_key = KEY_RIGHT
+        @test _run_h_slider!(0.9f0, 0.0f0, 1.0f0; step = 0.1f0) == 1.0f0
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.9f0, 0.0f0, 1.0f0; step = 0.1f0), 0.8f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.05f0, 0.0f0, 100.0f0; step = 0.01f0), 0.04f0; atol = 1.0f-5)
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_h_slider!(0.05f0, 0.0f0, 100.0f0; step = 0.01f0), 0.06f0; atol = 1.0f-5)
+        # Halfway values step directionally via keyboard
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_h_slider!(0.15f0, 0.0f0, 1.0f0; step = 0.1f0), 0.2f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.15f0, 0.0f0, 1.0f0; step = 0.1f0), 0.1f0; atol = 1.0f-5)
+        assert_zero_dynamic_dispatch(Strata._slider_near_grid, (Float32, Float32))
+        assert_zero_dynamic_dispatch(Strata._step_slider_walk, (Float32, Int32, Float32, Float32, Float64, Float64, Float64))
         assert_zero_dynamic_dispatch(Strata._step_slider_key, (Float32, Int32, Float32, Float32, Float32, Float32))
         function _steady_key_left_frame!(u::UIContext, l::DrawList)::Float32
             reset!(l)
