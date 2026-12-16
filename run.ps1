@@ -222,12 +222,14 @@ switch ($Subcommand) {
         Invoke-Julia @("--startup-file=no", "--project=.", "scripts/bench_backends.jl")
     }
     "trim" {
+        # Finish Juliaup invocations before Sys.BINDIR shadows its launcher with julia.exe.
         Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_trimmed.jl")
+        Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_dark_mode_probe.jl")
+        Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_png_probe_trimmed.jl")
         Ensure-JuliaBinPath
         Check-ZeroAllocHeadless "trimmed binary scene=1 cpu" @((Join-Path $Root "build\strata_demo.exe"), "--headless", "--backend=cpu", "--scene=1", "--frames=10")
         & (Join-Path $Root "build\strata_demo.exe") --trim-probe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_dark_mode_probe.jl")
         $dmExe = Join-Path $Root "build\strata_dark_mode_probe.exe"
         $dmDark = Invoke-DarkModeProbe -ProbeExe $dmExe -StrataTheme "dark" -GtkTheme ""
         $dmLight = Invoke-DarkModeProbe -ProbeExe $dmExe -StrataTheme "light" -GtkTheme "Adwaita-dark"
@@ -248,7 +250,6 @@ switch ($Subcommand) {
         if ($dmT200 -ne "dark_mode=0" -and $dmT200 -ne "dark_mode=1") {
             throw "ERROR: trimmed dark_mode probe failed timeout_ms=200 check (got '$dmT200')"
         }
-        Invoke-Julia @("--startup-file=no", "--project=.", "scripts/build_png_probe_trimmed.jl")
         & (Join-Path $Root "build\strata_png_probe.exe")
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
