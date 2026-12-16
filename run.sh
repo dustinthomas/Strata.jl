@@ -9,6 +9,7 @@ usage() {
 Usage: ./run.sh <subcommand> [args...]
 
 Subcommands:
+  check-fast, check-affected, check-full, check-integration  Local Linux verification (see --help)
   test            Run full unit, invariant, dependency-rule, and dispatch suite
   test-png-bounds Run test/test_png_decode.jl with --check-bounds=yes
   prepush [args]  Run fast additive pre-push sanity checks (never replaces a gate)
@@ -229,6 +230,10 @@ EOF
 
 cmd="${1:-help}"
 case "$cmd" in
+    check-fast|check-affected|check-full|check-integration)
+        shift
+        exec python3 scripts/verify.py "${cmd#check-}" "$@"
+        ;;
     test)
         if [[ -z "${STRATA_TEST_JOBS:-}" || "${STRATA_TEST_JOBS}" == "1" ]]; then
             julia --startup-file=no --project=. test/runtests.jl

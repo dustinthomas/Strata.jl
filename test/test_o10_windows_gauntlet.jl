@@ -1387,9 +1387,17 @@ end
                     cur = String(line[7:end])
                     buf = IOBuffer()
                 elseif startswith(line, "STEP ")
-                    f = split(line, ' ')
-                    steps[f[2]] = Dict(String(kv[1]) => String(kv[2]) for kv in (split(x, '='; limit = 2) for x in f[3:end]) if length(kv) == 2)
-                    seg[f[2]] = String(take!(buf))
+                    m = match(r"^STEP (\S+) ret=(.*) juliac_runs=(\S+) stamp=(\S+) bin=(\S+)$", rstrip(line))
+                    if m !== nothing
+                        name = String(m.captures[1])
+                        steps[name] = Dict(
+                            "ret" => String(m.captures[2]),
+                            "juliac_runs" => String(m.captures[3]),
+                            "stamp" => String(m.captures[4]),
+                            "bin" => String(m.captures[5]),
+                        )
+                        seg[name] = String(take!(buf))
+                    end
                 elseif !isempty(cur)
                     println(buf, line)
                 end
@@ -1489,6 +1497,7 @@ end
         @test occursin("[switch]\$TrimCarryOver", src)
         @test occursin("[switch]\$ParallelDocs", src)
         @test occursin("\$gatesPassed -eq 9", src)
+        @test !occursin(r"\"-File\"\s*,\s*\$runPs1\b", src)
         # The lexer itself catches what it is meant to catch.
         @test !isempty(_o10_ps51_problems(replace(src, "if (-not \$ParallelDocs) {" => "if (-not \$ParallelDocs) ")))
         @test !isempty(_o10_ps51_problems(src * "\n\$x = \$a ?? \$b\n"))
@@ -1559,6 +1568,7 @@ end
             else
                 @test _o10_ps51_problems(patched) == String[]
                 @test occursin(r"\[int\]\$TrimJobs\s*=\s*1\b", patched)
+                @test !occursin(r"\"-File\"\s*,\s*\$runPs1\b", patched)
                 # The docs build's cleanup (script) and each batch item's cleanup (patch) both wait
                 # in their own try block after the HasExited block, never in Kill()'s try.
                 @test _o10_ps_cleanup_problems(patched; kills = 2) == String[]

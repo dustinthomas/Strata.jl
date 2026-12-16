@@ -109,3 +109,44 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 - Do not spawn Julia `Task`s (`Threads.@spawn` or `Task(fn)`) inside a `juliac --trim=safe` `@main` entrypoint. Julia 1.12 `--trim=safe` trims `start_task` to `jl_apply_generic`, so a spawned task fails with `Core.MethodError` until `wait()`. Drive trimmed simulations through `run_app!(...; step_fn = ...)` on a `SnapshotBridge`, and check `sim_steps_delta >= frames` on the compiled binary.
 - For a non-trimmed producer thread next to `run_app!`, do not call Julia `sleep()`. A libuv timer stalls while thread 1 stays inside an SDL or OpenGL C loop. Use POSIX `ccall(:usleep, Cint, (UInt32,), ...)`.
 - Every `docs/specs/milestone-<N>-<slug>.md` has a companion `docs/specs/milestone-<N>-slices.md` with a Mermaid `flowchart` and the fields `Vertical Goal`, `Pre-Agreed Public Seam`, `Depends On`, `File Ownership`, and `Verification Oracle`. `test/runtests.jl` checks those headings.
+
+## Local Linux verification
+
+Use a separate topic worktree per candidate. Install Python 3.9+ for the local
+scheduler (standard library only), prepare the Julia environment as described
+in CONTRIBUTING.md, and make sure the checkout has an origin/master ref.
+The ordinary Julia and Windows entry points remain independent of Python.
+
+| Command | Scope |
+| :--- | :--- |
+| `./run.sh check-fast` | Pre-push hygiene and scheduler regression tests |
+| `./run.sh check-affected` | Fast checks plus known standalone examples and their trims, or docs for prose under docs/src. Unknown, shared, or empty changes expand to the full plan. |
+| `./run.sh check-full` | Fast checks, uninstrumented suite, PNG bounds, sharded coverage with visual regression, Core CRAP, app, visual check, E2E replay, docs, seven example suites and all eleven Linux CI trims |
+| `./run.sh check-integration` | Full plan plus parallel Pkg.test() shards. Requires a clean checkout. |
+
+Use `--dry-run` to inspect a plan. The defaults are `--slots 8 --jobs 4 --shards 3 --timeout 1800`.
+Slots limit concurrent work within one checkout. Standard test workers and the
+four-thread examples reserve multiple slots. Trim builds share a two-build
+limit. Each gate has its own temporary and cache directories. Allow a working
+OpenGL display for the full local run. Run only one full candidate at a time
+on a host with shared graphics or IPC resources. Review and focused checks
+in independent worktrees can continue while it runs.
+
+Each run writes logs and an atomically updated `build/verification/<run>/result.json`.
+Only a passed full or integration report from a clean checkout at the intended
+commit qualifies as local candidate evidence. A timed-out process, missing
+trace, failed dependency, interrupted run, or changed source invalidates it.
+The affected plan can reuse fingerprint-verified trim builds. Full and
+integration runs rebuild them. No prior test verdict is reused.
+Set `STRATA_TEST_TIMINGS=1` for per-file timings outside the scheduler.
+
+For parallel development, agree on public interfaces and file ownership first.
+Freeze each candidate before independent review. Test combined changes in an
+isolated integration worktree and repeat verification when the candidate changes.
+Record native Windows results separately at the same commit using
+`run.ps1 gauntlet`. A Linux report covers Linux only.
+
+Linux pull requests run Julia 1.12 Pkg.test() and direct coverage shards.
+Mainline pushes and manual dispatches also run the uninstrumented direct
+suite and informational Julia 1.13 jobs. All events retain PNG bounds,
+example, visual, trim and Core CRAP checks.
