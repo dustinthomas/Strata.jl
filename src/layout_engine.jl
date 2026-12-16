@@ -1536,7 +1536,11 @@ function _place_free_canvas!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
         else
             cw = cn.fixed_w > 0.0f0 ? cn.fixed_w : cn.meas_w
             ch = cn.fixed_h > 0.0f0 ? cn.fixed_h : cn.meas_h
-            nodes[c] = _with_rect(cn, Rect(inner.x + cn.value, inner.y + cn.aux, cw, ch))
+            if cn.kind == NODE_FREE_ITEM
+                nodes[c] = _with_rect(cn, Rect(inner.x + cn.value, inner.y + cn.aux, cw, ch))
+            else
+                nodes[c] = _with_rect(cn, Rect(inner.x, inner.y, cw, ch))
+            end
         end
         c = cn.next_sibling
     end
