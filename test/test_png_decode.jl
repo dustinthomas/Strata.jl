@@ -636,8 +636,10 @@ using Strata
                         @test err_dev isa ErrorException && occursin("Unable to read PNG file", err_dev.msg)
                     end
                     # Verify O_CLOEXEC (FD_CLOEXEC == 1) is set on opened fd
-                    fp_clo = Strata._png_open_nonblock(warm_png)
+                    fp_clo, sz_clo, code_clo = Strata._open_regular_file(warm_png, Strata._PNG_MAX_FILE_BYTES)
+                    @test code_clo == Strata.READ_FILE_OK
                     @test fp_clo != C_NULL
+                    @test sz_clo > 0
                     try
                         fd_clo = ccall(:fileno, Cint, (Ptr{Cvoid},), fp_clo)
                         @test fd_clo >= Cint(0)
@@ -1323,16 +1325,16 @@ using Strata
             @test err_pw0 isa ErrorException && occursin("IHDR", err_pw0.msg)
         end
 
-        # 5. Direct _png_fd_is_regular POSIX checks (regular file, directory, /dev/null, invalid fd)
+        # 5. Direct _fd_is_regular POSIX checks (regular file, directory, /dev/null, invalid fd)
         if !Sys.iswindows()
-            @test !Strata._png_fd_is_regular(Cint(-1))
+            @test !Strata._fd_is_regular(Cint(-1))
             mktempdir() do td
                 reg_p = joinpath(td, "reg.bin")
                 write(reg_p, UInt8[0x01])
                 fd_reg = ccall(:open, Cint, (Cstring, Cint), reg_p, Cint(0))
                 @test fd_reg >= Cint(0)
                 try
-                    @test Strata._png_fd_is_regular(fd_reg)
+                    @test Strata._fd_is_regular(fd_reg)
                 finally
                     ccall(:close, Cint, (Cint,), fd_reg)
                 end
@@ -1340,7 +1342,7 @@ using Strata
                 fd_dir = ccall(:open, Cint, (Cstring, Cint), td, Cint(0))
                 @test fd_dir >= Cint(0)
                 try
-                    @test !Strata._png_fd_is_regular(fd_dir)
+                    @test !Strata._fd_is_regular(fd_dir)
                 finally
                     ccall(:close, Cint, (Cint,), fd_dir)
                 end
@@ -1349,7 +1351,7 @@ using Strata
                 fd_null = ccall(:open, Cint, (Cstring, Cint), "/dev/null", Cint(0))
                 @test fd_null >= Cint(0)
                 try
-                    @test !Strata._png_fd_is_regular(fd_null)
+                    @test !Strata._fd_is_regular(fd_null)
                 finally
                     ccall(:close, Cint, (Cint,), fd_null)
                 end

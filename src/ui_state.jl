@@ -7,6 +7,14 @@
     Edges(v::Float32, h::Float32)
 
 Concrete `isbits` padding/margin inset values in logical pixels.
+
+# Stable fields
+
+`top`, `right`, `bottom`, and `left` are the supported surface.
+
+# Do not read or construct positionally
+
+Use `Edges(all)`, `Edges(v, h)`, or `Edges(top, right, bottom, left)`. Field order is not a constructor contract beyond that.
 """
 struct Edges
     top::Float32
@@ -40,6 +48,14 @@ Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH
 
 Concrete `isbits` 64-bit FNV-1a widget identifier for retained state lookup in [`WidgetStateStore`](@ref).
 Construct via [`widget_id`](@ref).
+
+# Stable fields
+
+`raw` is the supported surface.
+
+# Do not read or construct positionally
+
+Construct with [`widget_id`](@ref) or `WidgetID(raw)`.
 """
 struct WidgetID
     raw::UInt64
@@ -99,6 +115,14 @@ end
 Concrete `isbits` color palette and typography/spacing metrics used by [`UIContext`](@ref).
 Construct presets with [`default_theme`](@ref), [`dark_theme`](@ref), or [`light_theme`](@ref),
 and apply via [`set_theme!`](@ref) or [`push_style!`](@ref).
+
+# Stable fields
+
+Every field is the supported surface: `bg`, `surface`, `surface_alt`, `border`, `border_focus`, `accent`, `accent_hover`, `accent_active`, `accent_alt`, `accent_alt_hover`, `accent_alt_active`, `text`, `text_muted`, `success`, `warning`, `danger`, `radius_sm`, `radius_md`, `border_width`, `font_sm`, `font_md`, `font_lg`, and `panel_header_h`.
+
+# Do not read or construct positionally
+
+Field order is not a constructor contract. Build a theme with [`default_theme`](@ref), [`dark_theme`](@ref), [`light_theme`](@ref), or the other preset constructors.
 """
 struct Theme
     bg::ColorRGBA
@@ -305,6 +329,343 @@ Return a copy of `th` with any specified color or metric keyword arguments overr
     )
 end
 
+@enum ControlVariant::UInt8 begin
+    VARIANT_PRIMARY     = 0x00
+    VARIANT_SECONDARY   = 0x01
+    VARIANT_OUTLINE     = 0x02
+    VARIANT_GHOST       = 0x03
+    VARIANT_DESTRUCTIVE = 0x04
+    VARIANT_SUBTLE      = 0x05
+    VARIANT_GLASS       = 0x06
+end
+"""
+    ControlVariant
+    VARIANT_PRIMARY
+    VARIANT_SECONDARY
+    VARIANT_OUTLINE
+    VARIANT_GHOST
+    VARIANT_DESTRUCTIVE
+    VARIANT_SUBTLE
+    VARIANT_GLASS
+
+Semantic visual style variant (`UInt8` enum) for interactive controls such as [`ui_button!`](@ref), [`ui_icon_button!`](@ref), and [`ui_badge!`](@ref).
+"""
+ControlVariant, VARIANT_PRIMARY, VARIANT_SECONDARY, VARIANT_OUTLINE, VARIANT_GHOST, VARIANT_DESTRUCTIVE, VARIANT_SUBTLE, VARIANT_GLASS
+
+@enum ControlSize::UInt8 begin
+    SIZE_XS = 0x00
+    SIZE_SM = 0x01
+    SIZE_MD = 0x02
+    SIZE_LG = 0x03
+end
+"""
+    ControlSize
+    SIZE_XS
+    SIZE_SM
+    SIZE_MD
+    SIZE_LG
+
+Preset density and sizing scale (`UInt8` enum) for controls such as [`ui_button!`](@ref), [`ui_icon_button!`](@ref), and [`ui_badge!`](@ref).
+"""
+ControlSize, SIZE_XS, SIZE_SM, SIZE_MD, SIZE_LG
+
+"""
+    starship_theme() -> Theme
+
+Return a deep-space FUI/sci-fi [`Theme`](@ref) preset with cyan accents and hairline borders (`0 B`).
+"""
+function starship_theme()::Theme
+    return Theme(
+        rgba(6, 13, 26),          # bg
+        rgba(14, 26, 48, 224),    # surface
+        rgba(10, 20, 38, 240),    # surface_alt
+        rgba(56, 189, 248, 96),   # border
+        rgba(125, 211, 252, 235), # border_focus
+        rgba(14, 165, 233, 235),  # accent
+        rgba(56, 189, 248, 255),  # accent_hover
+        rgba(2, 132, 199, 255),   # accent_active
+        rgba(16, 185, 129, 235),  # accent_alt
+        rgba(52, 211, 153, 255),  # accent_alt_hover
+        rgba(5, 150, 105, 255),   # accent_alt_active
+        rgba(226, 242, 255),      # text
+        rgba(125, 162, 196),      # text_muted
+        rgba(52, 211, 153),       # success
+        rgba(250, 204, 21),       # warning
+        rgba(248, 113, 113),      # danger
+        6.0f0, 12.0f0, 1.5f0,     # radius_sm, radius_md, border_width
+        15.0f0, 18.0f0, 26.0f0, 36.0f0
+    )
+end
+
+const _SRGB_LIN_LUT = ntuple(256) do i
+    s = Float64(i - 1) / 255.0
+    Float32(s <= 0.04045 ? (s / 12.92) : ((s + 0.055) / 1.055)^2.4)
+end
+
+@inline function _srgb_relative_luminance(c::ColorRGBA)::Float32
+    @inbounds begin
+        r = _SRGB_LIN_LUT[Int(color_r(c)) + 1]
+        g = _SRGB_LIN_LUT[Int(color_g(c)) + 1]
+        b = _SRGB_LIN_LUT[Int(color_b(c)) + 1]
+    end
+    return 0.2126f0 * r + 0.7152f0 * g + 0.0722f0 * b
+end
+
+@inline function _wcag_contrast_ratio(l1::Float32, l2::Float32)::Float32
+    hi = max(l1, l2)
+    lo = min(l1, l2)
+    return (hi + 0.05f0) / (lo + 0.05f0)
+end
+
+"""
+    wcag_contrast_ratio(a::ColorRGBA, b::ColorRGBA) -> Float32
+
+Compute the WCAG 2.1 relative contrast ratio (`1.0` to `21.0`) between two [`ColorRGBA`](@ref) colors (`0 B`).
+"""
+@inline wcag_contrast_ratio(a::ColorRGBA, b::ColorRGBA)::Float32 =
+    _wcag_contrast_ratio(_srgb_relative_luminance(a), _srgb_relative_luminance(b))
+
+const _CONTRAST_WHITE = rgba(255, 255, 255)
+const _CONTRAST_DARK = rgba(15, 23, 42)
+const _CONTRAST_DARK_LUM = _srgb_relative_luminance(_CONTRAST_DARK)
+
+@inline function _contrast_on(bg::ColorRGBA, fallback::ColorRGBA)::ColorRGBA
+    l_bg = _srgb_relative_luminance(bg)
+    c_fb = _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(fallback))
+    c_w  = _wcag_contrast_ratio(l_bg, 1.0f0)
+    c_d  = _wcag_contrast_ratio(l_bg, _CONTRAST_DARK_LUM)
+    if c_fb >= c_w && c_fb >= c_d
+        return fallback
+    elseif c_w >= c_d
+        return _CONTRAST_WHITE
+    else
+        return _CONTRAST_DARK
+    end
+end
+
+"""
+    theme_from_seed(accent::ColorRGBA; dark = true, compact = false) -> Theme
+
+Derive a full [`Theme`](@ref) from a single `accent` color on top of [`dark_theme`](@ref), [`light_theme`](@ref), or compact metrics (`0 B`).
+"""
+function theme_from_seed(accent::ColorRGBA; dark::Bool = true, compact::Bool = false)::Theme
+    base0 = dark ? dark_theme() : light_theme()
+    base = compact ? with_theme(base0;
+        radius_sm = 3.0f0, radius_md = 6.0f0, border_width = 1.0f0,
+        font_sm = 14.0f0, font_md = 16.0f0, font_lg = 22.0f0, panel_header_h = 32.0f0
+    ) : base0
+    hov = _lerp_rgba(accent, dark ? rgba(255, 255, 255) : rgba(0, 0, 0), 0.18f0)
+    act = _lerp_rgba(accent, rgba(0, 0, 0), 0.22f0)
+    foc = _lerp_rgba(accent, dark ? rgba(255, 255, 255) : rgba(0, 0, 0), 0.35f0)
+    return with_theme(base; accent = accent, accent_hover = hov, accent_active = act, border_focus = foc)
+end
+
+@enum TextAlignH::UInt8 begin
+    TEXT_ALIGN_START  = 0x00
+    TEXT_ALIGN_CENTER = 0x01
+    TEXT_ALIGN_END    = 0x02
+    # 0x03 reserved for future TEXT_ALIGN_JUSTIFY
+end
+"""
+    TextAlignH
+    TEXT_ALIGN_START
+    TEXT_ALIGN_CENTER
+    TEXT_ALIGN_END
+
+Horizontal text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignH, TEXT_ALIGN_START, TEXT_ALIGN_CENTER, TEXT_ALIGN_END
+
+@enum TextAlignV::UInt8 begin
+    TEXT_VALIGN_TOP    = 0x00
+    TEXT_VALIGN_CENTER = 0x01
+    TEXT_VALIGN_BOTTOM = 0x02
+    # 0x03 reserved for future TEXT_VALIGN_BASELINE
+end
+"""
+    TextAlignV
+    TEXT_VALIGN_TOP
+    TEXT_VALIGN_CENTER
+    TEXT_VALIGN_BOTTOM
+
+Vertical text alignment (`UInt8` enum) for [`TextAlign`](@ref).
+"""
+TextAlignV, TEXT_VALIGN_TOP, TEXT_VALIGN_CENTER, TEXT_VALIGN_BOTTOM
+
+"""
+    TextAlign(h::TextAlignH, v::TextAlignV = TEXT_VALIGN_CENTER)
+
+Concrete 2-byte `isbits` per-element text alignment combining horizontal [`TextAlignH`](@ref) and vertical [`TextAlignV`](@ref).
+"""
+struct TextAlign
+    h::TextAlignH
+    v::TextAlignV
+end
+@inline TextAlign(h::TextAlignH) = TextAlign(h, TEXT_VALIGN_CENTER)
+
+"""
+    TEXT_START
+    TEXT_CENTER
+    TEXT_END
+    TEXT_TOP_START
+    TEXT_TOP_CENTER
+    TEXT_TOP_END
+    TEXT_BOTTOM_START
+    TEXT_BOTTOM_CENTER
+    TEXT_BOTTOM_END
+
+Convenience [`TextAlign`](@ref) constants for common horizontal/vertical text alignments.
+"""
+const TEXT_START         = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_CENTER)
+const TEXT_CENTER        = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_CENTER)
+const TEXT_END           = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_CENTER)
+const TEXT_TOP_START     = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_TOP)
+const TEXT_TOP_CENTER    = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_TOP)
+const TEXT_TOP_END       = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_TOP)
+const TEXT_BOTTOM_START  = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_CENTER = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_BOTTOM)
+const TEXT_BOTTOM_END    = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_BOTTOM)
+
+@inline _pack_text_align(ta::TextAlign)::UInt8 = UInt8(ta.h) | (UInt8(ta.v) << 0x02)
+@inline _unpack_text_align_h(b::UInt8)::TextAlignH = TextAlignH(b & 0x03)
+@inline _unpack_text_align_v(b::UInt8)::TextAlignV = TextAlignV((b >> 0x02) & 0x03)
+@inline _align_to_text_align_h(a::Align)::TextAlignH =
+    a == ALIGN_END ? TEXT_ALIGN_END : (a == ALIGN_CENTER ? TEXT_ALIGN_CENTER : TEXT_ALIGN_START)
+
+@enum ElevationLevel::UInt8 begin
+    ELEV_NONE = 0x00
+    ELEV_SM   = 0x01
+    ELEV_MD   = 0x02
+    ELEV_LG   = 0x03
+end
+"""
+    ElevationLevel
+    ELEV_NONE
+    ELEV_SM
+    ELEV_MD
+    ELEV_LG
+
+Semantic shadow/elevation level (`UInt8` enum) resolved via [`elevation_shadow`](@ref).
+"""
+ElevationLevel, ELEV_NONE, ELEV_SM, ELEV_MD, ELEV_LG
+
+"""
+    ThemeTokens
+
+Concrete `isbits` design tokens (semantic surface/feedback colors, spacing scale, radius, shadow/glow, focus-ring, animation speed, and alignment defaults) paired with [`Theme`](@ref) on [`UIContext`](@ref).
+Construct via [`theme_tokens`](@ref), override via [`with_tokens`](@ref), and apply via [`set_tokens!`](@ref) or [`set_theme!`](@ref).
+"""
+struct ThemeTokens
+    surface_elevated::ColorRGBA
+    surface_overlay::ColorRGBA
+    accent_subtle::ColorRGBA
+    danger_hover::ColorRGBA
+    danger_active::ColorRGBA
+    on_accent::ColorRGBA
+    on_danger::ColorRGBA
+    space_xs::Float32
+    space_sm::Float32
+    space_md::Float32
+    space_lg::Float32
+    radius_lg::Float32
+    shadow_color::ColorRGBA
+    shadow_blur_sm::Float32
+    shadow_blur_md::Float32
+    shadow_blur_lg::Float32
+    glow_color::ColorRGBA
+    glow_blur::Float32
+    focus_ring_width::Float32
+    anim_speed::Float32
+    button_text_align::TextAlign
+    form_label_align::TextAlign
+end
+
+"""
+    theme_tokens(th::Theme) -> ThemeTokens
+
+Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
+"""
+@inline function theme_tokens(th::Theme)::ThemeTokens
+    return ThemeTokens(
+        th.surface,
+        with_alpha(th.surface, 0xff),
+        with_alpha(th.accent, 0x2c),
+        _lerp_rgba(th.danger, rgba(255, 255, 255), 0.16f0),
+        _lerp_rgba(th.danger, rgba(0, 0, 0), 0.18f0),
+        _contrast_on(th.accent, th.text),
+        _contrast_on(th.danger, th.text),
+        4.0f0,
+        6.0f0,
+        8.0f0,
+        14.0f0,
+        max(th.radius_md * 1.25f0, th.radius_md),
+        ColorRGBA(0x20000000),
+        4.0f0,
+        8.0f0,
+        14.0f0,
+        with_alpha(th.accent, 0x55),
+        8.0f0,
+        2.4f0,
+        10.0f0,
+        TEXT_CENTER,
+        TEXT_START
+    )
+end
+
+"""
+    with_tokens(tk::ThemeTokens; ...) -> ThemeTokens
+
+Return a copy of `tk` with any specified design token keyword arguments overridden (`0 B`).
+"""
+@inline function with_tokens(tk::ThemeTokens;
+                             surface_elevated::ColorRGBA = tk.surface_elevated,
+                             surface_overlay::ColorRGBA = tk.surface_overlay,
+                             accent_subtle::ColorRGBA = tk.accent_subtle,
+                             danger_hover::ColorRGBA = tk.danger_hover,
+                             danger_active::ColorRGBA = tk.danger_active,
+                             on_accent::ColorRGBA = tk.on_accent,
+                             on_danger::ColorRGBA = tk.on_danger,
+                             space_xs::Float32 = tk.space_xs,
+                             space_sm::Float32 = tk.space_sm,
+                             space_md::Float32 = tk.space_md,
+                             space_lg::Float32 = tk.space_lg,
+                             radius_lg::Float32 = tk.radius_lg,
+                             shadow_color::ColorRGBA = tk.shadow_color,
+                             shadow_blur_sm::Float32 = tk.shadow_blur_sm,
+                             shadow_blur_md::Float32 = tk.shadow_blur_md,
+                             shadow_blur_lg::Float32 = tk.shadow_blur_lg,
+                             glow_color::ColorRGBA = tk.glow_color,
+                             glow_blur::Float32 = tk.glow_blur,
+                             focus_ring_width::Float32 = tk.focus_ring_width,
+                             anim_speed::Float32 = tk.anim_speed,
+                             button_text_align::TextAlign = tk.button_text_align,
+                             form_label_align::TextAlign = tk.form_label_align)::ThemeTokens
+    return ThemeTokens(
+        surface_elevated, surface_overlay, accent_subtle,
+        danger_hover, danger_active, on_accent, on_danger,
+        space_xs, space_sm, space_md, space_lg, radius_lg,
+        shadow_color, shadow_blur_sm, shadow_blur_md, shadow_blur_lg,
+        glow_color, glow_blur, focus_ring_width, anim_speed,
+        button_text_align, form_label_align
+    )
+end
+
+"""
+    elevation_shadow(tk::ThemeTokens, level::ElevationLevel) -> Tuple{ColorRGBA, Float32, Float32}
+
+Resolve `level` against `tk` into `(shadow_color, blur_radius, y_offset)` (`0 B`).
+"""
+@inline function elevation_shadow(tk::ThemeTokens, level::ElevationLevel)::Tuple{ColorRGBA, Float32, Float32}
+    if level == ELEV_NONE
+        return (ColorRGBA(0x00000000), 0.0f0, 0.0f0)
+    elseif level == ELEV_SM
+        return (tk.shadow_color, tk.shadow_blur_sm, tk.shadow_blur_sm * 0.25f0)
+    elseif level == ELEV_LG
+        return (tk.shadow_color, tk.shadow_blur_lg, tk.shadow_blur_lg * 0.25f0)
+    end
+    return (tk.shadow_color, tk.shadow_blur_md, tk.shadow_blur_md * 0.25f0)
+end
+
 const ENTRY_FLAG_SPLIT_INIT   = UInt32(0x01)
 const ENTRY_FLAG_OPEN         = UInt32(0x02)
 const ENTRY_FLAG_DRAGGING     = UInt32(0x04)
@@ -376,6 +737,14 @@ end
 
 Open-addressing hash table mapping [`WidgetID`](@ref) to [`WidgetEntry`](@ref) across frames
 with `0 B` steady-state allocations.
+
+# Stable fields
+
+None. Widget authors use [`state_get_or_insert!`](@ref) and the widget functions.
+
+# Do not read or construct positionally
+
+`entries`, `capacity`, and `count` are the hash table. Do not build a `WidgetStateStore` by field position.
 """
 mutable struct WidgetStateStore
     entries::Vector{WidgetEntry}
@@ -469,12 +838,12 @@ end
 end
 
 function state_step_anim!(store::WidgetStateStore, id::WidgetID, hov::Bool, act::Bool,
-                          dt::Float32, frame::UInt32)::Tuple{Float32, Float32, Bool}
+                          dt::Float32, frame::UInt32, speed::Float32 = 10.0f0)::Tuple{Float32, Float32, Bool}
     slot = state_get_or_insert!(store, id, frame)
     slot <= Int32(0) && return (hov ? 1.0f0 : 0.0f0, act ? 1.0f0 : 0.0f0, false)
     @inbounds begin
         e = store.entries[slot]
-        step = clamp(dt * 10.0f0, 0.01f0, 1.0f0)
+        step = clamp(dt * speed, 0.01f0, 1.0f0)
         th = hov ? 1.0f0 : 0.0f0
         ta = act ? 1.0f0 : 0.0f0
         nh = abs(th - e.hover_t) <= 0.01f0 ? th : (e.hover_t + (th - e.hover_t) * step)
@@ -622,6 +991,14 @@ end
     FocusState(cap::Int = 256)
 
 Tracks the currently focused [`WidgetID`](@ref) and the per-frame Tab-order focusable widget ring.
+
+# Stable fields
+
+`focused_id` is the supported read. Move focus with the focus helpers.
+
+# Do not read or construct positionally
+
+The order rings and counters are frame encoding. Do not build a `FocusState` by field position.
 """
 mutable struct FocusState
     focused_id::WidgetID
@@ -666,6 +1043,14 @@ end
 Preallocated zero-allocation Undo/Redo op-ring and fixed-size byte slab (`64 KiB` default for
 [`CodeBuffer`](@ref), `8 KiB` for [`TextBuffer`](@ref)). Oversized edits or multi-op groups
 that cannot fit in the slab clear undo/redo history instead of leaving stale ops.
+
+# Stable fields
+
+None. Undo and redo go through [`text_buffer_undo!`](@ref) and [`text_buffer_redo!`](@ref).
+
+# Do not read or construct positionally
+
+`ops`, `slab`, and the cursors are the undo slab. Do not build an `EditHistory` by field position.
 """
 mutable struct EditHistory
     ops::Vector{EditOp}
@@ -796,6 +1181,9 @@ function _word_bounds_at(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Tuple{In
     n = Int(len)
     n <= 0 && return (Int32(0), Int32(0))
     p = clamp(Int(pos), 0, n)
+    @inbounds while p > 0 && p < n && (bytes[p + 1] & 0xc0) == 0x80
+        p -= 1
+    end
     idx = (p < n && _is_word_byte(@inbounds bytes[p + 1])) ? (p + 1) :
           (p > 0 && _is_word_byte(@inbounds bytes[p])) ? p : 0
     if idx == 0
@@ -821,6 +1209,14 @@ Preallocated UTF-8 byte buffer with cursor, selection anchor, horizontal scroll 
 fixed-size [`EditHistory`](@ref) undo slab (`8 KiB` default; `EditHistory` defaults to `64 KiB`,
 and oversized edits clear undo history) for [`ui_text_input!`](@ref) and [`ui_spinbox!`](@ref)
 (`0 B/frame` steady-state editing).
+
+# Stable fields
+
+`len`, `cursor`, and `sel_anchor` are the cursor surface. `sel_anchor == -1` means no selection. Edit with `text_buffer_insert_bytes!`, `text_buffer_backspace!`, `text_buffer_delete!`, and `text_buffer_handle_input!`.
+
+# Do not read or construct positionally
+
+`bytes` is the UTF-8 slab. `history`, `blink_t`, and `dragging_sel` are editor bookkeeping. Construct with `TextBuffer`.
 """
 mutable struct TextBuffer
     bytes::Vector{UInt8}
@@ -846,6 +1242,14 @@ end
     LogBuffer(capacity::Int = 512)
 
 Ring buffer of log lines with scroll/follow-tail state used by [`ui_text_area!`](@ref).
+
+# Stable fields
+
+None. Use [`push_log_line!`](@ref), [`clear_log!`](@ref), [`log_line_count`](@ref), and [`log_get_line`](@ref).
+
+# Do not read or construct positionally
+
+`lines`, `head`, and `count` are the ring. Do not build a `LogBuffer` by field position.
 """
 mutable struct LogBuffer
     lines::Vector{String}
@@ -918,6 +1322,14 @@ end
     ComboBoxState(; capacity::Int = 64)
 
 Retained filter [`TextBuffer`](@ref) and match cache for [`ui_combobox!`](@ref).
+
+# Stable fields
+
+`is_open` is the supported read. The combobox widget owns the filter and the match cache.
+
+# Do not read or construct positionally
+
+`filter`, `matched_idx`, `matched_labels`, and `match_count` are widget scratch. Do not build a `ComboBoxState` by field position.
 """
 mutable struct ComboBoxState
     filter::TextBuffer
@@ -936,6 +1348,14 @@ end
     ColorPickerState(initial::ColorRGBA = rgba(59, 130, 246))
 
 Retained HSV + alpha state and backing [`Texture2D`](@ref) SV/Hue gradients for [`ui_color_picker!`](@ref).
+
+# Stable fields
+
+`h`, `s`, `v`, and `alpha` are the supported color. Convert with [`rgba_to_hsv`](@ref) and [`hsv_to_rgba`](@ref).
+
+# Do not read or construct positionally
+
+`sv_tex`, `hue_tex`, and the drag flags are picker scratch. Do not build a `ColorPickerState` by field position.
 """
 mutable struct ColorPickerState
     h::Float32
@@ -1011,6 +1431,14 @@ end
     CommandItem(id::Int32, label::String, category::String, shortcut::String)
 
 Entry descriptor displayed inside [`ui_command_palette!`](@ref).
+
+# Stable fields
+
+`id`, `label`, `category`, and `shortcut` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `CommandItem(id, label, category, shortcut)`.
 """
 struct CommandItem
     id::Int32
@@ -1023,6 +1451,14 @@ end
     CommandPaletteState(; capacity::Int = 64)
 
 Retained open/closed state, query [`TextBuffer`](@ref), and selection index for [`ui_command_palette!`](@ref).
+
+# Stable fields
+
+`is_open` and `selected_idx` are the supported reads. Open and close with [`open_command_palette!`](@ref) and [`close_command_palette!`](@ref).
+
+# Do not read or construct positionally
+
+`query`, `matched_idx`, and `match_count` are palette scratch. Do not build a `CommandPaletteState` by field position.
 """
 mutable struct CommandPaletteState
     is_open::Bool
@@ -1058,6 +1494,14 @@ SyntaxMode, SYNTAX_NONE, SYNTAX_JULIA, SYNTAX_INI
 Preallocated multi-line UTF-8 text buffer with line-start index table, selection anchor,
 scroll state, and a fixed `64 KiB` [`EditHistory`](@ref) slab (oversized edits clear undo
 history) for [`ui_code_editor!`](@ref).
+
+# Stable fields
+
+`len`, `cursor`, and `sel_anchor` are the cursor surface. Edit through [`ui_code_editor!`](@ref).
+
+# Do not read or construct positionally
+
+`bytes`, `line_starts`, `history`, and the find buffers are editor storage. Do not build a `CodeBuffer` by field position.
 """
 mutable struct CodeBuffer
     bytes::Vector{UInt8}

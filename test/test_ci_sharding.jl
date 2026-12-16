@@ -27,6 +27,7 @@ const _O7_EXPECTED_TRIM_TARGETS = Set{String}([
     "hmi-trim",
     "studio-trim",
     "shm-lab-trim",
+    "starship-trim",
 ])
 
 const _O7_EXPECTED_RUNTEST_FILES = String[
@@ -84,11 +85,19 @@ const _O7_EXPECTED_RUNTEST_FILES = String[
     "test_png_cache.jl",
     "test_temp_cleanup.jl",
     "test_run_ps1_julia_bin_path.jl",
+    "test_windows_apps.jl",
     "test_o10_windows_gauntlet.jl",
     "test_o4_cache_scripts.jl",
     "test_showcase_example.jl",
+    "test_regular_file.jl",
     "test_sprites_audio.jl",
     "test_live_edit.jl",
+    "test_glass.jl",
+    "test_gpu_export.jl",
+    "test_layer_cache.jl",
+    "test_gallery.jl",
+    "test_element_viewer_beam.jl",
+    "test_api_freeze.jl",
 ]
 
 function _o7_has_parse_error(ex)::Bool
@@ -206,6 +215,33 @@ end
         @test occursin(r"(?m)^\s+cancel-in-progress:\s*true\s*$", ci_txt)
     end
 
+    @testset "macOS capacity retry reruns only runner-acquisition cancellations" begin
+        path = joinpath(_O7_WORKFLOWS_DIR, "macos-retry.yml")
+        @test isfile(path)
+        txt = read(path, String)
+        @test occursin(r"(?m)^name: macOS capacity retry\s*$", txt)
+        @test occursin("workflows: [\"macOS CI\"]", txt)
+        @test occursin("types: [completed]", txt)
+        @test !occursin("workflows: [\"Windows CI\"]", txt)
+        @test occursin("actions: write", txt)
+        @test occursin("checks: read", txt)
+        @test occursin("contents: read", txt)
+        @test occursin("-f filter=all", txt)
+        @test occursin("not acquired by Runner", txt)
+        @test occursin("rerun-failed-jobs", txt)
+        @test occursin("timed_out", txt)
+        @test occursin("RUN_ATTEMPT >= 3", txt)
+        # gh api turns -f/-F into POST unless -X GET is set. A POST to the
+        # jobs and annotations endpoints is a 404, so the reads must be GET.
+        @test length(collect(eachmatch(r"-X GET", txt))) == 3
+        @test length(collect(eachmatch(r"--method POST", txt))) == 1
+        @test occursin("ubuntu-24.04", txt)
+        @test occursin("concurrency cancellation", txt)
+        @test !occursin("actions/checkout", txt)
+        @test !occursin("head_sha", txt)
+        @test !occursin(r"(?m)^\s*uses:", txt)
+    end
+
     @testset "CI actions are 40-hex SHA-pinned" begin
         ci_txt = read(_O7_CI_YML, String)
         uses_refs = String[String(m.captures[1]) for m in eachmatch(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", ci_txt)]
@@ -224,7 +260,7 @@ end
             m_ro = match(r"(?m)^    runs-on:\s*([^\s#]+)\s*$", jtxt)
             @test m_ro !== nothing
             if m_ro !== nothing
-                @test String(m_ro.captures[1]) == "ubuntu-latest"
+                @test String(m_ro.captures[1]) == "ubuntu-24.04"
             end
 
             m_tmo = match(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jtxt)
@@ -300,7 +336,7 @@ end
             @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
 
-        # 3. trim-matrix: covers all 10 trim targets without drops or duplicates
+        # 3. trim-matrix: covers all 11 trim targets without drops or duplicates
         @test haskey(jobs, "trim-matrix")
         if haskey(jobs, "trim-matrix")
             ttxt = jobs["trim-matrix"]

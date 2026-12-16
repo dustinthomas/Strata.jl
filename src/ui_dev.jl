@@ -175,7 +175,7 @@ function _dev_apply_node_override(n::LayoutNode, ov::DevOverride, pk::NodeKind):
     al = (m & DEV_OVR_ALIGN) != 0x0000 ? ov.align : n.align
     bg = (m & DEV_OVR_BG) != 0x0000 ? ov.color_bg : n.color_bg
     return LayoutNode(
-        n.kind, al, n.flags, pad, n.id,
+        n.kind, al, n.flags, pad, n.text_align, n.id,
         n.parent, n.first_child, n.last_child, n.next_sibling, n.child_count,
         n.min_w, n.min_h, fw, fh, wt, gp, ed,
         n.text_idx, n.tb_idx, n.font_size, n.radius, n.value, n.aux,

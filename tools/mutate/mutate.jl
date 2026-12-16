@@ -536,12 +536,24 @@ function parse_mutate_args(args::AbstractVector{<:AbstractString};
     )
 end
 
+function _is_relpath_inside_root(rel::AbstractString)::Bool
+    s = String(rel)
+    isempty(s) && return false
+    isabspath(s) && return false
+    !isempty(first(splitdrive(s))) && return false
+    s == ".." && return false
+    startswith(s, ".." * Base.Filesystem.path_separator) && return false
+    return true
+end
+
 function resolve_test_relpath(test_arg::AbstractString, root::AbstractString = ROOT)::String
     abs_root = abspath(normpath(String(root)))
     abs_test = abspath(normpath(isabspath(test_arg) ? String(test_arg) : joinpath(abs_root, String(test_arg))))
     isfile(abs_test) || error("Test file not found: $abs_test")
-    rel = relpath(abs_test, abs_root)
-    (rel == ".." || startswith(rel, ".." * Base.Filesystem.path_separator)) &&
+    real_root = isdir(abs_root) ? realpath(abs_root) : abs_root
+    real_test = realpath(abs_test)
+    rel = relpath(real_test, real_root)
+    _is_relpath_inside_root(rel) ||
         error("Test file must reside inside repository root: $test_arg")
     return rel
 end

@@ -23,6 +23,14 @@ ToastSeverity, TOAST_INFO, TOAST_SUCCESS, TOAST_WARN, TOAST_ERROR
     ToastItem(message::String, severity::ToastSeverity, remaining_s::Float32)
 
 Single timed toast notification stored in [`ToastQueue`](@ref).
+
+# Stable fields
+
+`message`, `severity`, and `remaining_s` are the supported surface.
+
+# Do not read or construct positionally
+
+Construct with `ToastItem(message, severity, remaining_s)`.
 """
 struct ToastItem
     message::String
@@ -34,6 +42,14 @@ end
     ToastQueue(cap::Int = 8)
 
 Fixed-capacity queue of active toast notifications rendered on `Z_POPUP` via [`ui_toasts!`](@ref).
+
+# Stable fields
+
+None. Push with [`push_toast!`](@ref) and draw with [`ui_toasts!`](@ref).
+
+# Do not read or construct positionally
+
+`items` and `count` are the queue. Do not build a `ToastQueue` by field position.
 """
 mutable struct ToastQueue
     items::Vector{ToastItem}
@@ -177,13 +193,16 @@ Close the open [`begin_menu_bar!`](@ref) container (`0 B` allocation).
 function end_menu_bar!(ui::UIContext)::Nothing
     _pop_parent!(ui.layout)
     q = ui.overlays
+    ch = q.bar_chain
     if q.menu_bar_open_id != WIDGET_ID_NONE
-        if ui.input.last_key == KEY_ESCAPE
+        if ui.input.last_key == KEY_ESCAPE && !ch.esc_consumed && !q.ctx_menu_prev_active
             q.menu_bar_open_id = WIDGET_ID_NONE
             ui.input.quit = false
+            _menu_clear_submenus!(ch)
         elseif ui.input.mouse_clicked && q.menu_bar_hovered_id == WIDGET_ID_NONE &&
-               q.pointer_hit_id != q.menu_bar_open_id
+               !_menu_chain_contains_id(q, q.pointer_hit_id)
             q.menu_bar_open_id = WIDGET_ID_NONE
+            _menu_clear_submenus!(ch)
         end
     end
     return nothing
@@ -193,7 +212,8 @@ end
     begin_menu!(ui::UIContext, id::WidgetID, label::String; width = 190.0f0) -> Bool
 
 Emit a menu bar button `label` and open its `Z_POPUP` dropdown when active.
-When `true`, emit items with [`ui_menu_item!`](@ref) and close with [`end_menu!`](@ref).
+When `true`, emit items with [`ui_menu_item!`](@ref), [`ui_menu_separator!`](@ref),
+or [`begin_submenu!`](@ref) and close with [`end_menu!`](@ref).
 """
 function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 = 190.0f0)::Bool
     sid = _scoped_id(ui, id)
@@ -201,69 +221,67 @@ function begin_menu!(ui::UIContext, id::WidgetID, label::String; width::Float32 
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = !ui.overlays.modal_active && prev.w > 0.0f0 && hit_test(prev, mp)
     q = ui.overlays
+    ch = q.bar_chain
     if hov
         q.menu_bar_hovered_id = sid
         if ui.input.mouse_clicked
-            q.menu_bar_open_id = (q.menu_bar_open_id == sid) ? WIDGET_ID_NONE : sid
-        elseif q.menu_bar_open_id != WIDGET_ID_NONE
+            old = q.menu_bar_open_id
+            q.menu_bar_open_id = (old == sid) ? WIDGET_ID_NONE : sid
+            old != q.menu_bar_open_id && _menu_clear_submenus!(ch)
+        elseif q.menu_bar_open_id != WIDGET_ID_NONE && q.menu_bar_open_id != sid
             q.menu_bar_open_id = sid
+            _menu_clear_submenus!(ch)
         end
     end
 
     is_open = q.menu_bar_open_id == sid
     th = ui.theme
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
+    moving && (ui.animating = true)
     tidx = push_str!(ui.layout, label)
     tw = measure_text_width(ui.atlas, label, th.font_sm) + 22.0f0
-    bg = is_open ? th.accent : (hov ? th.surface_alt : ColorRGBA(0x00000000))
+    bg = _lerp_rgba(_lerp_rgba(ColorRGBA(0x00000000), th.surface_alt, ht), th.accent, at)
+    bdr = _lerp_rgba(ColorRGBA(0x00000000), th.border_focus, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_BUTTON; flags = flags, id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
+        NODE_BUTTON; flags = flags, text_align = _pack_text_align(TEXT_CENTER),
+        id = sid, min_w = max(tw, 54.0f0), min_h = 26.0f0,
         text_idx = tidx, font_size = th.font_sm, radius = 4.0f0,
-        color_bg = bg, color_border = is_open ? th.border_focus : ColorRGBA(0x00000000),
+        color_bg = bg, color_border = bdr,
         color_text = th.text
     ))
 
     is_open || return false
-    hov_idx = Int32(0)
-    clicked_idx = Int32(0)
-    item_h = 30.0f0
+    if ch.sub_opened_by_kb && (abs(mp.x - ch.last_menu_mouse_x) > 1.0f0 || abs(mp.y - ch.last_menu_mouse_y) > 1.0f0)
+        ch.sub_opened_by_kb = false
+    end
+    if !q.ctx_menu_prev_active && ui.input.last_key == KEY_ESCAPE && _menu_open_sub_count(ch) == Int32(0)
+        q.menu_bar_open_id = WIDGET_ID_NONE
+        ch.esc_consumed = true
+        ui.input.quit = false
+        _menu_clear_submenus!(ch)
+        return false
+    end
+    _menu_reset_stack_emit!(q)
     drop_id = _scoped_id(ui, widget_id(Int32(77), sid))
     drop_slot = state_get_or_insert!(ui.store, drop_id, ui.frame_index)
     de = drop_slot > Int32(0) ? (@inbounds ui.store.entries[drop_slot]) : _empty_widget_entry()
     kb_idx = Int32(round(de.drag_offset))
     drop_r = de.last_rect
-    if drop_r.w > 0.0f0 && hit_test(drop_r, mp)
-        if mp.y >= drop_r.y + 4.0f0 && mp.y < drop_r.y + drop_r.h - 4.0f0
-            hov_idx = unsafe_trunc(Int32, floor((mp.y - (drop_r.y + 4.0f0)) / item_h)) + Int32(1)
-            kb_idx = hov_idx
-        end
-        if ui.input.mouse_clicked
-            clicked_idx = hov_idx
-            q.menu_bar_open_id = WIDGET_ID_NONE
-        end
-    end
-    if ui.input.last_key == KEY_DOWN
-        kb_idx = kb_idx < Int32(1) ? Int32(1) : (kb_idx + Int32(1))
-        hov_idx = kb_idx
-    elseif ui.input.last_key == KEY_UP
-        kb_idx = kb_idx <= Int32(1) ? Int32(1) : (kb_idx - Int32(1))
-        hov_idx = kb_idx
-    elseif ui.input.last_key == KEY_RETURN && kb_idx > Int32(0)
-        clicked_idx = kb_idx
-        q.menu_bar_open_id = WIDGET_ID_NONE
-    elseif ui.input.last_key == KEY_ESCAPE
-        q.menu_bar_open_id = WIDGET_ID_NONE
-    end
-    hov_idx == Int32(0) && kb_idx > Int32(0) && (hov_idx = kb_idx)
-    state_update_scroll!(ui.store, drop_id, de.scroll_x, de.scroll_y, Float32(kb_idx), de.flags, ui.frame_index)
+    ch.open_sub_rects[1] = drop_r
+    lvl = @inbounds q.menu_stack[1]
+    _menu_level_reset!(lvl, sid, drop_id, prev.x, prev.y + prev.h + 2.0f0, prev.x, width, drop_r, kb_idx)
+    lvl.kb_want_first = false
+    q.menu_depth = Int32(1)
+    q.menu_is_context = false
     q.ctx_menu_id = sid
     q.ctx_menu_x = prev.x
     q.ctx_menu_y = prev.y + prev.h + 2.0f0
     q.ctx_menu_w = width
     q.ctx_menu_str_start = q.str_count + Int32(1)
     q.ctx_menu_item_count = Int32(0)
-    q.ctx_menu_hovered = hov_idx
-    q.ctx_menu_clicked_item = clicked_idx
+    q.ctx_menu_hovered = Int32(0)
+    q.ctx_menu_clicked_item = Int32(0)
     return true
 end
 
@@ -274,32 +292,54 @@ Close an open [`begin_menu!`](@ref) popup (`0 B` allocation).
 """
 function end_menu!(ui::UIContext)::Nothing
     q = ui.overlays
-    cnt = Int(q.ctx_menu_item_count)
-    if cnt > 0 && q.ctx_menu_clicked_item == Int32(0) && q.menu_bar_open_id == q.ctx_menu_id
-        drop_id = _scoped_id(ui, widget_id(Int32(77), q.ctx_menu_id))
-        dslot = state_find_slot(ui.store, drop_id)
-        if dslot > Int32(0)
-            de = @inbounds ui.store.entries[dslot]
-            clamped_kb = clamp(Int32(round(de.drag_offset)), Int32(0), Int32(cnt))
-            state_update_scroll!(ui.store, drop_id, de.scroll_x, de.scroll_y, Float32(clamped_kb), de.flags, ui.frame_index)
-            q.ctx_menu_hovered > Int32(cnt) && (q.ctx_menu_hovered = clamped_kb)
-        end
-        item_h = 30.0f0
-        menu_h = Float32(cnt) * item_h + 8.0f0
-        menu_w = _menu_required_width(q, ui.atlas, ui.theme.font_sm, q.ctx_menu_w)
-        px = clamp(q.ctx_menu_x, ui.viewport.x + 4.0f0,
-                   max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
-        py = clamp(q.ctx_menu_y, ui.viewport.y + 4.0f0,
-                   max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
-        menu_r = Rect(px, py, menu_w, menu_h)
-        state_update_rect!(ui.store, drop_id, menu_r, ui.frame_index)
-        _overlay_push_item!(q, OverlayItem(
-            OVERLAY_DROPDOWN, Z_POPUP, q.ctx_menu_id, menu_r,
-            q.ctx_menu_str_start, q.ctx_menu_item_count,
-            Int32(0), q.ctx_menu_hovered, item_h,
-            ui.theme.font_sm, ui.theme.surface, ui.theme.border_focus
-        ))
+    ch = q.bar_chain
+    if q.menu_depth > Int32(1)
+        _menu_clear_submenus!(ch)
+        q.menu_depth = Int32(0)
+        _menu_reset_stack_emit!(q)
+        error("end_menu! called with unclosed submenu(s)")
     end
+    if q.menu_depth == Int32(1)
+        lvl = @inbounds q.menu_stack[1]
+        if _menu_open_sub_count(ch) > Int32(0) && !ch.sub_touched_this_frame && !ch.sub_opened_by_kb && !ch.chain_closed_this_frame
+            ch.sub_close_s += ui.dt
+            ui.animating = true
+            if ch.sub_close_s >= SUBMENU_HOVER_DELAY_S
+                mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+                hit_lvl = _menu_chain_hit_level(ch, mp)
+                close_from = hit_lvl >= Int32(1) ? hit_lvl : Int32(1)
+                _menu_clear_submenus_from!(ch, close_from)
+                @inbounds for k in (Int(close_from) + 1):Int(MENU_STACK_CAP)
+                    q.menu_stack[k].emit_ready = false
+                end
+            end
+        end
+
+        if !ch.chain_closed_this_frame && _menu_click_in_padding(ch, lvl, Int32(1), ui)
+            ch.chain_closed_this_frame = true
+            q.menu_bar_open_id = WIDGET_ID_NONE
+            _menu_clear_submenus!(ch)
+        end
+        if !ch.chain_closed_this_frame && q.menu_bar_open_id == lvl.id && lvl.item_count > Int32(0)
+            active_kb_depth = Int32(1) + _menu_open_sub_count(ch)
+            _menu_finalize_level_kb!(ui, lvl, Int32(1), active_kb_depth)
+            menu_h = lvl.total_h + 8.0f0
+            menu_w = _menu_level_required_width(lvl, ui.atlas, ui.theme.font_sm, lvl.min_w)
+            px = clamp(lvl.x, ui.viewport.x + 4.0f0,
+                       max(ui.viewport.x + ui.viewport.w - menu_w - 4.0f0, ui.viewport.x + 4.0f0))
+            py = clamp(lvl.y, ui.viewport.y + 4.0f0,
+                       max(ui.viewport.y + ui.viewport.h - menu_h - 4.0f0, ui.viewport.y + 4.0f0))
+            menu_r = Rect(px, py, menu_w, menu_h)
+            lvl.final_rect = menu_r
+            lvl.emit_ready = true
+            state_update_rect!(ui.store, lvl.drop_id, menu_r, ui.frame_index)
+            @inbounds ch.open_sub_rects[1] = menu_r
+            _menu_flush_chain!(q, false, ui.viewport, ui.theme.font_sm,
+                               ui.tokens.surface_elevated, ui.theme.border_focus)
+        end
+    end
+    _menu_reset_stack_emit!(q)
+    q.menu_depth = Int32(0)
     q.ctx_menu_id = WIDGET_ID_NONE
     q.ctx_menu_item_count = Int32(0)
     q.ctx_menu_clicked_item = Int32(0)
@@ -354,9 +394,10 @@ function _emit_section_hdr!(list::DrawList, n::LayoutNode, title::String, atlas:
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
     hov = (n.flags & NODE_FLAG_HOVERED) != 0x00
     is_open = (n.flags & NODE_FLAG_OPEN) != 0x00
-    bg = hov ? theme.surface : theme.surface_alt
+    bg = color_a(n.color_bg) > 0x00 ? n.color_bg : (hov ? theme.surface : theme.surface_alt)
+    bcol = color_a(n.color_border) > 0x00 ? n.color_border : (hov ? theme.border_focus : theme.border)
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Fill(bg))
-    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Stroke(hov ? theme.border_focus : theme.border, 1.0f0))
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 5.0f0), Stroke(bcol, 1.0f0))
     cx = r.x + 12.0f0
     cy = r.y + r.h * 0.5f0
     if is_open
@@ -392,11 +433,16 @@ function begin_section!(ui::UIContext, id::WidgetID, title::String;
     new_flags = is_open ? (new_flags | ENTRY_FLAG_OPEN) : (new_flags & ~ENTRY_FLAG_OPEN)
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
+    ht, _, moving = state_step_anim!(ui.store, sid, hov, is_open, ui.dt, ui.frame_index, ui.tokens.anim_speed)
+    moving && (ui.animating = true)
+    th = ui.theme
     tidx = push_str!(ui.layout, title)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_SECTION_HDR; flags = nflags, id = sid, min_h = 30.0f0, fixed_h = 30.0f0,
-        text_idx = tidx, font_size = max(ui.theme.font_sm - 1.0f0, 14.0f0)
+        text_idx = tidx, font_size = max(th.font_sm - 1.0f0, 14.0f0),
+        color_bg = _lerp_rgba(th.surface_alt, th.surface, ht),
+        color_border = _lerp_rgba(th.border, th.border_focus, ht)
     ))
     is_open || return false
     begin_vstack!(ui; gap = gap, padding = padding)

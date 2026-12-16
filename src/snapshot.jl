@@ -18,6 +18,14 @@ and slot 3 as the consumer read buffer. Core layer, `--trim=safe` compatible.
 
 See also: [`writer_buffer`](@ref), [`reader_buffer`](@ref), [`publish!`](@ref), [`acquire_latest!`](@ref), [`snapshot_seq`](@ref).
 
+# Stable fields
+
+`slots` is the triple buffer. Read and write through [`writer_buffer`](@ref), [`reader_buffer`](@ref), [`publish!`](@ref), and [`acquire_latest!`](@ref).
+
+# Do not read or construct positionally
+
+`write_idx`, `read_idx`, and the sequence words are the exchange protocol. Do not build a `SnapshotBridge` by field position.
+
 # Examples
 ```jldoctest
 julia> bridge = SnapshotBridge(() -> Ref(0))

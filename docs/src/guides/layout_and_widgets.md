@@ -70,6 +70,9 @@ ui_button!(ui, widget_id("gw_btn"), "Primary Action")
 ui_checkbox!(ui, widget_id("gw_chk"), "Enable Interlock", true)
 ui_toggle!(ui, widget_id("gw_tog"), "Auto-Zero", true)
 ui_slider!(ui, widget_id("gw_sld"), "Gain", 0.68f0, 0.0f0, 1.0f0; width = 260.0f0)
+# Optional step snapping, tick marks, and vertical orientation:
+ui_slider!(ui, widget_id("gw_sld_step"), "Trim", 50.0f0, 0.0f0, 100.0f0; step = 10.0f0, ticks = Int32(11), vertical = true)
+ui_range_slider!(ui, widget_id("gw_rng"), 20.0f0, 80.0f0, 0.0f0, 100.0f0; label = "Band", step = 10.0f0, ticks = Int32(11))
 ui_text_input!(ui, widget_id("gw_txt"), tb; width = 260.0f0)
 ui_dropdown!(ui, widget_id("gw_dd"), Int32(2), ["Linear", "Log10", "Normalized"]; width = 220.0f0)
 ui_segmented!(ui, widget_id("gw_seg"), ["OFF", "IDLE", "RUN", "AUTO"], Int32(3))
@@ -86,15 +89,38 @@ ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 
 ---
 
+## 2b. UTF-8 Text Editing & IME Preedit
+
+**Concept:** [`TextBuffer`](@ref) and [`ui_text_input!`](@ref) operate on UTF-8 byte offsets that always land on valid codepoint and UAX #29 grapheme-cluster boundaries (`Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `Shift` selection, pointer click/drag, and `Ctrl` word movement). Active IME composition (`text_edit` events) is stored in preallocated fixed-capacity storage (`256` bytes, truncated at a codepoint boundary) and rendered inline at the caret with an underline without mutating the committed buffer.
+
+- **Native SDL2:** [`decode_sdl_event!`](@ref) decodes `SDL_TEXTEDITING` (`0x302`) and `SDL_TEXTEDITING_EXT` (`0x305`) into [`InputState`](@ref) preedit state, and the interactive loop calls [`sdl_set_text_input_rect!`](@ref) when the focused caret rectangle changes so the OS IME candidate window tracks the caret.
+- **Host Injection & Caret Query:** Hosts driving Strata without SDL (for example, a Web/Wasm host) inject composition updates with [`input_text_edit!`](@ref), commit text with [`input_push_text!`](@ref), and query the active caret rectangle in logical window pixels with [`ui_caret_rect`](@ref):
+
+```julia
+# Host frame: inject IME preedit (or committed text via input_push_text!)
+input_text_edit!(input, "测试", Int32(3), Int32(3))
+
+# After end_frame!(ui, list), position the host's IME candidate window / hidden textarea
+caret_r, focused = ui_caret_rect(ui)
+if focused
+    # Place candidate window at (caret_r.x, caret_r.y + caret_r.h)
+end
+```
+
+---
+
 ## 3. Themes & Scoped Styling
 
-**Concept:** Switch globally between [`dark_theme`](@ref) and [`light_theme`](@ref) (or custom [`Theme`](@ref) presets), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref).
+**Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).
 
 ```julia
 ui_button!(ui, widget_id("gt_b1"), "Default Accent")
 push_style!(ui; accent = ui.theme.danger, accent_hover = ui.theme.danger)
 ui_button!(ui, widget_id("gt_b2"), "Danger Override")
 pop_style!(ui)
+
+# Variant, size, leading icon, and per-element text alignment
+ui_button!(ui, widget_id("gt_b3"), "Deploy"; variant = VARIANT_SUBTLE, size = SIZE_SM, icon = ICON_PLAY, text_align = TEXT_START)
 ```
 
 <div class="sg-grid-2">
@@ -106,7 +132,8 @@ pop_style!(ui)
 </div>
 
 **Key Takeaways:**
-- [`push_style!`](@ref) / [`pop_style!`](@ref) operates on a preallocated stack inside `UIContext` (`0 B/frame`).
+- [`push_style!`](@ref) / [`push_theme!`](@ref) / [`pop_style!`](@ref) operate on preallocated theme and token stacks inside `UIContext` (`0 B/frame`).
+- Use `with_style!(ui, (accent = ...,)) do ... end` or [`@with_style`](@ref) for `0 B` scoped overrides; use `control_size` on [`ui_icon_button!`](@ref) (`size` remains icon pixel size).
 
 ---
 
@@ -130,11 +157,34 @@ url = ui_markdown!(ui, widget_id("md"), "## Notes\n- **Bold**, `code`, [Docs](ht
 
 ```julia
 begin_menu_bar!(ui)
-    begin_menu!(ui, widget_id("gm_f"), "File") && end_menu!(ui)
-    begin_menu!(ui, widget_id("gm_v"), "View") && end_menu!(ui)
+    if begin_menu!(ui, widget_id("gm_f"), "File")
+        ui_menu_item!(ui, widget_id("gm_open"), "Open"; icon = ICON_FOLDER, shortcut = "Ctrl+O")
+        ui_menu_separator!(ui)
+        if begin_submenu!(ui, widget_id("gm_recent"), "Recent"; icon = ICON_FILE)
+            ui_menu_item!(ui, widget_id("gm_r1"), "session_01.ini")
+            ui_menu_separator!(ui)
+            ui_menu_item!(ui, widget_id("gm_rclr"), "Clear Recent"; disabled = true)
+            end_submenu!(ui)
+        end
+        end_menu!(ui)
+    end
+    if begin_menu!(ui, widget_id("gm_v"), "View")
+        ui_menu_item!(ui, widget_id("gm_grid"), "Show Grid"; checkable = true, checked = show_grid) && (show_grid = !show_grid)
+        end_menu!(ui)
+    end
     begin_menu!(ui, widget_id("gm_h"), "Help") && end_menu!(ui)
 end_menu_bar!(ui)
+```
 
+### Nested Submenus, Separators, and Rich Menu Items
+
+[`begin_submenu!`](@ref) and [`end_submenu!`](@ref) work inside both [`begin_menu!`](@ref) and [`begin_context_menu!`](@ref) up to 4 nested submenu levels (`0 B/frame`); deeper nesting degrades safely as a disabled row. Child popups render at `Z_POPUP` in parent-to-child order, flip left when they would cross the right viewport edge, and clamp vertically.
+
+- **Hover & dwell:** Hovering a submenu row opens it after a short dwell (`0.12 s`), and clicking opens it immediately. Moving diagonally across a sibling row into the open child rect keeps the child open; leaving the chain for the dwell closes it. Clicking outside closes the chain, and `KEY_ESCAPE` closes one level at a time.
+- **Keyboard traversal:** `KEY_RIGHT` on a focused submenu row opens it and focuses its first enabled item; `KEY_LEFT` closes the child and returns focus to its parent row; `KEY_UP` and `KEY_DOWN` skip [`ui_menu_separator!`](@ref) and `disabled = true` items.
+- **Rich items & column reservation:** `ui_menu_item!` accepts `icon`, `checkable`, `checked`, and `disabled` (the caller owns the `Bool` and toggles it when `ui_menu_item!` returns `true`). Leading check and icon columns are reserved only on items that set `checkable = true` or `icon != ICON_NONE`, keeping plain and shortcut-only menus byte-identical.
+
+```julia
 if begin_section!(ui, widget_id("gm_sec1"), "Vacuum Chamber Parameters"; default_open = true)
     ui_label!(ui, "Base Pressure: 1.4e-7 Torr"; mono = true)
     end_section!(ui)
@@ -184,7 +234,7 @@ if r.w > 0.0f0
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
     draw!(list, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
     draw!(list, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
-    draw!(list, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+    draw!(list, DrawCrosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
     end_canvas!(ui, list)
 end
 end_overlays!(ui, list)
@@ -194,3 +244,30 @@ end_overlays!(ui, list)
 
 **Key Takeaways:**
 - [`begin_canvas!`](@ref) automatically pushes the widget's clip rectangle so shapes never bleed into adjacent panels.
+
+---
+
+## 6. Glass Panels
+
+**Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`). See the [Glassmorphism](@ref guide_glassmorphism) guide for the full backend support matrix and low-level primitives.
+
+```julia
+style = glass_style(ui.theme)
+begin_glass_panel!(ui, style; padding = Edges(14.0f0), gap = 8.0f0, weight = 1.0f0)
+    ui_label!(ui, "Frosted Glass Container")
+end_container!(ui)
+
+# Leaf background in a ZStack:
+card_style = glass_style(ui.theme; reuse_backdrop = true)
+begin_zstack!(ui; weight = 1.0f0)
+    ui_glass_panel!(ui, card_style)
+    begin_vstack!(ui; padding = Edges(14.0f0))
+        ui_label!(ui, "Overlay Content")
+    end_container!(ui)
+end_container!(ui)
+```
+
+**Backend & Budget Semantics:**
+- **OpenGL 3.3 Core:** Captures and blurs the backdrop using Dual Kawase (with saturation, frost grain, and rounded SDF masking) before compositing the gradient tint and diagonal specular border.
+- **CPU & Tiled CPU:** Never blur (preserving tile independence and determinism); [`draw_glass!`](@ref) renders the analytic shadow/glow, flat tint fallback at `fallback_alpha`, gradient sheen, and specular border. Similarly, [`set_rounded_clip!`](@ref) masks corners on OpenGL and applies bounding-box scissor clipping on CPU/Tiled.
+- **Blur Budget & Snapshot Reuse:** OpenGL caps capturing backdrop blurs at `8` per frame; extra panels fall back to `fallback_alpha`. Set `reuse_backdrop = true` (e.g. `glass_style(ui.theme; reuse_backdrop = true)`) so sibling cards in the same layer reuse the previous blur snapshot.

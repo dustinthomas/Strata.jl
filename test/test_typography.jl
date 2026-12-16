@@ -224,15 +224,16 @@
     @testset "Win32 FreeType Secure DLL Loading (No CWD Hijack / Relative Reject / FreeLibrary)" begin
         @testset "Proc completeness and loaded-path choice (kills W1, L1, L2)" begin
             nz = Ptr{Cvoid}(1)
-            full = Strata._FTProcs(nz, nz, nz, nz, nz, nz, nz, nz, nz, nz)
+            full = Strata._FTProcs(nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz)
             @test Strata._ft_win_procs_complete(full)
-            # Field order matches the 10-field _FTProcs. A NULL in any field is rejected.
+            # Field order matches the 11-field _FTProcs. A NULL in any field is rejected.
             proc_fields = (
                 :handle, :init, :done, :library_version, :new_face, :done_face,
                 :set_pixel_sizes, :load_char, :render_glyph, :get_char_index,
+                :new_memory_face,
             )
             for field in proc_fields
-                vals = Ptr{Cvoid}[nz, nz, nz, nz, nz, nz, nz, nz, nz, nz]
+                vals = Ptr{Cvoid}[nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz]
                 idx = findfirst(==(field), proc_fields)
                 vals[idx] = C_NULL
                 broken = Strata._FTProcs(vals...)
@@ -593,11 +594,21 @@
             @test length(cts) == 1
             has_ver_call = any(cts[1][1].code) do stmt
                 stmt isa Expr && stmt.head === :foreigncall || return false
+                # Julia 1.12 lowers ccall(:sym, ...) to QuoteNode(:sym) and ccall((:sym, lib), ...)
+                # to Expr(:call, Core.tuple, QuoteNode(:sym), lib) or QuoteNode((:sym, lib));
+                # Julia 1.13 lowers both forms to Expr(:tuple, QuoteNode(:sym)[, lib]).
                 fc = stmt.args[1]
-                if fc isa QuoteNode
-                    v = fc.value
-                    return v === :FT_Library_Version || (v isa Tuple && length(v) >= 1 && v[1] === :FT_Library_Version)
-                elseif fc isa Expr && fc.head === :call && length(fc.args) >= 2
+                fc = fc isa QuoteNode ? fc.value : fc
+                if fc === :FT_Library_Version
+                    return true
+                elseif fc isa Tuple && !isempty(fc)
+                    a1 = fc[1]
+                    return a1 === :FT_Library_Version || (a1 isa QuoteNode && a1.value === :FT_Library_Version)
+                elseif fc isa Expr && fc.head === :tuple && !isempty(fc.args)
+                    a1 = fc.args[1]
+                    return a1 === :FT_Library_Version || (a1 isa QuoteNode && a1.value === :FT_Library_Version)
+                elseif fc isa Expr && fc.head === :call && length(fc.args) == 3 &&
+                       (fc.args[1] === Core.tuple || fc.args[1] == GlobalRef(Core, :tuple))
                     a2 = fc.args[2]
                     return a2 === :FT_Library_Version || (a2 isa QuoteNode && a2.value === :FT_Library_Version)
                 end

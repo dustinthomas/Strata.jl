@@ -434,4 +434,350 @@
         assert_zero_dynamic_dispatch(decode_sdl_event!, (Vector{UInt8}, InputState))
         assert_zero_dynamic_dispatch(Strata._popen_read_line, (String,))
     end
+
+    @testset "UTF-8 Grapheme Editing, IME Preedit & Caret Rect (Issue #83)" begin
+        # 1. UTF-8 & grapheme-cluster navigation, selection, backspace, delete, word movement
+        sample = "Müller µm 测试"
+        tb = TextBuffer("")
+        inp = InputState()
+        for chunk in ("Mül", "ler ", "µm ", "测试")
+            reset_frame_input!(inp)
+            input_push_text!(inp, chunk)
+            @test text_buffer_handle_input!(tb, inp)
+        end
+        @test text_buffer_string(tb) == sample
+        @test tb.cursor == Int32(ncodeunits(sample))
+
+        # Left/Right across every grapheme never splits a multi-byte sequence
+        reset_frame_input!(inp); inp.last_key = KEY_HOME; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb, inp)
+        @test tb.cursor == Int32(0)
+
+        expected_offsets = Int32[0]
+        for ch in collect(eachindex(sample))
+            nothing
+        end
+        # Collect exact codepoint start offsets + end offset for "Müller µm 测试" (all single-codepoint graphemes)
+        offs = Int32[Int32(i - 1) for i in eachindex(sample)]
+        push!(offs, Int32(ncodeunits(sample)))
+
+        for k in 2:length(offs)
+            reset_frame_input!(inp); inp.last_key = KEY_RIGHT; inp.key_mod = MOD_NONE
+            text_buffer_handle_input!(tb, inp)
+            @test tb.cursor == offs[k]
+        end
+        for k in (length(offs) - 1):-1:1
+            reset_frame_input!(inp); inp.last_key = KEY_LEFT; inp.key_mod = MOD_NONE
+            text_buffer_handle_input!(tb, inp)
+            @test tb.cursor == offs[k]
+        end
+
+        # Shift+Right selection across multi-byte 'ü' (index 2..3 -> bytes 1..3)
+        reset_frame_input!(inp); inp.last_key = KEY_RIGHT; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb, inp) # after 'M' (byte 1)
+        reset_frame_input!(inp); inp.last_key = KEY_RIGHT; inp.key_mod = MOD_SHIFT
+        text_buffer_handle_input!(tb, inp) # selects 'ü' (bytes 1..3)
+        @test text_buffer_selection_range(tb) == (Int32(1), Int32(3))
+        @test text_buffer_copy_selection!(tb, inp) == Int32(2)
+        @test input_clipboard_string(inp) == "ü"
+
+        # Word movement never splits multi-byte sequences
+        reset_frame_input!(inp); inp.last_key = KEY_END; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb, inp)
+        reset_frame_input!(inp); inp.last_key = KEY_LEFT; inp.key_mod = MOD_CTRL
+        text_buffer_handle_input!(tb, inp)
+        @test isvalid(sample, Int(tb.cursor) + 1)
+        @test tb.cursor == Int32(ncodeunits("Müller µm "))
+
+        # Mid-codepoint target passed to text_buffer_move_cursor! snaps cleanly
+        text_buffer_move_cursor!(tb, Int32(2), false) # byte 2 is inside 'ü' (bytes 2..3)
+        @test tb.cursor == Int32(1)
+
+        # Backspace & Delete on multi-byte characters
+        reset_frame_input!(inp); inp.last_key = KEY_END; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb, inp)
+        reset_frame_input!(inp); inp.last_key = KEY_BACKSPACE
+        @test text_buffer_handle_input!(tb, inp)
+        @test text_buffer_string(tb) == "Müller µm 测"
+        reset_frame_input!(inp); inp.last_key = KEY_HOME
+        text_buffer_handle_input!(tb, inp)
+        reset_frame_input!(inp); inp.last_key = KEY_RIGHT
+        text_buffer_handle_input!(tb, inp) # after 'M'
+        reset_frame_input!(inp); inp.last_key = KEY_DELETE
+        @test text_buffer_handle_input!(tb, inp)
+        @test text_buffer_string(tb) == "Mller µm 测"
+
+        # Grapheme cluster support: combining mark ("e\u0301"), ZWJ emoji ("👨‍👩‍👧"), flag pair ("🇺🇸")
+        tb_g = TextBuffer("ae\u0301b")
+        @test tb_g.cursor == Int32(5) # 1 + (1+2) + 1
+        reset_frame_input!(inp); inp.last_key = KEY_LEFT; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb_g, inp)
+        @test tb_g.cursor == Int32(4) # before 'b'
+        text_buffer_handle_input!(tb_g, inp)
+        @test tb_g.cursor == Int32(1) # before "e\u0301" (skipped combining mark + 'e' as 1 grapheme)
+        reset_frame_input!(inp); inp.last_key = KEY_RIGHT; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb_g, inp)
+        @test tb_g.cursor == Int32(4) # after "e\u0301"
+        reset_frame_input!(inp); inp.last_key = KEY_BACKSPACE
+        @test text_buffer_handle_input!(tb_g, inp)
+        @test text_buffer_string(tb_g) == "ab"
+
+        zwj = "x👨‍👩‍👧y"
+        tb_z = TextBuffer(zwj)
+        reset_frame_input!(inp); inp.last_key = KEY_LEFT; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb_z, inp) # before 'y'
+        @test tb_z.cursor == Int32(ncodeunits("x👨‍👩‍👧"))
+        text_buffer_handle_input!(tb_z, inp) # before ZWJ cluster
+        @test tb_z.cursor == Int32(1)
+        reset_frame_input!(inp); inp.last_key = KEY_DELETE
+        @test text_buffer_handle_input!(tb_z, inp)
+        @test text_buffer_string(tb_z) == "xy"
+
+        flag = "a🇺🇸b"
+        tb_f = TextBuffer(flag)
+        reset_frame_input!(inp); inp.last_key = KEY_LEFT; inp.key_mod = MOD_NONE
+        text_buffer_handle_input!(tb_f, inp) # before 'b'
+        @test tb_f.cursor == Int32(9)
+        text_buffer_handle_input!(tb_f, inp) # before flag pair
+        @test tb_f.cursor == Int32(1)
+        reset_frame_input!(inp); inp.last_key = KEY_RIGHT
+        text_buffer_handle_input!(tb_f, inp)
+        @test tb_f.cursor == Int32(9)
+        reset_frame_input!(inp); inp.last_key = KEY_BACKSPACE
+        @test text_buffer_handle_input!(tb_f, inp)
+        @test text_buffer_string(tb_f) == "ab"
+
+        # 2. SDL_TEXTINPUT chunked multi-byte decode + SDL_TEXTEDITING (0x302) & SDL_TEXTEDITING_EXT (0x305)
+        ev = zeros(UInt8, 64)
+        reset_frame_input!(inp)
+        for chunk in ("Müller ", "µm ", "测试")
+            fill!(ev, 0x00)
+            write_u32_le!(ev, 0, UInt32(0x303)) # SDL_TEXTINPUT
+            write_u32_le!(ev, 8, UInt32(7))     # windowID
+            cb = Vector{UInt8}(chunk)
+            for i in 1:length(cb)
+                ev[12 + i] = cb[i]
+            end
+            @test sdl_event_window_id(ev) == UInt32(7)
+            decode_sdl_event!(ev, inp)
+        end
+        @test String(inp.text_buf[1:inp.text_len]) == "Müller µm 测试"
+
+        # SDL_TEXTEDITING (0x302): text="测试", start=1 (codepoint), length=1 (codepoint)
+        reset_frame_input!(inp)
+        fill!(ev, 0x00)
+        write_u32_le!(ev, 0, UInt32(0x302))
+        write_u32_le!(ev, 8, UInt32(9))
+        eb = Vector{UInt8}("测试")
+        for i in 1:length(eb)
+            ev[12 + i] = eb[i]
+        end
+        write_i32_le!(ev, 44, Int32(1)) # start = 1 codepoint -> 3 bytes
+        write_i32_le!(ev, 48, Int32(1)) # length = 1 codepoint -> 3 bytes
+        @test sdl_event_window_id(ev) == UInt32(9)
+        decode_sdl_event!(ev, inp)
+        @test inp.text_edit_updated
+        @test inp.text_edit_len == Int32(6)
+        @test String(inp.text_edit_buf[1:inp.text_edit_len]) == "测试"
+        @test inp.text_edit_cursor == Int32(3)
+        @test inp.text_edit_sel_len == Int32(3)
+
+        # SDL_TEXTEDITING_EXT (0x305)
+        reset_frame_input!(inp)
+        fill!(ev, 0x00)
+        ext_str = "Müller\0"
+        text_off = sizeof(Ptr{Cvoid}) == 8 ? 16 : 12
+        GC.@preserve ev ext_str begin
+            p = pointer(ev)
+            unsafe_store!(Ptr{UInt32}(p), UInt32(0x305))
+            unsafe_store!(Ptr{UInt32}(p + 8), UInt32(11))
+            unsafe_store!(Ptr{Ptr{UInt8}}(p + text_off), pointer(ext_str))
+            unsafe_store!(Ptr{Int32}(p + text_off + sizeof(Ptr{Cvoid})), Int32(2)) # after 'ü' -> 3 bytes
+            unsafe_store!(Ptr{Int32}(p + text_off + sizeof(Ptr{Cvoid}) + 4), Int32(1)) # 'l' -> 1 byte
+        end
+        @test sdl_event_window_id(ev) == UInt32(11)
+        decode_sdl_event!(ev, inp; free_drop = false)
+        @test inp.text_edit_updated
+        @test String(inp.text_edit_buf[1:inp.text_edit_len]) == "Müller"
+        @test inp.text_edit_cursor == Int32(3)
+        @test inp.text_edit_sel_len == Int32(1)
+
+        # Host injection truncation at UTF-8 codepoint boundary (never splits 3-byte char)
+        long_pre = repeat("测", 100) # 300 bytes > 256-byte fixed buffer
+        input_text_edit!(inp, long_pre, Int32(300), Int32(0))
+        @test inp.text_edit_updated
+        @test inp.text_edit_len == Int32(255) # 85 * 3 = 255 <= 256
+        @test isvalid(String(inp.text_edit_buf[1:inp.text_edit_len]))
+        @test inp.text_edit_cursor == Int32(255)
+
+        # 3. Preedit rendering (underline), commit, clear, focus loss, caret rect & 0 B/frame
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        ui = UIContext(atlas, inp)
+        list = DrawList(512)
+        fb = Framebuffer(480, 140)
+        tb_ime = TextBuffer("ab")
+        text_buffer_move_cursor!(tb_ime, Int32(1), false) # cursor between 'a' and 'b'
+        tid = widget_id("ime_input")
+        tid2 = widget_id("ime_other")
+
+        function step_ime!(ui::UIContext, list::DrawList, tid::WidgetID, tid2::WidgetID, tb::TextBuffer)::Bool
+            reset!(list)
+            begin_frame!(ui, Rect(0.0f0, 0.0f0, 480.0f0, 140.0f0), 0.016f0)
+            begin_vstack!(ui; padding = Edges(10.0f0), gap = 8.0f0, weight = 1.0f0)
+            ch = ui_text_input!(ui, tid, tb; placeholder = "IME...", weight = 1.0f0)
+            ui_button!(ui, tid2, "Other")
+            end_container!(ui)
+            end_frame!(ui, list)
+            return ch
+        end
+
+        # Unfocused: caret_rect reports (0, false)
+        reset_frame_input!(inp)
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        cr0, foc0 = ui_caret_rect(ui)
+        @test !foc0
+        @test cr0 == Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0)
+
+        # Focus tid
+        request_focus!(ui, tid)
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        cr_ascii, foc_ascii = ui_caret_rect(ui)
+        @test foc_ascii
+        r_tid = widget_rect(ui, tid)
+        expected_x_a = r_tid.x + 10.0f0 + measure_text_width(atlas, "a", ui.theme.font_md)
+        @test isapprox(cr_ascii.x, expected_x_a; atol = 0.01f0)
+        @test cr_ascii.h > 0.0f0 && cr_ascii.w == 2.0f0
+        @test (@allocated step_ime!(ui, list, tid, tid2, tb_ime)) == 0
+
+        # Count rects without preedit
+        n_rects_no_ime = count(c -> c.kind == Strata.CMD_FILL_RECT, list.commands[1:list.count])
+
+        # Inject preedit "测试" with caret between '测' and '试' (byte offset 3)
+        reset_frame_input!(inp)
+        input_text_edit!(inp, "测试", Int32(3), Int32(3))
+        @test (@allocated input_text_edit!(inp, "测试", Int32(3), Int32(3))) == 0
+        @test !step_ime!(ui, list, tid, tid2, tb_ime)
+        @test text_buffer_string(tb_ime) == "ab" # preedit did not mutate buffer
+        @test ui.ime_len == Int32(6)
+
+        # Caret rect moved by width("测")
+        cr_pre, foc_pre = ui_caret_rect(ui)
+        @test foc_pre
+        expected_x_pre = expected_x_a + measure_text_width(atlas, "测", ui.theme.font_md)
+        @test isapprox(cr_pre.x, expected_x_pre; atol = 0.01f0)
+
+        # DrawList contains underline rect (+ selection highlight rect) spanning preedit width
+        n_rects_with_ime = count(c -> c.kind == Strata.CMD_FILL_RECT, list.commands[1:list.count])
+        @test n_rects_with_ime >= n_rects_no_ime + 2
+        pre_w = measure_text_width(atlas, "测试", ui.theme.font_md)
+        has_underline = any(1:list.count) do idx
+            c = list.commands[idx]
+            c.kind == Strata.CMD_FILL_RECT &&
+            isapprox(c.p0, expected_x_a; atol = 0.5f0) &&
+            isapprox(c.p2, max(pre_w, 2.0f0); atol = 0.5f0) &&
+            isapprox(c.p3, 1.5f0; atol = 0.01f0)
+        end
+        @test has_underline
+
+        # Steady-state frame with active preedit stays 0 B/frame
+        reset_frame_input!(inp)
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        @test ui.ime_len == Int32(6) # persisted across idle frame
+        @test (@allocated step_ime!(ui, list, tid, tid2, tb_ime)) == 0
+        execute!(fb, list, atlas)
+
+        # Empty preedit clears composition without mutating buffer
+        reset_frame_input!(inp)
+        input_text_edit!(inp, "", Int32(0), Int32(0))
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        @test ui.ime_len == Int32(0)
+        @test text_buffer_string(tb_ime) == "ab"
+
+        # Set preedit again, then focus loss (Tab) clears it
+        reset_frame_input!(inp)
+        input_text_edit!(inp, "µm", Int32(2), Int32(0))
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        @test ui.ime_len == Int32(3)
+        reset_frame_input!(inp); inp.last_key = KEY_TAB
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        @test !is_focused(ui, tid)
+        @test ui.ime_len == Int32(0)
+
+        # Refocus tid, set preedit, then commit "Müller " -> preedit cleared and text inserted
+        request_focus!(ui, tid)
+        reset_frame_input!(inp)
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        input_text_edit!(inp, "mu", Int32(2), Int32(0))
+        step_ime!(ui, list, tid, tid2, tb_ime)
+        @test ui.ime_len == Int32(2)
+        reset_frame_input!(inp)
+        input_push_text!(inp, "Müller ")
+        @test step_ime!(ui, list, tid, tid2, tb_ime)
+        @test ui.ime_len == Int32(0)
+        @test text_buffer_string(tb_ime) == "aMüller b"
+        cr_post, foc_post = ui_caret_rect(ui)
+        @test foc_post
+        @test isapprox(cr_post.x, r_tid.x + 10.0f0 + measure_text_width(atlas, "aMüller ", ui.theme.font_md); atol = 0.01f0)
+
+        # 4. SDLTextInputCache change-detection & static dispatch audit
+        ime_cache = Strata.SDLTextInputCache()
+        @test !ime_cache.valid
+        @test (@allocated ui_caret_rect(ui)) == 0
+        @test (@allocated Strata.sdl_sync_text_input_rect!(ime_cache, ui)) == 0
+        @test ime_cache.valid
+        # Second call with unchanged rect is also 0 B and skips ccall
+        @test (@allocated Strata.sdl_sync_text_input_rect!(ime_cache, ui)) == 0
+
+        # Static check: lower the keyword body method of _run_app_wm_loop!, verify :ime_cache slot
+        # exists, and recursively verify every GlobalRef resolves in its module.
+        body_cis = Core.CodeInfo[]
+        for m in methods(Strata._run_app_wm_loop!)
+            bf = Base.bodyfunction(m)
+            bf === nothing && continue
+            append!(body_cis, code_lowered(bf))
+        end
+        @test !isempty(body_cis)
+        function _walk_globalrefs(x)
+            if x isa GlobalRef
+                @test isdefined(x.mod, x.name)
+            elseif x isa Expr
+                for a in x.args
+                    _walk_globalrefs(a)
+                end
+            end
+        end
+        @test any(ci -> :ime_cache in ci.slotnames, body_cis)
+        for ci in body_cis
+            for stmt in ci.code
+                _walk_globalrefs(stmt)
+            end
+        end
+
+        # Backward-compatible positional constructors
+        inp_legacy = InputState(
+            false, 0.0f0, 0.0f0, false, false, Int32(0), false, Int32(0), Int32(0),
+            UInt16(0), 0.0f0, 0.0f0, zeros(UInt8, 16), Int32(0), zeros(UInt8, 16), Int32(0), false,
+            false, false, false, false, zeros(UInt8, 16), Int32(0), 1.0f0, false, true, false
+        )
+        @test inp_legacy.text_edit_len == Int32(0)
+        ui_legacy = UIContext(
+            ui.atlas, inp_legacy, ui.theme, ui.layout, ui.store, ui.focus, ui.overlays,
+            ui.id_stack, ui.id_depth, ui.input_clip_stack, ui.input_clip_depth,
+            ui.frame_index, ui.dt, ui.viewport, ui.hot_id, ui.active_id, ui.in_modal,
+            ui.style_stack, ui.style_depth, ui.form_label_stack, ui.form_depth, ui.tree_depth,
+            ui.dev, ui.cursor, ui.disabled_stack, ui.disabled_len, ui.disabled_depth,
+            ui.animating, ui.tooltip_hover_id, ui.tooltip_hover_s, ui.ui_scale,
+            ui.drag, ui.drag_preview, ui.time_s, ui.tab_closed_idx, ui.tab_swap_from, ui.tab_swap_to
+        )
+        @test ui_caret_rect(ui_legacy) == (Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0), false)
+
+        # Static dispatch audit on all new hot functions
+        assert_zero_dynamic_dispatch(input_text_edit!, (InputState, String, Int32, Int32))
+        assert_zero_dynamic_dispatch(ui_caret_rect, (UIContext,))
+        assert_zero_dynamic_dispatch(Strata._ui_apply_ime!, (UIContext, WidgetID, InputState))
+        assert_zero_dynamic_dispatch(Strata._grapheme_prev_boundary, (Vector{UInt8}, Int32))
+        assert_zero_dynamic_dispatch(Strata._grapheme_next_boundary, (Vector{UInt8}, Int32, Int32))
+        assert_zero_dynamic_dispatch(Strata.sdl_set_text_input_rect!, (Int32, Int32, Int32, Int32))
+        assert_zero_dynamic_dispatch(Strata.sdl_sync_text_input_rect!, (Strata.SDLTextInputCache, UIContext))
+    end
 end

@@ -1,0 +1,190 @@
+name: macOS capacity retry
+
+# Re-runs macOS CI only when a queued job was cancelled because GitHub
+# never acquired a hosted runner ("not acquired by Runner").
+# A concurrency cancellation is also conclusion "cancelled", and it has
+# no such annotation, so this workflow does not retry it.
+#
+# workflow_run runs in the base repository. This job does not check out
+# the triggering commit, including when that commit is from a fork pull
+# request. The token only reads check runs and calls rerun-failed-jobs.
+#
+# rerun-failed-jobs re-runs every failed or cancelled job. A failure or
+# timed_out job on any attempt blocks the retry. run_attempt stops at 3
+# so a capacity outage cannot loop. filter=all lists previous attempts;
+# only the triggering attempt is eligible, so an earlier capacity
+# cancellation does not restart a later success.
+
+on:
+  workflow_run:
+    workflows: ["macOS CI"]
+    types: [completed]
+
+jobs:
+  retry-capacity-cancellations:
+    if: ${{ github.event.workflow_run.run_attempt < 3 && github.event.workflow_run.conclusion != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Re-run jobs cancelled for runner capacity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+
+          sanitize() {
+            printf '%s' "$1" | tr -cd 'A-Za-z0-9._ -' | cut -c1-120
+          }
+
+          die() {
+            printf 'error: %s\n' "$1" >&2
+            exit 1
+          }
+
+          : "${REPO:?}"
+          : "${RUN_ID:?}"
+          : "${RUN_ATTEMPT:?}"
+          : "${WORKFLOW_CONCLUSION:?}"
+
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || die "run id is not an integer"
+          [[ "$RUN_ATTEMPT" =~ ^[0-9]+$ ]] || die "run_attempt is not an integer"
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "unexpected repository"
+
+          if [[ "$WORKFLOW_CONCLUSION" == "success" ]]; then
+            echo "not rerunning: macOS CI attempt ${RUN_ATTEMPT} succeeded"
+            exit 0
+          fi
+
+          # The job if skips attempt >= 3. Repeat the cap here so a
+          # successful capacity retry cannot chain forever.
+          if (( RUN_ATTEMPT >= 3 )); then
+            echo "not rerunning: attempt ${RUN_ATTEMPT} is at the cap of 3"
+            exit 0
+          fi
+
+          workdir=$(mktemp -d)
+          trap 'rm -rf "$workdir"' EXIT
+          jobs_file="$workdir/jobs.ndjson"
+
+          # gh reads stdin when it is not a terminal. The loops below also
+          # read the jobs file on stdin, so every gh call redirects it away.
+          # An explicit GET is required: gh api turns -f/-F into a POST
+          # unless the method is set, and a POST to the jobs endpoint is a 404.
+          gh api --paginate \
+            -X GET \
+            -H "Accept: application/vnd.github+json" \
+            -f filter=all \
+            -F per_page=100 \
+            "/repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
+            --jq '.jobs[] | {id, name, conclusion, run_attempt} | @json' \
+            < /dev/null \
+            > "$jobs_file"
+
+          real_failure=0
+          while IFS= read -r row || [[ -n "${row:-}" ]]; do
+            [[ -z "$row" ]] && continue
+            conclusion=$(jq -r '.conclusion // ""' <<<"$row")
+            id=$(jq -r '.id' <<<"$row")
+            attempt=$(jq -r '.run_attempt // ""' <<<"$row")
+            [[ "$id" =~ ^[0-9]+$ ]] || die "job id is not an integer"
+            [[ "$attempt" =~ ^[0-9]+$ ]] || die "job run_attempt is not an integer"
+            name=$(sanitize "$(jq -r '.name // ""' <<<"$row")")
+            safe_conclusion=$(sanitize "$conclusion")
+            if [[ "$conclusion" == "failure" || "$conclusion" == "timed_out" ]]; then
+              echo "::warning title=macOS capacity retry::not rerunning because job ${name} (${id}) attempt ${attempt} concluded ${safe_conclusion}"
+              real_failure=1
+            fi
+            if [[ "$conclusion" == "cancelled" ]]; then
+              # Concurrency cancels have no "not acquired by Runner" annotation.
+              gh api --paginate \
+                -X GET \
+                -H "Accept: application/vnd.github+json" \
+                -F per_page=100 \
+                "/repos/${REPO}/check-runs/${id}/annotations" \
+                --jq '.[] | [.message // "", .title // "", .raw_details // ""] | join("\n")' \
+                < /dev/null \
+                > "$workdir/ann-${id}.txt"
+              if [[ "$attempt" != "$RUN_ATTEMPT" ]]; then
+                if grep -F -q -- "not acquired by Runner" "$workdir/ann-${id}.txt"; then
+                  echo "previous attempt ${attempt} job ${name} (${id}) was a capacity cancellation; not a reason to rerun this attempt"
+                else
+                  echo "previous attempt ${attempt} job ${name} (${id}) was cancelled without a capacity annotation"
+                fi
+              fi
+            fi
+          done < "$jobs_file"
+
+          if (( real_failure != 0 )); then
+            echo "not rerunning: a failure or timed_out job is present, and rerun-failed-jobs would retry it"
+            exit 0
+          fi
+
+          current_total=0
+          non_success=0
+          capacity=0
+          blocked=0
+          while IFS= read -r row || [[ -n "${row:-}" ]]; do
+            [[ -z "$row" ]] && continue
+            attempt=$(jq -r '.run_attempt // ""' <<<"$row")
+            [[ "$attempt" == "$RUN_ATTEMPT" ]] || continue
+            current_total=$((current_total + 1))
+            conclusion=$(jq -r '.conclusion // ""' <<<"$row")
+            [[ "$conclusion" == "success" ]] && continue
+            non_success=$((non_success + 1))
+            id=$(jq -r '.id' <<<"$row")
+            name=$(sanitize "$(jq -r '.name // ""' <<<"$row")")
+            safe_conclusion=$(sanitize "$conclusion")
+            [[ "$id" =~ ^[0-9]+$ ]] || die "job id is not an integer"
+            if [[ "$conclusion" != "cancelled" ]]; then
+              echo "::warning title=macOS capacity retry::not rerunning because job ${name} (${id}) concluded ${safe_conclusion}"
+              blocked=1
+              continue
+            fi
+            ann_file="$workdir/ann-${id}.txt"
+            if [[ -f "$ann_file" ]] && grep -F -q -- "not acquired by Runner" "$ann_file"; then
+              echo "capacity cancellation: job ${name} (${id})"
+              capacity=$((capacity + 1))
+            else
+              echo "::warning title=macOS capacity retry::not rerunning because job ${name} (${id}) was cancelled without a runner-acquisition annotation"
+              blocked=1
+            fi
+          done < "$jobs_file"
+
+          if (( current_total == 0 )); then
+            echo "not rerunning: no jobs are recorded for attempt ${RUN_ATTEMPT}"
+            exit 0
+          fi
+          if (( non_success == 0 )); then
+            echo "not rerunning: attempt ${RUN_ATTEMPT} has no non-success jobs"
+            exit 0
+          fi
+          if (( blocked != 0 || capacity != non_success )); then
+            echo "not rerunning: not every non-success job on attempt ${RUN_ATTEMPT} is a capacity cancellation"
+            exit 0
+          fi
+
+          live=$(gh api \
+            -X GET \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${REPO}/actions/runs/${RUN_ID}" \
+            --jq '.run_attempt' \
+            < /dev/null)
+          [[ "$live" =~ ^[0-9]+$ ]] || die "live run_attempt is not an integer"
+          if [[ "$live" != "$RUN_ATTEMPT" ]]; then
+            echo "not rerunning: live attempt is ${live}; this event is for attempt ${RUN_ATTEMPT}"
+            exit 0
+          fi
+
+          echo "rerunning failed jobs for run ${RUN_ID} attempt ${RUN_ATTEMPT} (${capacity} capacity cancellation(s))"
+          gh api --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs" \
+            < /dev/null

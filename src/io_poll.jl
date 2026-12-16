@@ -55,6 +55,14 @@ const _WSA_DATA   = zeros(UInt8, 512)
 
 Trim-safe non-blocking TCP, UDP, and Linux Serial (`termios`) endpoint polled via
 POSIX `poll()` or Windows Winsock2 `WSAPoll()` (`0 B` steady-state polling).
+
+# Stable fields
+
+`connected`, `bytes_rx`, `bytes_tx`, and `packets_rx` are the supported reads. Send with `io_write`, `io_send_tcp`, and `io_send_udp`.
+
+# Do not read or construct positionally
+
+`fd`, buffers, and the Winsock handle are transport scratch. Do not build an `IOPollEndpoint` by field position.
 """
 mutable struct IOPollEndpoint
     fd::Int32

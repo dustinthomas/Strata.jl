@@ -393,23 +393,6 @@ function _png_finish_decode(w::Int, h::Int, bpp::Int, row_bytes::Int, stride::In
     return tex
 end
 
-"""
-    load_png(bytes::AbstractVector{UInt8}; max_pixels::Integer = 89_478_485, max_raw::Integer = 357_913_940, max_idat::Union{Nothing, Integer} = nothing, verify::Bool = true) -> Texture2D
-    load_png(path::AbstractString; max_pixels::Integer = 89_478_485, max_raw::Integer = 357_913_940, max_idat::Union{Nothing, Integer} = nothing, verify::Bool = true) -> Texture2D
-
-Decode a PNG image from raw bytes or a file path into an ARGB8888 [`Texture2D`](@ref)
-using pure-Julia RFC 1951 deflate decompression and PNG scanline unfiltering (`--trim=safe`, zero external dependencies).
-
-Default resource limits protect against decompression bombs on untrusted inputs:
-- `max_pixels`: defaults to `89_478_485` (~89.5 MP, matching Pillow's `Image.MAX_IMAGE_PIXELS`); can be raised up to the hard ceiling `2^28 = 268_435_456`.
-- `max_raw`: defaults to `357_913_940` (`4 * 89_478_485`, ~341 MiB); caps expected uncompressed scanline bytes `h * (row_bytes + 1)` and can be raised up to `typemax(Int)`.
-- `max_idat`: defaults to `nothing`, which derives the total compressed `IDAT` byte cap from the `IHDR` scanline size `expected_raw` as `expected_raw + 5 * cld(expected_raw, 65535) + 6 + 4096` bytes; enforced incrementally while reading/streaming chunks before allocating or accumulating `IDAT` payloads, and can be overridden with any positive integer for trusted images.
-- `verify`: defaults to `true`, verifying chunk CRC-32 checksums (`IHDR`, `PLTE`, `IDAT`, `tRNS`, `IEND`) and the zlib Adler-32 trailer (ignored ancillary chunks are skipped); pass `verify = false` to disable integrity checks.
-
-Images exceeding `max_pixels` or `max_raw`, or overflowing `Int`, are rejected with an `ErrorException` as soon as `IHDR` is parsed, before accumulating `IDAT`, reading full files, decompressing, or allocating pixel buffers.
-Deflate inflate output is capped at the exact expected scanline byte count `h * (row_bytes + 1)` and oversized streams are rejected immediately with an `ErrorException`.
-Indexed-color PNGs (color type `3`) require a valid `PLTE` chunk before `IDAT` (length `3..768`, multiple of `3`) and in-range palette indices.
-"""
 @inline function _png_chunk_kind(t0::UInt8, t1::UInt8, t2::UInt8, t3::UInt8)::UInt8
     if t0 == UInt8('I') && t1 == UInt8('D') && t2 == UInt8('A') && t3 == UInt8('T')
         return UInt8(2)
@@ -432,6 +415,23 @@ function _png_verify_chunk_crc(bytes::AbstractVector{UInt8}, pos::Int, d1::Int, 
     return nothing
 end
 
+"""
+    load_png(bytes::AbstractVector{UInt8}; max_pixels::Integer = 89_478_485, max_raw::Integer = 357_913_940, max_idat::Union{Nothing, Integer} = nothing, verify::Bool = true) -> Texture2D
+    load_png(path::AbstractString; max_pixels::Integer = 89_478_485, max_raw::Integer = 357_913_940, max_idat::Union{Nothing, Integer} = nothing, verify::Bool = true) -> Texture2D
+
+Decode a PNG image from raw bytes or a file path into an ARGB8888 [`Texture2D`](@ref)
+using pure-Julia RFC 1951 deflate decompression and PNG scanline unfiltering (`--trim=safe`, zero external dependencies).
+
+Default resource limits protect against decompression bombs on untrusted inputs:
+- `max_pixels`: defaults to `89_478_485` (~89.5 MP, matching Pillow's `Image.MAX_IMAGE_PIXELS`); can be raised up to the hard ceiling `2^28 = 268_435_456`.
+- `max_raw`: defaults to `357_913_940` (`4 * 89_478_485`, ~341 MiB); caps expected uncompressed scanline bytes `h * (row_bytes + 1)` and can be raised up to `typemax(Int)`.
+- `max_idat`: defaults to `nothing`, which derives the total compressed `IDAT` byte cap from the `IHDR` scanline size `expected_raw` as `expected_raw + 5 * cld(expected_raw, 65535) + 6 + 4096` bytes; enforced incrementally while reading/streaming chunks before allocating or accumulating `IDAT` payloads, and can be overridden with any positive integer for trusted images.
+- `verify`: defaults to `true`, verifying chunk CRC-32 checksums (`IHDR`, `PLTE`, `IDAT`, `tRNS`, `IEND`) and the zlib Adler-32 trailer (ignored ancillary chunks are skipped); pass `verify = false` to disable integrity checks.
+
+Images exceeding `max_pixels` or `max_raw`, or overflowing `Int`, are rejected with an `ErrorException` as soon as `IHDR` is parsed, before accumulating `IDAT`, reading full files, decompressing, or allocating pixel buffers.
+Deflate inflate output is capped at the exact expected scanline byte count `h * (row_bytes + 1)` and oversized streams are rejected immediately with an `ErrorException`.
+Indexed-color PNGs (color type `3`) require a valid `PLTE` chunk before `IDAT` (length `3..768`, multiple of `3`) and in-range palette indices.
+"""
 function load_png(bytes::AbstractVector{UInt8};
                   max_pixels::Integer = _PNG_DEFAULT_MAX_PIXELS,
                   max_raw::Integer = _PNG_DEFAULT_MAX_RAW,
@@ -484,39 +484,6 @@ function load_png(bytes::AbstractVector{UInt8};
     end
     return _png_finish_decode(w, h, bpp, row_bytes, stride, expected_raw,
                               ctype, bdepth, idat, plte, trns, got_plte, verify)
-end
-
-const _PNG_O_CLOEXEC = Sys.isapple() ? Cint(0x01000000) : Cint(0x00080000)
-const _PNG_S_IFMT    = UInt32(0xf000)
-const _PNG_S_IFREG   = UInt32(0x8000)
-
-function _png_fd_is_regular(fd::Cint)::Bool
-    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
-    sz <= 0 && return false
-    statbuf = Vector{UInt8}(undef, sz)
-    rc = GC.@preserve statbuf ccall(:jl_fstat, Cint, (Cint, Ptr{UInt8}), fd, pointer(statbuf))
-    rc == Cint(0) || return false
-    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
-    return (mode & _PNG_S_IFMT) == _PNG_S_IFREG
-end
-
-function _png_open_nonblock(path_str::String)::Ptr{Cvoid}
-    if Sys.iswindows()
-        return ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), path_str, "rb")
-    end
-    fd = ccall(:open, Cint, (Cstring, Cint, Cint...), path_str,
-               Cint(0) | PLATFORM_O_NONBLOCK | _PNG_O_CLOEXEC)
-    fd < Cint(0) && return C_NULL
-    if !_png_fd_is_regular(fd)
-        ccall(:close, Cint, (Cint,), fd)
-        error("Unable to read PNG file")
-    end
-    fp = ccall(:fdopen, Ptr{Cvoid}, (Cint, Cstring), fd, "rb")
-    if fp == C_NULL
-        ccall(:close, Cint, (Cint,), fd)
-        return C_NULL
-    end
-    return fp
 end
 
 function _png_read_exact!(fp::Ptr{Cvoid}, buf::Vector{UInt8}, offset::Int, count::Int)::Nothing
@@ -615,16 +582,8 @@ function _png_stream_chunks!(fp::Ptr{Cvoid}, sz::Int,
     return (idat, plte, trns, got_plte)
 end
 
-function _png_read_file_chunks(fp::Ptr{Cvoid}, cap_pixels::Int, cap_raw::Int,
+function _png_read_file_chunks(fp::Ptr{Cvoid}, sz::Int, cap_pixels::Int, cap_raw::Int,
                                cap_idat::Int, verify::Bool)::Tuple{Int, Int, Int, Int, Int, Int, UInt8, UInt8, Vector{UInt8}, Vector{UInt8}, Vector{UInt8}, Bool}
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(2)) == Cint(0) ||
-        error("Unable to read PNG file")
-    sz_raw = ccall(:ftell, Clong, (Ptr{Cvoid},), fp)
-    (sz_raw < Clong(0) || sz_raw > Clong(_PNG_MAX_FILE_BYTES)) &&
-        error("Unable to read PNG file")
-    sz = Int(sz_raw)
-    ccall(:fseek, Cint, (Ptr{Cvoid}, Clong, Cint), fp, Clong(0), Cint(0)) == Cint(0) ||
-        error("Unable to read PNG file")
     if sz == 0
         probe = Ref{UInt8}(0x00)
         ccall(:fread, Csize_t, (Ref{UInt8}, Csize_t, Csize_t, Ptr{Cvoid}),
@@ -650,13 +609,14 @@ function load_png(path::AbstractString;
     cap_pixels, cap_raw, cap_idat = _png_resolve_caps(max_pixels, max_raw, max_idat)
     path_str = String(path)
     isempty(path_str) && error("Empty PNG file path")
-    fp = _png_open_nonblock(path_str)
-    if fp == C_NULL
-        Sys.iswindows() && platform_is_dir(path_str) && error("Unable to read PNG file")
+    fp, sz, code = _open_regular_file(path_str, _PNG_MAX_FILE_BYTES)
+    if code != READ_FILE_OK
+        (code == READ_FILE_NOT_REGULAR || code == READ_FILE_TOO_BIG || code == READ_FILE_IO) &&
+            error("Unable to read PNG file")
         error("Unable to open PNG file")
     end
     res = try
-        _png_read_file_chunks(fp, cap_pixels, cap_raw, cap_idat, verify)
+        _png_read_file_chunks(fp, sz, cap_pixels, cap_raw, cap_idat, verify)
     finally
         ccall(:fclose, Cint, (Ptr{Cvoid},), fp)
     end

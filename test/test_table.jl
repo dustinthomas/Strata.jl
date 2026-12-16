@@ -81,6 +81,20 @@
     run_table_frame(ui, list, tid, st, cols, 0, row_pool, vp)
     @test ui.layout.count > Int32(0)
 
+    # Non-sortable header cell defaults to top vertical alignment (y == rect.y, not dropped +4px)
+    ns_cols = [TableColumn("NS"; width = 120.0f0, sortable = false)]
+    ns_st = TableState()
+    reset!(list)
+    begin_frame!(ui, vp, 0.016f0)
+    ns_vis = begin_table!(ui, widget_id("ns_tbl"), ns_st, ns_cols, 0; header_h = 32.0f0, height = 100.0f0)
+    end_table!(ui, 0, ns_vis)
+    end_frame!(ui, list)
+    ns_lbl_idx = findfirst(i -> ui.layout.nodes[i].kind == NODE_LABEL, 1:Int(ui.layout.count))
+    @test ns_lbl_idx !== nothing
+    ns_lbl_node = ui.layout.nodes[ns_lbl_idx]
+    @test Strata._unpack_text_align_v(ns_lbl_node.text_align) == TEXT_VALIGN_TOP
+    @test ns_lbl_node.rect.y == 2.0f0 && ns_lbl_node.rect.h == 28.0f0
+
     # Zero dynamic dispatch audit
     assert_zero_dynamic_dispatch(begin_table!, (UIContext, WidgetID, TableState, Vector{TableColumn}, Int))
     assert_zero_dynamic_dispatch(Strata._table_sync_vis_keys!, (TableState, UnitRange{Int}, Vector{UInt64}))

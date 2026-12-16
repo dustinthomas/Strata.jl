@@ -29,7 +29,7 @@ end
     @test !wb_parent_expired(Int32(0), Int64(0))
 
     spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 2048, cmd_ring_cap = 8)
-    shm_name = "/strata_wb_ppid_$(getpid())_$(time_ns())"
+    shm_name = Strata._shm_unique_name("wbppid")
     host = shm_create(shm_name, spec)
     root = normpath(joinpath(@__DIR__, ".."))
     worker_script = joinpath(root, "examples", "shm_worker.jl")
@@ -77,7 +77,7 @@ end
     # check then never runs, and the exit assert below fails every time.
     sleeper = run(`$jexe --startup-file=no -e "sleep(60)"`; wait = false)
     spid = Int32(getpid(sleeper))
-    shm_pause = "/strata_wb_ppause_$(getpid())_$(time_ns())"
+    shm_pause = Strata._shm_unique_name("wbpause")
     host_pause = shm_create(shm_pause, spec)
     proc_pause = _wb_stdlib_env() do
         run(`$jexe $flag_parts --startup-file=no --project=$root $worker_script --shm=$shm_pause --parent-pid=$spid --max-steps=0`; wait = false)
@@ -167,7 +167,7 @@ end
     end
 
     # A live host pid must be forwarded by shm_spawn_worker and must not stop the worker early.
-    shm_live = "/strata_wb_ppid_live_$(getpid())_$(time_ns())"
+    shm_live = Strata._shm_unique_name("wbpidlive")
     host_live = shm_create(shm_live, spec)
     qfn = Sys.iswindows() ? Strata._shm_win_quote : Strata._platform_shell_quote
     jflags = join((qfn(a) for a in flag_parts), " ")
@@ -222,7 +222,7 @@ end
 
 @testset "Shm worker checks the parent pid once per check period" begin
     spec = ShmSpec(; n_scalars = 8, n_series = 2, series_len = 32, tex_w = 8, tex_h = 8, log_cap_bytes = 2048, cmd_ring_cap = 8)
-    tick_shm = "/strata_wb_tick_$(getpid())_$(time_ns())"
+    tick_shm = Strata._shm_unique_name("wbtick")
     tick_host = shm_create(tick_shm, spec)
     tick_root = normpath(joinpath(@__DIR__, ".."))
     tick_worker = joinpath(tick_root, "examples", "shm_worker.jl")

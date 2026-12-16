@@ -162,4 +162,42 @@ end
             @test settings_get_bool(st3, "process", "light_mode", true) == true
         end
     end
+
+    @testset "P2-A: INI [theme.tokens] Round-Trip & Backward Compatibility" begin
+        mktempdir() do dir
+            th = starship_theme()
+            tk = with_tokens(theme_tokens(th);
+                space_xs = 3.0f0, space_sm = 5.0f0, space_md = 10.0f0, space_lg = 18.0f0,
+                radius_lg = 20.0f0, shadow_color = ColorRGBA(0x33112233),
+                shadow_blur_sm = 3.0f0, shadow_blur_md = 9.0f0, shadow_blur_lg = 18.0f0,
+                glow_color = rgba(56, 189, 248, 120), glow_blur = 12.0f0,
+                focus_ring_width = 3.5f0, anim_speed = 14.0f0,
+                button_text_align = TEXT_START, form_label_align = TEXT_END
+            )
+            p_full = joinpath(dir, "full_tokens.ini")
+            @test save_theme_ini(p_full, th, tk)
+            th2, tk2 = load_theme_ini_tokens(p_full)
+            @test th2 == th
+            @test tk2 == tk
+            @test load_theme_ini(p_full) == th
+
+            # Backward compatibility: INI without [theme.tokens] falls back to theme_tokens(loaded_th)
+            p_legacy = joinpath(dir, "legacy.ini")
+            @test save_theme_ini(p_legacy, light_theme())
+            th_l, tk_l = load_theme_ini_tokens(p_legacy)
+            @test th_l == light_theme()
+            @test tk_l == theme_tokens(light_theme())
+
+            # Unknown & garbled keys in [theme.tokens] are safely ignored
+            p_garbled = joinpath(dir, "garbled.ini")
+            write(p_garbled, read(p_legacy, String) * "\n[theme.tokens]\nunknown_key = 999\nspace_md = not_a_float\nshadow_color = #ZZZZZZ\nanim_speed = -5.0\nbutton_text_align = bogus,align\nspace_lg = 22.0\n")
+            th_g, tk_g = load_theme_ini_tokens(p_garbled)
+            @test th_g == light_theme()
+            @test tk_g.space_md == theme_tokens(light_theme()).space_md
+            @test tk_g.shadow_color == theme_tokens(light_theme()).shadow_color
+            @test tk_g.anim_speed == theme_tokens(light_theme()).anim_speed
+            @test tk_g.button_text_align == theme_tokens(light_theme()).button_text_align
+            @test tk_g.space_lg == 22.0f0
+        end
+    end
 end

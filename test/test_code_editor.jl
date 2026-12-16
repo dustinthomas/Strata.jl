@@ -791,6 +791,110 @@ end
         _cb79_check_cleared!(cb_keep, "completely different text")
     end
 
+    @testset "Context menu captures UP/DOWN/LEFT/RIGHT/RETURN from focused code editor" begin
+        cb_ctx = CodeBuffer("line1\nline2\nline3")
+        inp_ctx = InputState()
+        ui_ctx = UIContext(atlas, inp_ctx)
+        list_ctx = DrawList(8192)
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        er = widget_rect(ui_ctx, widget_id("ce_main"))
+        # Focus editor and select "line1"
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0; inp_ctx.mouse_clicked = true
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test is_focused(ui_ctx, widget_id("ce_main"))
+        cb_ctx.sel_anchor = Int32(0)
+        cb_ctx.cursor = Int32(5)
+
+        # Open context menu via right-click; next frame has menu_keys_captured = true
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0; inp_ctx.mouse_right_clicked = true
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test ui_ctx.overlays.ctx_menu_emitted
+
+        # KEY_DOWN twice (Cut -> Copy), plus KEY_LEFT/KEY_RIGHT must NOT edit or move cursor
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        @test cb_ctx.cursor == Int32(5)
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        @test cb_ctx.cursor == Int32(5)
+        inp_ctx.last_key = KEY_LEFT
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        @test cb_ctx.cursor == Int32(5)
+        inp_ctx.last_key = KEY_RIGHT
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+
+        # KEY_RETURN activates Copy and does NOT insert a newline
+        inp_ctx.last_key = KEY_RETURN
+        @test !_render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+        @test inp_ctx.clipboard_len == Int32(5)
+        @test String(inp_ctx.clipboard_buf[1:5]) == "line1"
+        @test !ui_ctx.overlays.ctx_menu_emitted
+
+        # Once context menu is closed, KEY_DOWN moves the editor cursor again
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        @test cb_ctx.cursor > Int32(5)
+
+        # Note 7: Right-click + KEY_DOWN/KEY_RETURN in the SAME frame -> buffer & cursor unchanged
+        cb_ctx.sel_anchor = Int32(0)
+        cb_ctx.cursor = Int32(5)
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+        @test ui_ctx.overlays.ctx_menu_emitted
+
+        # Close menu via Escape, then test right-click + KEY_RETURN in the SAME frame
+        inp_ctx.last_key = KEY_ESCAPE
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+
+        inp_ctx.mouse_x = er.x + 40.0f0; inp_ctx.mouse_y = er.y + 15.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_RETURN
+        @test !_render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test cb_ctx.cursor == Int32(5)
+        @test code_buffer_string(cb_ctx) == "line1\nline2\nline3"
+        @test ui_ctx.overlays.ctx_menu_emitted
+
+        # CR5 Note 1: Right-click OUTSIDE editor (opens NO menu) + KEY_DOWN/KEY_RETURN
+        # in the SAME frame must still reach the focused editor
+        inp_ctx.last_key = KEY_ESCAPE
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+
+        inp_ctx.mouse_x = er.x + er.w + 20.0f0; inp_ctx.mouse_y = er.y + er.h + 20.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_DOWN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+        @test cb_ctx.cursor > Int32(5)
+
+        cb_ctx.cursor = Int32(5)
+        inp_ctx.mouse_x = er.x + er.w + 20.0f0; inp_ctx.mouse_y = er.y + er.h + 20.0f0
+        inp_ctx.mouse_right_clicked = true
+        inp_ctx.last_key = KEY_RETURN
+        _render_code_editor_test!(list_ctx, ui_ctx, cb_ctx, SYNTAX_JULIA)
+        reset_frame_input!(inp_ctx)
+        @test !ui_ctx.overlays.ctx_menu_emitted
+        @test code_buffer_string(cb_ctx) == "line1\n\nline2\nline3"
+    end
+
     if @isdefined(assert_zero_dynamic_dispatch)
         @testset "Zero dynamic dispatch (code_typed)" begin
             assert_zero_dynamic_dispatch(code_buffer_rebuild_lines!, (CodeBuffer,))

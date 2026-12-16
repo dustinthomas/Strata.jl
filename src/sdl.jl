@@ -6,6 +6,7 @@ const SDL_INIT_VIDEO              = UInt32(0x00000020)
 const SDL_WINDOWPOS_CENTERED      = Cint(0x2FFF0000)
 const SDL_WINDOW_SHOWN            = UInt32(0x00000004)
 const SDL_WINDOW_RESIZABLE        = UInt32(0x00000020)
+const SDL_WINDOW_MINIMIZED        = UInt32(0x00000040)
 const SDL_WINDOW_ALLOW_HIGHDPI    = UInt32(0x00002000)
 const SDL_RENDERER_SOFTWARE       = UInt32(0x00000001)
 const SDL_RENDERER_ACCELERATED    = UInt32(0x00000002)
@@ -150,37 +151,26 @@ const SDL_MOUSEBUTTONUP   = UInt32(0x402)
 const SDL_WINDOWEVENT_MOVED           = UInt8(4)
 const SDL_WINDOWEVENT_RESIZED         = UInt8(5)
 const SDL_WINDOWEVENT_SIZE_CHANGED    = UInt8(6)
+"""
+    SDL_WINDOWEVENT_DISPLAY_CHANGED
+
+SDL2 window-event code (`UInt8` 18) delivered with `SDL_WINDOWEVENT`. It is not a `KEY_*` value and it is not stored in [`InputState`](@ref) `.last_key`. The shell copies a display change into `InputState.display_changed`.
+"""
 const SDL_WINDOWEVENT_DISPLAY_CHANGED = UInt8(18)
-
-const SDLK_ESCAPE = KEY_ESCAPE
-const SDLK_SPACE  = KEY_SPACE
-const SDLK_1      = KEY_1
-const SDLK_2      = KEY_2
-const SDLK_3      = KEY_3
-const SDLK_4      = KEY_4
-const SDLK_PLUS   = KEY_PLUS
-const SDLK_MINUS  = KEY_MINUS
-const SDLK_R      = KEY_R
-"""
-    SDLK_ESCAPE
-    SDLK_SPACE
-    SDLK_1
-    SDLK_2
-    SDLK_3
-    SDLK_4
-    SDLK_PLUS
-    SDLK_MINUS
-    SDLK_R
-
-Legacy `SDLK_*` aliases for [`KEY_ESCAPE`](@ref) and related keycode constants.
-"""
-SDLK_ESCAPE, SDLK_SPACE, SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_PLUS, SDLK_MINUS, SDLK_R
 
 """
     SDLWindow
 
 SDL2 software-rendered window, renderer, streaming ARGB8888 texture, and reusable 56-byte event buffer.
 Create via [`sdl_create_window`](@ref) and destroy via [`sdl_destroy!`](@ref).
+
+# Stable fields
+
+`width`, `height`, `drawable_width`, `drawable_height`, and `dpi_scale` are the supported reads.
+
+# Do not read or construct positionally
+
+SDL pointers and the event buffer are shell state. Do not build an `SDLWindow` by field position.
 """
 mutable struct SDLWindow
     window::Ptr{Cvoid}
@@ -188,8 +178,27 @@ mutable struct SDLWindow
     texture::Ptr{Cvoid}
     width::Int32
     height::Int32
+    drawable_width::Int32
+    drawable_height::Int32
     dpi_scale::Float32
     event_buf::Vector{UInt8}
+end
+
+function _sdl_query_output_size(ren::Ptr{Cvoid}, width::Int32, height::Int32)::Tuple{Int32, Int32, Float32}
+    w = max(width, Int32(1))
+    h = max(height, Int32(1))
+    ren == C_NULL && return (w, h, 1.0f0)
+    rw_ref = Ref{Cint}(0)
+    rh_ref = Ref{Cint}(0)
+    @_sdl_ccall(:SDL_GetRendererOutputSize, Cint,
+          (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), ren, rw_ref, rh_ref)
+    rw = Int32(rw_ref[])
+    rh = Int32(rh_ref[])
+    if rw > Int32(0) && rh > Int32(0)
+        dpi = max(Float32(rw) / Float32(w), 1.0f0)
+        return (rw, rh, dpi)
+    end
+    return (w, h, 1.0f0)
 end
 
 function _sdl_query_dpi_scale(ren::Ptr{Cvoid}, width::Int32)::Float32
@@ -211,16 +220,28 @@ function _sdl_query_gl_dpi_scale(win::Ptr{Cvoid}, width::Int32)::Float32
     return dw > Int32(0) ? max(Float32(dw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
 end
 
+@inline function _sdl_sync_window_visibility!(sdl_win::Ptr{Cvoid}, input::InputState)::Nothing
+    sdl_win == C_NULL && return nothing
+    flags = @_sdl_ccall(:SDL_GetWindowFlags, UInt32, (Ptr{Cvoid},), sdl_win)
+    _input_set_window_hidden!(input, (flags & SDL_WINDOW_HIDDEN) != UInt32(0))
+    _input_set_window_minimized!(input, (flags & SDL_WINDOW_MINIMIZED) != UInt32(0))
+    return nothing
+end
+
 """
     sdl_create_window(title::String, width::Int, height::Int; vsync = true) -> SDLWindow
 
 Create an SDL2 window with a hardware-accelerated 2D renderer and streaming ARGB8888 texture.
-On Windows, `STRATA_SDL_HIDDEN=1` or `SDL_VIDEODRIVER=dummy` selects a hidden software window and skips text input.
+On Windows, a visible window opts into per-monitor DPI scaling (`SDL_WINDOWS_DPI_SCALING=1`
+before `SDL_Init`): window size and mouse coordinates stay logical, while the drawable texture
+and `dpi_scale` follow physical pixels (set `SDL_WINDOWS_DPI_SCALING=0` to opt out).
+`STRATA_SDL_HIDDEN=1` or `SDL_VIDEODRIVER=dummy` selects a hidden software window and skips text input.
 """
 function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool = true)::SDLWindow
     _sdl_phase_enable!()
     quiet = _sdl_quiet_window()
     quiet && _sdl_arm_quiet_window!()
+    _sdl_arm_dpi_scaling!(quiet)
     _sdl_phase!("before_sdl_init_video")
     rc = @_sdl_ccall(:SDL_Init, Cint, (UInt32,), SDL_INIT_VIDEO)
     _SDL_PHASE_ON[] && _sdl_phase!("after_sdl_init_video rc=" * string(rc))
@@ -244,9 +265,10 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
     _sdl_phase!("after_sdl_create_renderer")
     ren == C_NULL && error("SDL_CreateRenderer failed")
 
+    dw, dh, dpi = _sdl_query_output_size(ren, Int32(width), Int32(height))
     tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                 (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(width), Cint(height))
+                ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     tex == C_NULL && error("SDL_CreateTexture failed")
     if _sdl_wants_text_input(quiet)
         _sdl_phase!("before_text_input")
@@ -256,28 +278,30 @@ function sdl_create_window(title::String, width::Int, height::Int; vsync::Bool =
         # IME setup wants a foreground window. This child has nothing to click.
         _sdl_phase!("skip_text_input")
     end
-    dpi = _sdl_query_dpi_scale(ren, Int32(width))
 
-    return SDLWindow(win, ren, tex, Int32(width), Int32(height), dpi, zeros(UInt8, 64))
+    return SDLWindow(win, ren, tex, Int32(width), Int32(height), dw, dh, dpi, zeros(UInt8, 64))
 end
 
 """
     sdl_resize_texture!(sw::SDLWindow, width::Int32, height::Int32)
 
-Recreate `sw.texture` at `(width, height)` after a window resize.
+Recreate `sw.texture` at the current drawable output size for logical `(width, height)`.
 """
 function sdl_resize_texture!(sw::SDLWindow, width::Int32, height::Int32)::Nothing
     w = max(width, Int32(1))
     h = max(height, Int32(1))
+    dw, dh, dpi = _sdl_query_output_size(sw.renderer, w, h)
     if sw.texture != C_NULL
         @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), sw.texture)
     end
     sw.texture = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
                        (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
-                       sw.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(w), Cint(h))
+                       sw.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
     sw.width = w
     sw.height = h
-    sw.dpi_scale = _sdl_query_dpi_scale(sw.renderer, w)
+    sw.drawable_width = dw
+    sw.drawable_height = dh
+    sw.dpi_scale = dpi
     return nothing
 end
 
@@ -390,6 +414,37 @@ function sdl_destroy_cursors!(cc::SDLCursorCache)::Nothing
     return nothing
 end
 
+mutable struct SDLTextInputCache
+    valid::Bool
+    x::Int32
+    y::Int32
+    w::Int32
+    h::Int32
+end
+
+SDLTextInputCache() = SDLTextInputCache(false, Int32(0), Int32(0), Int32(0), Int32(0))
+
+function sdl_sync_text_input_rect!(cache::SDLTextInputCache, ui::UIContext)::Nothing
+    rect, focused = ui_caret_rect(ui)
+    if !focused || !isfinite(rect.x) || !isfinite(rect.y) || !isfinite(rect.w) || !isfinite(rect.h)
+        cache.valid = false
+        return nothing
+    end
+    ix = unsafe_trunc(Int32, floor(rect.x + 0.5f0))
+    iy = unsafe_trunc(Int32, floor(rect.y + 0.5f0))
+    iw = max(unsafe_trunc(Int32, floor(rect.w + 0.5f0)), Int32(1))
+    ih = max(unsafe_trunc(Int32, floor(rect.h + 0.5f0)), Int32(1))
+    if !cache.valid || cache.x != ix || cache.y != iy || cache.w != iw || cache.h != ih
+        cache.valid = true
+        cache.x = ix
+        cache.y = iy
+        cache.w = iw
+        cache.h = ih
+        sdl_set_text_input_rect!(ix, iy, iw, ih)
+    end
+    return nothing
+end
+
 """
     sdl_set_window_icon!(win::Ptr{Cvoid}, tex::Texture2D) -> Bool
 
@@ -439,11 +494,33 @@ const SDL_SCANCODE_RIGHT = Int32(79)
 const SDL_SCANCODE_LEFT  = Int32(80)
 const SDL_SCANCODE_DOWN  = Int32(81)
 const SDL_SCANCODE_UP    = Int32(82)
+"""
+    SDL_SCANCODE_A
+    SDL_SCANCODE_D
+    SDL_SCANCODE_R
+    SDL_SCANCODE_S
+    SDL_SCANCODE_W
+    SDL_SCANCODE_1
+    SDL_SCANCODE_2
+    SDL_SCANCODE_3
+    SDL_SCANCODE_SPACE
+    SDL_SCANCODE_F9
+    SDL_SCANCODE_RIGHT
+    SDL_SCANCODE_LEFT
+    SDL_SCANCODE_DOWN
+    SDL_SCANCODE_UP
+
+SDL scancodes (`Int32`), not `KEY_*` keycodes. Do not compare these values to [`InputState`](@ref) `.last_key`. `last_key` holds a `KEY_*` value. [`sdl_key_down`](@ref) takes one of these scancodes.
+"""
+SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_R, SDL_SCANCODE_S, SDL_SCANCODE_W,
+SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_F9,
+SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP
 
 """
     sdl_key_down(scancode::Int32) -> Bool
 
-Query SDL2's live keyboard state (`SDL_GetKeyboardState`) for `scancode` (`0 B` allocation).
+Query SDL2's live keyboard state (`SDL_GetKeyboardState`) for an `SDL_SCANCODE_*` value (`0 B` allocation).
+This is a scancode, not a `KEY_*` value stored in [`InputState`](@ref) `.last_key`.
 Returns `false` safely when `scancode` is out of range or SDL video is uninitialized.
 """
 function sdl_key_down(scancode::Int32)::Bool

@@ -3,6 +3,7 @@
 # streaming 2D PDE Texture2D heatmaps, multi-series Float64 plots, KPIs, and logs.
 
 using Strata
+using Strata.Shm
 
 mutable struct ShmWorkbenchAppState
     host::ShmBridge

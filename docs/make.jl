@@ -1,7 +1,14 @@
 using Documenter
 using Strata
+using Strata.Dev
+using Strata.Shm
 
-DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata); recursive = true)
+include(joinpath(@__DIR__, "gallery", "generate_pages.jl"))
+
+const PRETTY_URLS = get(ENV, "CI", "false") == "true"
+const GALLERY_PAGES = generate_gallery_pages!(; prettyurls = PRETTY_URLS)
+
+DocMeta.setdocmeta!(Strata, :DocTestSetup, :(using Strata, Strata.Dev, Strata.Shm); recursive = true)
 
 makedocs(
     sitename = "Strata.jl",
@@ -12,7 +19,7 @@ makedocs(
     doctest = true,
     warnonly = false,
     format = Documenter.HTML(
-        prettyurls = get(ENV, "CI", "false") == "true",
+        prettyurls = PRETTY_URLS,
         canonical = "https://dustinthomas.github.io/Strata.jl/stable",
         edit_link = "master",
         assets = ["assets/custom.css", "assets/custom.js"],
@@ -21,14 +28,25 @@ makedocs(
     ),
     pages = [
         "Home" => "index.md",
+        "Gallery" => [
+            "Showcase Gallery" => "gallery/index.md",
+            "Live Element Viewer (WebAssembly)" => "demos/element_viewer/index.md",
+            GALLERY_PAGES...,
+        ],
         "User Manual" => [
             "Getting Started" => "getting_started.md",
             "Live Editing from the REPL" => "guides/live_editing.md",
             "Windows Setup" => "windows_setup.md",
+            "Windows Standalone Demos" => "windows_demos.md",
             "Layout & Widgets" => "guides/layout_and_widgets.md",
+            "Theming & Design Tokens" => "guides/theming_and_styles.md",
+            "Glassmorphism" => "guides/glassmorphism.md",
+            "GPU Command Export" => "guides/gpu_command_export.md",
+            "CPU Raster Layer Cache" => "guides/layer_cache.md",
             "Plots, Heatmaps & Data UI" => "guides/plots_and_data.md",
             "Docking & Multi-Window" => "guides/docking_and_multiwindow.md",
             "Native AOT & ShmBridge" => "guides/aot_and_shm_bridge.md",
+            "Compiling to WebAssembly" => "guides/wasm.md",
             "Engineer Dev Mode & Studio" => "guides/dev_mode_and_studio.md",
             "Bundled Examples" => "examples.md",
             "Feature Catalog" => "reference.md",
@@ -57,4 +75,8 @@ makedocs(
 deploydocs(
     repo = "github.com/dustinthomas/Strata.jl.git",
     devbranch = "master",
+    # stable -> newest release, v#.# -> latest patch per minor (0.x), dev -> master
+    versions = ["stable" => "v^", "v#.#", "dev" => "dev"],
+    push_preview = false,
+    forcepush = true,
 )

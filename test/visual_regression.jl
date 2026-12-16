@@ -1,5 +1,6 @@
 using Test
 using Strata
+using Strata: draw_text!, draw_int!, draw_fixed2!
 
 const GOLDEN_PATH = joinpath(@__DIR__, "golden", "primitives_v1.txt")
 const GOLDEN_W = 320
@@ -37,14 +38,14 @@ function build_golden_scene!(list::DrawList)::Nothing
     draw_fixed2!(list, 68.0f0, 132.0f0, 3.14f0, 2.0f0, rgba(56, 189, 248))
 
     # Row 3: Composite widgets via multiple dispatch
-    pstyle = PanelStyle(rgba(30, 41, 59, 235), rgba(71, 85, 105), rgba(226, 232, 240), 1.5f0, 8.0f0)
-    bstyle = ButtonStyle(rgba(37, 99, 235), rgba(59, 130, 246), rgba(29, 78, 216), rgba(147, 197, 253), rgba(248, 250, 252), 6.0f0)
-    pbstyle = ProgressBarStyle(rgba(15, 23, 42), rgba(52, 211, 153), rgba(71, 85, 105), 5.0f0)
+    pstyle = DrawPanelStyle(rgba(30, 41, 59, 235), rgba(71, 85, 105), rgba(226, 232, 240), 1.5f0, 8.0f0)
+    bstyle = DrawButtonStyle(rgba(37, 99, 235), rgba(59, 130, 246), rgba(29, 78, 216), rgba(147, 197, 253), rgba(248, 250, 252), 6.0f0)
+    pbstyle = DrawProgressBarStyle(rgba(15, 23, 42), rgba(52, 211, 153), rgba(71, 85, 105), 5.0f0)
 
-    draw!(list, Panel(Rect(12.0f0, 154.0f0, 140.0f0, 38.0f0), "PANEL"), pstyle)
-    draw!(list, Button(Rect(160.0f0, 154.0f0, 66.0f0, 38.0f0), "GO", true, false), bstyle)
-    draw!(list, ProgressBar(Rect(234.0f0, 158.0f0, 74.0f0, 14.0f0), 0.65f0), pbstyle)
-    draw!(list, Crosshair(Vec2(272.0f0, 184.0f0), 12.0f0, 4.0f0), Stroke(rgba(56, 189, 248), 1.5f0))
+    draw!(list, DrawPanel(Rect(12.0f0, 154.0f0, 140.0f0, 38.0f0), "PANEL"), pstyle)
+    draw!(list, DrawButton(Rect(160.0f0, 154.0f0, 66.0f0, 38.0f0), "GO", true, false), bstyle)
+    draw!(list, DrawProgressBar(Rect(234.0f0, 158.0f0, 74.0f0, 14.0f0), 0.65f0), pbstyle)
+    draw!(list, DrawCrosshair(Vec2(272.0f0, 184.0f0), 12.0f0, 4.0f0), Stroke(rgba(56, 189, 248), 1.5f0))
     return nothing
 end
 
@@ -149,6 +150,67 @@ let
             @test expected["sum_r"] == string(metrics.sum_r)
             @test expected["sum_g"] == string(metrics.sum_g)
             @test expected["sum_b"] == string(metrics.sum_b)
+        end
+    end
+end
+
+const TEXT_ALIGN_GOLDEN_PATH = joinpath(@__DIR__, "golden", "text_align_v1.txt")
+
+let
+    # Pin the bundled fonts (no system-font lookup, no disk cache) so the golden
+    # is identical on Linux, Windows and macOS; system fonts differ per OS.
+    ta_font_dir = joinpath(@__DIR__, "..", "assets", "fonts")
+    ta_atlas = load_sdf_font(
+        normpath(joinpath(ta_font_dir, "DejaVuSans.ttf"));
+        base_px = 36, atlas_size = 1024,
+        mono_path = normpath(joinpath(ta_font_dir, "DejaVuSansMono.ttf")),
+        bold_path = normpath(joinpath(ta_font_dir, "DejaVuSans.ttf")),
+        use_cache = false,
+    )
+    ta_ui = UIContext(ta_atlas, InputState())
+    ta_list = DrawList(2048)
+    ta_fb = Framebuffer(GOLDEN_W, GOLDEN_H)
+    tb = TextBuffer("Align")
+
+    function _render_ta_golden!()
+        reset!(ta_list)
+        begin_frame!(ta_ui, Rect(0.0f0, 0.0f0, Float32(GOLDEN_W), Float32(GOLDEN_H)), 0.016f0)
+        begin_vstack!(ta_ui; gap = 6.0f0, padding = Edges(8.0f0))
+        ui_label!(ta_ui, "Start"; text_align = TEXT_START)
+        ui_label!(ta_ui, "Center"; text_align = TEXT_CENTER)
+        ui_label!(ta_ui, "End"; text_align = TEXT_END)
+        ui_button!(ta_ui, widget_id("g_ta_b1"), "Left"; icon = ICON_PLAY, min_w = 180.0f0, height = 32.0f0, text_align = TEXT_START)
+        ui_button!(ta_ui, widget_id("g_ta_b2"), "Right"; icon = ICON_SAVE, min_w = 180.0f0, height = 32.0f0, text_align = TEXT_END)
+        ui_text_input!(ta_ui, widget_id("g_ta_ti"), tb; width = 180.0f0, height = 30.0f0, text_align = TEXT_END)
+        end_container!(ta_ui)
+        end_frame!(ta_ui, ta_list)
+    end
+
+    _render_ta_golden!()
+    clear!(ta_fb, BG_COLOR)
+    execute!(ta_fb, ta_list, ta_atlas)
+    alloc_ta = @allocated begin
+        clear!(ta_fb, BG_COLOR)
+        execute!(ta_fb, ta_list, ta_atlas)
+    end
+    bg_argb = BG_COLOR.argb | 0xff000000
+    ta_metrics = compute_frame_metrics(ta_fb.pixels, bg_argb)
+
+    if "--update-golden" in ARGS
+        write_golden(TEXT_ALIGN_GOLDEN_PATH, ta_metrics)
+        println("Updated golden checksum at ", TEXT_ALIGN_GOLDEN_PATH, ": ", ta_metrics)
+    else
+        @testset "TextAlign Golden Visual Regression Gate" begin
+            @test isfile(TEXT_ALIGN_GOLDEN_PATH)
+            @test alloc_ta == 0
+            expected = read_golden(TEXT_ALIGN_GOLDEN_PATH)
+            @test expected["width"] == string(ta_metrics.width)
+            @test expected["height"] == string(ta_metrics.height)
+            @test expected["fnv1a64"] == ta_metrics.fnv1a64
+            @test expected["non_bg"] == string(ta_metrics.non_bg)
+            @test expected["sum_r"] == string(ta_metrics.sum_r)
+            @test expected["sum_g"] == string(ta_metrics.sum_g)
+            @test expected["sum_b"] == string(ta_metrics.sum_b)
         end
     end
 end

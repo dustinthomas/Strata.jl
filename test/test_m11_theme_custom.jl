@@ -81,4 +81,292 @@ using Strata
     @test Strata._apply_ui_zoom!(ui, base_th, inp) == true
     @test ui.ui_scale == 1.0f0
     @test ui.theme.font_sm == base_th.font_sm
+
+    @testset "P1-A: ControlVariant, ControlSize, starship_theme, theme_from_seed, ThemeTokens, push_theme!, with_style!" begin
+        @test isbitstype(ControlVariant) && sizeof(ControlVariant) == 1
+        @test isbitstype(ControlSize) && sizeof(ControlSize) == 1
+        @test isbitstype(ThemeTokens)
+        @test UInt8(VARIANT_PRIMARY) == 0x00
+        @test UInt8(VARIANT_GLASS) == 0x06
+        @test UInt8(SIZE_XS) == 0x00
+        @test UInt8(SIZE_LG) == 0x03
+
+        st = starship_theme()
+        @test st isa Theme
+        @test st.bg == rgba(6, 13, 26)
+        @test (@allocated starship_theme()) == 0
+        lum(c) = Strata._srgb_relative_luminance(c)
+        @test Strata._wcag_contrast_ratio(lum(st.text), lum(st.bg)) >= 4.5f0
+        @test Strata._wcag_contrast_ratio(lum(st.text), lum(st.surface)) >= 4.5f0
+
+        seed_dark = theme_from_seed(rgba(236, 72, 153); dark = true)
+        seed_light = theme_from_seed(rgba(37, 99, 235); dark = false)
+        seed_cmp_dark = theme_from_seed(rgba(16, 185, 129); dark = true, compact = true)
+        seed_cmp_light = theme_from_seed(rgba(37, 99, 235); dark = false, compact = true)
+        @test seed_dark.accent == rgba(236, 72, 153)
+        @test seed_light.bg == light_theme().bg
+        @test seed_cmp_dark.bg == dark_theme().bg
+        @test seed_cmp_dark.panel_header_h == compact_theme().panel_header_h
+        @test seed_cmp_light.bg == light_theme().bg
+        @test seed_cmp_light.panel_header_h == compact_theme().panel_header_h
+        @test seed_cmp_light.text == light_theme().text
+        # Light hover darkens vs dark hover lightens
+        @test Strata.color_r(seed_cmp_light.accent_hover) <= Strata.color_r(seed_cmp_light.accent)
+        @test Strata.color_b(seed_cmp_dark.accent_hover) >= Strata.color_b(seed_cmp_dark.accent)
+        for sth in (seed_dark, seed_light, seed_cmp_dark, seed_cmp_light)
+            @test wcag_contrast_ratio(sth.text, sth.bg) >= 4.5f0
+            @test wcag_contrast_ratio(sth.text, sth.surface) >= 4.5f0
+            stk = theme_tokens(sth)
+            @test wcag_contrast_ratio(stk.on_accent, sth.accent) >= 4.5f0
+        end
+        @test (@allocated theme_from_seed(rgba(236, 72, 153))) == 0
+        @test (@allocated wcag_contrast_ratio(st.text, st.surface)) == 0
+
+        @test isbitstype(ElevationLevel) && sizeof(ElevationLevel) == 1
+        @test UInt8(ELEV_NONE) == 0x00
+        @test UInt8(ELEV_SM) == 0x01
+        @test UInt8(ELEV_MD) == 0x02
+        @test UInt8(ELEV_LG) == 0x03
+
+        tk = theme_tokens(st)
+        @test tk isa ThemeTokens
+        @test tk.space_xs == 4.0f0
+        @test tk.space_sm == 6.0f0
+        @test tk.space_md == 8.0f0
+        @test tk.space_lg == 14.0f0
+        @test tk.surface_elevated == st.surface
+        @test tk.surface_overlay == with_alpha(st.surface, 0xff)
+        @test tk.accent_subtle == with_alpha(st.accent, 0x2c)
+        @test tk.on_accent == Strata._contrast_on(st.accent, st.text)
+        @test tk.on_danger == Strata._contrast_on(st.danger, st.text)
+        @test tk.shadow_blur_sm == 4.0f0
+        @test tk.shadow_blur_md == 8.0f0
+        @test tk.shadow_blur_lg == 14.0f0
+        @test tk.anim_speed == 10.0f0
+        @test tk.focus_ring_width == 2.4f0
+        for th_i in (dark_theme(), light_theme(), compact_theme(), high_contrast_theme(), starship_theme())
+            @test theme_tokens(th_i).focus_ring_width == 2.4f0
+        end
+        # high-contrast has a thicker border but must keep the Phase 1 focus ring width
+        @test high_contrast_theme().border_width > dark_theme().border_width
+        @test theme_tokens(high_contrast_theme()).focus_ring_width == 2.4f0
+        @test (@allocated theme_tokens(st)) == 0
+
+        tk2 = with_tokens(tk; space_md = 12.0f0, anim_speed = 15.0f0, button_text_align = TEXT_END)
+        @test tk2.space_md == 12.0f0
+        @test tk2.anim_speed == 15.0f0
+        @test tk2.button_text_align == TEXT_END
+        @test tk2.space_sm == tk.space_sm
+        @test (@allocated with_tokens(tk; space_md = 12.0f0)) == 0
+
+        @test elevation_shadow(tk, ELEV_NONE) == (ColorRGBA(0x00000000), 0.0f0, 0.0f0)
+        @test elevation_shadow(tk, ELEV_SM) == (tk.shadow_color, tk.shadow_blur_sm, tk.shadow_blur_sm * 0.25f0)
+        @test elevation_shadow(tk, ELEV_MD) == (tk.shadow_color, tk.shadow_blur_md, tk.shadow_blur_md * 0.25f0)
+        @test elevation_shadow(tk, ELEV_LG) == (tk.shadow_color, tk.shadow_blur_lg, tk.shadow_blur_lg * 0.25f0)
+        @test (@allocated elevation_shadow(tk, ELEV_MD)) == 0
+        @test (@inferred elevation_shadow(tk, ELEV_MD)) isa Tuple{ColorRGBA, Float32, Float32}
+
+        ui2 = UIContext(atlas, InputState())
+        set_theme!(ui2, st)
+        @test ui2.theme == st
+        @test ui2.tokens == theme_tokens(st)
+        custom_tk = with_tokens(tk; space_xs = 2.0f0, space_sm = 4.0f0, space_md = 6.0f0, space_lg = 10.0f0, radius_lg = 16.0f0, focus_ring_width = 3.0f0)
+        set_tokens!(ui2, custom_tk)
+        @test ui2.tokens == custom_tk
+        @test (@allocated set_tokens!(ui2, custom_tk)) == 0
+
+        # push_theme! / pop_style! nesting keeps theme & tokens consistent
+        push_theme!(ui2, l)
+        @test ui2.theme == l
+        @test ui2.tokens == theme_tokens(l)
+        @test Int(ui2.style_depth) == 1
+        pop_style!(ui2)
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        # Warmup push_theme! / pop_style! then check 0 B
+        function _test_push_pop!(u::UIContext, th::Theme)
+            push_theme!(u, th)
+            pop_style!(u)
+            return nothing
+        end
+        _test_push_pop!(ui2, l)
+        @test (@allocated _test_push_pop!(ui2, l)) == 0
+
+        # with_style! zero-alloc (no capture, captured mutable local, nested, early return)
+        function _ws_nocap!(u::UIContext)
+            return with_style!(u; accent = rgba(255, 100, 0), radius_sm = 10.0f0) do
+                u.theme.accent
+            end
+        end
+        @test _ws_nocap!(ui2) == rgba(255, 100, 0)
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_nocap!(ui2)) == 0
+
+        function _ws_kw_nested!(u::UIContext)
+            return with_style!(u; accent = rgba(10, 200, 100)) do
+                with_style!(u; radius_sm = 4.0f0) do
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0
+                end
+            end
+        end
+        @test _ws_kw_nested!(ui2) == true
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_kw_nested!(ui2)) == 0
+
+        function _ws_nt_nested!(u::UIContext)
+            return with_style!(u, (accent = rgba(10, 200, 100),)) do
+                with_style!(u, (radius_sm = 4.0f0,)) do
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0
+                end
+            end
+        end
+        @test _ws_nt_nested!(ui2) == true
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_nt_nested!(ui2)) == 0
+
+        # Mutated captured local boxes identically to a hand-written try/finally closure (Core.Box = 16 B)
+        @noinline function _hand_try(f::F) where {F}
+            try
+                return f()
+            finally
+            end
+        end
+        function _mutcap_hand()
+            hits = 0
+            _hand_try() do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        function _mutcap_ws(u::UIContext)
+            hits = 0
+            with_style!(u; accent = rgba(10, 200, 100)) do
+                hits += 1
+                nothing
+            end
+            return hits
+        end
+        _mutcap_hand(); _mutcap_ws(ui2)
+        @test (@allocated _mutcap_ws(ui2)) == (@allocated _mutcap_hand())
+
+        function _ws_macro_mutcap!(u::UIContext)
+            hits = 0
+            @with_style u accent = rgba(10, 200, 100) begin
+                @with_style u radius_sm = 4.0f0 begin
+                    hits += 1
+                    u.theme.accent == rgba(10, 200, 100) && u.theme.radius_sm == 4.0f0 || return -1
+                end
+            end
+            return hits
+        end
+        @test _ws_macro_mutcap!(ui2) == 1
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_macro_mutcap!(ui2)) == 0
+
+        # Exception-path restoration for both with_style! (kwargs) and @with_style
+        @test_throws ErrorException with_style!(ui2; accent = rgba(255, 0, 0)) do
+            error("boom_kw")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        @test_throws ErrorException @with_style ui2 accent = rgba(255, 0, 0) begin
+            error("boom_macro")
+        end
+        @test ui2.theme == st
+        @test ui2.tokens == custom_tk
+        @test Int(ui2.style_depth) == 0
+
+        function _ws_early!(u::UIContext)
+            with_style!(u; accent = rgba(1, 2, 3)) do
+                return 42
+            end
+        end
+        @test _ws_early!(ui2) == 42
+        @test ui2.theme == st
+        @test Int(ui2.style_depth) == 0
+        @test (@allocated _ws_early!(ui2)) == 0
+    end
+
+    @testset "P2-A: Token Consumption, Style Refresh, and 3-arg push_theme! (0 B)" begin
+        u = UIContext(atlas, InputState())
+        l = DrawList(2048)
+        set_theme!(u, dark_theme())
+        tk0 = u.tokens
+
+        # 1. push_style! refreshes theme-derived tokens while preserving custom spacing/align
+        set_tokens!(u, with_tokens(tk0; space_md = 20.0f0, button_text_align = TEXT_END))
+        with_style!(u; radius_md = 20.0f0, accent = rgba(255, 128, 0)) do
+            @test u.tokens.radius_lg == 25.0f0
+            @test u.tokens.accent_subtle == with_alpha(rgba(255, 128, 0), 0x2c)
+            @test u.tokens.space_md == 20.0f0
+            @test u.tokens.button_text_align == TEXT_END
+        end
+        @test u.tokens.radius_lg == tk0.radius_lg
+        @test u.tokens.space_md == 20.0f0
+
+        # 2. 3-arg push_theme!(u, th, tk)
+        custom_tk = with_tokens(theme_tokens(light_theme()); space_md = 16.0f0)
+        push_theme!(u, light_theme(), custom_tk)
+        @test u.theme == light_theme()
+        @test u.tokens == custom_tk
+        pop_style!(u)
+        @test u.theme == dark_theme()
+
+        # 3. Widget token wiring: spacing, focus_ring_width, button_text_align, form_label_align, semantic colors
+        set_theme!(u, dark_theme())
+        function _render_tok!(ui_ctx::UIContext, dl::DrawList)
+            reset!(dl)
+            begin_frame!(ui_ctx, Rect(0.0f0, 0.0f0, 400.0f0, 300.0f0), 0.016f0)
+            begin_vstack!(ui_ctx)
+            ui_button!(ui_ctx, widget_id("tk_btn"), "Go"; min_w = 180.0f0)
+            begin_form!(ui_ctx; label_width = 120.0f0)
+            begin_form_row!(ui_ctx, "Name:")
+            ui_label!(ui_ctx, "Alice")
+            end_form_row!(ui_ctx)
+            end_form!(ui_ctx)
+            end_container!(ui_ctx)
+            end_frame!(ui_ctx, dl)
+            return Int(dl.count)
+        end
+
+        request_focus!(u, widget_id("tk_btn"))
+        _render_tok!(u, l)
+        # Default focus ring width = 2.4f0
+        btn_stroke_idx = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test btn_stroke_idx !== nothing
+        @test l.commands[btn_stroke_idx].aux == 2.4f0
+        # High-contrast (thicker border) must draw the same 2.4f0 focus ring as every other built-in theme
+        set_theme!(u, high_contrast_theme())
+        _render_tok!(u, l)
+        hc_stroke_idx = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test hc_stroke_idx !== nothing
+        @test l.commands[hc_stroke_idx].aux == 2.4f0
+        set_theme!(u, dark_theme())
+        _render_tok!(u, l)
+        glyphs_def = [l.commands[i].p0 for i in 1:Int(l.count) if l.commands[i].kind == Strata.CMD_GLYPH]
+        btn_glyph_x_center = glyphs_def[1]
+        # "Go" has 2 glyphs -> form label "Name:" starts at glyph index 3
+        form_glyph_x_start = glyphs_def[3]
+
+        # Override focus_ring_width, button_text_align, form_label_align, space_md
+        set_tokens!(u, with_tokens(theme_tokens(dark_theme());
+            focus_ring_width = 4.0f0, button_text_align = TEXT_START, form_label_align = TEXT_END, space_md = 18.0f0
+        ))
+        _render_tok!(u, l)
+        btn_stroke_idx2 = findfirst(i -> l.commands[i].kind == Strata.CMD_STROKE_ROUNDED_RECT && l.commands[i].aux > 0.0f0, 1:Int(l.count))
+        @test l.commands[btn_stroke_idx2].aux == 4.0f0
+        glyphs_ovr = [l.commands[i].p0 for i in 1:Int(l.count) if l.commands[i].kind == Strata.CMD_GLYPH]
+        @test glyphs_ovr[1] < btn_glyph_x_center
+        @test glyphs_ovr[3] > form_glyph_x_start
+        @test (@allocated _render_tok!(u, l)) == 0
+    end
 end

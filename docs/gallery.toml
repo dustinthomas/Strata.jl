@@ -1,0 +1,103 @@
+# Showcase Gallery manifest (single source of truth for docs/make.jl & prepush checks).
+# Every entry names the exact example functions executed by docs/gallery/record.jl;
+# docs/gallery/generate_pages.jl resolves their AST line spans at build time.
+
+[[scenes]]
+id = "element-viewer"
+featured = true
+title = "Periodic Table Element Viewer"
+description = "Interactive 118-element periodic table phase explorer with real-time solid lattice, flowing liquid, gas, and Saha plasma particle animations controlled by temperature slider, presets, and keyboard shortcuts."
+source = "examples/element_viewer/element_viewer_app.jl"
+functions = ["step_element_viewer!", "build_element_viewer_frame!"]
+video = "docs/src/assets/gallery/element_viewer.mp4"
+poster = "docs/src/assets/gallery/element_viewer.webp"
+width = 2160
+height = 1350
+
+[[scenes]]
+id = "interactive-widgets"
+title = "Interactive Widgets & Controls"
+description = "Immediate-mode buttons, dwell tooltips, checkboxes, toggles, radio groups, sliders, rotary knobs, and floating popovers running at 0 B/frame."
+source = "examples/gallery/gallery_app.jl"
+functions = ["_gallery_tab_controls!", "build_gallery_frame!"]
+video = "docs/src/assets/gallery/interactive_widgets.mp4"
+poster = "docs/src/assets/gallery/interactive_widgets.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "live-streaming-plot"
+title = "Live Streaming Plot & Telemetry"
+description = "Wait-free SnapshotBridge telemetry driving real-time Log10/Linear multi-series plots, gas burst injection, hover crosshairs, and alarm thresholds."
+source = "examples/vacuum/vacuum_app.jl"
+functions = ["step_vacuum_sample!", "step_vacuum_interactive!", "build_vacuum_frame!"]
+video = "docs/src/assets/gallery/live_streaming_plot.mp4"
+poster = "docs/src/assets/gallery/live_streaming_plot.webp"
+width = 2100
+height = 1290
+
+[[scenes]]
+id = "docking-tabs"
+title = "DockSpace & Tab Switching"
+description = "Interactive split-pane DockSpace resizing paired with reorderable top-level tabs, live canvases, and platform telemetry."
+source = "examples/showcase/showcase_app.jl"
+functions = ["step_showcase!", "_sc_tab6_dock!", "build_showcase_frame!"]
+video = "docs/src/assets/gallery/docking_tabs.mp4"
+poster = "docs/src/assets/gallery/docking_tabs.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "sortable-table"
+title = "Sortable Table & Regime Plots"
+description = "Multi-column sortable tables with pressure presets, tabbed views, and synchronized logarithmic operating-range scatter plots."
+source = "examples/vacuum_tools/vtools_app.jl"
+functions = ["build_vtools_frame!"]
+video = "docs/src/assets/gallery/sortable_table.mp4"
+poster = "docs/src/assets/gallery/sortable_table.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "theme-toggle"
+title = "Live Themes & UI Scaling"
+description = "Instant switching across Dark, Light, Compact (Dense), and High-Contrast AAA themes with live UI zoom scaling and disabled scopes."
+source = "examples/gallery/gallery_app.jl"
+functions = ["_gallery_base_theme", "_gallery_menu_bar!", "_gallery_header!", "build_gallery_frame!"]
+video = "docs/src/assets/gallery/theme_toggle.mp4"
+poster = "docs/src/assets/gallery/theme_toggle.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "process-hmi"
+title = "Vacuum & Thermal Process HMI"
+description = "Industrial P&ID schematic with interactive valves, rotary gauges, collapsible control sections, and dual-Y linked strip charts with C1/C2 cursors."
+source = "examples/process_hmi/hmi_app.jl"
+functions = ["step_hmi!", "build_hmi_frame!"]
+video = "docs/src/assets/gallery/process_hmi.mp4"
+poster = "docs/src/assets/gallery/process_hmi.webp"
+width = 2070
+height = 1320
+
+[[scenes]]
+id = "particle-life"
+title = "Particle Life 2D Simulation"
+description = "Six-species artificial-life particle physics powered by a 0 B/step uniform spatial grid, fading trail ring buffers, named presets, and a live click-and-drag 6x6 force matrix editor."
+source = "examples/particle_life/plife_app.jl"
+functions = ["step_plife!", "build_plife_frame!"]
+video = "docs/src/assets/gallery/particle_life.mp4"
+poster = "docs/src/assets/gallery/particle_life.webp"
+width = 1920
+height = 1200
+
+[[scenes]]
+id = "starship-console"
+title = "Glassmorphism Starship Console"
+description = "Sci-fi bridge console with frosted GlassStyle panels over an animated parallax starfield and ringed planet, budget-constrained power matrix, tactical radar sweep, and alert-state lighting."
+source = "examples/starship_console/console_app.jl"
+functions = ["step_starship_console!", "build_starship_frame!"]
+video = "docs/src/assets/gallery/starship_console.mp4"
+poster = "docs/src/assets/gallery/starship_console.webp"
+width = 1920
+height = 1200

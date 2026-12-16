@@ -253,6 +253,17 @@ class TestO8PrepushCheck(unittest.TestCase):
             self.assertIn("unknown Keep-a-Changelog category", res.stdout)
             self.assertIn("expected exactly 1 `## [Unreleased]`", res.stdout)
 
+    def test_accepts_breaking_changelog_category(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _init_mini_repo(Path(td))
+            _write_lf(
+                repo / "CHANGELOG.md",
+                "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-12-01\n\n### Breaking\n- Renamed thing\n\n### Added\n- Init\n",
+            )
+            res = _run_prepush(repo, "--all")
+            self.assertNotIn("unknown Keep-a-Changelog category", res.stdout)
+            self.assertNotIn("[changelog]", res.stdout)
+
     def test_catches_identity_mismatch_and_placeholder_email(self):
         with tempfile.TemporaryDirectory() as td:
             repo = _init_mini_repo(Path(td))

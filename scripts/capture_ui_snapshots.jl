@@ -2,6 +2,7 @@
 # Renders full-size CPU & OpenGL 3.3 Core PNG snapshots into build/ui_snapshots/.
 
 using Strata
+using Strata.Dev
 
 include(joinpath(@__DIR__, "..", "examples", "studio_inspector", "studio_app.jl"))
 include(joinpath(@__DIR__, "..", "examples", "process_hmi", "hmi_app.jl"))

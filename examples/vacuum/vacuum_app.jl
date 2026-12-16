@@ -345,7 +345,7 @@ function build_vacuum_frame!(list::DrawList, app::VacuumAppState, ui::UIContext,
         end
         if ui_menu_item!(ui, widget_id("vac_ctx_png"), "Export PNG")
             p = joinpath(platform_temp_dir(), "vacuum_plot.png")
-            ok = export_plot_png!(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
+            ok = export_plot_png(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
             push_log_line!(app.log_buf, ok ? "[SYS] Exported vacuum_plot.png" : "[ERR] PNG export failed")
         end
         end_context_menu!(ui)

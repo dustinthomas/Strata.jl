@@ -2,6 +2,8 @@
 # Run via: ./run.sh docs-assets
 
 using Strata
+using Strata.Dev
+using Strata: NODE_PANEL, NODE_PLOT, NODE_VSTACK
 
 const ASSET_DIR = joinpath(@__DIR__, "src", "assets", "manual")
 
@@ -55,21 +57,7 @@ function save_png_compressed!(path::String, fb::Framebuffer)::Nothing
     return nothing
 end
 
-function record_mp4!(path::String, w::Int, h::Int, nframes::Int, render_frame_fn!::F; fps::Int = 24)::Nothing where {F}
-    @assert iseven(w) && iseven(h) "yuv420p requires even dimensions"
-    fb = Framebuffer(w, h)
-    list = DrawList(32768)
-    cmd = `ffmpeg -y -loglevel error -f rawvideo -pix_fmt bgra -s $(w)x$(h) -r $(fps) -i pipe:0 -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p -movflags +faststart $path`
-    open(cmd, "w") do io
-        for fi in 1:nframes
-            render_frame_fn!(fb, list, fi)
-            write(io, fb.pixels)
-        end
-    end
-    (isfile(path) && filesize(path) > 4000) || error("Invalid MP4 output: $path")
-    println("  [MP4] ", basename(path), " (", w, "x", h, ", ", nframes, " frames @ ", fps, "fps, ", round(filesize(path) / 1024; digits = 1), " KiB)")
-    return nothing
-end
+include(joinpath(@__DIR__, "media_encode.jl"))
 
 function render_ui_png!(path::String, w::Int, h::Int, atlas::SDFFontAtlas, ui::UIContext,
                         draw_ui_fn!::F; warmup::Int = 2, check_zero_alloc::Bool = false)::Nothing where {F}
@@ -430,7 +418,7 @@ function gen_layout_and_widgets_assets!(atlas::SDFFontAtlas)::Nothing
             draw!(list_cv, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Fill(rgba(16, 185, 129, 180)))
             draw!(list_cv, Circle(r.x + 340.0f0, r.y + 150.0f0, 68.0f0), Stroke(rgba(52, 211, 153), 2.5f0))
             draw!(list_cv, Triangle(Vec2(r.x + 520.0f0, r.y + 230.0f0), Vec2(r.x + 600.0f0, r.y + 60.0f0), Vec2(r.x + 680.0f0, r.y + 230.0f0)), Fill(rgba(245, 158, 11, 200)))
-            draw!(list_cv, Crosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
+            draw!(list_cv, DrawCrosshair(Vec2(r.x + 340.0f0, r.y + 150.0f0), 28.0f0, 8.0f0), Stroke(rgba(248, 250, 252), 2.0f0))
             end_canvas!(ui_cv, list_cv)
         end
         end_overlays!(ui_cv, list_cv)

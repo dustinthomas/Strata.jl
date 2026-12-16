@@ -80,6 +80,14 @@ end
     DevOverrideTable
 
 Open-addressing hash table of active [`DevOverride`](@ref) records (`0 B` steady-state lookup).
+
+# Stable fields
+
+None. Use `dev_get_override`, `dev_set_override!`, and `dev_clear_override!`.
+
+# Do not read or construct positionally
+
+`entries` and `count` are the table. Do not build a `DevOverrideTable` by field position.
 """
 mutable struct DevOverrideTable
     entries::Vector{DevOverride}
@@ -241,6 +249,16 @@ KnobKind, KNOB_F32, KNOB_F64, KNOB_I32, KNOB_BOOL, KNOB_CMD
     DevKnobEntry
 
 Concrete `isbits` entry in [`DevKnobTable`](@ref) storing a live-tunable parameter or command trigger.
+
+`_pad`, `_pad2`, and `_pad3` are frozen encoding. They are not a user knob.
+
+# Stable fields
+
+None for application code. Register knobs with [`dev_knob!`](@ref) and commands with [`dev_command!`](@ref).
+
+# Do not read or construct positionally
+
+Do not read the `_pad*` fields and do not build a `DevKnobEntry` by field position.
 """
 struct DevKnobEntry
     hash::UInt64
@@ -265,6 +283,14 @@ end
     DevKnobTable()
 
 Registry of live-tunable parameters and commands populated by [`dev_knob!`](@ref) and [`dev_command!`](@ref).
+
+# Stable fields
+
+None. Use [`dev_knob!`](@ref) and [`dev_command!`](@ref).
+
+# Do not read or construct positionally
+
+`entries` and `names` are the registry. Do not build a `DevKnobTable` by field position.
 """
 mutable struct DevKnobTable
     entries::Vector{DevKnobEntry}
@@ -310,6 +336,14 @@ DEV_DRAG_RESIZE_SW, DEV_DRAG_RESIZE_SE
 
 Pure-Core Engineer Dev Mode state attached to [`UIContext`](@ref) (overlay toggles,
 selected node, [`DevOverrideTable`](@ref), and [`DevKnobTable`](@ref)).
+
+# Stable fields
+
+`enabled` is the supported flag. Application code uses [`dev_knob!`](@ref) and [`dev_command!`](@ref).
+
+# Do not read or construct positionally
+
+Drag fields, node scratch, and the override table are inspector encoding. Do not read them and do not build a `DevState` by field position. New state belongs in an internal side table, not a new field.
 """
 mutable struct DevState
     enabled::Bool

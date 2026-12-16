@@ -115,6 +115,19 @@ function main(args::Vector{String})
             isfile(dst_f) || (cp(src_f, dst_f; force = true, follow_symlinks = true); chmod(dst_f, 0o755))
         end
     end
+    if Sys.isapple()
+        bundled_lib = joinpath(ROOT, "build", "lib")
+        if isdir(bundled_lib)
+            for f in readdir(bundled_lib)
+                endswith(f, ".dylib") || continue
+                src_f = joinpath(bundled_lib, f)
+                (isfile(src_f) && !islink(src_f)) || continue
+                dst_f = joinpath(lib_dir, f)
+                cp(src_f, dst_f; force = true, follow_symlinks = true)
+                chmod(dst_f, 0o755)
+            end
+        end
+    end
 
     launcher = joinpath(stage_dir, bin_name)
     lib_env = Sys.isapple() ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH"

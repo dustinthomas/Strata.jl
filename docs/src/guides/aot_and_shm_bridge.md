@@ -4,7 +4,7 @@ CurrentModule = Strata
 
 # AOT Compilation (`--trim=safe`) & SHM Worker Bridge
 
-Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over POSIX shared memory ([`ShmBridge`](@ref)).
+Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `juliac --experimental --trim=safe`. When your application also needs arbitrary stock-Julia packages (DataFrames, DifferentialEquations, ML, HTTP), pair a trimmed Strata frontend ([`SHM_HOST`](@ref)) with a stock-Julia worker ([`SHM_WORKER`](@ref)) over OS shared memory (POSIX `/dev/shm` and Windows) ([`ShmBridge`](@ref)).
 
 ---
 
@@ -27,6 +27,12 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 **Key Takeaways:**
 - Every Core type (`DrawCommand`, `PlotSeriesView`, `WidgetID`, `Theme`) is `isbits` or backed by preallocated typed buffers so `juliac --trim=safe` tree-shakes unused runtime code cleanly.
+
+### Packaging & GitHub Release Bundles
+
+On Linux and macOS (note: macOS has so far been tested only in CI on GitHub-hosted runners, not on real Mac hardware; real Mac hardware testing is coming), `./run.sh package <app>` (`scripts/package_app.jl`) packages a `--trim=safe` binary, its Julia runtime libraries (`lib/` and `lib/julia/`), bundled `assets/fonts/`, and a top-level launcher script setting `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` into `build/dist/<bin>-<os>-<arch>.tar.gz` (excluding host driver/system libraries such as `libSDL2`, `libfreetype`, `libGL`, `libX11`, and `libwayland`).
+
+On a `v*` tag push, [`.github/workflows/release.yml`](https://github.com/dustinthomas/Strata.jl/blob/master/.github/workflows/release.yml) builds Linux `x86_64` `--trim=safe` archives (`strata_demo-linux-x86_64.tar.gz`, `strata_gallery-linux-x86_64.tar.gz`, `strata_studio-linux-x86_64.tar.gz`, and `strata_hmi-linux-x86_64.tar.gz`) and the Windows standalone demo bundle (`strata-demos-windows-x86_64.zip` via `scripts/build_apps.jl`). Extracting and running `./<bin_name>` on another Linux machine requires host `libSDL2-2.0.so.0`, `libfreetype.so.6`, OpenGL 3.3 for `BACKEND_GL` (or `--backend=cpu`), and a compatible `glibc` (`JULIA_CPU_TARGET` is not overridden by the build scripts). On Windows, see [Standalone Windows Demo Executables](@ref windows_demos) for `.\run.ps1 build-apps` and [Windows Setup](../windows_setup.md) for manual trimmed `.exe` DLL staging.
 
 ---
 
@@ -57,6 +63,7 @@ end_dock_space!(ui)
 - Run `./run.sh shm-lab` to launch the interactive dual-process workbench locally.
 - Use `./run.sh shm-sysimage` to build a precompiled Model 2 worker sysimage (`--check-only` to validate without `PackageCompiler`).
 - `ShmBridge v2` adds `shm_publish_table!`/`shm_reader_table_cell`, async RPC (`shm_send_rpc!`, `shm_rpc_progress`, `shm_rpc_cancel!`), and worker crash supervision (`shm_check_and_restart!`).
+- When supervising via [`ShmWorkerProcess`](@ref) and [`shm_check_and_restart!`](@ref), POSIX commands run under `/bin/sh -c` (shell-quote paths/arguments, and use `exec <program> ...` so `wp.pid` tracks the worker rather than a subshell; compound commands track the subshell PID). Log lines are capped at 512 bytes, log truncation/rotation resets `log_offset`, and consecutive restarts use exponential backoff (`backoff_base_s` .. `backoff_max_s`) with budget reset after `reset_window_s`.
 
 ---
 

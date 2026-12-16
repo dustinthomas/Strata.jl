@@ -24,14 +24,6 @@ function code_buffer_set!(cb::CodeBuffer, s::String)::Nothing
     return nothing
 end
 
-@inline function _utf8_snap_boundary(bytes::Vector{UInt8}, len::Int32, pos::Int32)::Int32
-    p = clamp(Int(pos), 0, Int(len))
-    @inbounds while p > 0 && p < Int(len) && (bytes[p + 1] & 0xc0) == 0x80
-        p -= 1
-    end
-    return Int32(p)
-end
-
 """
     code_buffer_replace_keep_view!(cb::CodeBuffer, s::String)
 
@@ -995,7 +987,7 @@ function ui_code_editor!(ui::UIContext, id::WidgetID, cb::CodeBuffer;
         ui.focus.focused_id = sid
     end
 
-    changed = code_buffer_handle_input!(cb, ui.input, foc; read_only = read_only)
+    changed = code_buffer_handle_input!(cb, ui.input, foc && !ui.overlays.menu_keys_captured; read_only = read_only)
     ctx_target = cb.find_open ? widget_id("ce_body", id) : id
     changed |= _code_context_menu!(ui, id, ctx_target, cb, read_only)
 

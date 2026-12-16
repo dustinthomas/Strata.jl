@@ -38,7 +38,7 @@ Always run `./run.sh test`. Then run the checks that match the change. The path 
 - `./run.sh docs` when documentation or docstrings change. The docs build uses `warnonly = false`.
 - `./run.sh crap` when Core complexity changes. `./run.sh mutate <src/file.jl>` only when the change claims mutation-hardening.
 - On Windows, `.\run.ps1 gauntlet`. See [Windows Setup](../windows_setup.md) and the Windows notes in [Feature Catalog](../reference.md).
-- GitHub Actions runs the same idea as the Strata Test Gauntlet (`.github/workflows/ci.yml`) on `ubuntu-latest`.
+- GitHub Actions runs the same idea as the Strata Test Gauntlet (`.github/workflows/ci.yml`) on `ubuntu-24.04`.
 
 UI changes also follow [UI & Layout Guardrails](@ref dev_ui_guardrails): disabled widgets dim, text on accent uses the contrast helper, modals are opaque, and Dark, Light, Compact, disabled, and dialog states are inspected before the work is called done.
 
@@ -47,7 +47,7 @@ UI changes also follow [UI & Layout Guardrails](@ref dev_ui_guardrails): disable
 - One concern per pull request.
 - The body contains `Fixes #N` when the pull request closes an issue.
 - Add or update tests.
-- A changelog bullet is only for a user-facing change.
+- Don't edit `CHANGELOG.md` in feature or fix PRs; add a one-line `Release note:` in the PR description for user-facing changes, and use the `changelog:changed` label for behavior changes.
 - Review follows [`REVIEW.md`](https://github.com/dustinthomas/Strata.jl/blob/master/REVIEW.md): the verdict is `APPROVE` or `CHANGES REQUESTED`.
 
 ## Where to read more

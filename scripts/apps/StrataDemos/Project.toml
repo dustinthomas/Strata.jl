@@ -1,0 +1,13 @@
+name = "StrataDemos"
+uuid = "3b8f2c14-9a6e-4c71-8d43-5e72a1c9f012"
+version = "0.1.0"
+authors = ["Dustin Hess <strata.jl.dev@gmail.com>"]
+
+[deps]
+Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+
+[sources]
+Strata = {path = "../../.."}
+
+[compat]
+julia = "1.12"

@@ -1120,7 +1120,7 @@ using Strata
         for bad_val in (NaN32, Inf32, -Inf32, 1.0f38)
             reset!(list)
             nd = Strata.LayoutNode(
-                Strata.NODE_SPINNER, Strata.ALIGN_STRETCH, 0x00, 0x00, Strata.WIDGET_ID_NONE,
+                Strata.NODE_SPINNER, Strata.ALIGN_STRETCH, 0x00, 0x00, 0x00, Strata.WIDGET_ID_NONE,
                 Int32(0), Int32(0), Int32(0), Int32(0), Int32(0),
                 26.0f0, 26.0f0, 26.0f0, 26.0f0, 0.0f0, 0.0f0, Strata.Edges(0.0f0),
                 Int32(0), Int32(0), 22.0f0, 0.0f0, bad_val, 0.0f0,

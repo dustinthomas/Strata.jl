@@ -3,11 +3,11 @@
 # `hit_test(widget, point)` without modifying DrawList or Framebuffer.
 
 """
-    PanelStyle(bg, border, title_color, border_width, radius)
+    DrawPanelStyle(bg, border, title_color, border_width, radius)
 
-Visual style (`isbits`, [`AbstractStyle`](@ref)) for a composite [`Panel`](@ref) widget.
+Visual style (`isbits`, [`AbstractStyle`](@ref)) for a composite [`DrawPanel`](@ref) widget.
 """
-struct PanelStyle <: AbstractStyle
+struct DrawPanelStyle <: AbstractStyle
     bg::ColorRGBA
     border::ColorRGBA
     title_color::ColorRGBA
@@ -16,16 +16,16 @@ struct PanelStyle <: AbstractStyle
 end
 
 """
-    Panel(rect::Rect, title::String)
+    DrawPanel(rect::Rect, title::String)
 
 Composite titled panel widget rendered via [`draw!`](@ref) and hit-tested via [`hit_test`](@ref).
 """
-struct Panel
+struct DrawPanel
     rect::Rect
     title::String
 end
 
-function draw!(list::DrawList, p::Panel, s::PanelStyle)::Nothing
+function draw!(list::DrawList, p::DrawPanel, s::DrawPanelStyle)::Nothing
     rr = RoundedRect(p.rect.x, p.rect.y, p.rect.w, p.rect.h, s.radius)
     draw!(list, rr, Fill(s.bg))
     draw!(list, rr, Stroke(s.border, s.border_width))
@@ -37,14 +37,14 @@ function draw!(list::DrawList, p::Panel, s::PanelStyle)::Nothing
     return nothing
 end
 
-@inline hit_test(p::Panel, pt::Vec2)::Bool = hit_test(p.rect, pt)
+@inline hit_test(p::DrawPanel, pt::Vec2)::Bool = hit_test(p.rect, pt)
 
 """
-    ButtonStyle(bg, bg_hover, bg_active, border, text_color, radius)
+    DrawButtonStyle(bg, bg_hover, bg_active, border, text_color, radius)
 
-Visual style (`isbits`, [`AbstractStyle`](@ref)) for a composite [`Button`](@ref) widget.
+Visual style (`isbits`, [`AbstractStyle`](@ref)) for a composite [`DrawButton`](@ref) widget.
 """
-struct ButtonStyle <: AbstractStyle
+struct DrawButtonStyle <: AbstractStyle
     bg::ColorRGBA
     bg_hover::ColorRGBA
     bg_active::ColorRGBA
@@ -54,18 +54,18 @@ struct ButtonStyle <: AbstractStyle
 end
 
 """
-    Button(rect::Rect, label::String, hovered::Bool, pressed::Bool)
+    DrawButton(rect::Rect, label::String, hovered::Bool, pressed::Bool)
 
 Composite button widget rendered via [`draw!`](@ref) and hit-tested via [`hit_test`](@ref).
 """
-struct Button
+struct DrawButton
     rect::Rect
     label::String
     hovered::Bool
     pressed::Bool
 end
 
-function draw!(list::DrawList, b::Button, s::ButtonStyle)::Nothing
+function draw!(list::DrawList, b::DrawButton, s::DrawButtonStyle)::Nothing
     bg = b.pressed ? s.bg_active : (b.hovered ? s.bg_hover : s.bg)
     rr = RoundedRect(b.rect.x, b.rect.y, b.rect.w, b.rect.h, s.radius)
     draw!(list, rr, Fill(bg))
@@ -78,14 +78,14 @@ function draw!(list::DrawList, b::Button, s::ButtonStyle)::Nothing
     return nothing
 end
 
-@inline hit_test(b::Button, pt::Vec2)::Bool = hit_test(b.rect, pt)
+@inline hit_test(b::DrawButton, pt::Vec2)::Bool = hit_test(b.rect, pt)
 
 """
-    ProgressBarStyle(track, fill, border, radius)
+    DrawProgressBarStyle(track, fill, border, radius)
 
-Visual style (`isbits`, [`AbstractStyle`](@ref)) for a [`ProgressBar`](@ref) widget.
+Visual style (`isbits`, [`AbstractStyle`](@ref)) for a [`DrawProgressBar`](@ref) widget.
 """
-struct ProgressBarStyle <: AbstractStyle
+struct DrawProgressBarStyle <: AbstractStyle
     track::ColorRGBA
     fill::ColorRGBA
     border::ColorRGBA
@@ -93,16 +93,16 @@ struct ProgressBarStyle <: AbstractStyle
 end
 
 """
-    ProgressBar(rect::Rect, value::Float32)
+    DrawProgressBar(rect::Rect, value::Float32)
 
 Composite progress bar widget (`value` clamped to `0.0f0..1.0f0`) rendered via [`draw!`](@ref).
 """
-struct ProgressBar
+struct DrawProgressBar
     rect::Rect
     value::Float32 # 0.0f0 .. 1.0f0
 end
 
-function draw!(list::DrawList, pb::ProgressBar, s::ProgressBarStyle)::Nothing
+function draw!(list::DrawList, pb::DrawProgressBar, s::DrawProgressBarStyle)::Nothing
     v = clamp(pb.value, 0.0f0, 1.0f0)
     rr = RoundedRect(pb.rect.x, pb.rect.y, pb.rect.w, pb.rect.h, s.radius)
     draw!(list, rr, Fill(s.track))
@@ -115,17 +115,17 @@ function draw!(list::DrawList, pb::ProgressBar, s::ProgressBarStyle)::Nothing
 end
 
 """
-    Crosshair(center::Vec2, radius::Float32, gap::Float32)
+    DrawCrosshair(center::Vec2, radius::Float32, gap::Float32)
 
 Composite targeting crosshair primitive rendered with [`Stroke`](@ref) via [`draw!`](@ref).
 """
-struct Crosshair
+struct DrawCrosshair
     center::Vec2
     radius::Float32
     gap::Float32
 end
 
-function draw!(list::DrawList, ch::Crosshair, s::Stroke)::Nothing
+function draw!(list::DrawList, ch::DrawCrosshair, s::Stroke)::Nothing
     c = ch.center
     r = ch.radius
     g = ch.gap

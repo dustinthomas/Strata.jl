@@ -6,6 +6,7 @@
 #   - 0 B/frame steady-state rendering across CPU, Tiled CPU, and OpenGL 3.3 Core
 
 using Strata
+using Strata: NODE_RECT
 
 include("rga_core.jl")
 include("rga_plot.jl")
@@ -612,7 +613,7 @@ function build_rga_frame!(list::DrawList, app::RGAAppState, ui::UIContext, w::Fl
         end
         if ui_menu_item!(ui, widget_id("rga_ctx_png"), "Export PNG")
             p = joinpath(platform_temp_dir(), "rga_plot.png")
-            ok = export_plot_png!(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
+            ok = export_plot_png(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
             app.status_msg = ok ? "Exported rga_plot.png" : "PNG export failed"
             push_log_line!(app.log_buf, app.status_msg)
         end

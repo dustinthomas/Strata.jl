@@ -1,0 +1,7 @@
+width=160
+height=100
+fnv1a64=0x30fa87b4834f6db5
+non_bg=8500
+sum_r=281019
+sum_g=410380
+sum_b=663097

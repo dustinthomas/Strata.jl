@@ -23,7 +23,7 @@ using TOML
 const CODE_WS_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".toml", ".py", ".ps1"])
 const UNIX_LF_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".md", ".toml", ".py"])
 const TEXT_EXTS = Set([".jl", ".sh", ".yml", ".yaml", ".md", ".toml", ".py", ".ps1"])
-const KEEP_A_CHANGELOG_CATS = Set(["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"])
+const KEEP_A_CHANGELOG_CATS = Set(["Breaking", "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"])
 const PLACEHOLDER_DOMAINS = Set(["example.com", "example.org", "example.net", "localhost", "invalid"])
 const BUILTIN_ROOTS = Set(["Base", "Core", "Main"])
 const GIT_TIMEOUT_SEC = 30.0
@@ -575,6 +575,24 @@ function check_forbidden_artifacts!(failures::Vector{CheckFailure}, root::String
     end
 end
 
+function check_gallery_manifest!(failures::Vector{CheckFailure}, root::String)::Int
+    manifest_path = joinpath(root, "docs", "gallery.toml")
+    isfile(manifest_path) || return 0
+
+    utils_path = joinpath(@__DIR__, "..", "docs", "gallery", "manifest_utils.jl")
+    isfile(utils_path) || begin
+        push!(failures, CheckFailure("gallery", "docs/gallery/manifest_utils.jl not found"))
+        return 0
+    end
+    Base.include(@__MODULE__, utils_path)
+    validate_fn = Base.invokelatest(getfield, @__MODULE__, :validate_gallery_manifest)
+    n_scenes, errs = Base.invokelatest(validate_fn, root)
+    for msg in errs
+        push!(failures, CheckFailure("gallery", msg))
+    end
+    return n_scenes
+end
+
 function print_usage()
     println("""
     Usage: julia --startup-file=no --project=. scripts/prepush_check.jl [options]
@@ -660,8 +678,9 @@ function main()
     n_commits = check_identity!(failures, root, merge_base, expected_email, allow_mixed_committer)
     n_sec = check_secrets!(failures, root, files)
     check_forbidden_artifacts!(failures, root)
+    n_gal = check_gallery_manifest!(failures, root)
 
-    println("Checked: julia-parse=$n_parse, project-deps=$n_deps, whitespace=$n_ws, changelog=$cl_ok, commits=$n_commits, secrets=$n_sec, artifacts=ok")
+    println("Checked: julia-parse=$n_parse, project-deps=$n_deps, whitespace=$n_ws, changelog=$cl_ok, commits=$n_commits, secrets=$n_sec, gallery=$n_gal, artifacts=ok")
     if isempty(failures)
         println("[PASS] All additive pre-push checks passed.")
         return 0
