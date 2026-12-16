@@ -114,4 +114,22 @@ using Strata
     end_frame!(u_lt, l_lt)
     btn_node = u_lt.layout.nodes[u_lt.layout.count]
     @test color_r(btn_node.color_text) > UInt8(200)
+
+    # 8. _sdl_sys_cursor_id maps all 8 CursorKind enum values to distinct SDL2 system cursor IDs
+    @testset "_sdl_sys_cursor_id exact SDL2 system cursor mapping" begin
+        expected_ids = (
+            (CURSOR_ARROW,     Cint(0)),
+            (CURSOR_IBEAM,     Cint(1)),
+            (CURSOR_CROSSHAIR, Cint(3)),
+            (CURSOR_NWSE,      Cint(5)),
+            (CURSOR_NESW,      Cint(6)),
+            (CURSOR_HRESIZE,   Cint(7)),
+            (CURSOR_VRESIZE,   Cint(8)),
+            (CURSOR_HAND,      Cint(11)),
+        )
+        for (kind, cid) in expected_ids
+            @test Strata._sdl_sys_cursor_id(kind) === cid
+        end
+        @test length(unique(Cint[Strata._sdl_sys_cursor_id(k) for (k, _) in expected_ids])) == 8
+    end
 end

@@ -478,4 +478,97 @@ using Strata
         @test Strata._win_serial_open_path("COMa1") == "COMa1"
         @test Strata._win_serial_open_path("COM1x") == "COM1x"
     end
+
+    @testset "io_write(::IOPollEndpoint, ::Vector{UInt8}, len) TCP, PTY & guards" begin
+        closed_ep = IOPollEndpoint()
+        @test io_write(closed_ep, UInt8[0x01, 0x02], 2) == 0
+
+        srv = IOPollEndpoint()
+        cli = IOPollEndpoint()
+        acc = IOPollEndpoint()
+        @test io_listen_tcp!(srv; host = "127.0.0.1", port = UInt16(0))
+        port = io_local_port(srv)
+        @test io_begin_connect_tcp!(cli, "127.0.0.1", port)
+        for _ in 1:50
+            io_poll_connect_tcp!(cli) == Int32(1) && break
+            Libc.systemsleep(0.002)
+        end
+        @test io_accept_tcp!(srv, acc)
+        try
+            @test io_write(cli, UInt8[0x48, 0x49], 0) == 0
+            @test io_write(cli, UInt8[0x48, 0x49], -3) == 0
+
+            # Respects explicit len < length(data)
+            @test io_write(cli, UInt8[0x48, 0x49, 0x21, 0x3f], 2) == 2
+            n1 = io_poll_read!(acc; timeout_ms = Int32(200))
+            @test n1 == 2
+            @test acc.rx_buf[1:2] == UInt8[0x48, 0x49]
+
+            # Clamps len > length(data)
+            @test io_write(cli, UInt8[0x58, 0x59], 99) == 2
+            n2 = io_poll_read!(acc; timeout_ms = Int32(200))
+            @test n2 == 2
+            @test acc.rx_buf[1:2] == UInt8[0x58, 0x59]
+
+            # Non-blocking TCP EAGAIN contract: io_write routes via io_send_tcp and returns 0 (not -1) on full send buffer
+            fill_buf = fill(UInt8(0x5a), 65536)
+            hit_eagain = false
+            last_rc = 1
+            for _ in 1:2048
+                last_rc = io_write(cli, fill_buf, length(fill_buf))
+                if last_rc <= 0
+                    hit_eagain = true
+                    break
+                end
+            end
+            @test hit_eagain
+            @test last_rc == 0
+        finally
+            io_close!(cli); io_close!(acc); io_close!(srv)
+        end
+
+        # POSIX PTY serial tests run only on non-Windows hosts
+        if !Sys.iswindows()
+            master_fd = ccall(:posix_openpt, Cint, (Cint,), Strata._O_RDWR | Strata._O_NOCTTY)
+            @test master_fd >= Cint(0)
+            @test ccall(:grantpt, Cint, (Cint,), master_fd) == Cint(0)
+            @test ccall(:unlockpt, Cint, (Cint,), master_fd) == Cint(0)
+            pts_ptr = ccall(:ptsname, Cstring, (Cint,), master_fd)
+            @test pts_ptr != Cstring(C_NULL)
+            pts_path = unsafe_string(pts_ptr)
+
+            pty_ep = IOPollEndpoint(; rx_capacity = 256)
+            @test io_open_serial!(pty_ep, pts_path; baud = Int32(115200))
+            try
+                tx_before = pty_ep.bytes_tx
+                payload = Vector{UInt8}(codeunits("BYTE!\n"))
+                w = io_write(pty_ep, payload, 6)
+                @test w == 6
+                @test pty_ep.bytes_tx == tx_before + Int64(6)
+
+                # Poll with a 200 ms timeout before reading so a failed write cannot hang on read()
+                if w == 6
+                    pfd = zeros(UInt8, 8)
+                    GC.@preserve pfd begin
+                        p = pointer(pfd)
+                        unsafe_store!(Ptr{Cint}(p), master_fd)
+                        unsafe_store!(Ptr{Int16}(p + 4), Strata.PLATFORM_POLLIN)
+                        prc = ccall(:poll, Cint, (Ptr{Cvoid}, Culong, Cint), p, Culong(1), Cint(200))
+                        @test prc == Cint(1)
+                    end
+                    # Only read once poll reports data, so a missing byte fails the test instead of hanging read()
+                    if prc == Cint(1)
+                        rbuf = zeros(UInt8, 16)
+                        r = GC.@preserve rbuf ccall(:read, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
+                                                    master_fd, pointer(rbuf), Csize_t(16))
+                        @test r == 6
+                        @test String(rbuf[1:6]) == "BYTE!\n"
+                    end
+                end
+            finally
+                io_close!(pty_ep)
+                ccall(:close, Cint, (Cint,), master_fd)
+            end
+        end
+    end
 end

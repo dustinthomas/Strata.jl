@@ -1643,6 +1643,19 @@ end
         end
     end
 
+    @testset "_shm_win_quote exact Windows argv escaping" begin
+        @test Strata._shm_win_quote("") == "\"\""
+        @test Strata._shm_win_quote("abc") == "\"abc\""
+        @test Strata._shm_win_quote("a b") == "\"a b\""
+        @test Strata._shm_win_quote("a\\b") == "\"a\\b\""
+        @test Strata._shm_win_quote("a\\\\b") == "\"a\\\\b\""
+        @test Strata._shm_win_quote("a\"b") == "\"a\\\"b\""
+        @test Strata._shm_win_quote("a\\\"b") == "\"a\\\\\\\"b\""
+        @test Strata._shm_win_quote("a\\\\\"b") == "\"a\\\\\\\\\\\"b\""
+        @test Strata._shm_win_quote("tail\\") == "\"tail\\\\\""
+        @test Strata._shm_win_quote("tail\\\\") == "\"tail\\\\\\\\\""
+    end
+
     @testset "Issue #6: ShmBridge v2 Hardening" begin
         @testset "1 & 2: Real PID/Handle Supervision, No pid-0 Respawn Loop & No PID File" begin
             # Already-launched worker with unknown/0 PID must be treated as unsupervisable (never respawn-loop)
