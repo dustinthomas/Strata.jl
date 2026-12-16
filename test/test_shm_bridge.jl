@@ -1275,9 +1275,11 @@ end
         @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(1)) == (false, Int32(0), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(3), UInt64(2)) == (false, Int32(0), UInt64(0))
 
-        # Out-of-range r1 > 3 or m == 3
+        # Out-of-range r1 > 3 or m == 3 (including legacy r1 == 0 with m == 3)
         @test Strata._shm_recover_worker_slot(UInt64(4), UInt64(0)) == (false, Int32(0), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(99), UInt64(1)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(3)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), (UInt64(42) << 2) | UInt64(3)) == (false, Int32(0), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(3)) == (false, Int32(0), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(3)) == (false, Int32(0), UInt64(0))
 
@@ -1383,6 +1385,12 @@ end
         try
             proj_dir = normpath(joinpath(@__DIR__, ".."))
             jcmd = Base.julia_cmd()
+            jexe = jcmd.exec[1]
+            jflags = String[]
+            for a in jcmd.exec[2:end]
+                (startswith(a, "--startup-file") || startswith(a, "--project")) && continue
+                push!(jflags, a)
+            end
             w1_script = """
             using Strata
             w = shm_attach($(repr(r2_name)))
@@ -1393,7 +1401,7 @@ end
             end
             shm_close!(w)
             """
-            p1 = run(`$(jcmd.exec[1]) --startup-file=no --project=$proj_dir -e $w1_script`)
+            p1 = run(`$jexe $jflags --startup-file=no --project=$proj_dir -e $w1_script`)
             @test success(p1)
             @test shm_acquire!(host2)
             @test Strata._shm_atomic_load(host2.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT) == UInt64(host2.read_idx)
@@ -1415,7 +1423,7 @@ end
             end
             exit(_run_w2() ? 0 : 1)
             """
-            p2 = run(`$(jcmd.exec[1]) --startup-file=no --project=$proj_dir -e $w2_script`)
+            p2 = run(`$jexe $jflags --startup-file=no --project=$proj_dir -e $w2_script`)
             @test success(p2)
             @test shm_acquire!(host2)
             @test shm_reader_meta(host2).step_count == Int64(8)
@@ -1448,6 +1456,22 @@ end
         mt_name_2 = Strata._shm_unique_name("f4am2")
         proj_dir = normpath(joinpath(@__DIR__, ".."))
         jcmd = Base.julia_cmd()
+        jexe = jcmd.exec[1]
+        jflags_mt = String[]
+        skip_next = false
+        for a in jcmd.exec[2:end]
+            if skip_next
+                skip_next = false
+                continue
+            end
+            (startswith(a, "--startup-file") || startswith(a, "--project") || startswith(a, "--threads=")) && continue
+            if a == "-t" || a == "--threads"
+                skip_next = true
+                continue
+            end
+            startswith(a, "-t") && continue
+            push!(jflags_mt, a)
+        end
         mt_f4a_script = """
         using Test, Strata
         function _run_f4a_mt()
@@ -1510,7 +1534,7 @@ end
         end
         exit(_run_f4a_mt() ? 0 : 1)
         """
-        @test success(`$(jcmd.exec[1]) -t 2 --startup-file=no --project=$proj_dir -e $mt_f4a_script`)
+        @test success(`$jexe $jflags_mt -t 2 --startup-file=no --project=$proj_dir -e $mt_f4a_script`)
     end
 
     if @isdefined(assert_zero_dynamic_dispatch)

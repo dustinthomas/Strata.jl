@@ -462,10 +462,10 @@ from `SHM_OFF_HOST_READ_SLOT` (`0` = legacy host, `1..3` = host read slot) and
 torn (`r0 == m`) observations so the caller can retry.
 """
 function _shm_recover_worker_slot(read_slot_1b::UInt64, triple_state::UInt64)::Tuple{Bool, Int32, UInt64}
-    seq = (triple_state >> 2) & _SHM_SEQ_MASK
-    read_slot_1b == UInt64(0) && return (true, Int32(1), seq)
     m = triple_state & UInt64(3)
     (read_slot_1b > UInt64(3) || m > UInt64(2)) && return (false, Int32(0), UInt64(0))
+    seq = (triple_state >> 2) & _SHM_SEQ_MASK
+    read_slot_1b == UInt64(0) && return (true, Int32(1), seq)
     r0 = read_slot_1b - UInt64(1)
     r0 == m && return (false, Int32(0), UInt64(0))
     w0 = UInt64(3) - r0 - m
