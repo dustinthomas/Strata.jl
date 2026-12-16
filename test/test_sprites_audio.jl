@@ -315,7 +315,8 @@
             @test isempty(parse_wav_pcm16(bad))
         end
 
-        # Truncated "fmt " at EOF (body + 15 > n) and 7 trailing bytes (pos + 7 > n)
+        # 15-byte "fmt " padded to 64 B by _make_wav (parses "fmt ", exits while pos + 7 <= n with no "data")
+        # and 36 B + 7 trailing bytes = 43 B (hits early n < 44 guard before the chunk loop)
         wav_trunc_fmt = _make_wav([("JUNK", zeros(UInt8, 20)), ("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010)[1:15])])
         @test isempty(parse_wav_pcm16(wav_trunc_fmt))
         wav_trail7 = vcat(_make_wav([("fmt ", _fmt_chunk(0x0001, 0x0001, 0x0010))]), UInt8[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])
