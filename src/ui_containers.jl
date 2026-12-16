@@ -999,7 +999,7 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     end
     foc = ui.focus.focused_id == sid
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
-    key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    key_act = foc && _keys_allowed(ui) && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
     ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)

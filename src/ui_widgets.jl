@@ -2400,7 +2400,7 @@ function ui_chip!(ui::UIContext, id::WidgetID, label::String;
         end
     end
     foc = ui.focus.focused_id == sid
-    if foc && _keys_allowed(ui)
+    if foc && _keys_allowed(ui) && !ui.overlays.menu_keys_captured
         lk = ui.input.last_key
         if lk == KEY_RETURN || lk == KEY_SPACE
             clicked = true

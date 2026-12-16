@@ -1045,4 +1045,139 @@ end
         end
         @test (@allocated render_cards!()) == 0
     end
+
+    # 4. Menu key capture gates ui_chip!, ui_button!, and ui_icon_button!
+    @testset "Menu key capture gates ui_chip!, ui_button!, and ui_icon_button!" begin
+        inp_mk = InputState()
+        ui_mk = UIContext(atlas, inp_mk)
+        list_mk = DrawList(512)
+        vp_mk = Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0)
+
+        id_tgt = widget_id("mk_ctx_target")
+        id_ctx = widget_id("mk_ctx_menu")
+        id_mit = widget_id("mk_ctx_item")
+        id_chip = widget_id("mk_chip")
+        id_gbtn = widget_id("mk_grp_btn")
+        id_gib = widget_id("mk_grp_ib")
+        id_solo = widget_id("mk_solo_btn")
+
+        function render_mk!()
+            reset!(list_mk)
+            begin_frame!(ui_mk, vp_mk, 0.016f0)
+            begin_vstack!(ui_mk; gap = 8.0f0, padding = Edges(16.0f0))
+            ui_button!(ui_mk, id_tgt, "Ctx Target")
+            if begin_context_menu!(ui_mk, id_ctx, id_tgt)
+                ui_menu_item!(ui_mk, id_mit, "Action")
+                end_context_menu!(ui_mk)
+            end
+            chip_res = ui_chip!(ui_mk, id_chip, "Closable"; closable = true)
+            begin_button_group!(ui_mk; vertical = false, gap = 0.0f0)
+            gbtn_res = ui_button!(ui_mk, id_gbtn, "Grouped")
+            gib_res = ui_icon_button!(ui_mk, id_gib, ICON_SEARCH)
+            end_button_group!(ui_mk)
+            solo_res = ui_button!(ui_mk, id_solo, "Solo")
+            end_container!(ui_mk)
+            end_frame!(ui_mk, list_mk)
+            return (chip_res, gbtn_res, gib_res, solo_res)
+        end
+
+        # Warm up layout so prev_ctx_target_ids and widget_rects are populated
+        render_mk!()
+        render_mk!()
+        rtgt = widget_rect(ui_mk, id_tgt)
+        @test rtgt.w > 0.0f0 && rtgt.h > 0.0f0
+
+        # Not-blocked case (no menu open -> menu_keys_captured == false)
+        request_focus!(ui_mk, id_chip)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[1] == (true, false)
+        @test !ui_mk.overlays.menu_keys_captured
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[1] == (true, false)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_DELETE
+        @test render_mk!()[1] == (false, true)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_BACKSPACE
+        @test render_mk!()[1] == (false, true)
+
+        request_focus!(ui_mk, id_gbtn)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[2] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[2] == true
+
+        request_focus!(ui_mk, id_gib)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[3] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[3] == true
+
+        request_focus!(ui_mk, id_solo)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[4] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[4] == true
+
+        # Blocked case 1: same-frame right-click on ctx_target latches menu_keys_captured
+        request_focus!(ui_mk, id_chip)
+        reset_frame_input!(inp_mk)
+        inp_mk.mouse_x = rtgt.x + rtgt.w * 0.5f0
+        inp_mk.mouse_y = rtgt.y + rtgt.h * 0.5f0
+        inp_mk.mouse_right_clicked = true
+        inp_mk.last_key = KEY_DELETE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        # Blocked case 2: menu stays open on subsequent frames (Space/Delete/Backspace)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_BACKSPACE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_gbtn)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[2] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_gib)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[3] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_solo)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[4] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        # Blocked KEY_RETURN while menu is open (also re-open for each widget so menu stays open)
+        for (fid, idx) in ((id_chip, 1), (id_gbtn, 2), (id_gib, 3), (id_solo, 4))
+            reset_frame_input!(inp_mk)
+            inp_mk.mouse_x = rtgt.x + rtgt.w * 0.5f0
+            inp_mk.mouse_y = rtgt.y + rtgt.h * 0.5f0
+            inp_mk.mouse_right_clicked = true
+            render_mk!() # open context menu cleanly
+            request_focus!(ui_mk, fid)
+            reset_frame_input!(inp_mk)
+            inp_mk.last_key = KEY_RETURN
+            res = render_mk!()
+            @test ui_mk.overlays.menu_keys_captured
+            @test res[idx] == (idx == 1 ? (false, false) : false)
+        end
+    end
 end
