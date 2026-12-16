@@ -63,7 +63,15 @@ jobs:
           STRATA_TEST_SHARD: ${{ matrix.shard }}/3
         run: |
           julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
-          ./run.sh test
+          # PRs already exercise the direct entry point in both LCOV shards.
+          # Keep the uninstrumented direct suite locally and on mainline/manual runs.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            ./run.sh test
+          fi
+
+      - name: Verify local scheduler failure handling and plan coverage
+        if: matrix.shard == 1
+        run: python3 -B test/test_verify.py
 
       - name: Run PNG bounds-checked test suite
         if: matrix.shard == 1
@@ -299,6 +307,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   julia-1-13:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true

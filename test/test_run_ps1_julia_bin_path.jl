@@ -390,3 +390,21 @@ const _JULIA_BIN = raw"C:\Julia\bin"
     @test sim_again.cached == _JULIA_BIN
     @test !occursin("OtherJulia", sim_again.path)
 end
+
+@testset "Windows trim finishes Juliaup builds before changing PATH" begin
+    src = read(_RUN_PS1, String)
+    block = match(r"(?ms)^    \"trim\" \{\r?\n(.*?)^    \}", src)
+    @test block !== nothing
+    if block !== nothing
+        # Once Sys.BINDIR is first, julia.exe treats +1.12 as a script path.
+        parts = split(only(block.captures), r"(?m)^        Ensure-JuliaBinPath\s*$")
+        @test length(parts) == 2
+        for script in ("build_trimmed.jl", "build_dark_mode_probe.jl", "build_png_probe_trimmed.jl")
+            @test occursin("scripts/" * script, first(parts))
+        end
+        @test !occursin("Invoke-Julia", last(parts))
+        for exe in ("strata_demo.exe", "strata_dark_mode_probe.exe", "strata_png_probe.exe")
+            @test occursin(exe, last(parts))
+        end
+    end
+end

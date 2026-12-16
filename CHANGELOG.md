@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Context menus (`begin_context_menu!`), which previously handled only `KEY_ESCAPE`, now navigate items with `KEY_UP`/`KEY_DOWN` and activate with `KEY_RETURN`. While a context menu or submenu is open (including the opening right-click frame), menu keys route exclusively to the topmost menu and are suppressed on focused `ui_text_input!`, `ui_code_editor!`, `ui_spinbox!`, and `ui_combobox!` controls.
 
 ### Fixed
-- `shm_attach` now recovers the free triple-buffer write slot and producer sequence from `SHM_OFF_HOST_READ_SLOT` (`104`) and `SHM_OFF_TRIPLE_STATE` on updated hosts instead of resetting `write_idx = 1` and `prod_seq = 0`, preventing restarted workers from corrupting live or middle slots; against legacy hosts (`SHM_OFF_HOST_READ_SLOT == 0`), attach succeeds only on the pristine initial triple state before the first publish and otherwise fails closed rather than risking corruption.
+- Windows gauntlet (`scripts/windows_gauntlet.ps1` and the `-TrimJobs` proposal patch): quote `$runPs1` in `Start-Process -ArgumentList` so `-ParallelDocs` and parallel trim workers succeed when the repository path contains spaces (Windows PowerShell 5.1 and PowerShell 7+), and parse `STEP` output lines in `test/test_o10_windows_gauntlet.jl` without splitting `ret=` paths on spaces.
 
 ## [1.1.0] - 2026-12-15
 

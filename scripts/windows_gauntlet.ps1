@@ -70,7 +70,7 @@ try {
         $docsErr = [System.IO.Path]::GetTempFileName()
         Write-Host "`n=== [3/9] Documenter.jl Documentation (started in background) ==="
         $docsProc = Start-Process -FilePath "powershell" `
-            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, "docs") `
+            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$runPs1`"", "docs") `
             -WorkingDirectory $Root -NoNewWindow -PassThru `
             -RedirectStandardOutput $docsOut -RedirectStandardError $docsErr
         # Windows PowerShell 5.1 only reports ExitCode for a Start-Process -PassThru
