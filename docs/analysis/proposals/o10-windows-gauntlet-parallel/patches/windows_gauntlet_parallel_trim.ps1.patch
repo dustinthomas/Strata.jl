@@ -34,7 +34,7 @@
 +                    $errLog = [System.IO.Path]::GetTempFileName()
 +                    Write-Host "`n--- run.ps1 $t (parallel worker) ---"
 +                    $proc = Start-Process -FilePath "powershell" `
-+                        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runPs1, $t) `
++                        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$runPs1`"", $t) `
 +                        -WorkingDirectory $Root -NoNewWindow -PassThru `
 +                        -RedirectStandardOutput $outLog -RedirectStandardError $errLog
 +                    $null = $proc.Handle  # lets Windows PowerShell 5.1 report ExitCode
