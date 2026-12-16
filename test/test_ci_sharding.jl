@@ -296,6 +296,7 @@ end
             end
         end
 
+        @test occursin("if: github.event_name != 'pull_request'", jobs["julia-1-13"])
         # 1. unit-tests: dynamic shard count, STRATA_TEST_SHARD, Pkg.test(), ./run.sh test, test-png-bounds on shard 1
         @test haskey(jobs, "unit-tests")
         if haskey(jobs, "unit-tests")
@@ -315,6 +316,8 @@ end
                     @test occursin(Regex("STRATA_TEST_SHARD:\\s*\\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/$(n_unit)\\b"), test_steps[1])
                 end
 
+                @test occursin("python3 -B test/test_verify.py", utxt)
+                @test occursin(r"Pkg\.test\(\).*?if \[\[ \"\$GITHUB_EVENT_NAME\" != pull_request \]\]; then\s+\./run\.sh test\s+fi"s, utxt)
                 png_steps = filter(s -> occursin("./run.sh test-png-bounds", s), u_steps)
                 @test length(png_steps) == 1
                 if length(png_steps) == 1

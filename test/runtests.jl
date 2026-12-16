@@ -114,19 +114,45 @@ const _RUNTEST_FILES_PART2 = String[
     "test_api_freeze.jl",
 ]
 
+# Rounded Linux timings with extra allowance for Windows PowerShell fixtures.
 const _RUNTEST_WEIGHTS = Dict{String, Float64}(
-    "test_png_limits.jl" => 72.9,
-    "test_temp_cleanup.jl" => 36.5,
-    "test_m12_dnd_window.jl" => 14.5,
-    "test_png_decode.jl" => 12.0,
-    "test_sprites_audio.jl" => 9.8,
-    "test_m12_shm_v2.jl" => 9.4,
-    "test_m12_table_v2.jl" => 6.9,
-    "test_typography.jl" => 6.2,
-    "test_dev_live_e2e.jl" => 5.0,
-    "test_m12_qt_widgets.jl" => 5.0,
-    "test_showcase_example.jl" => 5.0,
+    "test_live_edit.jl" => 145.0,
+    "test_typography.jl" => 77.0,
     "test_o10_windows_gauntlet.jl" => 70.0,
+    "test_o4_cache_scripts.jl" => 58.0,
+    "test_mutate_and_shm_shards.jl" => 52.0,
+    "test_m12_table_v2.jl" => 49.0,
+    "test_m12_shm_v2.jl" => 48.0,
+    "test_temp_cleanup.jl" => 43.0,
+    "test_m12_dnd_window.jl" => 36.0,
+    "test_m12_qt_widgets.jl" => 27.0,
+    "test_shm_bridge.jl" => 27.0,
+    "test_gallery.jl" => 23.0,
+    "test_m11_ergonomics.jl" => 21.0,
+    "test_code_editor.jl" => 16.0,
+    "test_shm_example.jl" => 16.0,
+    "test_app_shell.jl" => 15.0,
+    "test_m11_widgets.jl" => 15.0,
+    "test_glass.jl" => 15.0,
+    "test_png_decode.jl" => 14.0,
+    "test_windows_apps.jl" => 12.0,
+    "test_menus_plotv2.jl" => 11.0,
+    "test_layer_cache.jl" => 11.0,
+    "test_input_focus.jl" => 9.0,
+    "test_io_poll.jl" => 9.0,
+    "test_m13_hidpi.jl" => 8.0,
+    "test_showcase_example.jl" => 8.0,
+    "test_element_viewer_beam.jl" => 8.0,
+    "test_m11_theme_custom.jl" => 7.0,
+    "test_regular_file.jl" => 7.0,
+    "test_png_limits.jl" => 6.0,
+    "test_gpu_export.jl" => 6.0,
+    "test_layout_engine.jl" => 5.0,
+    "test_ui_polish.jl" => 5.0,
+    "test_m13_unicode_atlas.jl" => 5.0,
+    "test_desktop_ui.jl" => 5.0,
+    "test_platform_dialogs.jl" => 5.0,
+    "test_sprites_audio.jl" => 5.0,
 )
 
 function _parse_test_shard(spec::AbstractString)::Tuple{Int, Int}
@@ -165,6 +191,16 @@ _should_run_inline(shard_idx::Int)::Bool = (shard_idx == 0 || shard_idx == 1)
 _should_run_file(file::AbstractString, shard_idx::Int, shard_map::Dict{String, Int})::Bool =
     (shard_idx == 0 || shard_map[String(file)] == shard_idx)
 
+function _timed_include(include_fn, file)
+    get(ENV, "STRATA_TEST_TIMINGS", "") == "1" || return include_fn(file)
+    started = time_ns()
+    try
+        return include_fn(file)
+    finally
+        println("STRATA_TEST_TIME file=", file, " seconds=", (time_ns() - started) / 1e9)
+    end
+end
+
 function _run_sharded_includes!(
     include_fn::Function,
     files::AbstractVector{<:AbstractString},
@@ -175,7 +211,7 @@ function _run_sharded_includes!(
     n = 0
     for f in files
         if _should_run_file(f, shard_idx, shard_map)
-            include_fn(f)
+            _timed_include(include_fn, f)
             push!(included, String(f))
             n += 1
         end
@@ -324,7 +360,7 @@ end
     if _worker_mode
         _w_files = String[String(strip(s)) for s in split(get(ENV, "STRATA_TEST_WORKER_FILES", ""), ',') if !isempty(strip(s))]
         for _wf in _w_files
-            include(_wf)
+            _timed_include(include, _wf)
             push!(_included_files, _wf)
         end
     else
