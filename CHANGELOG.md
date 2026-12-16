@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Context menus (`begin_context_menu!`), which previously handled only `KEY_ESCAPE`, now navigate items with `KEY_UP`/`KEY_DOWN` and activate with `KEY_RETURN`. While a context menu or submenu is open (including the opening right-click frame), menu keys route exclusively to the topmost menu and are suppressed on focused `ui_text_input!`, `ui_code_editor!`, `ui_spinbox!`, and `ui_combobox!` controls.
 
 ### Fixed
-- `shm_attach` now recovers the free triple-buffer write slot and producer sequence from `SHM_OFF_HOST_READ_SLOT` (`104`) and `SHM_OFF_TRIPLE_STATE` instead of resetting `write_idx = 1` (`slot 0`) and `prod_seq = 0`, preventing restarted workers from corrupting live or middle slots.
+- `shm_attach` now recovers the free triple-buffer write slot and producer sequence from `SHM_OFF_HOST_READ_SLOT` (`104`) and `SHM_OFF_TRIPLE_STATE` on updated hosts instead of resetting `write_idx = 1` and `prod_seq = 0`, preventing restarted workers from corrupting live or middle slots; against legacy hosts (`SHM_OFF_HOST_READ_SLOT == 0`), attach succeeds only on the pristine initial triple state before the first publish and otherwise fails closed rather than risking corruption.
 
 ## [1.1.0] - 2026-12-15
 
@@ -126,7 +126,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Windows setup guide warns that the DLL override paths are placeholders and explains how to restore the bundled `SDL2_jll` / `FreeType2_jll` libraries after a bad override ([#44](https://github.com/dustinthomas/Strata.jl/pull/44); fixes [#43](https://github.com/dustinthomas/Strata.jl/issues/43)).
 - Julia 1.13 compatibility in the test harness (IR audit helpers, `Test` testset API, precompile failure detection); the Julia 1.13 CI job now has the same native dependencies as the 1.12 job ([#68](https://github.com/dustinthomas/Strata.jl/pull/68)).
->>>>>>> origin/master
 
 ## [0.2.0] - 2026-12-09
 

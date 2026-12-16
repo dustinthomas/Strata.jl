@@ -1283,11 +1283,14 @@ end
         @test Strata._shm_recover_worker_slot(UInt64(1), UInt64(3)) == (false, Int32(0), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(2), UInt64(3)) == (false, Int32(0), UInt64(0))
 
-        # Legacy r1 == 0 fallback preserves seq and resets write_idx = 1
+        # Legacy r1 == 0 succeeds only on the untouched initial triple word (UInt64(1))
         seq_ts = Strata._SHM_DIRTY_BIT | (UInt64(42) << 2) | UInt64(2)
-        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(0)) == (true, Int32(1), UInt64(0))
         @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(1)) == (true, Int32(1), UInt64(0))
-        @test Strata._shm_recover_worker_slot(UInt64(0), seq_ts) == (true, Int32(1), UInt64(42))
+        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(0)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), UInt64(2)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), Strata._SHM_DIRTY_BIT | UInt64(1)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), (UInt64(1) << 2) | UInt64(1)) == (false, Int32(0), UInt64(0))
+        @test Strata._shm_recover_worker_slot(UInt64(0), seq_ts) == (false, Int32(0), UInt64(0))
 
         # Sequence extraction & _SHM_SEQ_MASK
         @test Strata._shm_recover_worker_slot(UInt64(2), seq_ts) == (true, Int32(1), UInt64(42))
@@ -1411,7 +1414,9 @@ end
             using Strata
             function _run_w2()
                 w = shm_attach($(repr(r2_name)))
-                ok = (w.write_idx != Int32($host_read_before)) && (w.prod_seq == UInt64(3))
+                ts_w2 = Strata._shm_atomic_load(w.base_ptr, Strata.SHM_OFF_TRIPLE_STATE)
+                mid_1b = Int32((ts_w2 & UInt64(3)) + UInt64(1))
+                ok = (w.write_idx != Int32($host_read_before)) && (w.write_idx != mid_1b) && (w.prod_seq == UInt64(3))
                 for k in 4:8
                     fill!(shm_writer_texture(w).pixels, UInt32(0x2200_0000 + k))
                     shm_writer_set_meta!(w, Float64(k), Int64(k), Int32(16), Int32(1))
@@ -1447,6 +1452,29 @@ end
             Strata._shm_atomic_store!(host_err.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT, UInt64(2))
             Strata._shm_atomic_store!(host_err.base_ptr, Strata.SHM_OFF_TRIPLE_STATE, UInt64(1))
             @test_throws ErrorException shm_attach(err_name)
+
+            # Legacy host (offset 104 == 0): pristine initial triple word (UInt64(1)) attaches cleanly
+            Strata._shm_atomic_store!(host_err.base_ptr, Strata.SHM_OFF_HOST_READ_SLOT, UInt64(0))
+            Strata._shm_atomic_store!(host_err.base_ptr, Strata.SHM_OFF_TRIPLE_STATE, UInt64(1))
+            w_leg_ok = shm_attach(err_name)
+            try
+                @test w_leg_ok.write_idx == Int32(1)
+                @test w_leg_ok.prod_seq == UInt64(0)
+                shm_publish!(w_leg_ok)
+            finally
+                shm_close!(w_leg_ok)
+            end
+
+            # Legacy host (offset 104 == 0) after publish fails closed with actionable error
+            leg_err = try
+                shm_attach(err_name)
+                nothing
+            catch e
+                e
+            end
+            @test leg_err isa ErrorException
+            @test occursin("legacy", lowercase(leg_err.msg))
+            @test occursin("host", lowercase(leg_err.msg))
         finally
             shm_close!(host_err)
         end

@@ -458,14 +458,20 @@ const _SHM_SEQ_MASK = UInt64(0x1fffffffffffffff)
 
 Pure-Core recovery of the worker's 1-based write slot and producer sequence
 from `SHM_OFF_HOST_READ_SLOT` (`0` = legacy host, `1..3` = host read slot) and
-`SHM_OFF_TRIPLE_STATE`. Returns `(false, Int32(0), UInt64(0))` on invalid or
-torn (`r0 == m`) observations so the caller can retry.
+`SHM_OFF_TRIPLE_STATE`. On legacy hosts (`read_slot_1b == 0`), succeeds only for
+the untouched initial triple word (`triple_state == UInt64(1)`), returning
+`(true, Int32(1), UInt64(0))`. Returns `(false, Int32(0), UInt64(0))` on any
+other legacy snapshot, out-of-range fields, or torn (`r0 == m`) observations so
+the caller can retry and fail closed.
 """
 function _shm_recover_worker_slot(read_slot_1b::UInt64, triple_state::UInt64)::Tuple{Bool, Int32, UInt64}
+    if read_slot_1b == UInt64(0)
+        triple_state == UInt64(1) && return (true, Int32(1), UInt64(0))
+        return (false, Int32(0), UInt64(0))
+    end
     m = triple_state & UInt64(3)
     (read_slot_1b > UInt64(3) || m > UInt64(2)) && return (false, Int32(0), UInt64(0))
     seq = (triple_state >> 2) & _SHM_SEQ_MASK
-    read_slot_1b == UInt64(0) && return (true, Int32(1), seq)
     r0 = read_slot_1b - UInt64(1)
     r0 == m && return (false, Int32(0), UInt64(0))
     w0 = UInt64(3) - r0 - m

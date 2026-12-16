@@ -593,7 +593,11 @@ function shm_attach(name::String;
     end
     b = _shm_build_bridge(norm, SHM_WORKER, spec, lay, fd, wh, base, UInt8[], false, series_labels, series_colors)
     if !_shm_recover_attach_slot!(b)
+        r1_last = _shm_atomic_load(b.base_ptr, SHM_OFF_HOST_READ_SLOT)
         shm_close!(b)
+        if r1_last == UInt64(0)
+            error("Failed to recover ShmBridge triple-buffer write slot: host predates worker-restart slot recovery (legacy header with SHM_OFF_HOST_READ_SLOT == 0 after publish); restart or upgrade the host")
+        end
         error("Failed to recover ShmBridge triple-buffer write slot")
     end
     _shm_heal_rpc_resp_seq!(b)
