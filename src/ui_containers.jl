@@ -369,6 +369,9 @@ function begin_frame!(ui::UIContext, viewport::Rect, dt::Float32)::Nothing
     end
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     overlay_begin_frame!(ui.overlays, mp)
+    # Early-latch key capture from the previous frame's recorded context targets.
+    # Limitation: can disagree with `opened_now` for one frame when a target is first
+    # added/removed, disabled depth toggles, or `ui_code_editor!` toggles its find bar.
     if !ui.overlays.modal_active && ui.input.mouse_right_clicked && _overlay_hits_ctx_target(ui, mp)
         ui.overlays.menu_keys_captured = true
         ui.overlays.ctx_menu_prev_active = true
@@ -999,7 +1002,7 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
     end
     foc = ui.focus.focused_id == sid
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
-    key_act = foc && _keys_allowed(ui) && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    key_act = foc && _keys_allowed(ui) && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
     ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)

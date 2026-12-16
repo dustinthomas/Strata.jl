@@ -1090,6 +1090,40 @@ end
             @test vf2 < vf1
             @test isapprox(vf2, exp2; atol = st_f * 2.0f0)
         end
+
+        # Off-grid keyboard step lands on the next grid mark in direction (no skipping)
+        inp.last_key = KEY_RIGHT
+        v_og = _run_h_slider!(0.16f0, 0.0f0, 1.0f0; step = 0.1f0)
+        @test isapprox(v_og, 0.2f0; atol = 1.0f-5)
+        v_og = _run_h_slider!(v_og, 0.0f0, 1.0f0; step = 0.1f0)
+        @test isapprox(v_og, 0.3f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.16f0, 0.0f0, 1.0f0; step = 0.1f0), 0.1f0; atol = 1.0f-5)
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_h_slider!(0.14f0, 0.0f0, 1.0f0; step = 0.1f0), 0.2f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.14f0, 0.0f0, 1.0f0; step = 0.1f0), 0.1f0; atol = 1.0f-5)
+        inp.last_key = KEY_RIGHT
+        @test _run_h_slider!(0.95f0, 0.0f0, 1.0f0; step = 0.3f0) == 1.0f0
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.95f0, 0.0f0, 1.0f0; step = 0.3f0), 0.9f0; atol = 1.0f-5)
+        # 1-ulp near-grid decimal literals must step to the next mark instead of stalling
+        inp.last_key = KEY_RIGHT
+        @test _run_h_slider!(0.9f0, 0.0f0, 1.0f0; step = 0.1f0) == 1.0f0
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.9f0, 0.0f0, 1.0f0; step = 0.1f0), 0.8f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.05f0, 0.0f0, 100.0f0; step = 0.01f0), 0.04f0; atol = 1.0f-5)
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_h_slider!(0.05f0, 0.0f0, 100.0f0; step = 0.01f0), 0.06f0; atol = 1.0f-5)
+        # Halfway values step directionally via keyboard
+        inp.last_key = KEY_RIGHT
+        @test isapprox(_run_h_slider!(0.15f0, 0.0f0, 1.0f0; step = 0.1f0), 0.2f0; atol = 1.0f-5)
+        inp.last_key = KEY_LEFT
+        @test isapprox(_run_h_slider!(0.15f0, 0.0f0, 1.0f0; step = 0.1f0), 0.1f0; atol = 1.0f-5)
+        assert_zero_dynamic_dispatch(Strata._slider_near_grid, (Float32, Float32))
+        assert_zero_dynamic_dispatch(Strata._step_slider_walk, (Float32, Int32, Float32, Float32, Float64, Float64, Float64))
+        assert_zero_dynamic_dispatch(Strata._step_slider_key, (Float32, Int32, Float32, Float32, Float32, Float32))
         function _steady_key_left_frame!(u::UIContext, l::DrawList)::Float32
             reset!(l)
             begin_frame!(u, Rect(0.0f0, 0.0f0, 400.0f0, 200.0f0), 0.016f0)

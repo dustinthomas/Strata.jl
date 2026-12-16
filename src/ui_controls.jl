@@ -243,7 +243,7 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
         end
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    if foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
         clicked = true
     end
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)

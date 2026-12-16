@@ -657,27 +657,58 @@ Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`
     return clamp(Float32(snapped), min_v, max_v)
 end
 
+@inline _slider_near_grid(v::Float32, near32::Float32)::Bool =
+    near32 == v || near32 == nextfloat(v) || near32 == prevfloat(v)
+
+@inline function _step_slider_walk(v::Float32, dir::Int32, min_v::Float32, max_v::Float32,
+                                   min64::Float64, step64::Float64, k_max::Float64)::Float32
+    rel = (Float64(v) - min64) / step64
+    k_near = clamp(round(rel), 0.0, k_max)
+    near32 = clamp(Float32(min64 + k_near * step64), min_v, max_v)
+    on_grid = _slider_near_grid(v, near32)
+    if dir < Int32(0)
+        if on_grid
+            k_near <= 0.0 && return min_v
+            k = k_near - 1.0
+        else
+            k = min(ceil(rel), k_max)
+        end
+        for _ in 1:64
+            cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
+            cand32 < v && return cand32
+            k <= 0.0 && return min_v
+            k -= 1.0
+        end
+        return max(prevfloat(v), min_v)
+    else
+        if on_grid
+            k_near >= k_max && return max_v
+            k = k_near + 1.0
+        else
+            k = max(floor(rel), 0.0)
+        end
+        for _ in 1:64
+            cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
+            cand32 > v && return cand32
+            k >= k_max && return max_v
+            k += 1.0
+        end
+        return min(nextfloat(v), max_v)
+    end
+end
+
 @inline function _step_slider_key(v::Float32, dir::Int32, min_v::Float32, max_v::Float32, span::Float32, step::Float32)::Float32
     if _slider_step_valid(step) && isfinite(v) && isfinite(min_v) && isfinite(max_v) && max_v > min_v
-        if dir < Int32(0) && v >= max_v
-            min64 = Float64(min_v)
-            max64 = Float64(max_v)
-            step64 = Float64(step)
-            k_max = floor((max64 - min64) / step64)
-            if isfinite(k_max) && k_max >= 0.0
-                k = k_max
-                for _ in 1:64
-                    cand32 = clamp(Float32(min64 + k * step64), min_v, max_v)
-                    if cand32 < max_v
-                        return cand32
-                    end
-                    k <= 0.0 && break
-                    k -= 1.0
-                end
-                return max(prevfloat(max_v), min_v)
-            end
+        dir < Int32(0) && v <= min_v && return min_v
+        dir > Int32(0) && v >= max_v && return max_v
+        min64 = Float64(min_v)
+        max64 = Float64(max_v)
+        step64 = Float64(step)
+        k_max = floor((max64 - min64) / step64)
+        if isfinite(k_max) && k_max >= 0.0
+            return _step_slider_walk(v, dir, min_v, max_v, min64, step64, k_max)
         end
-        cand = clamp(Float32(Float64(v) + Float64(dir) * Float64(step)), min_v, max_v)
+        cand = clamp(Float32(Float64(v) + Float64(dir) * step64), min_v, max_v)
         return _snap_slider_value(cand, min_v, max_v, step)
     else
         kb_step = span * 0.05f0
@@ -731,7 +762,7 @@ end
 Emit a horizontal or vertical slider for `value` in `[min_v, max_v]` and return the updated value (`0 B/frame`).
 
 - `is_int = true` displays the readout rounded as an integer instead of two decimals.
-- `step > 0` (finite): mouse drag/click and keyboard steps snap to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]`, while keeping `max_v` reachable as an endpoint even when `max_v - min_v` is not a multiple of `step`. Incoming `value` is not re-snapped on frames without user interaction. `step <= 0`, `NaN`, or `Inf` disables snapping and uses 5% of span for keyboard steps.
+- `step > 0` (finite): mouse drag/click snaps to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` (with `max_v` reachable as an endpoint even when `max_v - min_v` is not a multiple of `step`); values exactly halfway between two grid marks snap using half-to-even rounding on the step index `k`. Keyboard steps move to the adjacent grid mark (or endpoint) in the pressed direction. Incoming `value` is not re-snapped on frames without user interaction. `step <= 0`, `NaN`, or `Inf` disables snapping and uses 5% of span for keyboard steps.
 - `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
 - `vertical = true`: draws a vertical track with `min_v` at the bottom and `max_v` at the top (default `56×180`), maps pointer `y`, and supports `Up`/`Down` (as well as `Right`/`Left`) and `Home`/`End` keys.
 """
@@ -1956,7 +1987,7 @@ end
 
 Emit a dual-thumb `[lo, hi]` interval slider returning the updated `(lo, hi)` tuple (`0 B/frame`).
 
-- `step > 0` (finite): mouse drag snaps the active thumb to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` with `max_v` reachable as an endpoint, while preserving `lo <= hi`. Incoming `(lo, hi)` are not re-snapped on frames without drag interaction.
+- `step > 0` (finite): mouse drag snaps the active thumb to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` with `max_v` reachable as an endpoint, while preserving `lo <= hi`. Values exactly halfway between two grid marks snap using half-to-even rounding on the step index `k`. Incoming `(lo, hi)` are not re-snapped on frames without drag interaction.
 - `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
 """
 function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
@@ -2400,7 +2431,7 @@ function ui_chip!(ui::UIContext, id::WidgetID, label::String;
         end
     end
     foc = ui.focus.focused_id == sid
-    if foc && _keys_allowed(ui)
+    if foc && _keys_allowed(ui) && !ui.overlays.menu_keys_captured
         lk = ui.input.last_key
         if lk == KEY_RETURN || lk == KEY_SPACE
             clicked = true

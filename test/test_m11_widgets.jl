@@ -644,11 +644,19 @@ end
         begin_hstack!(ui; align = ALIGN_START, gap = 8.0f0)
         begin_card!(ui; id = widget_id("nest_card"))
         begin_button_group!(ui; vertical = false, gap = 0.0f0)
+        d_outer = ui.layout.stack_depth
+        outer_pidx = ui.layout.parent_stack[d_outer]
         ui_button!(ui, widget_id("nc_1"), "One")
         begin_button_group!(ui; vertical = true, gap = 0.0f0)
+        @test ui.layout.stack_depth == d_outer + Int32(1)
+        @test ui.layout.nodes[ui.layout.parent_stack[ui.layout.stack_depth]].kind == Strata.NODE_BUTTON_GROUP
         ui_button!(ui, widget_id("nc_2a"), "SubA")
         ui_button!(ui, widget_id("nc_2b"), "SubB")
         end_button_group!(ui)
+        @test ui.layout.stack_depth == d_outer
+        @test ui.layout.parent_stack[d_outer] == outer_pidx
+        @test ui.layout.nodes[outer_pidx].kind == Strata.NODE_BUTTON_GROUP
+        @test (ui.layout.nodes[outer_pidx].flags & Strata.NODE_FLAG_VERTICAL) == 0x00
         ui_button!(ui, widget_id("nc_3"), "Three")
         end_button_group!(ui)
         end_card!(ui)
@@ -656,6 +664,10 @@ end
         end_container!(ui)
         end_frame!(ui, list)
         @test ui.layout.stack_depth == Int32(0)
+        nc3_idx = findfirst(k -> ui.layout.nodes[k].id == Strata._scoped_id(ui, widget_id("nc_3")), 1:Int(ui.layout.count))
+        @test nc3_idx !== nothing
+        @test ui.layout.nodes[nc3_idx].parent == outer_pidx
+        @test Strata._button_group_slot(ui.layout, ui.layout.nodes[nc3_idx], Int32(nc3_idx)) == 0x03
         solo_idx = findfirst(k -> ui.layout.nodes[k].id == Strata._scoped_id(ui, widget_id("solo_after_group")), 1:Int(ui.layout.count))
         @test solo_idx !== nothing
         @test Strata._button_group_slot(ui.layout, ui.layout.nodes[solo_idx], Int32(solo_idx)) == 0x00
@@ -807,6 +819,7 @@ end
         render_focused_ibgroup!()
         rib_f1 = widget_rect(ui_fg, widget_id("fibg_1"))
         rib_f2 = widget_rect(ui_fg, widget_id("fibg_2"))
+        rib_f3 = widget_rect(ui_fg, widget_id("fibg_3"))
 
         request_focus!(ui_fg, widget_id("fibg_1"))
         render_focused_ibgroup!()
@@ -829,6 +842,17 @@ end
         @test cmds_fib2[iib2].p0 == rib_f2.x && cmds_fib2[iib2].p1 == rib_f2.y && cmds_fib2[iib2].p2 == rib_f2.w && cmds_fib2[iib2].p3 == rib_f2.h
         @test cmds_fib2[iib2].p4 == 0.0f0 && cmds_fib2[iib2].aux == 2.0f0 && cmds_fib2[iib2].color == fcol
 
+        request_focus!(ui_fg, widget_id("fibg_3"))
+        render_focused_ibgroup!()
+        cmds_fib3 = list_fg.commands[1:list_fg.count]
+        iib3 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fib3)
+        @test iib3 !== nothing
+        @test cmds_fib3[iib3 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fib3[iib3 - 1].p0 == rib_f3.x && cmds_fib3[iib3 - 1].p1 == rib_f3.y && cmds_fib3[iib3 - 1].p2 == rib_f3.w && cmds_fib3[iib3 - 1].p3 == rib_f3.h
+        @test cmds_fib3[iib3].p0 == rib_f3.x - rad_fg && cmds_fib3[iib3].p1 == rib_f3.y && cmds_fib3[iib3].p2 == rib_f3.w + rad_fg && cmds_fib3[iib3].p3 == rib_f3.h
+        @test cmds_fib3[iib3].p4 ≈ rad_fg && cmds_fib3[iib3].aux == 2.0f0 && cmds_fib3[iib3].color == fcol
+        @test cmds_fib3[iib3 + 1].kind == Strata.CMD_RESET_CLIP
+
         # 4) Focused ui_chip! inside a gap-0 group (pill radius min(r.w, r.h) * 0.5f0)
         function render_focused_chipgroup!()
             reset!(list_fg)
@@ -843,7 +867,9 @@ end
         render_focused_chipgroup!()
         rc_f1 = widget_rect(ui_fg, widget_id("fcg_1"))
         rc_f2 = widget_rect(ui_fg, widget_id("fcg_2"))
+        rc_f3 = widget_rect(ui_fg, widget_id("fcg_3"))
         rad_c1 = min(rc_f1.w, rc_f1.h) * 0.5f0
+        rad_c3 = min(rc_f3.w, rc_f3.h) * 0.5f0
 
         request_focus!(ui_fg, widget_id("fcg_1"))
         render_focused_chipgroup!()
@@ -865,6 +891,17 @@ end
         @test cmds_fc2[ic2 + 1].kind != Strata.CMD_RESET_CLIP
         @test cmds_fc2[ic2].p0 == rc_f2.x && cmds_fc2[ic2].p1 == rc_f2.y && cmds_fc2[ic2].p2 == rc_f2.w && cmds_fc2[ic2].p3 == rc_f2.h
         @test cmds_fc2[ic2].p4 == 0.0f0 && cmds_fc2[ic2].aux ≈ fbw && cmds_fc2[ic2].color == fcol
+
+        request_focus!(ui_fg, widget_id("fcg_3"))
+        render_focused_chipgroup!()
+        cmds_fc3 = list_fg.commands[1:list_fg.count]
+        ic3 = findfirst(c -> c.kind == Strata.CMD_STROKE_ROUNDED_RECT && c.color == fcol, cmds_fc3)
+        @test ic3 !== nothing
+        @test cmds_fc3[ic3 - 1].kind == Strata.CMD_SET_CLIP
+        @test cmds_fc3[ic3 - 1].p0 == rc_f3.x && cmds_fc3[ic3 - 1].p1 == rc_f3.y && cmds_fc3[ic3 - 1].p2 == rc_f3.w && cmds_fc3[ic3 - 1].p3 == rc_f3.h
+        @test cmds_fc3[ic3].p0 == rc_f3.x - rad_c3 && cmds_fc3[ic3].p1 == rc_f3.y && cmds_fc3[ic3].p2 == rc_f3.w + rad_c3 && cmds_fc3[ic3].p3 == rc_f3.h
+        @test cmds_fc3[ic3].p4 ≈ rad_c3 && cmds_fc3[ic3].aux ≈ fbw && cmds_fc3[ic3].color == fcol
+        @test cmds_fc3[ic3 + 1].kind == Strata.CMD_RESET_CLIP
 
         # 5) Focused solo ui_button! outside any group emits normal unshifted, unclipped focus ring
         function render_focused_solo!()
@@ -1039,10 +1076,167 @@ end
         @test any(c -> c.kind == Strata.CMD_DROP_SHADOW && c.p4 ≈ sblur_md && c.color == scol_md && c.aux ≈ ui.tokens.radius_lg, cmds_vg)
         @test any(c -> c.kind == Strata.CMD_BLUR_BACKDROP && c.p2 == 160.0f0 && c.p3 == 90.0f0 && c.aux ≈ ui.tokens.radius_lg, cmds_vg)
 
+        # Direct begin_card! inside begin_free_canvas! places at (0, 0) without (variant, elevation) shift
+        reset!(list)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_free_canvas!(ui; id = widget_id("fc_card_test"), padding = Edges(10.0f0), width = 400.0f0, height = 240.0f0)
+        begin_card!(ui; id = widget_id("fc_direct_card"), variant = VARIANT_DESTRUCTIVE, elevation = ELEV_LG, width = 120.0f0, height = 60.0f0)
+        ui_label!(ui, "Direct")
+        end_card!(ui)
+        begin_free_item!(ui, 40.0f0, 50.0f0, 140.0f0, 70.0f0)
+        begin_card!(ui; id = widget_id("fc_item_card"), variant = VARIANT_SECONDARY, elevation = ELEV_SM)
+        ui_label!(ui, "Item")
+        end_card!(ui)
+        end_container!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+        fc_r = widget_rect(ui, widget_id("fc_card_test"))
+        dc_r = widget_rect(ui, widget_id("fc_direct_card"))
+        ic_r = widget_rect(ui, widget_id("fc_item_card"))
+        @test dc_r == Rect(fc_r.x + 10.0f0, fc_r.y + 10.0f0, 120.0f0, 60.0f0)
+        @test ic_r == Rect(fc_r.x + 50.0f0, fc_r.y + 60.0f0, 140.0f0, 70.0f0)
+        scol_lg, sblur_lg, _ = elevation_shadow(ui.tokens, ELEV_LG)
+        @test any(c -> c.kind == Strata.CMD_DROP_SHADOW && c.p4 ≈ sblur_lg && c.color == scol_lg, list.commands[1:list.count])
+
         # 0 B/frame steady state
         for _ in 1:3
             render_cards!()
         end
         @test (@allocated render_cards!()) == 0
+    end
+
+    # 4. Menu key capture gates ui_chip!, ui_button!, and ui_icon_button!
+    @testset "Menu key capture gates ui_chip!, ui_button!, and ui_icon_button!" begin
+        inp_mk = InputState()
+        ui_mk = UIContext(atlas, inp_mk)
+        list_mk = DrawList(512)
+        vp_mk = Rect(0.0f0, 0.0f0, 800.0f0, 600.0f0)
+
+        id_tgt = widget_id("mk_ctx_target")
+        id_ctx = widget_id("mk_ctx_menu")
+        id_mit = widget_id("mk_ctx_item")
+        id_chip = widget_id("mk_chip")
+        id_gbtn = widget_id("mk_grp_btn")
+        id_gib = widget_id("mk_grp_ib")
+        id_solo = widget_id("mk_solo_btn")
+
+        function render_mk!()
+            reset!(list_mk)
+            begin_frame!(ui_mk, vp_mk, 0.016f0)
+            begin_vstack!(ui_mk; gap = 8.0f0, padding = Edges(16.0f0))
+            ui_button!(ui_mk, id_tgt, "Ctx Target")
+            if begin_context_menu!(ui_mk, id_ctx, id_tgt)
+                ui_menu_item!(ui_mk, id_mit, "Action")
+                end_context_menu!(ui_mk)
+            end
+            chip_res = ui_chip!(ui_mk, id_chip, "Closable"; closable = true)
+            begin_button_group!(ui_mk; vertical = false, gap = 0.0f0)
+            gbtn_res = ui_button!(ui_mk, id_gbtn, "Grouped")
+            gib_res = ui_icon_button!(ui_mk, id_gib, ICON_SEARCH)
+            end_button_group!(ui_mk)
+            solo_res = ui_button!(ui_mk, id_solo, "Solo")
+            end_container!(ui_mk)
+            end_frame!(ui_mk, list_mk)
+            return (chip_res, gbtn_res, gib_res, solo_res)
+        end
+
+        # Warm up layout so prev_ctx_target_ids and widget_rects are populated
+        render_mk!()
+        render_mk!()
+        rtgt = widget_rect(ui_mk, id_tgt)
+        @test rtgt.w > 0.0f0 && rtgt.h > 0.0f0
+
+        # Not-blocked case (no menu open -> menu_keys_captured == false)
+        request_focus!(ui_mk, id_chip)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[1] == (true, false)
+        @test !ui_mk.overlays.menu_keys_captured
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[1] == (true, false)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_DELETE
+        @test render_mk!()[1] == (false, true)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_BACKSPACE
+        @test render_mk!()[1] == (false, true)
+
+        request_focus!(ui_mk, id_gbtn)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[2] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[2] == true
+
+        request_focus!(ui_mk, id_gib)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[3] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[3] == true
+
+        request_focus!(ui_mk, id_solo)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_RETURN
+        @test render_mk!()[4] == true
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[4] == true
+
+        # Blocked case 1: same-frame right-click on ctx_target latches menu_keys_captured
+        request_focus!(ui_mk, id_chip)
+        reset_frame_input!(inp_mk)
+        inp_mk.mouse_x = rtgt.x + rtgt.w * 0.5f0
+        inp_mk.mouse_y = rtgt.y + rtgt.h * 0.5f0
+        inp_mk.mouse_right_clicked = true
+        inp_mk.last_key = KEY_DELETE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        # Blocked case 2: menu stays open on subsequent frames (Space/Delete/Backspace)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_BACKSPACE
+        @test render_mk!()[1] == (false, false)
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_gbtn)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[2] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_gib)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[3] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        request_focus!(ui_mk, id_solo)
+        reset_frame_input!(inp_mk)
+        inp_mk.last_key = KEY_SPACE
+        @test render_mk!()[4] == false
+        @test ui_mk.overlays.menu_keys_captured
+
+        # Blocked KEY_RETURN while menu is open (also re-open for each widget so menu stays open)
+        for (fid, idx) in ((id_chip, 1), (id_gbtn, 2), (id_gib, 3), (id_solo, 4))
+            reset_frame_input!(inp_mk)
+            inp_mk.mouse_x = rtgt.x + rtgt.w * 0.5f0
+            inp_mk.mouse_y = rtgt.y + rtgt.h * 0.5f0
+            inp_mk.mouse_right_clicked = true
+            render_mk!() # open context menu cleanly
+            request_focus!(ui_mk, fid)
+            reset_frame_input!(inp_mk)
+            inp_mk.last_key = KEY_RETURN
+            res = render_mk!()
+            @test ui_mk.overlays.menu_keys_captured
+            @test res[idx] == (idx == 1 ? (false, false) : false)
+        end
     end
 end
