@@ -752,12 +752,10 @@ function _gal_draw_playground_elev_card!(list::DrawList, app::GalleryAppState, u
     th = _gal_pg_effective_theme(pg)
     tk = pg.custom_tokens
     elev = _gal_pg_elevation(pg.shadow_idx)
-    Strata._emit_layered_shadow!(list, r, th.radius_md, tk, elev)
-    rr = RoundedRect(r.x, r.y, r.w, r.h, th.radius_md)
-    draw!(list, rr, Fill(tk.surface_elevated))
-    draw!(list, rr, Stroke(th.border, th.border_width))
+    paint = PanelPaint(th; tokens = tk, elevation = elev)
+    draw!(list, RoundedRect(r.x, r.y, r.w, r.h, th.radius_md), paint)
     draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 12.0f0, "Elevated Card", th.font_md, th.text; bold = true)
-    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 38.0f0, "Token shadow + blur", th.font_sm, th.text_muted)
+    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 38.0f0, "Gradient + inset", th.font_sm, th.text_muted)
     return nothing
 end
 
