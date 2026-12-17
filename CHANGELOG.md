@@ -9,18 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### Added
-- Slider enhancements: `ui_slider!` adds `step` snapping, `ticks` mark rendering (`2..101`), and `vertical` orientation, and `ui_range_slider!` adds `step` snapping and `ticks` mark rendering (`0 B/frame`).
-- Interactive pill chips (`ui_chip!`) returning `(clicked, closed)` with selectable accent styling, optional leading icon, independent trailing close hit rect, and keyboard activation (`Enter`/`Space` to click, `Delete`/`Backspace` to close).
-- Connected button groups (`begin_button_group!` / `end_button_group!`) supporting horizontal and vertical layouts, collapsed inner corners with shared 1px dividers at `gap = 0`, and separate spacing at `gap > 0`.
-- Elevation card containers (`begin_card!` / `end_card!`) using `ThemeTokens.radius_lg`, `ElevationLevel` drop shadows (`ELEV_NONE` omits shadow), `VARIANT_OUTLINE` border-only mode, and `VARIANT_GLASS` frosted glass mode.
-- Nested submenus (`begin_submenu!`, `end_submenu!` up to 4 levels deep with hover dwell, diagonal-move grace, edge flip-left, `Z_POPUP` parent-to-child ordering, and `KEY_RIGHT`/`KEY_LEFT` keyboard traversal), `ui_menu_separator!`, and rich `ui_menu_item!` options (`icon`, `checkable`, `checked`, `disabled`) in both menu bars and context menus at `0 B/frame`.
+- `ui_slider!` and `ui_range_slider!` support step snapping and tick marks. Set `vertical = true` on `ui_slider!` for a vertical control. ([#128](https://github.com/dustinthomas/Strata.jl/pull/128))
+- `ui_chip!` returns separate click and close actions. Chips support optional icons, selection styling and keyboard activation. ([#129](https://github.com/dustinthomas/Strata.jl/pull/129))
+- `begin_button_group!` and `end_button_group!` connect buttons horizontally or vertically. `begin_card!` and `end_card!` add elevated, outlined and glass cards. ([#129](https://github.com/dustinthomas/Strata.jl/pull/129))
+- Menu bars and context menus support up to four levels of submenus with `begin_submenu!` and `end_submenu!`, separators with `ui_menu_separator!`, and icons, checkmarks and disabled items with `ui_menu_item!`. ([#130](https://github.com/dustinthomas/Strata.jl/pull/130))
+- Contributors can run `./run.sh check-fast`, `check-affected`, `check-full` or `check-integration` for parallel local checks with per-gate logs and a JSON report. ([#132](https://github.com/dustinthomas/Strata.jl/pull/132))
 
 ### Changed
-- Context menus (`begin_context_menu!`), which previously handled only `KEY_ESCAPE`, now navigate items with `KEY_UP`/`KEY_DOWN` and activate with `KEY_RETURN`. While a context menu or submenu is open (including the opening right-click frame), menu keys route exclusively to the topmost menu and are suppressed on focused `ui_text_input!`, `ui_code_editor!`, `ui_spinbox!`, and `ui_combobox!` controls.
+- Context menus accept Up, Down and Return. The topmost open menu captures navigation keys so focused text and selection controls do not also handle them. ([#130](https://github.com/dustinthomas/Strata.jl/pull/130))
+- Restarted ShmBridge workers recover the free write slot and producer sequence. After a legacy host publishes a frame, reconnecting workers require a host restart or upgrade. ([#134](https://github.com/dustinthomas/Strata.jl/pull/134))
+- Reconnecting the sole ShmBridge reader preserves its last acquired frame and keeps unpublished writes out of the UI. ([#136](https://github.com/dustinthomas/Strata.jl/pull/136))
+- Open menus suppress keyboard activation of chips and buttons. Stepped sliders advance to the adjacent grid point, cards start at the free-canvas origin, and the first 64 context-menu targets fit without resizing. ([#135](https://github.com/dustinthomas/Strata.jl/pull/135))
+- Linux pull requests skip duplicate test runs. The Julia 1.13 compatibility check runs on `master` and manual builds. ([#132](https://github.com/dustinthomas/Strata.jl/pull/132))
+- Expanded adapter and shell test coverage for application state, input, platform dialogs, shared memory, sprites and audio. ([#30](https://github.com/dustinthomas/Strata.jl/pull/30))
 
 ### Fixed
-- Windows gauntlet (`scripts/windows_gauntlet.ps1` and the `-TrimJobs` proposal patch): quote `$runPs1` in `Start-Process -ArgumentList` so `-ParallelDocs` and parallel trim workers succeed when the repository path contains spaces (Windows PowerShell 5.1 and PowerShell 7+), and parse `STEP` output lines in `test/test_o10_windows_gauntlet.jl` without splitting `ret=` paths on spaces.
+- The Windows gauntlet now handles spaces in repository and temporary paths when launching parallel jobs and reading trim results. ([#131](https://github.com/dustinthomas/Strata.jl/pull/131), [#117](https://github.com/dustinthomas/Strata.jl/issues/117))
+- Windows trim builds finish launching Juliaup probes before changing `PATH`, so Julia no longer interprets `+1.12` as a filename. ([#133](https://github.com/dustinthomas/Strata.jl/pull/133))
 
 ## [1.1.0] - 2026-12-15
 
@@ -218,7 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.0...v1.0.1
