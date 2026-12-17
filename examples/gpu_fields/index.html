@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strata · Field studies</title>
+<style>
+*{box-sizing:border-box}body{background:#080e18;color:#eef5ff;margin:0;font:16px/1.45 system-ui}
+main{max-width:1100px;margin:auto;padding:5vh 4vw}header,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:clamp(30px,4vw,52px);letter-spacing:-.04em;margin:8px 0 24px}
+small,output{color:#85daf7;font:600 13px ui-monospace,monospace;letter-spacing:.09em}
+button,select{border-radius:7px;background:#18273b;color:white;border:1px solid #39506b;padding:9px 16px;font:inherit}
+button{cursor:pointer}button[aria-pressed=true]{background:#8ce5ff;color:#071321}
+section{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(230px,1fr);gap:4vw;margin-top:30px}
+canvas{width:100%;display:block}canvas[hidden],aside[hidden]{display:none}aside{align-self:center}
+h2{font-size:24px;margin:8px 0}p{color:#b1c0d4}input,select{width:100%;accent-color:#8ce5ff}
+label{display:block;margin:18px 0 8px}hr{height:10px;border:none;background:linear-gradient(90deg,#1ad1ff,#141d30,#ff942b);border-radius:8px;margin:18px 0 5px}
+.legend{display:flex;justify-content:space-between;font:14px monospace}
+@media(max-width:710px){section{grid-template-columns:1fr}main{padding:24px}}
+</style>
+<main>
+<header><small>STRATA &nbsp; / &nbsp; FIELD STUDIES</small><output id="backend" aria-live="polite"></output></header>
+<h1>Simulation layers</h1>
+<nav><button id="heat" aria-pressed="true">Membrane</button><button id="orbit" aria-pressed="false">Orbit</button><button id="play">Play</button></nav>
+<section><div><canvas id="gpu" width="512" height="512"></canvas><canvas id="cpu" width="512" height="512" hidden></canvas></div>
+<div><aside id="science"><small>01 &nbsp; / &nbsp; DISPLACEMENT</small><h2>Standing wave</h2>
+<p>Each lobe moves in the opposite direction to its neighbors. The dark lines stay fixed at zero displacement.</p>
+<hr><div class="legend"><span>−1</span><span>0</span><span>+1</span></div>
+<label for="mode">Horizontal × vertical modes</label>
+<select id="mode"><option>3 × 2</option><option>1 × 1</option><option>5 × 4</option><option>9 × 6</option></select></aside>
+<aside id="space" hidden><small>02 &nbsp; / &nbsp; OCCLUSION</small><h2>Planet and route</h2>
+<p>The sphere obscures a crossing route. Adjust the phase to move the light source.</p></aside>
+<label for="phase">Phase &nbsp; <output id="value"></output></label>
+<input type="range" id="phase" min="0" max="360" value="0">
+<label><input style="width:auto" type="checkbox" id="software"> Use CPU rendering</label></div></section>
+</main>
