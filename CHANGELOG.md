@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-17
+
+### Added
+- Animate custom controls with caller-owned `ScalarTransition` values. Use `step_transition` for explicit time steps or `ui_transition!` to request redraws until motion settles. ([#139](https://github.com/dustinthomas/Strata.jl/pull/139))
+- Combine a shadow, gradient fill, border and inset highlight on a rounded rectangle with `PanelPaint`. ([#140](https://github.com/dustinthomas/Strata.jl/pull/140))
+- Set letter spacing in pixels with the `tracking` keyword when measuring, drawing and truncating text. Use `text_top_at_baseline` to align different sizes and faces. ([#141](https://github.com/dustinthomas/Strata.jl/pull/141))
+- Build reusable outlines with `VectorPath` and `draw_path!`. Paths support straight lines, quadratic and cubic curves, and strictly convex fills. ([#142](https://github.com/dustinthomas/Strata.jl/pull/142))
+- Explore scientific visualization in the [experimental GPU field examples](https://github.com/dustinthomas/Strata.jl/tree/v1.3.0/examples/gpu_fields). Compare native OpenGL with CPU coloring, try WebGL 2 with Canvas fallback, and measure uploads when the solver and display run at different rates. The examples use private renderer interfaces. ([#144](https://github.com/dustinthomas/Strata.jl/pull/144), [#145](https://github.com/dustinthomas/Strata.jl/pull/145), [#146](https://github.com/dustinthomas/Strata.jl/pull/146))
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
@@ -226,7 +235,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.1...v1.0.2
