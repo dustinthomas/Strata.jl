@@ -67,6 +67,12 @@
     ICON_ARROW_RIGHT   = 0x3e
     ICON_MENU          = 0x3f
     ICON_MORE          = 0x40
+    ICON_PACKAGE       = 0x41
+    ICON_FUEL          = 0x42
+    ICON_ROUTE         = 0x43
+    ICON_ROCKET        = 0x44
+    ICON_EXPAND        = 0x45
+    ICON_COLLAPSE      = 0x46
 end
 """
     IconKind
@@ -135,8 +141,14 @@ end
     ICON_ARROW_RIGHT
     ICON_MENU
     ICON_MORE
+    ICON_PACKAGE
+    ICON_FUEL
+    ICON_ROUTE
+    ICON_ROCKET
+    ICON_EXPAND
+    ICON_COLLAPSE
 
-Geometric vector icon kind (`UInt8` enum, 64 icons) rendered by [`draw_icon!`](@ref), [`ui_icon!`](@ref), and [`ui_icon_button!`](@ref).
+Geometric vector icon kind (`UInt8` enum, 70 icons) rendered by [`draw_icon!`](@ref), [`ui_icon!`](@ref), and [`ui_icon_button!`](@ref).
 """
 IconKind, ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_SAVE, ICON_FOLDER, ICON_SETTINGS, ICON_RESET,
 ICON_ALERT, ICON_LOCK, ICON_UNLOCK, ICON_SUN, ICON_MOON, ICON_PLUS, ICON_MINUS, ICON_CHECK, ICON_CLOSE,
@@ -146,7 +158,8 @@ ICON_EDIT, ICON_REFRESH, ICON_INFO, ICON_WARNING, ICON_ERROR, ICON_EYE, ICON_EYE
 ICON_HOME, ICON_FILE, ICON_FILE_PLUS, ICON_DOWNLOAD, ICON_UPLOAD, ICON_EXPORT, ICON_IMPORT,
 ICON_TERMINAL, ICON_CODE, ICON_BUG, ICON_LAYERS, ICON_GRID, ICON_LIST, ICON_TABLE, ICON_CHART,
 ICON_SLIDERS, ICON_CHEVRON_UP, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT,
-ICON_ARROW_UP, ICON_ARROW_DOWN, ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MENU, ICON_MORE
+ICON_ARROW_UP, ICON_ARROW_DOWN, ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MENU, ICON_MORE,
+ICON_PACKAGE, ICON_FUEL, ICON_ROUTE, ICON_ROCKET, ICON_EXPAND, ICON_COLLAPSE
 
 function _draw_icon_media!(list::DrawList, icon::IconKind, x::Float32, y::Float32,
                            s::Float32, col::ColorRGBA)::Nothing
@@ -405,6 +418,53 @@ function _draw_icon_nav!(list::DrawList, icon::IconKind, x::Float32, y::Float32,
     return nothing
 end
 
+# The outline paths use a 24-unit grid with a two-unit optical margin.
+@inline function _icon_outline!(list::DrawList, points::NTuple{N,Tuple{Int,Int}},
+                                x::Float32, y::Float32, unit::Float32, stroke::Stroke) where N
+    for i in 2:N
+        a, b = points[i-1], points[i]
+        draw!(list, Line(x + unit*a[1], y + unit*a[2], x + unit*b[1], y + unit*b[2]), stroke)
+    end
+    return nothing
+end
+
+function _draw_icon_instrument!(list::DrawList, icon::IconKind, x::Float32, y::Float32,
+                                size::Float32, color::ColorRGBA)::Nothing
+    u = size / 24f0
+    ink = Stroke(color, max(1f0, 1.8f0*u))
+    if icon == ICON_PACKAGE
+        _icon_outline!(list, ((3,7),(12,2),(21,7),(21,17),(12,22),(3,17),(3,7)), x,y,u,ink)
+        _icon_outline!(list, ((3,7),(12,12),(21,7)), x,y,u,ink)
+        _icon_outline!(list, ((12,12),(12,22)), x,y,u,ink)
+        _icon_outline!(list, ((8,4),(17,9)), x,y,u,ink)
+    elseif icon == ICON_FUEL
+        draw!(list, RoundedRect(x+4u, y+3u, 10u, 18u, 2u), ink)
+        draw!(list, Rect(x+7u, y+6u, 4u, 5u), Fill(color))
+        _icon_outline!(list, ((2,21),(16,21)), x,y,u,ink)
+        _icon_outline!(list, ((14,12),(16,12),(17,13),(17,17),(18,18),(20,18),(21,17),(21,8),(17,4)), x,y,u,ink)
+    elseif icon == ICON_ROUTE
+        draw!(list, Circle(x+5u, y+18u, 2.5f0*u), ink)
+        draw!(list, Circle(x+19u, y+6u, 2.5f0*u), ink)
+        _icon_outline!(list, ((8,18),(17,18),(20,16),(20,14),(17,12),(7,12),(4,10),(4,8),(7,6),(16,6)), x,y,u,ink)
+    elseif icon == ICON_ROCKET
+        _icon_outline!(list, ((6,13),(13,6),(17,4),(21,3),(20,8),(18,11),(11,18),(6,13)), x,y,u,ink)
+        _icon_outline!(list, ((10,9),(6,9),(2,13),(6,13)), x,y,u,ink)
+        _icon_outline!(list, ((15,14),(15,18),(11,22),(11,18)), x,y,u,ink)
+        _icon_outline!(list, ((3,21),(7,17)), x,y,u,ink)
+        draw!(list, Circle(x+15u, y+9u, 1.9f0*u), Fill(color))
+    else
+        corner = icon == ICON_EXPAND ? 3f0 : 9f0
+        tip = 12f0 - corner
+        for dx in (-1f0,1f0), dy in (-1f0,1f0)
+            cx = x + (12f0 + dx*tip)*u
+            cy = y + (12f0 + dy*tip)*u
+            draw!(list, Line(cx, cy, x + (12f0 + dx*corner)*u, cy), ink)
+            draw!(list, Line(cx, cy, cx, y + (12f0 + dy*corner)*u), ink)
+        end
+    end
+    return nothing
+end
+
 """
     draw_icon!(list::DrawList, icon::IconKind, x::Float32, y::Float32, size::Float32, color::ColorRGBA)
 
@@ -427,8 +487,10 @@ function draw_icon!(list::DrawList, icon::IconKind, x::Float32, y::Float32,
         _draw_icon_status_files!(list, icon, x, y, s, color)
     elseif v <= UInt8(ICON_SLIDERS)
         _draw_icon_dev_views!(list, icon, x, y, s, color)
-    else
+    elseif v <= UInt8(ICON_MORE)
         _draw_icon_nav!(list, icon, x, y, s, color)
+    else
+        _draw_icon_instrument!(list, icon, x, y, s, color)
     end
     return nothing
 end
