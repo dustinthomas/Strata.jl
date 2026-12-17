@@ -35,6 +35,7 @@ mutable struct ThemePlaygroundState
     bgrp_v_active::Int32
     bgrp_h_labels::Vector{String}
     bgrp_v_labels::Vector{String}
+    emblem::VectorPath
 end
 
 function ThemePlaygroundState()
@@ -58,7 +59,7 @@ function ThemePlaygroundState()
         [true, true, true, true],
         Int32(1), Int32(1),
         ["Left", "Center", "Right"],
-        ["Top", "Mid", "Bot"]
+        ["Top", "Mid", "Bot"], VectorPath(32)
     )
 end
 
@@ -756,6 +757,18 @@ function _gal_draw_playground_elev_card!(list::DrawList, app::GalleryAppState, u
     draw!(list, rr, Stroke(th.border, th.border_width))
     draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 12.0f0, "Elevated Card", th.font_md, th.text; bold = true)
     draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 38.0f0, "Token shadow + blur", th.font_sm, th.text_muted)
+    if r.w >= 96f0 && r.h >= 92f0
+        path = pg.emblem
+        cx, cy = r.x + r.w * .5f0, r.y + r.h - 19f0
+        move_to!(path, Vec2(cx - 32f0, cy + 4f0))
+        cubic_to!(path, Vec2(cx - 8f0, cy - 18f0), Vec2(cx + 12f0, cy + 16f0), Vec2(cx + 32f0, cy - 4f0))
+        draw_path!(list, path, Stroke(th.accent, 2f0))
+        move_to!(path, Vec2(cx + 32f0, cy - 4f0))
+        line_to!(path, Vec2(cx + 21f0, cy - 3f0))
+        line_to!(path, Vec2(cx + 26f0, cy + 4f0))
+        close_path!(path)
+        draw_path!(list, path, Fill(th.text))
+    end
     return nothing
 end
 
