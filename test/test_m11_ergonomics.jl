@@ -1337,3 +1337,39 @@ end
         end
     end
 end
+
+@testset "Scalar transitions and redraw ownership" begin
+    zero_state = ScalarTransition(0f0)
+    @test isbitstype(ScalarTransition)
+    @test_throws ArgumentError ScalarTransition(Inf32)
+    for (curve, expected) in ((EASE_LINEAR, 0.25f0), (EASE_SMOOTHSTEP, 0.15625f0), (EASE_OUT_CUBIC, 0.578125f0))
+        moving = step_transition(zero_state, 1f0, .25f0, 1f0, curve)
+        @test moving.value == expected
+        @test step_transition(moving, 1f0, .75f0, 1f0, curve) == ScalarTransition(1f0)
+        reverse = step_transition(moving, 0f0, 0f0, 1f0, curve)
+        @test reverse.start == reverse.value == expected
+        @test step_transition(reverse, 0f0, 2f0, 1f0, curve) == zero_state
+    end
+    for dt in (0f0, -1f0, Inf32, NaN32)
+        @test step_transition(zero_state, 1f0, dt, 1f0).elapsed == 0f0
+        @test step_transition(zero_state, 1f0, 0f0, dt) == ScalarTransition(1f0)
+    end
+    @test step_transition(zero_state, NaN32, 1f0, 1f0) == zero_state
+    @test step_transition(step_transition(zero_state, 1f0, .5f0, 1f0), NaN32, .5f0, 1f0) == ScalarTransition(1f0)
+    @test step_transition(ScalarTransition(floatmax(Float32)), -floatmax(Float32), .5f0, 1f0).value == 0f0
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    ui.dt = .5f0
+    moving = ui_transition!(ui, zero_state, 1f0, 1f0)
+    @test moving.value == .5f0 && ui_needs_redraw(ui)
+    ui.animating = false
+    @test ui_transition!(ui, moving, 1f0, 1f0) == ScalarTransition(1f0)
+    @test !ui.animating
+    ui.animating = true
+    @test ui_transition!(ui, zero_state, 0f0, 1f0) == zero_state
+    @test ui.animating
+    @test (@allocated ui_transition!(ui, zero_state, 1f0, 1f0)) == 0
+    if @isdefined(assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(step_transition, (ScalarTransition, Float32, Float32, Float32, EasingCurve))
+        assert_zero_dynamic_dispatch(ui_transition!, (UIContext, ScalarTransition, Float32, Float32, EasingCurve))
+    end
+end

@@ -1704,3 +1704,21 @@ is currently on top of the container stack.
     end
     return nothing
 end
+
+"""
+    ui_transition!(ui, state, target, duration, curve = EASE_SMOOTHSTEP)
+
+Advance caller-owned state once during a UI frame using `ui.dt` and request
+redraw until it settles. Keep the returned state for the next frame.
+
+```julia
+app.level = ui_transition!(ui, app.level, level, 0.18f0, EASE_OUT_CUBIC)
+ui_progress!(ui, app.level.value)
+```
+"""
+@inline function ui_transition!(ui::UIContext, state::ScalarTransition, target::Float32,
+                                duration::Float32, curve::EasingCurve = EASE_SMOOTHSTEP)::ScalarTransition
+    next = step_transition(state, target, ui.dt, duration, curve)
+    next.value != next.target && (ui.animating = true)
+    return next
+end

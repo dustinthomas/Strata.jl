@@ -1573,3 +1573,61 @@ struct CodeEditorRenderReq
     syntax::SyntaxMode
     show_line_numbers::Bool
 end
+
+"""Timing curve for [`step_transition`](@ref)."""
+@enum EasingCurve::UInt8 begin
+    EASE_LINEAR
+    EASE_SMOOTHSTEP
+    EASE_OUT_CUBIC
+end
+
+"""
+    ScalarTransition(value::Float32)
+
+Caller-owned, allocation-free transition state. Store the result of each
+[`step_transition`](@ref) and draw `state.value`. The transition has settled when
+`state.value == state.target`. Start with a finite value.
+"""
+struct ScalarTransition
+    start::Float32
+    value::Float32
+    target::Float32
+    elapsed::Float32
+end
+
+@inline function ScalarTransition(value::Float32)
+    isfinite(value) || throw(ArgumentError("initial value must be finite"))
+    return ScalarTransition(value, value, value, 0.0f0)
+end
+
+@inline function _ease(t::Float32, curve::EasingCurve)::Float32
+    curve == EASE_LINEAR && return t
+    curve == EASE_OUT_CUBIC && return 1.0f0 - (1.0f0 - t)^3
+    return t * t * (3.0f0 - 2.0f0 * t)
+end
+
+"""
+    step_transition(state, target, dt, duration, curve = EASE_SMOOTHSTEP)
+
+Advance a [`ScalarTransition`](@ref) by `dt` seconds. Choose `EASE_LINEAR`,
+`EASE_SMOOTHSTEP` or `EASE_OUT_CUBIC`. A changed target starts from the current
+displayed value. The duration is the total time for this leg, in seconds.
+Nonpositive or nonfinite durations snap to the target. Invalid time deltas
+contribute no time and nonfinite targets are ignored.
+"""
+@inline function step_transition(state::ScalarTransition, target::Float32,
+                                 dt::Float32, duration::Float32,
+                                 curve::EasingCurve = EASE_SMOOTHSTEP)::ScalarTransition
+    isfinite(target) || (target = state.target)
+    if target == state.value || !(isfinite(duration) && duration > 0.0f0)
+        return ScalarTransition(target)
+    end
+    changed = target != state.target
+    start = changed ? state.value : state.start
+    elapsed = (changed ? 0.0f0 : state.elapsed) + (isfinite(dt) && dt > 0.0f0 ? dt : 0.0f0)
+    elapsed >= duration && return ScalarTransition(target)
+    t = _ease(elapsed / duration, curve)
+    # Interpolate in wider precision so opposing finite endpoints cannot overflow.
+    value = Float32(muladd(Float64(target) - Float64(start), Float64(t), Float64(start)))
+    return ScalarTransition(start, value, target, elapsed)
+end

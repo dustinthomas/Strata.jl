@@ -16,6 +16,7 @@ mutable struct ThemePlaygroundState
     preview_toggle::Bool
     preview_check::Bool
     preview_slider::Float32
+    preview_level::ScalarTransition
     preview_seg::Int32
     preview_dd::Int32
     preview_tab::Int32
@@ -44,7 +45,7 @@ function ThemePlaygroundState()
     return ThemePlaygroundState(
         Int32(1), Int32(1), ColorPickerState(th.accent), th, tk, false,
         1.0f0, th.radius_sm, th.radius_md, th.border_width, Int32(3), 10.0f0,
-        true, true, 0.65f0, Int32(1), Int32(1), Int32(1),
+        true, true, 0.65f0, ScalarTransition(0.65f0), Int32(1), Int32(1), Int32(1),
         ["Dark", "Light", "Compact", "HC", "Starship"],
         ["Accent", "Bg", "Surface", "Danger"],
         ["None", "SM", "MD", "LG"],
@@ -667,7 +668,8 @@ function _gallery_tab_playground!(app::GalleryAppState, ui::UIContext)::Nothing
 
     begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER)
     pg.preview_slider = ui_slider!(ui, widget_id("gal_pg_psld"), "Level", pg.preview_slider, 0.0f0, 1.0f0; weight = 1.0f0)
-    ui_progress!(ui, pg.preview_slider; height = 16.0f0, weight = 1.0f0)
+    pg.preview_level = ui_transition!(ui, pg.preview_level, pg.preview_slider, 0.18f0, EASE_OUT_CUBIC)
+    ui_progress!(ui, pg.preview_level.value; height = 16.0f0, weight = 1.0f0)
     end_container!(ui)
 
     begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER)
