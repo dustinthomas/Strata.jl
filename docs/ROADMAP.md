@@ -7,6 +7,8 @@
 
 ## Roadmap Overview
 
+**Proposed follow-up after 1.2** — [Orbital visual parity](specs/orbital-parity.md) starts with the native fleet manifest and uses the widget gallery to evaluate reusable improvements to styling, motion, type, vector drawing and GPU surfaces.
+
 | Milestone | Theme | Vertical Slices | Specification & DAG |
 | :--- | :--- | :--- | :--- |
 | **Milestone 12** | **Qt-Grade Ergonomics, Assets, Table v2, Dialogs & `ShmBridge v2`** | `M12-S1` .. `M12-S7` | [PRD](specs/milestone-12-qt-ergonomics-assets-shm-v2.md) · [Slice DAG](specs/milestone-12-slices.md) |
