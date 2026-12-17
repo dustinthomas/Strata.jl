@@ -566,3 +566,145 @@ end
     ly = -dx * s + dy * c
     return abs(lx) <= hw && abs(ly) <= hh
 end
+
+"""
+    VectorPath(capacity = 64)
+
+Reusable single-contour geometry. Construct once, then use [`move_to!`](@ref),
+[`line_to!`](@ref), [`quadratic_to!`](@ref), [`cubic_to!`](@ref) and
+[`close_path!`](@ref). Each operation returns `false` on invalid input or
+insufficient capacity without partially appending a segment. Capacity counts
+points including the initial move. Curves are flattened at insertion.
+
+Use [`draw_path!`](@ref) to stroke an open or closed contour or fill a closed
+strictly convex polygon. Use separate paths for separate contours.
+"""
+mutable struct VectorPath
+    points::Vector{Vec2}
+    count::Int
+    closed::Bool
+    function VectorPath(capacity::Int = 64)
+        capacity >= 2 || throw(ArgumentError("a path requires at least two points"))
+        new(Vector{Vec2}(undef, capacity), 0, false)
+    end
+end
+
+@inline _valid_point(p::Vec2) = isfinite(p.x) && isfinite(p.y)
+
+"""Start a new contour at `p`, discarding any previous geometry."""
+function move_to!(path::VectorPath, p::Vec2)::Bool
+    _valid_point(p) || return false
+    path.points[1] = p
+    path.count = 1
+    path.closed = false
+    return true
+end
+
+@inline function _can_append(path::VectorPath, n::Int)
+    return !path.closed && path.count > 0 && 0 < n <= length(path.points) - path.count
+end
+
+"""Append a straight line from the current point to `p`."""
+function line_to!(path::VectorPath, p::Vec2)::Bool
+    _can_append(path, 1) && _valid_point(p) || return false
+    path.count += 1
+    path.points[path.count] = p
+    return true
+end
+
+@inline function _path_lerp(a::Vec2, b::Vec2, t::Float32)
+    return (1f0 - t) * a + t * b
+end
+
+@inline function _curve_point(a::Vec2, b::Vec2, c::Vec2, t::Float32)
+    return _path_lerp(_path_lerp(a, b, t), _path_lerp(b, c, t), t)
+end
+
+@inline function _curve_point(a::Vec2, b::Vec2, c::Vec2, d::Vec2, t::Float32)
+    return _path_lerp(_curve_point(a, b, c, t), _curve_point(b, c, d, t), t)
+end
+
+function _append_curve!(path::VectorPath, controls::NTuple{N,Vec2}, segments::Int) where N
+    _can_append(path, segments) && all(_valid_point, controls) || return false
+    start = path.points[path.count]
+    for i in 1:segments-1
+        point = _curve_point(start, controls..., Float32(i) / Float32(segments))
+        _valid_point(point) || return false
+        path.points[path.count + i] = point
+    end
+    path.count += segments
+    path.points[path.count] = controls[end]
+    return true
+end
+
+"""Append a quadratic Bézier from the current point via `control` to `stop` in `segments` lines (default 12)."""
+quadratic_to!(path::VectorPath, control::Vec2, stop::Vec2, segments::Int = 12) =
+    _append_curve!(path, (control, stop), segments)
+
+"""Append a cubic Bézier via `a` and `b` to `stop` in `segments` lines (default 16)."""
+cubic_to!(path::VectorPath, a::Vec2, b::Vec2, stop::Vec2, segments::Int = 16) =
+    _append_curve!(path, (a, b, stop), segments)
+
+"""Join the last point to the first without consuming capacity. Require at least three vertices."""
+function close_path!(path::VectorPath)::Bool
+    n = path.count
+    n >= 3 || return false
+    path.points[n] == path.points[1] && (n -= 1)
+    n >= 3 || return false
+    path.count = n
+    path.closed = true
+    return true
+end
+
+# Every other vertex must lie strictly on the same side of each edge.
+# Checking only consecutive turns would also admit self-intersecting stars.
+function _strictly_convex(path::VectorPath)::Bool
+    direction = 0
+    for i in 1:path.count
+        j = i == path.count ? 1 : i + 1
+        a, b = path.points[i], path.points[j]
+        for k in 1:path.count
+            (k == i || k == j) && continue
+            c = path.points[k]
+            cross = (Float64(b.x) - a.x) * (Float64(c.y) - a.y) -
+                    (Float64(b.y) - a.y) * (Float64(c.x) - a.x)
+            cross == 0 && return false
+            side = cross > 0 ? 1 : -1
+            direction != 0 && side != direction && return false
+            direction = side
+        end
+    end
+    return true
+end
+
+"""
+    draw_path!(list, path, style) -> Bool
+
+Append ordinary line or triangle commands without growing either buffer.
+Return `false` without emitting commands if the list lacks room, the path
+is incomplete, or a fill is concave, self-intersecting or degenerate.
+Convexity validation is quadratic in the number of points for fills.
+Strokes use independent line segments without dedicated join or cap styles.
+"""
+function draw_path!(list::DrawList, path::VectorPath, style::Stroke)::Bool
+    n = path.count
+    n >= 2 && isfinite(style.width) && style.width > 0f0 || return false
+    edges = path.closed ? n : n - 1
+    edges <= length(list.commands) - list.count || return false
+    for i in 1:edges
+        a = path.points[i]
+        b = path.points[i == n ? 1 : i + 1]
+        draw!(list, Line(a.x, a.y, b.x, b.y), style)
+    end
+    return true
+end
+
+function draw_path!(list::DrawList, path::VectorPath, style::Fill)::Bool
+    n = path.count
+    path.closed && n >= 3 && n - 2 <= length(list.commands) - list.count || return false
+    _strictly_convex(path) || return false
+    for i in 2:n-1
+        draw!(list, Triangle(path.points[1], path.points[i], path.points[i + 1]), style)
+    end
+    return true
+end

@@ -353,3 +353,58 @@
         @test parse_wav_pcm16(wav_ext) == Int16[-30000, 30000]
     end
 end
+
+@testset "Bounded vector paths" begin
+    @test_throws ArgumentError VectorPath(1)
+    path = VectorPath(5)
+    list = DrawList(16)
+    a,b,c,d = Vec2(0,0), Vec2(8,0), Vec2(8,8), Vec2(0,8)
+    fill, stroke = Fill(rgba(20,40,60)), Stroke(rgba(50,90,120))
+    @test !line_to!(path,b) && !close_path!(path)
+    @test !move_to!(path,Vec2(Inf,0))
+    @test move_to!(path,a)
+    @test !quadratic_to!(path,b,c,0)
+    @test !cubic_to!(path,b,c,d,5)
+    @test !quadratic_to!(path,Vec2(NaN,0),b,3)
+    @test path.count == 1
+    @test quadratic_to!(path,b,c,2)
+    @test path.points[2] == Vec2(6,2)
+    @test path.points[3] == c
+    @test !draw_path!(list,path,fill)
+    @test draw_path!(list,path,stroke) && list.count == 2
+    @test move_to!(path,a) && cubic_to!(path,b,c,d,4)
+    @test path.points[3] == Vec2(6,4)
+    @test path.points[5] == d && !line_to!(path,a)
+    @test close_path!(path) && !line_to!(path,a)
+    @test !draw_path!(DrawList(4),path,stroke)
+    @test draw_path!(list,path,stroke) && list.count == 7
+    @test list.commands[7].p3 == 0f0
+    reset!(list)
+    for contour in ((a,b,c,d,a), (a,d,c,b,a))
+        move_to!(path,contour[1])
+        for i in 2:5
+            @test line_to!(path,contour[i])
+        end
+        @test close_path!(path) && path.count == 4
+        @test draw_path!(list,path,fill)
+    end
+    @test list.count == 4
+    @test (@allocated draw_path!(list,path,fill)) == 0
+    @test (@allocated draw_path!(list,path,stroke)) == 0
+    for points in ((a,c,b,d), (a,b,Vec2(2,2),d), (a,a,b,c))
+        move_to!(path,a)
+        for i in 2:4
+            line_to!(path,points[i])
+        end
+        close_path!(path)
+        @test !draw_path!(list,path,fill)
+        @test list.count == 10
+    end
+    move_to!(path,a)
+    @test (@allocated cubic_to!(path,b,c,d,4)) == 0
+    if @isdefined(assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(draw_path!, (DrawList,VectorPath,Fill))
+        assert_zero_dynamic_dispatch(draw_path!, (DrawList,VectorPath,Stroke))
+        assert_zero_dynamic_dispatch(cubic_to!, (VectorPath,Vec2,Vec2,Vec2,Int))
+    end
+end
