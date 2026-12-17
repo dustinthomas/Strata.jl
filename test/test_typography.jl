@@ -1393,3 +1393,36 @@
         @test glyph_metric(b_atlas, UInt8('A'), UInt8(FONT_MONO)).valid
     end
 end
+
+@testset "Tracking and shared baselines" begin
+    list = DrawList(64)
+    color = rgba(255,255,255)
+    for atlas in (empty_sdf_atlas(), Strata._load_app_atlas(AppConfig()))
+        top = text_top_at_baseline(atlas, 36f0, 16f0)
+        @test top < 36f0
+        for str in ("", "X", "AV", "Δv 12", "船A"), bold in (true, false)
+            reset!(list)
+            normal = measure_text_width(atlas, str, 16f0; bold)
+            width = measure_text_width(atlas, str, 16f0; bold, tracking = 2f0)
+            @test width ≈ normal + 2f0 * max(0,length(str)-1)
+            @test measure_text_width(atlas, str, 16f0; bold, tracking = NaN32) == normal
+            @test draw_sdf_text!(list, atlas, 5f0, top, str, 16f0, color; bold, tracking = 2f0) == 5f0 + width
+            @test draw_sdf_text_ellipsis!(list, atlas, 5f0, top, str, 16f0, color, width; bold, tracking = 2f0) == 5f0 + width
+        end
+        reset!(list)
+        draw_sdf_text!(list, atlas, 0f0, top, "AB", 16f0, color; tracking = 1f0)
+        @test list.commands[1].p1 ≈ (atlas.loaded ? 36f0 : top)
+        @test list.commands[2].p0 ≈ measure_text_width(atlas, "A", 16f0) + 1f0
+        @test measure_text_width(atlas, "AB", 16f0; tracking = -500f0) ≈ measure_text_width(atlas, "B", 16f0)
+        reset!(list)
+        @test draw_sdf_text_ellipsis!(list, atlas, 0f0, top, "LONG", 16f0, color, 1f0; tracking = 2f0) == 0f0
+        @test list.count == 0
+        stop = draw_sdf_text_ellipsis!(list, atlas, 0f0, top, "ABCDEFGH", 16f0, color, 60f0; tracking = 2f0)
+        @test 0f0 < stop <= 60f0
+        @test list.count > 1
+        @test (@allocated draw_sdf_text_ellipsis!(list, atlas, 0f0, top, "ABCDEFGH", 16f0, color, 60f0; tracking = 2f0)) == 0
+    end
+    if @isdefined(assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(Strata._tracked_run!, (DrawList, SDFFontAtlas, String, Float32, UInt8, Float32, Float32, Float32, ColorRGBA, Float32))
+    end
+end

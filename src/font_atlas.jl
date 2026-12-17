@@ -343,9 +343,87 @@ end
     end
 end
 
-"""Measure text width in pixels at `size_px` with 0 heap allocations."""
+"""
+    text_top_at_baseline(atlas, baseline, size_px)
+
+Return the top coordinate for [`draw_sdf_text!`](@ref) that aligns the run
+to `baseline` in pixels. The bitmap fallback uses the bottom of its seven rows.
+"""
+@inline function text_top_at_baseline(atlas::SDFFontAtlas, baseline::Float32, size_px::Float32)::Float32
+    ascent = atlas.loaded ? atlas.ascent * (size_px / atlas.base_px) :
+                            7f0 * max(floor(size_px / 8f0 + 0.5f0), 1f0)
+    return baseline - ascent
+end
+
+# Add tracking between decoded glyphs only. A negative gap cannot move the
+# pen backwards past the start of the preceding glyph.
+@inline function _tracked_advance(w::Float32, gap::Float32, more::Bool)::Float32
+    return more ? max(0f0, w + gap) : w
+end
+
+@inline function _tracked_glyph(atlas::SDFFontAtlas, text::String, i::Int, n::Int,
+                                slot::UInt8, scale::Float32)
+    if atlas.loaded
+        code, face, metric, step = _step_utf8_glyph_str!(atlas, text, i, n, slot)
+        return code, face, metric.advance * scale, metric.valid, step
+    end
+    b = codeunit(text, i)
+    code = b <= 0x7f ? b : UInt8('?')
+    return code, slot, 6f0 * scale, code != 0x20, nextind(text, i) - i
+end
+
+@inline function _emit_tracked!(list::DrawList, loaded::Bool, x::Float32, y::Float32,
+                                size_px::Float32, scale::Float32, code::UInt8,
+                                face::UInt8, color::ColorRGBA)
+    if loaded
+        draw!(list, SDFGlyph(x, y, size_px, code, face), Fill(color))
+    else
+        draw!(list, Glyph(x, y, scale, code), Fill(color))
+    end
+end
+
+# Specialize on Nothing for measurement. A finite budget reserves room for
+# an ellipsis, including the gap after the last retained glyph.
+function _tracked_run!(list::Union{Nothing,DrawList}, atlas::SDFFontAtlas, text::String,
+                       size_px::Float32, slot::UInt8, gap::Float32, x::Float32, y::Float32,
+                       color::ColorRGBA, budget::Float32)::Float32
+    scale = atlas.loaded ? size_px / atlas.base_px : max(floor(size_px / 8f0 + 0.5f0), 1f0)
+    baseline = atlas.loaded ? y + atlas.ascent * scale : y
+    n = ncodeunits(text)
+    i = 1
+    pen = 0f0
+    while i <= n
+        code, face, width, valid, step = _tracked_glyph(atlas, text, i, n, slot, scale)
+        more = i + step <= n || isfinite(budget)
+        stop = pen + _tracked_advance(width, gap, more)
+        stop > budget && break
+        if list !== nothing && valid
+            _emit_tracked!(list, atlas.loaded, x + pen, baseline, size_px, scale, code, face, color)
+        end
+        pen = stop
+        i += step
+    end
+    return pen
+end
+
+function _tracked_ellipsis!(list::DrawList, atlas::SDFFontAtlas, text::String,
+                            size_px::Float32, slot::UInt8, gap::Float32, x::Float32, y::Float32,
+                            color::ColorRGBA, max_w::Float32)::Float32
+    suffix = atlas.loaded && glyph_metric(atlas, UInt8(0x97), slot).valid ? "…" : "..."
+    ew = _tracked_run!(nothing, atlas, suffix, size_px, slot, gap, 0f0, 0f0, color, Inf32)
+    ew > max_w && return x
+    w = _tracked_run!(list, atlas, text, size_px, slot, gap, x, y, color, max_w - ew)
+    _tracked_run!(list, atlas, suffix, size_px, slot, gap, x + w, y, color, Inf32)
+    return x + (w + ew)
+end
+
+"""Measure the run width in pixels. Optional `tracking` adds pixels between decoded glyphs. Negative spacing is limited to the preceding advance. Nonfinite spacing is ignored."""
 function measure_text_width(atlas::SDFFontAtlas, text::String, size_px::Float32;
-                            mono::Bool = false, bold::Bool = false)::Float32
+                            mono::Bool = false, bold::Bool = false, tracking::Float32 = 0f0)::Float32
+    if isfinite(tracking) && tracking != 0f0
+        slot = _resolve_font_slot(atlas, mono, bold)
+        return _tracked_run!(nothing, atlas, text, size_px, slot, tracking, 0f0, 0f0, ColorRGBA(0x00000000), Inf32)
+    end
     n = ncodeunits(text)
     if !atlas.loaded
         sc = max(floor(size_px / 8.0f0 + 0.5f0), 1.0f0)
@@ -567,13 +645,17 @@ end
     return nothing
 end
 
-"""Draw UTF-8 `text` with zero-alloc `…` ellipsis truncation if wider than `max_w` (`0 B` allocation)."""
+"""Draw UTF-8 `text` with zero-alloc `…` ellipsis truncation if wider than `max_w`. Use the same `tracking` as in [`measure_text_width`](@ref) (`0 B` allocation)."""
 function draw_sdf_text_ellipsis!(list::DrawList, atlas::SDFFontAtlas, x::Float32, y::Float32,
                                  text::String, size_px::Float32, color::ColorRGBA, max_w::Float32;
-                                 mono::Bool = false, bold::Bool = false)::Float32
+                                 mono::Bool = false, bold::Bool = false, tracking::Float32 = 0f0)::Float32
     max_w <= 0.0f0 && return x
-    tw = measure_text_width(atlas, text, size_px; mono = mono, bold = bold)
-    tw <= max_w && return draw_sdf_text!(list, atlas, x, y, text, size_px, color; mono = mono, bold = bold)
+    tw = measure_text_width(atlas, text, size_px; mono = mono, bold = bold, tracking = tracking)
+    tw <= max_w && return draw_sdf_text!(list, atlas, x, y, text, size_px, color; mono = mono, bold = bold, tracking = tracking)
+    if isfinite(tracking) && tracking != 0f0
+        slot = _resolve_font_slot(atlas, mono, bold)
+        return _tracked_ellipsis!(list, atlas, text, size_px, slot, tracking, x, y, color, max_w)
+    end
     if !atlas.loaded
         sc = max(floor(size_px / 8.0f0 + 0.5f0), 1.0f0)
         adv = 6.0f0 * sc
@@ -617,10 +699,14 @@ function draw_sdf_text_ellipsis!(list::DrawList, atlas::SDFFontAtlas, x::Float32
     return draw_sdf_text!(list, atlas, cx, y, "...", size_px, color; mono = mono, bold = bold)
 end
 
-"""Draw TrueType SDF text into DrawList (falls back to 5x7 bitmap if atlas not loaded). 0 allocs."""
+"""Draw TrueType SDF text into DrawList (falls back to 5x7 bitmap if atlas not loaded). Pass `tracking` in pixels to match [`measure_text_width`](@ref). 0 allocs."""
 function draw_sdf_text!(list::DrawList, atlas::SDFFontAtlas, x::Float32, y::Float32,
                         text::String, size_px::Float32, color::ColorRGBA;
-                        mono::Bool = false, bold::Bool = false)::Float32
+                        mono::Bool = false, bold::Bool = false, tracking::Float32 = 0f0)::Float32
+    if isfinite(tracking) && tracking != 0f0
+        slot = _resolve_font_slot(atlas, mono, bold)
+        return x + _tracked_run!(list, atlas, text, size_px, slot, tracking, x, y, color, Inf32)
+    end
     if !atlas.loaded
         sc = max(floor(size_px / 8.0f0 + 0.5f0), 1.0f0)
         return draw_text!(list, x, y, text, sc, color)

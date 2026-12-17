@@ -754,7 +754,8 @@ function _gal_draw_playground_elev_card!(list::DrawList, app::GalleryAppState, u
     rr = RoundedRect(r.x, r.y, r.w, r.h, th.radius_md)
     draw!(list, rr, Fill(tk.surface_elevated))
     draw!(list, rr, Stroke(th.border, th.border_width))
-    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 12.0f0, "Elevated Card", th.font_md, th.text; bold = true)
+    draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, text_top_at_baseline(ui.atlas, r.y + 30f0, th.font_md),
+                   "Elevated Card", th.font_md, th.text; bold = true, tracking = 0.35f0)
     draw_sdf_text!(list, ui.atlas, r.x + 12.0f0, r.y + 38.0f0, "Token shadow + blur", th.font_sm, th.text_muted)
     return nothing
 end
