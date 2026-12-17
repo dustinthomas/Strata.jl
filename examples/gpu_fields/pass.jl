@@ -2,7 +2,7 @@
 # A Texture2D is the portable fallback and identifies the destination in this frame.
 using Strata
 const S = Strata
-shader(file) = S._glsl_es300_to_gl330(read(joinpath(@__DIR__, file), String))
+shader(file) = S._glsl_es300_to_gl330(replace(read(joinpath(@__DIR__, file), String), "\r\n" => "\n"))
 const vert = shader("quad.vert")
 
 function program(procs,fragment)::UInt32
