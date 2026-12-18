@@ -118,3 +118,72 @@ include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "grid.jl"))
     @test_throws OverflowError F.publish_grid!(grid, Float32[8;;])
     @test grid.samples[1] == 7
 end
+
+include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "palette.jl"))
+
+@testset "Field color scale and cached CPU pixels" begin
+    F, C = ScalarFields, FieldColors
+    x, y = F.GridAxis(0, 1, 3, "m"), F.GridAxis(0, 1, 2, "m")
+    data = Float32[-1 NaN; 0.5 Inf; 2 -Inf]
+    g = F.GridSnapshot(x, y, "K", data)
+    @test C.finite_range(g) == (-1f0, 2f0)
+    scale = C.Scale(CMAP_PLASMA, 0, 1)
+    image = C.FieldImage(g, scale)
+    @test image.texture.pixels[1:3] == fill(scale.missing_color.argb, 3)
+    @test image.texture.pixels[4:6] == [colormap_sample(CMAP_PLASMA, t).argb for t in (0f0, 0.5f0, 1f0)]
+    version = image.texture.version
+    @test !C.refresh!(image, g)
+    @test image.texture.version == version
+    @test C.refresh!(image, g, C.Scale(CMAP_INFERNO, 0, 1))
+    @test image.texture.version == version + 1
+    @test image.texture.pixels[5] == colormap_sample(CMAP_INFERNO, 0.5f0).argb
+    @test isequal(g.samples, data) && g.generation == 1
+    @test_throws ArgumentError C.Scale(CMAP_PLASMA, 2, 1)
+    @test_throws ArgumentError C.Scale(CMAP_PLASMA, NaN, 0)
+    @test_throws ArgumentError C.Scale(CMAP_PLASMA, 0, Inf)
+    fill!(data, 42)
+    other = F.GridSnapshot(x, y, "K", data)
+    @test C.refresh!(image, other)
+    @test C.refresh!(image, other, C.Scale(CMAP_VIRIDIS, C.finite_range(other)...))
+    @test all(==(colormap_sample(CMAP_VIRIDIS, 0.5f0).argb), image.texture.pixels)
+    F.publish_grid!(other, fill!(data, NaN32))
+    @test C.finite_range(other) == (0f0, 1f0)
+    @test C.refresh!(image, other)
+    @test all(==(scale.missing_color.argb), image.texture.pixels)
+    m = floatmax(Float32)
+    F.publish_grid!(other, Float32[-m; 0; m;;], x, F.GridAxis(0, 1, 1, "m"))
+    @test C.refresh!(image, other, C.Scale(CMAP_GRAYSCALE, -m, m))
+    @test image.texture.pixels == [colormap_sample(CMAP_GRAYSCALE, t).argb for t in (0f0, 0.5f0, 1f0)]
+    @test C.refresh!(image, g, C.Scale(CMAP_INFERNO, 0, 1))
+    @test (image.texture.width, image.texture.height) == (3, 2)
+    @test (@allocated FieldColors.refresh!(image, g, scale)) == 0
+    assert_zero_dynamic_dispatch(C.refresh!, (C.FieldImage, F.GridSnapshot, C.Scale))
+    for i in (0, 1, 233, 512, 803, 1023, 1024)
+        @test image.colors[i + 1] == colormap_sample(CMAP_PLASMA, Float32(i) / 1024f0).argb
+    end
+
+    atlas = empty_sdf_atlas()
+    ui = UIContext(atlas, InputState())
+    list = DrawList(2048)
+    function palette_frame!(ui, atlas, list, image, grid)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, 640f0, 480f0), 0.016f0)
+        FieldColors.palette_controls!(ui, image, grid)
+        end_frame!(ui, list)
+        FieldColors.legend!(list, atlas, image, Rect(10f0, 64f0, 600f0, 64f0), rgba(255,255,255))
+    end
+    for _ in 1:2
+        palette_frame!(ui, atlas, list, image, g)
+    end
+    @test (@allocated palette_frame!(ui, atlas, list, image, g)) == 0
+    for name in ("field.palette", "field.fit")
+        r = widget_rect(ui, widget_id(name))
+        ui.input.mouse_x, ui.input.mouse_y = r.x + r.w / 2, r.y + r.h / 2
+        ui.input.mouse_clicked = true
+        palette_frame!(ui, atlas, list, image, g)
+        ui.input.mouse_clicked = false
+    end
+    @test image.scale.palette == CMAP_GRAYSCALE
+    @test (image.scale.low, image.scale.high) == (-1f0, 2f0)
+    @test g.samples[1] == -1f0 && g.generation == 1
+end
