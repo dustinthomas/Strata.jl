@@ -331,6 +331,7 @@ mutable struct LayoutBuffer
     glass_styles::Vector{GlassStyle}
     glass_count::Int32
     glass_overflow_count::Int32
+    breakpoint_queries::Vector{Tuple{WidgetID,Breakpoint}}
     disabled_active::Bool
 end
 
@@ -354,11 +355,13 @@ function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 
     dspaces = DockSpace[]
     sizehint!(dspaces, 4)
     gstyles = fill(GlassStyle(), max(glass_cap, 0))
+    queries = Tuple{WidgetID,Breakpoint}[]
+    sizehint!(queries, 8)
     return LayoutBuffer(nodes, Int32(0), strings, Int32(0), tbs, Int32(0),
                         pstack, Int32(0), cstack, Int32(0), enstack, ecstack,
                         preqs, Int32(0), itexs, Int32(0), hreqs, Int32(0),
                         greqs, Int32(0), cpick, Int32(0), creqs, Int32(0),
-                        dspaces, Int32(0), gstyles, Int32(0), Int32(0), false)
+                        dspaces, Int32(0), gstyles, Int32(0), Int32(0), queries, false)
 end
 
 """
@@ -381,6 +384,7 @@ Reset all node, string, and auxiliary request counts in `buf` to zero (`0 B` all
     buf.dock_count = Int32(0)
     buf.glass_count = Int32(0)
     buf.glass_overflow_count = Int32(0)
+    empty!(buf.breakpoint_queries)
     buf.disabled_active = false
     return nothing
 end

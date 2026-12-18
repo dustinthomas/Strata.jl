@@ -63,6 +63,54 @@ function widget_rect(ui::UIContext, id::WidgetID)::Rect
     return @inbounds ui.store.entries[slot].last_rect
 end
 
+@inline function _width_class(w::Float32)::Breakpoint
+    w >= 2240f0 && return BP_WIDE
+    w >= 1600f0 && return BP_LARGE
+    w >= 960f0 && return BP_MEDIUM
+    return BP_SMALL
+end
+
+"""
+    ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE) -> Breakpoint
+
+Classify the current viewport or an identified container in the current ID scope.
+`BP_SMALL` covers widths below 960 logical pixels. `BP_MEDIUM`, `BP_LARGE` and
+`BP_WIDE` start at 960, 1600 and 2240 respectively.
+
+Query between `begin_frame!` and `end_frame!`. A container uses its previous
+resolved outer width, falling back to `BP_SMALL` on first appearance. The UI
+requests another frame when the resolved class changes. Give the container
+a width determined by its parent so changing its children cannot flip it
+between two classes. For same-frame reflow use [`begin_responsive_grid!`](@ref).
+"""
+function ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE)::Breakpoint
+    id == WIDGET_ID_NONE && return _width_class(ui.viewport.w)
+    sid = _scoped_id(ui, id)
+    slot = state_find_slot(ui.store, sid)
+    bp = BP_SMALL
+    if slot > 0
+        @inbounds entry = ui.store.entries[slot]
+        if ui.frame_index - entry.last_seen_frame <= UInt32(1)
+            bp = _width_class(entry.last_rect.w)
+        end
+    end
+    push!(ui.layout.breakpoint_queries, (sid, bp))
+    return bp
+end
+
+function _check_breakpoints!(ui::UIContext)::Nothing
+    for (sid, previous) in ui.layout.breakpoint_queries
+        slot = state_find_slot(ui.store, sid)
+        slot > 0 || continue
+        @inbounds entry = ui.store.entries[slot]
+        if entry.last_seen_frame == ui.frame_index && _width_class(entry.last_rect.w) != previous
+            ui_request_frame!(ui)
+            break
+        end
+    end
+    return nothing
+end
+
 """
     is_focused(ui::UIContext, id::WidgetID) -> Bool
 
@@ -411,6 +459,7 @@ function end_base!(ui::UIContext, list::DrawList)::Nothing
     f.prev_focus_count = f.focus_count
     ui.dev.enabled ? resolve_layout_dev!(ui) : resolve_layout!(ui.layout, ui.viewport, ui.atlas, ui.theme)
     emit_layout!(list, ui)
+    _check_breakpoints!(ui)
     return nothing
 end
 
