@@ -80,3 +80,20 @@ samples took 2.30 ms median and 2.36 ms p95 over 100 updates after ten
 warmups. This excludes presentation and upload. Each change produces
 4 MiB of pixels. Repeated frames change zero bytes. Both paths allocated
 zero bytes at steady size.
+
+## Inspect a cell
+
+Click in the field to place the ring. X and Y give physical cell centers in
+meters and Z gives displacement in millimeters. Use the arrow keys to walk
+one cell at a time. After editing a number, click in the field to return
+keyboard control. Scroll over a point to zoom around it, drag with the right
+button to pan, and press Home to see the full grid. The canvas clips the
+ring and the zoomed texture to the displayed rectangle.
+
+Step advances the standing wave by one sixtieth of a period. The short trace
+beside the readout retains the last 120 observed publications for that cell.
+Newest samples appear at the right. The trace uses the color scale bounds
+and breaks at missing values. A repeated frame or a palette change never
+adds a point. Selecting a different cell, changing coordinates or units,
+or switching snapshots starts a new history. This display history assumes a
+single persistent snapshot and does not replace a solver recording.

@@ -187,3 +187,65 @@ include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "palette.jl"))
     @test (image.scale.low, image.scale.high) == (-1f0, 2f0)
     @test g.samples[1] == -1f0 && g.generation == 1
 end
+
+include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "inspection.jl"))
+
+@testset "Field view transforms and probe history" begin
+    F, I = ScalarFields, Inspection
+    x, y = F.GridAxis(0, 1, 7, "m"), F.GridAxis(0, 2, 3, "cm")
+    data = Float32[i + 10j for i in 1:7, j in 1:3]
+    grid = F.GridSnapshot(x, y, "K", data)
+    @test_throws ArgumentError I.Probe(grid, 0)
+    p = I.Probe(grid, 3)
+    r = Rect(7.25f0, 15.5f0, 371.25f0, 191.5f0)
+    for i in 1:7, j in 1:3
+        I.select!(p, i, j)
+        @test I.cell_under(p, r, I.cell_pixel(p, r)...) == (i, j)
+    end
+    @test I.cell_under(p, r, r.x, r.y) == (1, 3)
+    @test I.cell_under(p, r, prevfloat(r.x + r.w), prevfloat(r.y + r.h)) == (7, 1)
+    @test I.cell_under(p, r, r.x + r.w, r.y) == (0, 0)
+    @test I.cell_under(p, r, r.x, r.y + r.h) == (0, 0)
+    input = InputState()
+    input.mouse_x = 80f0
+    input.mouse_y = 88f0
+    input.mouse_clicked = true
+    input.wheel_y = 8f0
+    I.interact!(p, r, input, true)
+    @test I.cell_under(p, r, input.mouse_x, input.mouse_y) == (p.i, p.j)
+    @test p.zoom > 1f0
+    input.mouse_clicked = false
+    input.wheel_y = 0f0
+    input.mouse_right_down = input.mouse_right_clicked = true
+    I.interact!(p, r, input, true)
+    input.mouse_right_clicked = false
+    input.mouse_x = -10000f0
+    I.interact!(p, r, input, true)
+    @test p.left == 1f0 - inv(p.zoom)
+    input.mouse_right_down = false
+    input.last_key = KEY_HOME
+    I.interact!(p, r, input, false)
+    @test p.zoom > 1f0
+    I.interact!(p, r, input, true)
+    @test p.zoom == 1f0 && p.left == p.top == 0f0
+    input.last_key = KEY_RIGHT
+    for _ in 1:10
+        I.interact!(p, r, input, true)
+    end
+    @test p.i == 7
+    for i in 1:8
+        F.publish_grid!(grid, fill!(data, Float32(i)))
+        @test I.observe!(p, grid)
+        @test !I.observe!(p, grid)
+    end
+    @test [I.history_at(p, i) for i in 1:p.count] == Float32[6, 7, 8]
+    @test_throws BoundsError I.history_at(p, 4)
+    input.last_key = KEY_LEFT
+    @test (@allocated Inspection.interact!(p, r, input, true)) == 0
+    @test (@allocated Inspection.observe!(p, grid)) == 0
+    @test p.i == 6 && p.count == 1
+    z = F.GridAxis(0, 1, 1, "")
+    F.publish_grid!(grid, Float32[NaN;;], z, z, "Pa")
+    I.observe!(p, grid)
+    @test p.i == p.j == p.count == 1 && isnan(I.history_at(p, 1))
+end
