@@ -128,3 +128,70 @@ end
         assert_zero_dynamic_dispatch(acquire_latest!, (TBridge,))
     end
 end
+
+include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "producer.jl"))
+
+@testset "Bounded field handoff and independent recording" begin
+    H = HeatExperiment
+    x, y, a, b = H.plate(7, 5)
+    H.heat_step!(b, a)
+    @test b[2, 3] == 309f0
+    @test b[3, 3] == 293f0
+    @test b[1, 3] == 373f0
+    @test (@allocated HeatExperiment.heat_step!(b, a)) == 0
+
+    for hz in (0, 10, 60, 120)
+        field = H.GridSnapshot(x, y, "K", a)
+        stream, counts = H.FieldStream(field), H.DisplayCounts()
+        recorded = Float32[]
+        for frame in 1:60
+            target = fld(frame * hz, 60)
+            while length(recorded) < target
+                marker = Float32(length(recorded) + 1)
+                push!(recorded, marker)
+                @test H.submit!(stream, fill!(b, marker), x, y, "K") == length(recorded)
+                fill!(b, NaN32)
+            end
+            H.present!(stream, counts) do held, seq, fresh
+                @test seq == target
+                @test held !== field
+                if seq > 0
+                    @test all(==(recorded[Int(seq)]), held.samples)
+                end
+            end
+        end
+        @test counts.displayed == min(hz, 60)
+        @test counts.repeated == max(60 - hz, 0)
+        @test counts.superseded == max(hz - 60, 0)
+        @test length(recorded) == hz
+    end
+
+    stream = H.FieldStream(H.GridSnapshot(x, y, "K", a))
+    fill!(b, 10f0)
+    counts = H.DisplayCounts()
+    @test (@allocated HeatExperiment.submit!(stream, b, x, y, "K")) == 0
+    # Advance the writer many times while the reader holds its first slot.
+    new_x, new_y, c, _ = H.plate(9, 6)
+    H.present!(stream, counts) do held, seq, fresh
+        @test fresh && seq == 1
+        before = copy(held.samples)
+        producer = Threads.@spawn begin
+            for i in 2:100
+                HeatExperiment.submit!(stream, fill!(c, Float32(i)), new_x, new_y, "Pa")
+            end
+        end
+        fetch(producer)
+        @test isequal(held.samples, before)
+        @test held.unit == "K"
+    end
+    function read_marker(held, seq, fresh)
+        return held.samples[1]
+    end
+    @test H.present!(read_marker, stream, counts) == 100
+    @test counts.superseded == 98
+    @test (@allocated HeatExperiment.present!(read_marker, stream, counts)) == 0
+    H.present!(stream, counts) do held, seq, fresh
+        @test !fresh && seq == 100 && held.unit == "Pa"
+        @test size(held.samples) == (9, 6)
+    end
+end
