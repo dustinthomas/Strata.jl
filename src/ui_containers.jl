@@ -613,6 +613,36 @@ function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = ui.tokens.space_md
 end
 
 """
+    begin_responsive_grid!(ui::UIContext; min_column_width, max_columns = typemax(Int32), gap = ui.tokens.space_md, padding = Edges(0f0), row_height = 0f0, weight = 0f0, width = 0f0, height = 0f0, id = WIDGET_ID_NONE)
+
+Open an equal-width grid. Close it with [`end_container!`](@ref). The assigned
+width after padding determines how many columns fit, including the gaps.
+Widths are logical pixels. A narrow container gets one shrinking column.
+The last row keeps the same cell width as a full row. Rows use their tallest
+child unless a positive `row_height` is supplied. Use `weight = 1f0` to take
+the remaining width of a horizontal stack.
+
+A nonpositive or nonfinite minimum selects one column. Use [`begin_grid!`](@ref)
+when the column count must stay fixed.
+"""
+function begin_responsive_grid!(ui::UIContext; min_column_width::Float32,
+                                max_columns::Int = Int(typemax(Int32)),
+                                gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0f0),
+                                row_height::Float32 = 0f0, weight::Float32 = 0f0,
+                                width::Float32 = 0f0, height::Float32 = 0f0,
+                                id::WidgetID = WIDGET_ID_NONE)::Nothing
+    minimum = _wrap_nonneg(min_column_width)
+    limit = minimum > 0f0 ? clamp(max_columns, 1, Int(typemax(Int32))) : 1
+    idx = push_node!(ui.layout, _make_node(
+        NODE_GRID; value = minimum, tb_idx = Int32(limit), aux = _wrap_nonneg(row_height),
+        gap = _wrap_nonneg(gap), padding = padding, id = _opt_scoped_id(ui, id),
+        weight = weight, fixed_w = width, fixed_h = height
+    ))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
     begin_form!(ui::UIContext; label_width = 130.0f0, gap = 6.0f0, padding = Edges(4.0f0), weight = 0.0f0, id = WIDGET_ID_NONE)
 
 Open a two-column key/value form container with fixed `label_width`. Must be closed with [`end_form!`](@ref).

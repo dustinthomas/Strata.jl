@@ -454,3 +454,35 @@ end
         @test (@allocated grid_geometry!(ui, list, w)) == 0
     end
 end
+
+@testset "Responsive grids in a scrolling split pane" begin
+    function split_grid!(ui, list, w, h)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+        begin_split!(ui, widget_id("divider"); default_ratio = 0.5f0, min_px = 0f0)
+        begin_scroll!(ui, widget_id("scroll"); padding = Edges(0f0))
+        begin_responsive_grid!(ui; min_column_width = 100f0, max_columns = 3,
+                               gap = 8f0, row_height = 30f0, id = widget_id("channels"))
+        for i in 1:6
+            ui_button!(ui, widget_id(i), "Read")
+        end
+        end_container!(ui)
+        end_scroll!(ui)
+        split_second!(ui)
+        ui_label!(ui, "Details")
+        end_split!(ui)
+        end_frame!(ui, list)
+        return nothing
+    end
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(512)
+    for (width, height, cols) in ((316f0, 80f0, 3), (316f0, 60f0, 2), (200f0, 300f0, 1), (316f0, 80f0, 3))
+        w = 2f0 * width + Strata.SPLIT_BAR_PX
+        split_grid!(ui, list, w, height)
+        first = widget_rect(ui, widget_id(1))
+        @test first.h == 30f0
+        @test widget_rect(ui, widget_id(cols + 1)).y == first.y + 38f0
+        @test widget_rect(ui, widget_id("channels")).h == (6 ÷ cols) * 38f0 - 8f0
+        @test (@allocated split_grid!(ui, list, w, height)) == 0
+    end
+end
