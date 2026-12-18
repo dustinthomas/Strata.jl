@@ -29,7 +29,7 @@ using Strata
     mw = wm.windows[idx]
     @test idx == Int32(1)
     @test mw.dpi_scale == 1.0f0
-    for s in (1.25f0, 1.5f0, 2.0f0, 1.0f0)
+    for s in (1.25f0, 1.5f0, 1.6f0, 2.0f0, 1.0f0)
         wm_set_dpi_scale!(mw, s)
         @test mw.dpi_scale == s
         @test mw.input.dpi_scale == s
@@ -124,6 +124,19 @@ end
     atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
     gl = gl_create_backend("SDF ramp", 160, 48, atlas; vsync = false, hidden = true)
     try
+        # A display change can invalidate both drawable edges without a logical resize.
+        wm = WindowManager(atlas; headless = true)
+        mw = wm.windows[wm_open_window!(wm, "DPI refresh", 160, 80)]
+        mw.sdl_win = gl.window
+        try
+            mw.drawable_width = mw.drawable_height = Int32(1)
+            @test wm_refresh_dpi!(mw) == gl.dpi_scale
+            @test (mw.drawable_width, mw.drawable_height) == (gl.drawable_width, gl.drawable_height)
+            @test (@allocated wm_refresh_dpi!(mw)) == 0
+        finally
+            mw.sdl_win = C_NULL
+            wm_destroy!(wm)
+        end
         list = DrawList(256)
         bg = rgba(0, 0, 0)
         draw_sdf_text!(list, atlas, 4.0f0, 8.0f0, "Hamburg 13", 14.0f0, rgba(255, 255, 255))
@@ -219,7 +232,7 @@ end
         cmd = glyphs.commands[1]
         tessellate!(mesh, glyphs, atlas, W, H)
         ua = _xy(mesh, 1); uc = _xy(mesh, 3)
-        for s in (1.0f0, 1.25f0, 1.5f0)
+        for s in (1.0f0, 1.25f0, 1.5f0, 1.6f0, 2.0f0)
             tessellate!(mesh, glyphs, atlas, W, H, s, s)
             sa = _xy(mesh, 1); sc = _xy(mesh, 3)
             px = round(cmd.p0 * s) / s; py = round(cmd.p1 * s) / s
@@ -551,7 +564,7 @@ end
     @test fb2.pixels[15 * 160 + 45 + 1] == bg_px
 
     # 4. CPU vs Tiled CPU exact parity + 0 B/frame across fractional/integer/anisotropic scales.
-    for (sx, sy) in ((1.25f0, 1.25f0), (1.5f0, 1.5f0), (2.0f0, 2.0f0), (2.0f0, 1.5f0))
+    for (sx, sy) in ((1.25f0, 1.25f0), (1.5f0, 1.5f0), (1.6f0, 1.6f0), (2.0f0, 2.0f0), (2.0f0, 1.5f0))
         pw = round(Int, LW * sx); ph = round(Int, LH * sy)
         fc = Framebuffer(pw, ph)
         ft = Framebuffer(pw, ph)

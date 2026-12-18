@@ -335,7 +335,9 @@ function wm_refresh_dpi!(w::ManagedWindow)::Float32
             end
             wm_set_dpi_scale!(w, dpi)
         else
-            dpi = _sdl_query_gl_dpi_scale(w.sdl_win, w.width)
+            dw, dh, dpi = _gl_sync_drawable_size!(w.sdl_win, w.width, w.height)
+            w.drawable_width = dw
+            w.drawable_height = dh
             wm_set_dpi_scale!(w, dpi)
         end
     end
