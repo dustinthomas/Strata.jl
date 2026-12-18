@@ -84,8 +84,15 @@ ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 
 ![Interactive Widget Gallery](../assets/manual/guide_widgets_gallery.png)
 
-**Key Takeaways:**
-- All vector icons (`ICON_PLAY`, `ICON_PAUSE`, `ICON_GEAR`, `ICON_FOLDER`, etc.) are drawn directly from SDF/geometric primitives with zero external icon fonts.
+Strata draws icons with geometric primitives and needs no icon font. Use
+`ICON_PACKAGE`, `ICON_FUEL` and `ICON_ROUTE` next to quantities or map labels.
+Pair `ICON_ROCKET` with a launch action. Use `ICON_EXPAND` and `ICON_COLLAPSE`
+to show the available view action. Keep the text label for keyboard users
+and for anyone unfamiliar with the symbol.
+
+```julia
+ui_icon_button!(ui, widget_id("launch"), ICON_ROCKET, "Launch")
+```
 
 ---
 

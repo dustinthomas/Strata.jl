@@ -215,3 +215,56 @@ using Strata
         @test (@allocated _step_wiki!(ui, list, id, wiki_md)) == 0
     end
 end
+
+@testset "Icon dispatch and instrument outlines" begin
+    list, reference = DrawList(128), DrawList(128)
+    args = (9f0, 9f0, 20f0, rgba(97,220,255))
+    draw_icon!(list, ICON_NONE, args...)
+    @test list.count == 0
+    @test (@allocated draw_icon!(list, ICON_NONE, 9f0, 9f0, 20f0, rgba(97,220,255))) == 0
+    groups = (
+        (Strata._draw_icon_media!, (ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_PLUS, ICON_MINUS, ICON_CHECK, ICON_CLOSE, ICON_RESET)),
+        (Strata._draw_icon_desktop!, (ICON_SAVE, ICON_FOLDER, ICON_SETTINGS, ICON_ALERT, ICON_LOCK, ICON_UNLOCK, ICON_SUN, ICON_MOON)),
+        (Strata._draw_icon_controls!, (ICON_VALVE, ICON_PUMP, ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_THERM, ICON_GAUGE)),
+        (Strata._draw_icon_edit!, (ICON_SEARCH, ICON_FILTER, ICON_UNDO, ICON_REDO, ICON_COPY, ICON_PASTE, ICON_CUT, ICON_TRASH, ICON_EDIT, ICON_REFRESH)),
+        (Strata._draw_icon_status_files!, (ICON_INFO, ICON_WARNING, ICON_ERROR, ICON_EYE, ICON_EYE_OFF, ICON_PIN, ICON_HOME, ICON_FILE,
+                                         ICON_FILE_PLUS, ICON_DOWNLOAD, ICON_UPLOAD, ICON_EXPORT, ICON_IMPORT)),
+        (Strata._draw_icon_dev_views!, (ICON_TERMINAL, ICON_CODE, ICON_BUG, ICON_LAYERS, ICON_GRID, ICON_LIST, ICON_TABLE, ICON_CHART, ICON_SLIDERS)),
+        (Strata._draw_icon_nav!, (ICON_CHEVRON_UP, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT,
+                                  ICON_ARROW_UP, ICON_ARROW_DOWN, ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MENU, ICON_MORE)),
+        (Strata._draw_icon_instrument!, (ICON_PACKAGE, ICON_FUEL, ICON_ROUTE, ICON_ROCKET, ICON_EXPAND, ICON_COLLAPSE)),
+    )
+    seen = IconKind[ICON_NONE]
+    for (helper, icons) in groups, icon in icons
+        push!(seen, icon)
+        reset!(list)
+        reset!(reference)
+        helper(reference, icon, args...)
+        draw_icon!(list, icon, args...)
+        @test reference.count == list.count > 0
+        @test reference.commands[1:reference.count] == list.commands[1:list.count]
+    end
+    @test sort!(seen; by=UInt8) == collect(instances(IconKind))
+    @test UInt8(ICON_MORE) == 0x40
+
+    atlas = empty_sdf_atlas()
+    fb = Framebuffer(48,48)
+    bg = rgba(8,14,22)
+    for size in (16f0, 17.5f0, 20f0, 24f0), tint in (rgba(97,220,255),rgba(146,172,200,140))
+        images = Vector{UInt32}[]
+        for icon in last(groups)[2]
+            reset!(list)
+            draw_icon!(list, icon, 9f0, 9f0, size, tint)
+            @test all(i -> list.commands[i].color == tint, 1:list.count)
+            clear!(fb, bg)
+            execute!(fb, list, atlas)
+            push!(images, copy(fb.pixels))
+            @test any(!=(bg.argb), fb.pixels)
+            @test all(eachindex(fb.pixels)) do idx
+                y, x = divrem(idx-1, 48)
+                fb.pixels[idx] == bg.argb || (9 <= x < 9+size && 9 <= y < 9+size)
+            end
+        end
+        @test allunique(images)
+    end
+end
