@@ -52,3 +52,69 @@
     assert_zero_dynamic_dispatch(ui_image!, (UIContext, WidgetID, Texture2D))
     assert_zero_dynamic_dispatch(Strata._emit_heatmap!, (DrawList, SDFFontAtlas, Theme, Rect, HeatmapRenderReq))
 end
+
+include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "grid.jl"))
+
+@testset "Experimental scalar field snapshots" begin
+    F = ScalarFields
+    x = F.GridAxis(-1, 0.5, 3, "m")
+    y = F.GridAxis(10, 2, 2, "mm")
+    @test F.center(x, 3) == 0.25f0
+    @test F.center(y, 1) == 11f0
+    @test_throws BoundsError F.center(x, 0)
+    @test_throws BoundsError F.center(y, 3)
+    @test F.cell_at.(Ref(x), Float32[-Inf, -1, -0.5, 0, prevfloat(0.5f0), 0.5, Inf, NaN]) ==
+          [0, 1, 2, 3, 3, 0, 0, 0]
+    a = F.GridAxis(-0.3, 0.1, 8, "s")
+    for i in 1:a.count
+        edge = fma(Float32(i), a.step, a.lower)
+        @test F.cell_at(a, F.center(a, i)) == i
+        @test F.cell_at(a, prevfloat(edge)) == i
+        @test F.cell_at(a, edge) == (i == a.count ? 0 : i + 1)
+    end
+    for args in ((1, 1, 0), (NaN, 1, 1), (1, Inf, 2), (1, -1, 1), (1, 0, 2),
+                 (1f20, 1, 1), (floatmax(Float32), floatmax(Float32), 1))
+        @test_throws ArgumentError F.GridAxis(args..., "")
+    end
+
+    data = Float32[1 4; 2 5; 3 6]
+    @test_throws DimensionMismatch F.GridSnapshot(x, y, "K", zeros(Float32, 0, 0))
+    grid = F.GridSnapshot(x, y, "K", data)
+    fill!(data, 0)
+    rows = zeros(Float32, 2, 3)
+    F.copy_rows!(rows, grid)
+    @test rows == Float32[4 5 6; 1 2 3]
+    @test (grid.x.unit, grid.y.unit, grid.unit) == ("m", "mm", "K")
+    @test grid.generation == 1
+    @test_throws DimensionMismatch F.publish_grid!(grid, rows)
+    @test_throws DimensionMismatch F.copy_rows!(data, grid)
+    @test_throws ArgumentError F.publish_grid!(grid, grid.samples)
+    @test grid.generation == 1 && grid.samples[3, 2] == 6
+    old = grid.samples
+    data[:, 2] .= (NaN32, Inf32, -Inf32)
+    @test F.publish_grid!(grid, data) == 2
+    @test grid.samples === old
+    fill!(data, 42)
+    F.copy_rows!(rows, grid)
+    @test isequal(rows[1, :], Float32[NaN, Inf, -Inf])
+    @test (@allocated ScalarFields.publish_grid!(grid, data)) == 0
+    @test (@allocated ScalarFields.copy_rows!(rows, grid)) == 0
+    @test grid.generation == 3 && all(==(42), grid.samples)
+    z = F.GridAxis(0, 1, 1, "")
+    @test F.publish_grid!(grid, Float32[7;;], z, z, "Pa") == 4
+    @test grid.unit == "Pa" && grid.x == z && grid.y == z
+    @test grid.samples == Float32[7;;] && grid.samples !== old
+    @test_throws ArgumentError F.copy_rows!(grid.samples, grid)
+    # Both dimensions end in a partial transpose tile.
+    source = Float32[100x + y for x in 1:37, y in 1:19]
+    wide = F.GridAxis(0, 1, 37, "cm")
+    tall = F.GridAxis(0, 1, 19, "cm")
+    @test F.publish_grid!(grid, source, wide, tall) == 5
+    screen = zeros(Float32, 19, 37)
+    F.copy_rows!(screen, grid)
+    @test screen == permutedims(reverse(source; dims = 2))
+    @test F.publish_grid!(grid, Float32[7;;], z, z) == 6
+    grid.generation = typemax(UInt64)
+    @test_throws OverflowError F.publish_grid!(grid, Float32[8;;])
+    @test grid.samples[1] == 7
+end
