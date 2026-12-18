@@ -56,6 +56,27 @@ end_container!(ui)
 
 ---
 
+### Responsive grids
+
+Use [`begin_responsive_grid!`](@ref) when a pane can change width. The grid
+uses the width its parent assigns in the current frame. For example, three
+240-pixel columns with two 12-pixel gaps and 8 pixels of padding on each side
+fit at 760 logical pixels. At 759 pixels the same grid has two columns.
+
+```julia
+begin_responsive_grid!(ui; min_column_width = 240f0, max_columns = 4,
+                       gap = 12f0, padding = Edges(8f0))
+for channel in ("Pressure", "Flow", "Temperature", "Power")
+    begin_card!(ui)
+    ui_label!(ui, channel)
+    end_card!(ui)
+end
+end_container!(ui)
+```
+
+Put the grid inside [`begin_scroll!`](@ref) if narrow layouts can exceed the
+available height. Keep each cell's widget IDs stable when rows change.
+
 ## 2. Interactive Widget Gallery
 
 **Concept:** Strata includes buttons (with [`IconKind`](@ref) vector icons), checkboxes, toggles, sliders, text inputs, dropdowns, tab bars, segmented controls, spinboxes, rotary gauges, and status LEDs.
