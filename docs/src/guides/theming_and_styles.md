@@ -60,3 +60,32 @@ Both the **Platform Showcase** (`examples/showcase.jl`, Tab 7) and **Widget Gall
 - [`ui_chip!`](@ref)`(ui, id, label; selected, closable, variant, size, icon)` emits a pill-shaped interactive tag returning `(clicked, closed)::Tuple{Bool, Bool}`. Selected chips use `accent_subtle` / `accent` tokens; when `closable = true`, the trailing close icon has its own hit rect (and `Delete`/`Backspace` closes when focused).
 - [`begin_button_group!`](@ref) / [`end_button_group!`](@ref) connects adjacent buttons or chips horizontally or vertically (`vertical = true`). With `gap = 0.0f0`, inner corners collapse to square, double borders are omitted, and a single 1px divider separates siblings.
 - [`begin_card!`](@ref) / [`end_card!`](@ref) opens a vertical surface container with `ui.tokens.radius_lg`, `surface` / `surface_elevated` fill, and [`ElevationLevel`](@ref) [`DropShadow`](@ref) (`ELEV_NONE` omits the shadow; `VARIANT_OUTLINE` draws a border with no shadow; `VARIANT_GLASS` delegates to [`draw_glass!`](@ref)).
+
+## UI density
+
+Call [`set_density!`](@ref) before building a frame. Each window has its own
+setting. [`density_metrics`](@ref) returns logical pixels, so the same layout
+works across displays with different pixel ratios.
+
+```julia
+set_density!(ui, DENSITY_COMPACT)
+m = density_metrics(ui)
+begin_vstack!(ui; gap = m.spacing)
+ui_label!(ui, "Inventory"; size_px = m.body_font)
+ui_button!(ui, widget_id("refresh"), "Refresh"; height = m.button_h)
+end_container!(ui)
+```
+
+These values use the default theme at 100% zoom.
+
+| Preset | Body font | Button height | Table row | Icon | Gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `DENSITY_COMPACT` | 16 | 28 | 22 | 14 | 4 |
+| `DENSITY_STANDARD` (default) | 19 | 36 | 28 | 16 | 8 |
+| `DENSITY_COMFORTABLE` | 21 | 40 | 36 | 20 | 12 |
+| `DENSITY_TOUCH` | 22 | 48 | 48 | 24 | 16 |
+
+The body font follows the theme's `font_md` and the gap follows `space_md`.
+Changing the theme retains the density. Passing an explicit token set
+replaces it. Use `with_tokens(ui.tokens; density = DENSITY_TOUCH)` for a
+temporary override with `push_theme!` and `pop_style!`.

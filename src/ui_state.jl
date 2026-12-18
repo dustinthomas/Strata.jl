@@ -560,6 +560,30 @@ Semantic shadow/elevation level (`UInt8` enum) resolved via [`elevation_shadow`]
 """
 ElevationLevel, ELEV_NONE, ELEV_SM, ELEV_MD, ELEV_LG
 
+@enum UIDensity::UInt8 DENSITY_COMPACT DENSITY_STANDARD DENSITY_COMFORTABLE DENSITY_TOUCH
+
+"""
+    UIDensity
+
+Logical control sizing preset. Standard preserves existing widget defaults.
+Compact fits more data, Comfortable adds space and Touch enlarges targets.
+"""
+UIDensity, DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH
+
+"""
+    DensityMetrics
+
+Resolved body font, button height, table row height, icon size and spacing
+in logical pixels. Obtain a snapshot with [`density_metrics`](@ref).
+"""
+struct DensityMetrics
+    body_font::Float32
+    button_h::Float32
+    row_h::Float32
+    icon_size::Float32
+    spacing::Float32
+end
+
 """
     ThemeTokens
 
@@ -589,6 +613,29 @@ struct ThemeTokens
     anim_speed::Float32
     button_text_align::TextAlign
     form_label_align::TextAlign
+    density::UIDensity
+end
+
+# Preserve the original positional constructor for existing themes.
+ThemeTokens(args::Vararg{Any,22}) = ThemeTokens(args..., DENSITY_STANDARD)
+
+"""
+    density_metrics(th::Theme, tk::ThemeTokens) -> DensityMetrics
+    density_metrics(ui::UIContext) -> DensityMetrics
+
+Resolve the current logical sizes without applying a display scale. Body
+text follows the active theme and spacing follows the medium spacing token.
+"""
+@inline function density_metrics(th::Theme, tk::ThemeTokens)::DensityMetrics
+    d = tk.density
+    if d == DENSITY_COMPACT
+        return DensityMetrics(th.font_md * (16f0 / 19f0), 28f0, 22f0, 14f0, tk.space_md * 0.5f0)
+    elseif d == DENSITY_COMFORTABLE
+        return DensityMetrics(th.font_md * (21f0 / 19f0), 40f0, 36f0, 20f0, tk.space_md * 1.5f0)
+    elseif d == DENSITY_TOUCH
+        return DensityMetrics(th.font_md * (22f0 / 19f0), 48f0, 48f0, 24f0, tk.space_md * 2f0)
+    end
+    return DensityMetrics(th.font_md, 36f0, 28f0, 16f0, tk.space_md)
 end
 
 """
@@ -619,7 +666,8 @@ Derive default [`ThemeTokens`](@ref) from `th` (`0 B`).
         2.4f0,
         10.0f0,
         TEXT_CENTER,
-        TEXT_START
+        TEXT_START,
+        DENSITY_STANDARD
     )
 end
 
@@ -650,14 +698,15 @@ Return a copy of `tk` with any specified design token keyword arguments overridd
                              focus_ring_width::Float32 = tk.focus_ring_width,
                              anim_speed::Float32 = tk.anim_speed,
                              button_text_align::TextAlign = tk.button_text_align,
-                             form_label_align::TextAlign = tk.form_label_align)::ThemeTokens
+                             form_label_align::TextAlign = tk.form_label_align,
+                             density::UIDensity = tk.density)::ThemeTokens
     return ThemeTokens(
         surface_elevated, surface_overlay, accent_subtle,
         danger_hover, danger_active, on_accent, on_danger,
         space_xs, space_sm, space_md, space_lg, radius_lg,
         shadow_color, shadow_blur_sm, shadow_blur_md, shadow_blur_lg,
         glow_color, glow_blur, focus_ring_width, anim_speed,
-        button_text_align, form_label_align
+        button_text_align, form_label_align, density
     )
 end
 

@@ -769,7 +769,7 @@ end
         old_tk.glow_color == od.glow_color ? nd.glow_color : old_tk.glow_color,
         old_tk.glow_blur,
         old_tk.focus_ring_width,
-        old_tk.anim_speed, old_tk.button_text_align, old_tk.form_label_align
+        old_tk.anim_speed, old_tk.button_text_align, old_tk.form_label_align, old_tk.density
     )
 end
 
@@ -869,7 +869,7 @@ function push_theme!(ui::UIContext, th::Theme, tk::ThemeTokens)::Nothing
     return nothing
 end
 
-@inline push_theme!(ui::UIContext, th::Theme)::Nothing = push_theme!(ui, th, theme_tokens(th))
+@inline push_theme!(ui::UIContext, th::Theme)::Nothing = push_theme!(ui, th, with_tokens(theme_tokens(th); density = ui.tokens.density))
 
 """
     pop_style!(ui::UIContext)
@@ -972,14 +972,30 @@ macro with_style(ui, args...)
     end
 end
 
+@inline density_metrics(ui::UIContext) = density_metrics(ui.theme, ui.tokens)
+
+"""
+    set_density!(ui::UIContext, density::UIDensity)
+
+Change the density for this context and request a frame when it changes.
+Call before building the view to use the same sizes throughout a frame.
+"""
+@inline function set_density!(ui::UIContext, density::UIDensity)::Nothing
+    if ui.tokens.density != density
+        ui.tokens = with_tokens(ui.tokens; density)
+        ui_request_frame!(ui)
+    end
+    return nothing
+end
+
 """
     set_theme!(ui::UIContext, th::Theme)
 
-Replace `ui.theme` with `th` and update `ui.tokens` via [`theme_tokens`](@ref) (`0 B` allocation).
+Replace `ui.theme` with `th` and refresh `ui.tokens` via [`theme_tokens`](@ref) while preserving density (`0 B` allocation).
 """
 @inline function set_theme!(ui::UIContext, th::Theme)::Nothing
     ui.theme = th
-    ui.tokens = theme_tokens(th)
+    ui.tokens = with_tokens(theme_tokens(th); density = ui.tokens.density)
     return nothing
 end
 
