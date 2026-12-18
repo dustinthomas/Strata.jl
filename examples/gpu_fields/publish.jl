@@ -13,11 +13,11 @@ end
 # Embed only repository-owned sources and the two validated draw lists.
 source(file) = read(joinpath(@__DIR__,file),String)
 literal(file) = "`" * replace(source(file), "`"=>"\\`", "\$"=>"\\\$") * "`"
-function publish()
-    path = joinpath(@__DIR__,"..","..","build","fields.html")
+function publish(; page="index.html", host="host.mjs", file_name="fields.html", data="", scalar=false)
+    path = joinpath(@__DIR__,"..","..","build",file_name)
     mkpath(dirname(path))
     open(path,"w") do io
-        println(io,source("index.html"),"<script type=module>")
+        println(io,source(page),"<script type=module>")
         println(io,source("../web/element_viewer/host/gl_exec.mjs"))
         println(io,"const shaders = {")
         for (key,file) in (("vert","main.vert"),("frag","main.frag"),
@@ -27,8 +27,14 @@ function publish()
         for (key,file) in (("quad","quad.vert"),("heat","heat.frag"),("orbit","orbit.frag"))
             println(io,key,":",literal(file),",")
         end
-        println(io,"}; const commands = {heat:",frame(512,512),",orbit:",frame(512,256),"}")
-        println(io,source("host.mjs"),"</script>")
+        if scalar
+            println(io,"scalar:",literal("scalar.frag"),",")
+            println(io,"}; const commands = {scalar:",frame(512,256),"}")
+        else
+            println(io,"}; const commands = {heat:",frame(512,512),",orbit:",frame(512,256),"}")
+        end
+        println(io,data)
+        println(io,source(host),"</script>")
     end
 end
-publish()
+abspath(PROGRAM_FILE) == (@__FILE__) && publish()
