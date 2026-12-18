@@ -35,7 +35,7 @@ jobs:
             prep: pacman -Syu --noconfirm --needed sdl2 freetype2 ttf-dejavu gcc xorg-server-xvfb xorg-xauth mesa tar gzip zip
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
-            prep: zypper --non-interactive install --no-recommends SDL2-devel freetype2-devel dejavu-fonts gcc xvfb-run xorg-x11-server xauth Mesa-dri Mesa-libGL1 tar gzip zip libnsl1
+            prep: zypper --non-interactive install --no-recommends SDL2-devel freetype2-devel dejavu-fonts gcc xvfb-run xorg-x11-server xauth Mesa-dri Mesa-libGL1 tar gzip zip libasyncns0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
