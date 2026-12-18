@@ -21,19 +21,6 @@ ldd --version | head -n 1 || true
 julia --version
 echo "================================================================"
 
-# Tumbleweed removed libnsl.so.1, required by libasyncns_jll 0.8.0+0.
-# Use the distro's libasyncns ABI in this container's isolated depot only.
-if grep -Eq '^ID="?opensuse-tumbleweed"?$' /etc/os-release; then
-    echo "Tumbleweed compatibility check using system libasyncns0"
-    test -r /usr/lib64/libasyncns.so.0
-    mkdir -p "$JULIA_DEPOT_PATH"/{artifacts,asyncns/lib}
-    ln -sf /usr/lib64/libasyncns.so.0 "$JULIA_DEPOT_PATH/asyncns/lib/libasyncns.so"
-    cat > "$JULIA_DEPOT_PATH/artifacts/Overrides.toml" <<EOF
-[ed080073-db63-57db-a029-74e11ae80737]
-libasyncns = "$JULIA_DEPOT_PATH/asyncns"
-EOF
-fi
-
 # The container starts with an empty depot. Resolve the JLLs before loading Strata.
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 
