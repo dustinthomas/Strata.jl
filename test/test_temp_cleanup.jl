@@ -568,7 +568,19 @@ end
 
 include(joinpath(@__DIR__, "..", "scripts", "StrataBuild.jl"))
 
+function _probe_native_library(path)
+    # Pkg.test restricts LOAD_PATH to the test environment, which omits Libdl.
+    probe = "using Libdl; Libdl.dlopen(ARGS[1], Libdl.RTLD_NOW)"
+    cmd = `$(Base.julia_cmd()) --startup-file=no -e $probe $path`
+    return success(run(ignorestatus(addenv(cmd, "JULIA_LOAD_PATH" => "@stdlib"))))
+end
+
 @testset "Downstream JuliaC bundle" begin
+    if Sys.islinux()
+        withenv("JULIA_LOAD_PATH" => "@") do
+            @test _probe_native_library("libjulia")
+        end
+    end
     mktempdir() do bundle
         root = dirname(@__DIR__)
         stage() = StrataBuild.bundle_native_dependencies!(bundle; project = root)
@@ -583,8 +595,7 @@ include(joinpath(@__DIR__, "..", "scripts", "StrataBuild.jl"))
                 @test name in files
                 path = joinpath(lib, name)
                 @test success(`codesign --verify $path`)
-                probe = "using Libdl; Libdl.dlopen(ARGS[1], Libdl.RTLD_NOW)"
-                @test success(`$(Base.julia_cmd()) --startup-file=no -e $probe $path`)
+                @test _probe_native_library(path)
             end
         else
             @test_throws ArgumentError stage()
