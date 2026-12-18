@@ -6,6 +6,31 @@ CurrentModule = Strata
 
 Strata provides real-time frosted-glass surfaces on **OpenGL 3.3 Core** (Dual Kawase backdrop blur, analytic Gaussian-CDF SDF drop shadow and outer glow, two-stop linear gradient fills, diagonal specular hairline strokes, and rounded-rectangle SDF clipping) with deterministic **CPU / Tiled CPU** fallback, `0 B/frame` steady-state allocations, `isbits` types, and `juliac --experimental --trim=safe` safety ([ADR-0015](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0015-glassmorphism-primitives.md)).
 
+## Selected controls and opaque views
+
+Use [`PanelPaint`](@ref) for a custom control surface when you want layered
+edges without a backdrop blur. Pass the control's selection state to tint
+the surface with the theme's `accent_subtle` token and outline it with the
+accent color. Keep keyboard focus separate from selection. For instance,
+a selected route stays tinted when the user tabs to the playback controls.
+
+```julia
+route = RoundedRect(12, 12, 144, 36, 8)
+paint = PanelPaint(ui.theme; tokens = ui.tokens, selected = route_selected,
+                   elevation = ELEV_NONE)
+draw!(list, route, paint)
+```
+
+For an opaque map or chart, render its content first. Then frame it with
+`fill_body = false` to skip the covered gradient. The outer shadow, border,
+and inset remain visible. Set `elevation = ELEV_NONE` to omit the shadow.
+The frame respects the current clip. Round the map's own corners when you
+draw it, since drawing the frame does not clip earlier commands.
+
+```julia
+draw!(list, map_bounds, PanelPaint(ui.theme; tokens = ui.tokens); fill_body = false)
+```
+
 ---
 
 ## 1. High-Level Glass Panels (`GlassStyle`)
