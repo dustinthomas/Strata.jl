@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+### Added
+- Set `horizontal = true` on `ui_spinbox!` to place full-height minus and plus buttons on either side of the value. ([#154](https://github.com/dustinthomas/Strata.jl/pull/154))
+- Set `selected = true` on `PanelPaint` to highlight the active panel and use `fill_body = false` with `PanelPaint` to frame opaque content. ([#155](https://github.com/dustinthomas/Strata.jl/pull/155))
+- Align labels by capital height with `text_baseline_at_center` and draw scalable package, fuel, route, rocket, expand and collapse icons. ([#148](https://github.com/dustinthomas/Strata.jl/pull/148), [#150](https://github.com/dustinthomas/Strata.jl/pull/150))
+- Explore experimental field visualization in the thermal workbench and membrane simulation. The examples cover bounded transfers from a solver, physical coordinates, sample history and shared color scales across CPU, OpenGL and WebGL. ([#157](https://github.com/dustinthomas/Strata.jl/pull/157), [#158](https://github.com/dustinthomas/Strata.jl/pull/158), [#159](https://github.com/dustinthomas/Strata.jl/pull/159), [#161](https://github.com/dustinthomas/Strata.jl/pull/161), [#162](https://github.com/dustinthomas/Strata.jl/pull/162), [#163](https://github.com/dustinthomas/Strata.jl/pull/163))
+- Use the rendering examples to compare cached paths, layered strokes and fragment lighting at different viewport sizes. ([#156](https://github.com/dustinthomas/Strata.jl/pull/156))
+
+### Changed
+- Try two interactive simulations in the documentation or run their Julia examples on the desktop. Investigate a hot cell in **Flux** or use **Pelagic** to plan a sonar survey, inspect a seabed profile and save soundings across three synthetic regions. ([#164](https://github.com/dustinthomas/Strata.jl/pull/164))
+- Stage native macOS dependencies for downstream JuliaC bundles. ([#160](https://github.com/dustinthomas/Strata.jl/pull/160))
+- Linux demo bundles target generic x86-64 processors so they run across a wider range of hardware. ([#152](https://github.com/dustinthomas/Strata.jl/pull/152))
+
 ## [1.3.0] - 2026-12-17
 
 ### Added
@@ -235,7 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.3.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.0.2...v1.1.0
