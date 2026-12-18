@@ -15,6 +15,18 @@ width = 2160
 height = 1350
 
 [[scenes]]
+id = "orbital-studio"
+title = "Orbital Studio"
+description = "Explore Strata 1.3 through a mission dashboard, layered glass panels, Bézier trajectories and interactive motion controls."
+source = "examples/orbital_studio/studio.jl"
+functions = ["step_studio!", "build_studio_frame!"]
+video = "docs/src/assets/gallery/orbital_studio.mp4"
+poster = "docs/src/assets/gallery/orbital_studio.webp"
+live = "docs/src/assets/demos/orbital_studio/index.html"
+width = 1680
+height = 1020
+
+[[scenes]]
 id = "interactive-widgets"
 title = "Interactive Widgets & Controls"
 description = "Immediate-mode buttons, dwell tooltips, checkboxes, toggles, radio groups, sliders, rotary knobs, and floating popovers running at 0 B/frame."
