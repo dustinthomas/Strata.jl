@@ -210,16 +210,6 @@ function _sdl_query_dpi_scale(ren::Ptr{Cvoid}, width::Int32)::Float32
     return rw > Int32(0) ? max(Float32(rw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
 end
 
-function _sdl_query_gl_dpi_scale(win::Ptr{Cvoid}, width::Int32)::Float32
-    win == C_NULL && return 1.0f0
-    dw_ref = Ref{Cint}(0)
-    dh_ref = Ref{Cint}(0)
-    @_sdl_ccall(:SDL_GL_GetDrawableSize, Cvoid,
-          (Ptr{Cvoid}, Ref{Cint}, Ref{Cint}), win, dw_ref, dh_ref)
-    dw = Int32(dw_ref[])
-    return dw > Int32(0) ? max(Float32(dw) / Float32(max(width, Int32(1))), 1.0f0) : 1.0f0
-end
-
 @inline function _sdl_sync_window_visibility!(sdl_win::Ptr{Cvoid}, input::InputState)::Nothing
     sdl_win == C_NULL && return nothing
     flags = @_sdl_ccall(:SDL_GetWindowFlags, UInt32, (Ptr{Cvoid},), sdl_win)
