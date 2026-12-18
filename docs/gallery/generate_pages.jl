@@ -126,6 +126,10 @@ function generate_gallery_pages!(;
         println(idx_io, "    <div class=\"sg-gallery-card-body\">")
         println(idx_io, "      <h3><a href=\"$(href)\">$(title)</a></h3>")
         println(idx_io, "      <p>$(desc)</p>")
+        if haskey(entry, "live")
+            live = _html_escape(_asset_rel(String(entry["live"]), idx_asset_prefix))
+            println(idx_io, "      <a class=\"sg-gallery-cta\" href=\"$(live)\">Run live demo &rarr;</a>")
+        end
         println(idx_io, "    </div>")
         println(idx_io, "  </div>")
     end
@@ -166,6 +170,13 @@ function generate_gallery_pages!(;
         println(p_io, "[&larr; Back to Showcase Gallery](index.md)")
         println(p_io)
         println(p_io, desc)
+        if haskey(entry, "live")
+            live = _html_escape(_asset_rel(String(entry["live"]), page_asset_prefix))
+            println(p_io)
+            println(p_io, "```@raw html")
+            println(p_io, "<a class=\"sg-gallery-cta\" href=\"$(live)\">Run live demo &rarr;</a>")
+            println(p_io, "```")
+        end
         println(p_io)
         println(p_io, "```@raw html")
         println(p_io, "<video autoplay loop muted playsinline controls preload=\"none\" class=\"sg-gallery-video\"$(v_attrs) poster=\"$(poster_rel)\">")

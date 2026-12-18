@@ -30,6 +30,7 @@ makedocs(
         "Home" => "index.md",
         "Gallery" => [
             "Showcase Gallery" => "gallery/index.md",
+            "Live Orbital Studio (WebAssembly)" => "demos/orbital_studio/index.md",
             "Live Element Viewer (WebAssembly)" => "demos/element_viewer/index.md",
             GALLERY_PAGES...,
         ],

@@ -11,6 +11,8 @@ CurrentModule = Strata
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
 
+Try [Orbital Studio](@ref demo_orbital_studio) in your browser to explore the new panel, vector, text and animation APIs in Strata 1.3.
+
 ## Architecture at a Glance
 
 Strata separates pure UI/layout logic from rendering and windowing across three strict layers:
