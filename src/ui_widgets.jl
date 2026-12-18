@@ -502,7 +502,7 @@ Emit a single-line editable text input backed by `tb`, returning `true` when the
 """
 function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
                         placeholder::String = "", width::Float32 = 220.0f0,
-                        height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                        height::Float32 = _control_height(ui, 38f0), weight::Float32 = 0.0f0,
                         text_align::TextAlign = TEXT_START)::Bool
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
@@ -510,7 +510,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = _hit_visible(ui, prev, mp)
     clip_w = max(prev.w - 20.0f0, 0.0f0)
-    dx = _text_input_dx(ui.atlas, tb, placeholder, clip_w, ui.theme.font_md, text_align.h)
+    dx = _text_input_dx(ui.atlas, tb, placeholder, clip_w, density_metrics(ui).body_font, text_align.h)
 
     if hov
         ui.hot_id = sid
@@ -519,7 +519,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
             ui.active_id = sid
             ui.focus.focused_id = sid
             ui.focus.clicked_any_focusable = true
-            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
+            cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), density_metrics(ui).body_font)
             if ui.input.mouse_triple_clicked
                 text_buffer_select_all!(tb)
                 tb.dragging_sel = false
@@ -538,7 +538,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     if !ui.input.mouse_down
         tb.dragging_sel = false
     elseif tb.dragging_sel
-        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), ui.theme.font_md)
+        cpos = _cursor_offset_from_x(ui.atlas, tb, mp.x - (prev.x + 10.0f0 + dx), density_metrics(ui).body_font)
         text_buffer_move_cursor!(tb, cpos, true)
     end
 
@@ -575,7 +575,7 @@ function ui_text_input!(ui::UIContext, id::WidgetID, tb::TextBuffer;
     push_node!(ui.layout, _make_node(
         NODE_TEXT_INPUT; flags = flags, text_align = _pack_text_align(text_align),
         id = sid, min_w = width, min_h = height,
-        weight = weight, text_idx = pidx, tb_idx = tbidx, font_size = th.font_md,
+        weight = weight, text_idx = pidx, tb_idx = tbidx, font_size = density_metrics(ui).body_font,
         radius = th.radius_sm, color_bg = th.surface_alt, color_border = th.border,
         color_text = th.text
     ))
@@ -618,6 +618,7 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
     th = ui.theme
     push_node!(ui.layout, _make_node(
         kind; flags = flags, id = sid, min_h = height, weight = weight,
+        fixed_h = _compact_height(ui, height),
         text_idx = tidx, font_size = th.font_sm, value = at, aux = ht, color_text = th.text
     ))
     return new_val
@@ -629,7 +630,7 @@ end
 Emit a checkbox with `label` and return the updated `checked` state (`0 B/frame`).
 """
 @inline ui_checkbox!(ui::UIContext, id::WidgetID, label::String, checked::Bool;
-                     height::Float32 = 28.0f0, weight::Float32 = 0.0f0)::Bool =
+                     height::Float32 = _row_height(ui, 28f0), weight::Float32 = 0.0f0)::Bool =
     _bool_widget!(ui, NODE_CHECKBOX, id, label, checked, height, weight)
 
 """
@@ -638,7 +639,7 @@ Emit a checkbox with `label` and return the updated `checked` state (`0 B/frame`
 Emit a toggle switch with `label` and return the updated `on` state (`0 B/frame`).
 """
 @inline ui_toggle!(ui::UIContext, id::WidgetID, label::String, on::Bool;
-                   height::Float32 = 28.0f0, weight::Float32 = 0.0f0)::Bool =
+                   height::Float32 = _row_height(ui, 28f0), weight::Float32 = 0.0f0)::Bool =
     _bool_widget!(ui, NODE_TOGGLE, id, label, on, height, weight)
 
 @inline _slider_step_valid(step::Float32)::Bool = isfinite(step) && step > 0.0f0
@@ -770,7 +771,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
                     min_v::Float32, max_v::Float32;
                     vertical::Bool = false,
                     width::Float32 = vertical ? 56.0f0 : 180.0f0,
-                    height::Float32 = vertical ? 180.0f0 : 40.0f0,
+                    height::Float32 = vertical ? 180.0f0 : max(_control_height(ui, 40f0), 36f0),
                     weight::Float32 = 0.0f0,
                     is_int::Bool = false,
                     step::Float32 = 0.0f0,
@@ -981,7 +982,7 @@ An active drag is cancelled automatically if `labels` becomes empty or if the ta
 slot's label changes mid-drag, so a stale drag index never swaps the wrong tab.
 """
 function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{String};
-                     height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
+                     height::Float32 = _control_height(ui, 36f0), weight::Float32 = 0.0f0,
                      closable::Bool = false, reorderable::Bool = false)::Int32
     ui.tab_closed_idx = Int32(0)
     ui.tab_swap_from = Int32(0)
@@ -1030,6 +1031,7 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TAB_BAR; flags = flags, id = sid, min_h = height, weight = weight,
+        fixed_h = _compact_height(ui, height),
         text_idx = start_idx, tb_idx = Int32(n), font_size = th.font_sm,
         value = Float32(act), aux = Float32(hov_tab),
         color_bg = _lerp_rgba(th.surface_alt, th.surface, ht)
@@ -1086,7 +1088,7 @@ end
 Emit a dropdown selector with `Z_POPUP` menu and return the selected 1-based index (`0 B/frame`).
 """
 function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String};
-                      width::Float32 = 200.0f0, height::Float32 = 36.0f0, weight::Float32 = 0.0f0,
+                      width::Float32 = 200.0f0, height::Float32 = _control_height(ui, 36f0), weight::Float32 = 0.0f0,
                       text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
     sid = _scoped_id(ui, id)
@@ -1099,7 +1101,7 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     prev = e.last_rect
     hov = _hit_visible(ui, prev, mp)
     th = ui.theme
-    item_h = 30.0f0
+    item_h = _row_height(ui, 30f0)
 
     if hov
         ui.hot_id = sid
@@ -1134,7 +1136,7 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
              (foc ? NODE_FLAG_FOCUSED : 0x00) |
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        NODE_DROPDOWN; fixed_h = _compact_height(ui, height), flags = nflags, text_align = _pack_text_align(text_align),
         id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
         color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.6f0),
@@ -1431,7 +1433,7 @@ function ui_menu_item!(ui::UIContext, id::WidgetID, label::String;
     q.menu_depth < Int32(1) && return false
     ch = _active_menu_chain(q)
     lvl = @inbounds q.menu_stack[Int(q.menu_depth)]
-    row_h = 30.0f0
+    row_h = _row_height(ui, 30f0)
     row_y = lvl.cur_y
     flags = (disabled ? MENU_ITEM_FLAG_DISABLED : 0x00) |
             (checkable ? MENU_ITEM_FLAG_CHECKABLE : 0x00) |
@@ -1505,7 +1507,7 @@ function begin_submenu!(ui::UIContext, id::WidgetID, label::String;
     sub_depth = parent_depth
     depth_exceeded = sub_depth > MENU_MAX_SUBMENU_DEPTH
     lvl = @inbounds q.menu_stack[Int(parent_depth)]
-    row_h = 30.0f0
+    row_h = _row_height(ui, 30f0)
     row_y = lvl.cur_y
     flags = MENU_ITEM_FLAG_SUBMENU | (depth_exceeded ? MENU_ITEM_FLAG_DISABLED : 0x00)
     idx = _menu_level_push!(lvl, label, "", MenuItemMeta(flags, UInt8(icon), row_h))
@@ -1974,7 +1976,7 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
                  (foc ? NODE_FLAG_FOCUSED : 0x00)
         tidx = push_str!(ui.layout, options[i])
         push_node!(ui.layout, _make_node(
-            NODE_RADIO; flags = nflags, id = oid, min_h = 26.0f0, fixed_h = 26.0f0,
+            NODE_RADIO; flags = nflags, id = oid, min_h = _row_height(ui, 26f0), fixed_h = _row_height(ui, 26f0),
             text_idx = tidx, font_size = ui.theme.font_sm, value = at, aux = ht, color_text = ui.theme.text
         ))
     end
@@ -1992,7 +1994,7 @@ Emit a dual-thumb `[lo, hi]` interval slider returning the updated `(lo, hi)` tu
 """
 function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
                           min_v::Float32, max_v::Float32; label::String = "",
-                          height::Float32 = 38.0f0, weight::Float32 = 0.0f0,
+                          height::Float32 = _control_height(ui, 38f0), weight::Float32 = 0.0f0,
                           step::Float32 = 0.0f0, ticks::Int32 = Int32(0))::Tuple{Float32, Float32}
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)

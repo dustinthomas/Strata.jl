@@ -503,7 +503,7 @@ end
 
 Open a horizontal stack layout container. Must be closed with [`end_container!`](@ref).
 """
-function begin_hstack!(ui::UIContext; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
+function begin_hstack!(ui::UIContext; gap::Float32 = density_metrics(ui).spacing, padding::Edges = Edges(0.0f0),
                        align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
                        width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                        id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -520,7 +520,7 @@ end
 
 Open a vertical stack layout container. Must be closed with [`end_container!`](@ref).
 """
-function begin_vstack!(ui::UIContext; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
+function begin_vstack!(ui::UIContext; gap::Float32 = density_metrics(ui).spacing, padding::Edges = Edges(0.0f0),
                        align::Align = ALIGN_STRETCH, weight::Float32 = 0.0f0,
                        width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                        id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -649,7 +649,7 @@ end
 Open a uniform `cols`-column grid layout container. Must be closed with [`end_container!`](@ref).
 There is no `bg` or `border` keyword. `row_height` and `id` are keywords. `cols` is positional.
 """
-function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0.0f0),
+function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = density_metrics(ui).spacing, padding::Edges = Edges(0.0f0),
                      row_height::Float32 = 0.0f0, weight::Float32 = 0.0f0,
                      width::Float32 = 0.0f0, height::Float32 = 0.0f0,
                      id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -662,7 +662,7 @@ function begin_grid!(ui::UIContext, cols::Int; gap::Float32 = ui.tokens.space_md
 end
 
 """
-    begin_responsive_grid!(ui::UIContext; min_column_width, max_columns = typemax(Int32), gap = ui.tokens.space_md, padding = Edges(0f0), row_height = 0f0, weight = 0f0, width = 0f0, height = 0f0, id = WIDGET_ID_NONE)
+    begin_responsive_grid!(ui::UIContext; min_column_width, max_columns = typemax(Int32), gap = density_metrics(ui).spacing, padding = Edges(0f0), row_height = 0f0, weight = 0f0, width = 0f0, height = 0f0, id = WIDGET_ID_NONE)
 
 Open an equal-width grid. Close it with [`end_container!`](@ref). The assigned
 width after padding determines how many columns fit, including the gaps.
@@ -676,7 +676,7 @@ when the column count must stay fixed.
 """
 function begin_responsive_grid!(ui::UIContext; min_column_width::Float32,
                                 max_columns::Int = Int(typemax(Int32)),
-                                gap::Float32 = ui.tokens.space_md, padding::Edges = Edges(0f0),
+                                gap::Float32 = density_metrics(ui).spacing, padding::Edges = Edges(0f0),
                                 row_height::Float32 = 0f0, weight::Float32 = 0f0,
                                 width::Float32 = 0f0, height::Float32 = 0f0,
                                 id::WidgetID = WIDGET_ID_NONE)::Nothing
@@ -732,7 +732,7 @@ Open a labeled row inside [`begin_form!`](@ref). Must be closed with [`end_form_
 function begin_form_row!(ui::UIContext, label::String; height::Float32 = 0.0f0,
                          label_align::TextAlign = ui.tokens.form_label_align)::Nothing
     lw = ui.form_depth > Int32(0) ? (@inbounds ui.form_label_stack[ui.form_depth]) : 130.0f0
-    begin_hstack!(ui; gap = ui.tokens.space_md, align = ALIGN_CENTER, height = height)
+    begin_hstack!(ui; gap = density_metrics(ui).spacing, align = ALIGN_CENTER, height = height)
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_LABEL; fixed_w = lw, min_w = lw, text_idx = tidx,
@@ -1010,11 +1010,11 @@ Replace `ui.tokens` with `tk` (`0 B` allocation).
 end
 
 """
-    ui_label!(ui::UIContext, text::String; size_px = ui.theme.font_md, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_TOP_START)
+    ui_label!(ui::UIContext, text::String; size_px = density_metrics(ui).body_font, color = ui.theme.text, weight = 0.0f0, mono = false, bold = false, text_align = TEXT_TOP_START)
 
 Emit a text label leaf node (`0 B/frame`).
 """
-function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font_md,
+function ui_label!(ui::UIContext, text::String; size_px::Float32 = density_metrics(ui).body_font,
                    color::ColorRGBA = ui.theme.text, weight::Float32 = 0.0f0,
                    mono::Bool = false, bold::Bool = false,
                    text_align::TextAlign = TEXT_TOP_START)::Nothing
@@ -1025,6 +1025,23 @@ function ui_label!(ui::UIContext, text::String; size_px::Float32 = ui.theme.font
         weight = weight, text_idx = tidx, font_size = size_px, color_text = color
     ))
     return nothing
+end
+
+# Compact controls may be shorter than the legacy layout minimum.
+@inline _compact_height(ui::UIContext, height::Float32) =
+    ui.tokens.density == DENSITY_COMPACT ? height : 0f0
+
+# Keep each widget's historical dimensions at Standard. The other presets
+# share two rhythms, one for rows and one for standalone controls.
+@inline _control_height(ui::UIContext, standard::Float32) =
+    ui.tokens.density == DENSITY_STANDARD ? standard : density_metrics(ui).button_h
+@inline _row_height(ui::UIContext, standard::Float32) =
+    ui.tokens.density == DENSITY_STANDARD ? standard : density_metrics(ui).row_h
+
+@inline function _resolve_control_metrics(ui::UIContext, sz::ControlSize)
+    sz == SIZE_MD || return _resolve_control_metrics(ui.theme, sz)
+    m = density_metrics(ui)
+    return (m.button_h, 96f0, m.body_font, ui.theme.radius_sm)
 end
 
 @inline function _resolve_control_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
@@ -1070,11 +1087,11 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
                     variant::ControlVariant = VARIANT_PRIMARY,
                     size::ControlSize = SIZE_MD,
                     icon::IconKind = ICON_NONE,
-                    min_w::Float32 = _resolve_control_metrics(ui.theme, size)[2],
+                    min_w::Float32 = _resolve_control_metrics(ui, size)[2],
                     fixed_w::Float32 = 0.0f0,
-                    height::Float32 = _resolve_control_metrics(ui.theme, size)[1],
+                    height::Float32 = _resolve_control_metrics(ui, size)[1],
                     weight::Float32 = 0.0f0,
-                    font_size::Float32 = _resolve_control_metrics(ui.theme, size)[3],
+                    font_size::Float32 = _resolve_control_metrics(ui, size)[3],
                     bg::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[1],
                     bg_hover::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[2],
                     bg_active::ColorRGBA = _resolve_button_colors(ui.theme, ui.tokens, variant)[3],
@@ -1106,7 +1123,7 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
             (foc ? NODE_FLAG_FOCUSED : 0x00)
 
-    rad = _resolve_control_metrics(ui.theme, size)[4]
+    rad = _resolve_control_metrics(ui, size)[4]
     tidx = push_str!(ui.layout, label)
     push_node!(ui.layout, _make_node(
         NODE_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
@@ -1604,16 +1621,18 @@ function begin_dock_space!(ui::UIContext, id::WidgetID, ds::DockSpace;
                            weight::Float32 = 1.0f0, min_w::Float32 = 200.0f0,
                            min_h::Float32 = 160.0f0)::Nothing
     sid = _scoped_id(ui, id)
+    # Pass the same logical height through placement, input and drawing.
+    tbh = ds.tab_bar_h == 28f0 ? density_metrics(ui).row_h : ds.tab_bar_h
     prev = widget_rect(ui, sid)
     if prev.w > 0.0f0 && prev.h > 0.0f0
-        dock_layout!(ds, prev)
-        _dock_update_interaction!(ui, ds)
+        dock_layout!(ds, prev, tbh)
+        _dock_update_interaction!(ui, ds, tbh)
     else
-        dock_layout!(ds, ds.bounds.w > 0.0f0 ? ds.bounds : ui.viewport)
+        dock_layout!(ds, ds.bounds.w > 0.0f0 ? ds.bounds : ui.viewport, tbh)
     end
     didx = push_dock_space!(ui.layout, ds)
     idx = push_node!(ui.layout, _make_node(
-        NODE_DOCK_SPACE; id = sid, tb_idx = didx,
+        NODE_DOCK_SPACE; id = sid, tb_idx = didx, value = tbh,
         min_w = min_w, min_h = min_h, weight = weight
     ))
     _push_parent!(ui.layout, idx)
@@ -1721,7 +1740,7 @@ end
 end
 
 """
-    begin_card!(ui::UIContext; elevation = ELEV_SM, variant = VARIANT_SECONDARY, padding = Edges(ui.tokens.space_lg), gap = ui.tokens.space_md, align = ALIGN_STRETCH, width = 0.0f0, height = 0.0f0, weight = 0.0f0, id = WIDGET_ID_NONE)
+    begin_card!(ui::UIContext; elevation = ELEV_SM, variant = VARIANT_SECONDARY, padding = Edges(ui.tokens.space_lg), gap = density_metrics(ui).spacing, align = ALIGN_STRETCH, width = 0.0f0, height = 0.0f0, weight = 0.0f0, id = WIDGET_ID_NONE)
 
 Open a vertical card surface container styled with [`ThemeTokens`](@ref) `radius_lg`,
 `surface`/`surface_elevated` fill, and [`ElevationLevel`](@ref) drop shadow (`0 B/frame`).
@@ -1733,7 +1752,7 @@ function begin_card!(ui::UIContext;
                      elevation::ElevationLevel = ELEV_SM,
                      variant::ControlVariant = VARIANT_SECONDARY,
                      padding::Edges = Edges(ui.tokens.space_lg),
-                     gap::Float32 = ui.tokens.space_md,
+                     gap::Float32 = density_metrics(ui).spacing,
                      align::Align = ALIGN_STRETCH,
                      width::Float32 = 0.0f0,
                      height::Float32 = 0.0f0,

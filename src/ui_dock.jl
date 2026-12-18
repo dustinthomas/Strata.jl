@@ -503,11 +503,10 @@ function dock_pane_rect(ds::DockSpace, id::WidgetID)::Rect
     return @inbounds ds.nodes[p.node_idx].content_rect
 end
 
-function _dock_layout_node!(ds::DockSpace, idx::Int32, r::Rect)::Nothing
+function _dock_layout_node!(ds::DockSpace, idx::Int32, r::Rect, tbh::Float32 = ds.tab_bar_h)::Nothing
     (idx <= Int32(0) || idx > ds.node_count) && return nothing
     n = @inbounds ds.nodes[idx]
     if n.kind == DOCK_NODE_LEAF
-        tbh = ds.tab_bar_h
         cr = Rect(r.x + 1.0f0, r.y + tbh + 1.0f0, max(r.w - 2.0f0, 0.0f0), max(r.h - tbh - 2.0f0, 0.0f0))
         cnt = _dock_leaf_panes!(ds, idx)
         act = cnt > 0 ? Int32(clamp(Int(n.active_tab), 1, cnt)) : Int32(1)
@@ -518,16 +517,16 @@ function _dock_layout_node!(ds::DockSpace, idx::Int32, r::Rect)::Nothing
         w1 = floor(avail * clamp(n.ratio, 0.15f0, 0.85f0))
         w2 = max(avail - w1, 0.0f0)
         @inbounds ds.nodes[idx] = _with_dock_node(n; rect = r, content_rect = r)
-        _dock_layout_node!(ds, n.first_child, Rect(r.x, r.y, w1, r.h))
-        _dock_layout_node!(ds, n.second_child, Rect(r.x + w1 + bar, r.y, w2, r.h))
+        _dock_layout_node!(ds, n.first_child, Rect(r.x, r.y, w1, r.h), tbh)
+        _dock_layout_node!(ds, n.second_child, Rect(r.x + w1 + bar, r.y, w2, r.h), tbh)
     elseif n.kind == DOCK_NODE_SPLIT_V
         bar = ds.split_bar_px
         avail = max(r.h - bar, 0.0f0)
         h1 = floor(avail * clamp(n.ratio, 0.15f0, 0.85f0))
         h2 = max(avail - h1, 0.0f0)
         @inbounds ds.nodes[idx] = _with_dock_node(n; rect = r, content_rect = r)
-        _dock_layout_node!(ds, n.first_child, Rect(r.x, r.y, r.w, h1))
-        _dock_layout_node!(ds, n.second_child, Rect(r.x, r.y + h1 + bar, r.w, h2))
+        _dock_layout_node!(ds, n.first_child, Rect(r.x, r.y, r.w, h1), tbh)
+        _dock_layout_node!(ds, n.second_child, Rect(r.x, r.y + h1 + bar, r.w, h2), tbh)
     end
     return nothing
 end
@@ -537,10 +536,10 @@ end
 
 Compute leaf and content rectangles for all nodes in `ds` within `bounds` (`0 B` allocation).
 """
-function dock_layout!(ds::DockSpace, bounds::Rect)::Nothing
+function dock_layout!(ds::DockSpace, bounds::Rect, tbh::Float32 = ds.tab_bar_h)::Nothing
     ds.bounds = bounds
     dock_collapse_empty!(ds)
-    _dock_layout_node!(ds, ds.root_idx, bounds)
+    _dock_layout_node!(ds, ds.root_idx, bounds, tbh)
     return nothing
 end
 
@@ -616,10 +615,9 @@ function _dock_tab_rect(r::Rect, tbh::Float32, idx::Int, cnt::Int)::Rect
     return Rect(r.x + 2.0f0 + Float32(idx - 1) * (tw + 2.0f0), r.y + 2.0f0, tw, tbh - 3.0f0)
 end
 
-function _dock_handle_leaf_click!(ds::DockSpace, node_idx::Int32, mp::Vec2)::Bool
+function _dock_handle_leaf_click!(ds::DockSpace, node_idx::Int32, mp::Vec2, tbh::Float32 = ds.tab_bar_h)::Bool
     n = @inbounds ds.nodes[node_idx]
     r = n.rect
-    tbh = ds.tab_bar_h
     bar_r = Rect(r.x, r.y, r.w, tbh)
     hit_test(bar_r, mp) || return false
     cnt = _dock_leaf_panes!(ds, node_idx)
@@ -654,7 +652,7 @@ function _dock_handle_leaf_click!(ds::DockSpace, node_idx::Int32, mp::Vec2)::Boo
     return false
 end
 
-function _dock_update_drag!(ds::DockSpace, mp::Vec2, down::Bool)::Nothing
+function _dock_update_drag!(ds::DockSpace, mp::Vec2, down::Bool, tbh::Float32 = ds.tab_bar_h)::Nothing
     if ds.dragging_pane <= Int32(0)
         ds.drag_active = false
         ds.hover_node = Int32(0)
@@ -682,7 +680,7 @@ function _dock_update_drag!(ds::DockSpace, mp::Vec2, down::Bool)::Nothing
     else
         if ds.drag_active && ds.hover_node > Int32(0) && ds.hover_zone != DOCK_NONE
             dock_move_pane!(ds, ds.dragging_pane, ds.hover_node, ds.hover_zone)
-            dock_layout!(ds, ds.bounds)
+            dock_layout!(ds, ds.bounds, tbh)
         end
         ds.dragging_pane = Int32(0)
         ds.drag_active = false
@@ -692,7 +690,7 @@ function _dock_update_drag!(ds::DockSpace, mp::Vec2, down::Bool)::Nothing
     return nothing
 end
 
-function _dock_update_interaction!(ui, ds::DockSpace)::Nothing
+function _dock_update_interaction!(ui, ds::DockSpace, tbh::Float32 = ds.tab_bar_h)::Nothing
     ui.overlays.modal_active && return nothing
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     clicked = ui.input.mouse_clicked
@@ -701,10 +699,10 @@ function _dock_update_interaction!(ui, ds::DockSpace)::Nothing
     if clicked
         @inbounds for i in 1:Int(ds.node_count)
             ds.nodes[i].kind == DOCK_NODE_LEAF || continue
-            _dock_handle_leaf_click!(ds, Int32(i), mp) && break
+            _dock_handle_leaf_click!(ds, Int32(i), mp, tbh) && break
         end
     end
-    _dock_update_drag!(ds, mp, down)
+    _dock_update_drag!(ds, mp, down, tbh)
     return nothing
 end
 
@@ -713,11 +711,10 @@ end
 # ---------------------------------------------------------------------------
 
 function _emit_dock_leaf!(list::DrawList, ds::DockSpace, node_idx::Int32,
-                          atlas::SDFFontAtlas, theme::Theme)::Nothing
+                          atlas::SDFFontAtlas, theme::Theme, tbh::Float32 = ds.tab_bar_h)::Nothing
     n = @inbounds ds.nodes[node_idx]
     r = n.rect
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
-    tbh = ds.tab_bar_h
 
     draw!(list, r, Fill(theme.surface))
     draw!(list, Rect(r.x, r.y, r.w, tbh), Fill(theme.surface_alt))
@@ -735,7 +732,7 @@ function _emit_dock_leaf!(list::DrawList, ds::DockSpace, node_idx::Int32,
         if is_act
             draw!(list, Rect(tr.x + 2.0f0, tr.y + tr.h - 2.0f0, max(tr.w - 4.0f0, 0.0f0), 2.0f0), Fill(theme.accent))
         end
-        draw_sdf_text!(list, atlas, tr.x + 8.0f0, tr.y + 5.0f0, title, 12.0f0, is_act ? theme.text : theme.text_muted)
+        draw_sdf_text!(list, atlas, tr.x + 8.0f0, tr.y + (tbh - 18f0) * 0.5f0, title, 12.0f0, is_act ? theme.text : theme.text_muted)
     end
 
     if act_idx > 0
@@ -755,12 +752,12 @@ function _emit_dock_leaf!(list::DrawList, ds::DockSpace, node_idx::Int32,
     return nothing
 end
 
-function _emit_dock_space!(list::DrawList, r::Rect, ds::DockSpace, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_dock_space!(list::DrawList, r::Rect, ds::DockSpace, atlas::SDFFontAtlas, theme::Theme, tbh::Float32 = ds.tab_bar_h)::Nothing
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
     @inbounds for i in 1:Int(ds.node_count)
         n = ds.nodes[i]
         if n.kind == DOCK_NODE_LEAF
-            _emit_dock_leaf!(list, ds, Int32(i), atlas, theme)
+            _emit_dock_leaf!(list, ds, Int32(i), atlas, theme, tbh)
         elseif n.kind == DOCK_NODE_SPLIT_H || n.kind == DOCK_NODE_SPLIT_V
             sr = _dock_split_bar_rect(ds, n)
             col = (ds.dragging_split == Int32(i)) ? theme.accent : theme.border

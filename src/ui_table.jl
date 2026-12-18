@@ -476,7 +476,7 @@ function _table_col_context_menu!(ui::UIContext, id::WidgetID, hdr_id::WidgetID,
 end
 
 """
-    begin_table!(ui::UIContext, id::WidgetID, st::TableState, cols::Vector{TableColumn}, total_rows::Int; row_h = 28.0f0, header_h = 32.0f0, height = 240.0f0, weight = 1.0f0, filter = "", row_key = nothing) -> UnitRange{Int}
+    begin_table!(ui::UIContext, id::WidgetID, st::TableState, cols::Vector{TableColumn}, total_rows::Int; row_h = density_metrics(ui).row_h, header_h = ..., height = 240.0f0, weight = 1.0f0, filter = "", row_key = nothing) -> UnitRange{Int}
 
 Open a virtualized sortable data table with resizable columns and return the visible 1-based row range (`0 B/frame`).
 Emit rows inside the returned range via [`table_row!`](@ref) and close with [`end_table!`](@ref).
@@ -487,7 +487,7 @@ Selection, hover, and inline-edit indices in [`TableState`](@ref) are `Int32`-ty
 """
 function begin_table!(ui::UIContext, id::WidgetID, st::TableState,
                       cols::Vector{TableColumn}, total_rows::Int;
-                      row_h::Float32 = 28.0f0, header_h::Float32 = 32.0f0,
+                      row_h::Float32 = density_metrics(ui).row_h, header_h::Float32 = _control_height(ui, 32f0),
                       height::Float32 = 240.0f0, weight::Float32 = 1.0f0,
                       filter::String = "", row_key::F = nothing)::UnitRange{Int} where {F}
     st.sort_changed = false
@@ -818,14 +818,14 @@ function _table_cell_step!(ui::UIContext, st::TableState, row_idx::Int, ci::Int,
 end
 
 """
-    table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int, cells::Vector{String}, cols::Vector{TableColumn}; row_h = 28.0f0, font_size = 14.0f0, editable = false, text_align = nothing) -> Bool
+    table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int, cells::Vector{String}, cols::Vector{TableColumn}; row_h = density_metrics(ui).row_h, font_size = 14.0f0, editable = false, text_align = nothing) -> Bool
 
 Emit a single virtualized table row at `row_idx` with multi-select (`Shift`/`Ctrl`), ellipsis truncation + tooltip,
 and optional double-click inline cell editing, returning `true` when clicked (`0 B/frame`).
 """
 function table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int,
                     cells::Vector{String}, cols::Vector{TableColumn};
-                    row_h::Float32 = 28.0f0, font_size::Float32 = 14.0f0,
+                    row_h::Float32 = density_metrics(ui).row_h, font_size::Float32 = 14.0f0,
                     editable::Bool = false,
                     text_align::Union{Nothing, TextAlign} = nothing)::Bool
     _table_push_id_u64!(ui, reinterpret(UInt64, Int64(row_idx)))
@@ -891,11 +891,11 @@ function table_row!(ui::UIContext, id::WidgetID, st::TableState, row_idx::Int,
 end
 
 """
-    end_table!(ui::UIContext, total_rows::Int, vis::UnitRange{Int}; row_h = 28.0f0)
+    end_table!(ui::UIContext, total_rows::Int, vis::UnitRange{Int}; row_h = density_metrics(ui).row_h)
 
 Append bottom virtual-scroll spacer for rows beyond `vis` and close [`begin_table!`](@ref) (`0 B/frame`).
 """
-function end_table!(ui::UIContext, total_rows::Int, vis::UnitRange{Int}; row_h::Float32 = 28.0f0)::Nothing
+function end_table!(ui::UIContext, total_rows::Int, vis::UnitRange{Int}; row_h::Float32 = density_metrics(ui).row_h)::Nothing
     rem_rows = max(total_rows - last(vis), 0)
     bot_pad = Float32(rem_rows) * row_h
     bot_pad > 0.0f0 && ui_spacer!(ui; weight = 0.0f0, min_px = bot_pad)

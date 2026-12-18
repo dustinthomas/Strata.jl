@@ -192,6 +192,14 @@ function ui_icon!(ui::UIContext, icon::IconKind; size::Float32 = 16.0f0,
     return nothing
 end
 
+@inline function _resolve_icon_button_metrics(ui::UIContext, sz::ControlSize)
+    if sz != SIZE_MD || ui.tokens.density == DENSITY_STANDARD
+        return _resolve_icon_button_metrics(ui.theme, sz)
+    end
+    m = density_metrics(ui)
+    return (m.icon_size, m.button_h, m.button_h, ui.theme.radius_sm)
+end
+
 @inline function _resolve_icon_button_metrics(th::Theme, sz::ControlSize)::Tuple{Float32, Float32, Float32, Float32}
     # returns (icon_px, min_w, height, radius)
     if sz == SIZE_XS
@@ -221,9 +229,9 @@ Emit a button displaying [`IconKind`](@ref) (with optional `label`) and return `
 function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::String = "";
                          variant::ControlVariant = VARIANT_PRIMARY,
                          control_size::ControlSize = SIZE_MD,
-                         size::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[1],
-                         min_w::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[2],
-                         height::Float32 = _resolve_icon_button_metrics(ui.theme, control_size)[3],
+                         size::Float32 = _resolve_icon_button_metrics(ui, control_size)[1],
+                         min_w::Float32 = _resolve_icon_button_metrics(ui, control_size)[2],
+                         height::Float32 = _resolve_icon_button_metrics(ui, control_size)[3],
                          weight::Float32 = 0.0f0,
                          text_align::TextAlign = isempty(label) ? TEXT_CENTER : TEXT_START)::Bool
     sid = _scoped_id(ui, id)
@@ -370,7 +378,7 @@ function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64
                      min_v::Float64, max_v::Float64;
                      step::Float64 = 1.0, units::String = "",
                      scientific::Bool = false, live::Bool = false, horizontal::Bool = false,
-                     width::Float32 = 180.0f0, height::Float32 = 28.0f0,
+                     width::Float32 = 180.0f0, height::Float32 = _control_height(ui, 28f0),
                      weight::Float32 = 0.0f0)::Tuple{Float64, Bool}
     sid = _scoped_id(ui, id)
     _register_focusable!(ui, sid)
@@ -577,7 +585,7 @@ end
 Emit a segmented pill selector and return the active 1-based index (`0 B/frame`).
 """
 function ui_segmented!(ui::UIContext, id::WidgetID, labels::Vector{String}, active::Int32;
-                       height::Float32 = 30.0f0, weight::Float32 = 0.0f0)::Int32
+                       height::Float32 = _control_height(ui, 30f0), weight::Float32 = 0.0f0)::Int32
     n = length(labels)
     n <= 0 && return Int32(0)
     sid = _scoped_id(ui, id)
@@ -828,16 +836,16 @@ function ui_confirm_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::S
     end
     res = Int32(0)
     th = ui.theme
-    close_req = begin_modal!(ui, id, title; width = 380.0f0, height = 210.0f0)
+    close_req = begin_modal!(ui, id, title; width = 380.0f0, height = 210f0 + max(0f0, _control_height(ui, 34f0) - 34f0))
     ui_text_wrapped!(ui, message; width = 340.0f0, max_lines = 4)
     ui_spacer!(ui; weight = 1.0f0)
-    begin_hstack!(ui; gap = 8.0f0, height = 34.0f0)
+    begin_hstack!(ui; gap = 8.0f0, height = _control_height(ui, 34f0))
     ui_spacer!(ui; weight = 1.0f0)
-    cancel_clicked = ui_button!(ui, cancel_id, cancel_label; min_w = 88.0f0, height = 32.0f0,
+    cancel_clicked = ui_button!(ui, cancel_id, cancel_label; min_w = 88.0f0, height = _control_height(ui, 32f0),
                                 bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border,
                                 border = th.border, text_color = th.text)
     ok_bg = danger ? th.danger : th.accent
-    ok_clicked = ui_button!(ui, ok_id, confirm_label; min_w = 88.0f0, height = 32.0f0, bg = ok_bg)
+    ok_clicked = ui_button!(ui, ok_id, confirm_label; min_w = 88.0f0, height = _control_height(ui, 32f0), bg = ok_bg)
     end_container!(ui)
     # Click arms below are mutation-equivalent: first-frame clears zero child rects and
     # focus before hit-testing, so a click cannot land until a later frame.
@@ -888,16 +896,16 @@ function ui_input_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::Str
     end
     res = Int32(0)
     th = ui.theme
-    close_req = begin_modal!(ui, id, title; width = 400.0f0, height = 225.0f0)
+    close_req = begin_modal!(ui, id, title; width = 400.0f0, height = 225f0 + 2f0 * max(0f0, _control_height(ui, 34f0) - 34f0))
     ui_label!(ui, prompt; color = th.text_muted)
-    ui_text_input!(ui, in_id, buf; width = 360.0f0, height = 36.0f0)
+    ui_text_input!(ui, in_id, buf; width = 360.0f0, height = _control_height(ui, 36f0))
     ui_spacer!(ui; weight = 1.0f0)
-    begin_hstack!(ui; gap = 8.0f0, height = 34.0f0)
+    begin_hstack!(ui; gap = 8.0f0, height = _control_height(ui, 34f0))
     ui_spacer!(ui; weight = 1.0f0)
-    cancel_clicked = ui_button!(ui, cancel_id, cancel_label; min_w = 88.0f0, height = 32.0f0,
+    cancel_clicked = ui_button!(ui, cancel_id, cancel_label; min_w = 88.0f0, height = _control_height(ui, 32f0),
                                 bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border,
                                 border = th.border, text_color = th.text)
-    ok_clicked = ui_button!(ui, ok_id, confirm_label; min_w = 88.0f0, height = 32.0f0, bg = th.accent)
+    ok_clicked = ui_button!(ui, ok_id, confirm_label; min_w = 88.0f0, height = _control_height(ui, 32f0), bg = th.accent)
     end_container!(ui)
     # Click arms below are mutation-equivalent: first-frame clears zero child rects and
     # focus before hit-testing, so a click cannot land until a later frame.

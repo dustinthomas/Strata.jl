@@ -191,3 +191,25 @@ using Strata
         @test dock_pane_rect(ds2, p3) == dock_pane_rect(ds1, p3)
     end
 end
+
+@testset "Dock tab density preserves the app's tab height" begin
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    ds = DockSpace()
+    pane = widget_id("density_pane")
+    dock_add_pane!(ds, pane, "Details")
+    list = DrawList(512)
+    for (d, custom, expected) in ((DENSITY_TOUCH, 28f0, 48f0),
+                                  (DENSITY_COMPACT, 28f0, 22f0),
+                                  (DENSITY_STANDARD, 28f0, 28f0),
+                                  (DENSITY_TOUCH, 34f0, 34f0))
+        reset!(list)
+        ds.tab_bar_h = custom
+        set_density!(ui, d)
+        begin_frame!(ui, Rect(0f0, 0f0, 480f0, 320f0), 0.016f0)
+        begin_dock_space!(ui, widget_id("density_dock"), ds)
+        @test dock_pane_rect(ds, pane).y - ds.bounds.y == expected + 1f0
+        end_dock_space!(ui)
+        end_frame!(ui, list)
+        @test ds.tab_bar_h == custom
+    end
+end

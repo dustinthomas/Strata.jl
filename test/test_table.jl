@@ -29,6 +29,18 @@
         end_frame!(u, l)
     end
 
+    for density in (DENSITY_COMPACT, DENSITY_COMFORTABLE, DENSITY_TOUCH, DENSITY_STANDARD)
+        set_density!(ui, density)
+        run_table_frame(ui, list, tid, st, cols, total_rows, row_pool, vp)
+        run_table_frame(ui, list, tid, st, cols, total_rows, row_pool, vp)
+        rows = [ui.layout.nodes[i].rect for i in 2:Int(ui.layout.count)
+                if ui.layout.nodes[i].kind == Strata.NODE_ZSTACK]
+        @test length(rows) >= 2
+        @test rows[1].h == density_metrics(ui).row_h
+        @test rows[2].y - rows[1].y == rows[1].h
+        @test (@allocated run_table_frame(ui, list, tid, st, cols, total_rows, row_pool, vp)) == 0
+    end
+
     run_table_frame(ui, list, tid, st, cols, total_rows, row_pool, vp)
     run_table_frame(ui, list, tid, st, cols, total_rows, row_pool, vp)
     @test ui.layout.count < Int32(200) # 10,000 rows virtualized
