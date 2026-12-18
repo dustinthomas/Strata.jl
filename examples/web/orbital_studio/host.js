@@ -21,15 +21,22 @@ async function boot() {
   ex.reserve(bytes.length);
   new Uint8Array(ex.memory.buffer).set(bytes);
   const app = ex.start(bytes.length);
-  const size = ex.atlas_pixels(app);
-  const atlas = new Uint8Array(ex.memory.buffer, 0, size).slice();
+  const atlasSize = ex.atlas_pixels(app);
+  const atlas = new Uint8Array(ex.memory.buffer, 0, atlasSize).slice();
   const session = createSession(gl, {...shaders, atlas, validated:true});
   let x = -1, y = -1, down = 0, previous = 0;
   const actions = [];
+  const size = {cssW:1680, cssH:1020};
+  installDpr({cv:canvas, size, ex, st:app, invalidate() {
+    x = y = -1;
+    down = 0;
+    actions.length = 0;
+  }});
   function point(e) {
     const rect = canvas.getBoundingClientRect();
-    x = (e.clientX - rect.left) * canvas.width / rect.width;
-    y = (e.clientY - rect.top) * canvas.height / rect.height;
+    // Match the minimum layout size in web_resize, independent of framebuffer density.
+    [x, y] = bitmapPoint(e.clientX, e.clientY, rect,
+                         Math.max(1680, size.cssW), Math.max(1020, size.cssH));
   }
   canvas.onpointermove = e => { if (e.isPrimary) point(e); };
   canvas.onpointerdown = e => {

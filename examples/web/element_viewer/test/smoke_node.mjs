@@ -1,4 +1,5 @@
 // Smoke test for element_viewer.wasm in Node.
+import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 
@@ -22,7 +23,7 @@ const { instance } = await WebAssembly.instantiate(wasmBuf, {
 });
 
 const ex = instance.exports;
-const W = 1440, H = 900;
+const W = 1440, H = 960;
 ex.web_reserve(Math.max(atlasBuf.byteLength, W * H * 4 + 4 + 24 * 16));
 new Uint8Array(ex.memory.buffer).set(new Uint8Array(atlasBuf), 0);
 
@@ -48,5 +49,19 @@ console.log({ cmds, npx, sampledColors: colors.size, t0, t1, paused });
 if (cmds < 1000 || colors.size < 20 || !(t1 > t0) || paused !== 1) {
   console.error('NODE_SMOKE_FAILED');
   process.exit(1);
+}
+// Browser zoom can change logical dimensions while keeping the same bitmap.
+assert.equal(ex.ev_set_draw(st, 2), 2);
+ex.ev_set_idle(st, 2);
+ex.ev_frame(st, 0);
+ex.ev_frame(st, 0);
+assert.equal(ex.ev_changed(st), 0);
+for (const scale of [1.25, 1.5, 1.6, 2, 1]) {
+  const w = W / scale, h = H / scale;
+  assert.equal(ex.ev_resize(st, w, h, scale), (W << 16) | H);
+  ex.ev_frame(st, 0);
+  assert.equal(ex.ev_changed(st), 1, 'layout must refresh at ' + scale);
+  ex.ev_frame(st, 0);
+  assert.equal(ex.ev_changed(st), 0);
 }
 console.log('NODE_SMOKE_OK');

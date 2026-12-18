@@ -6,7 +6,7 @@
 <link rel="icon" href="data:,">
 <style>
   body { margin:0; background:#060b13; color:#dceafb; display:grid; place-items:center; height:100dvh; font:16px system-ui }
-  canvas { display:block; width:min(100vw, 164.70588dvh); height:auto; touch-action:manipulation }
+  canvas { display:block; width:min(100vw, 164.70588dvh); aspect-ratio:28/17; height:auto; touch-action:manipulation }
   canvas:focus-visible { outline:2px solid #67e8f9; outline-offset:-2px }
   #status { position:absolute; padding:1em; text-align:center }
 </style>
@@ -1087,6 +1087,121 @@ export function executeSgcb(gl, bytes, assets) {
   return drawSession(session, bytes, { readback: true });
 }
 
+// DPR and resize for the web host. make_site.sh inlines this ahead of host.js.
+// The canvas CSS box is the logical page. The bitmap is that box times DPR.
+// Pointers are bitmap pixels. Julia divides them back to logical units.
+
+export function readDpr(value) {
+  const d = Number(value);
+  if (!Number.isFinite(d) || d <= 0) return 0;
+  return d;
+}
+
+// The lower non-negative sample wins. A missing sample does not count.
+export function betterFrameMs(samples) {
+  let best = null;
+  for (const n of samples) {
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) continue;
+    if (best === null || n < best) best = n;
+  }
+  return best;
+}
+
+export function unpackPhys(packed) {
+  const p = packed | 0;
+  if (p <= 0) return null;
+  return { w: (p >>> 16) & 0xffff, h: p & 0xffff };
+}
+
+export function bitmapPoint(clientX, clientY, rect, bitmapW, bitmapH) {
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return [0, 0];
+  if (!(bitmapW > 0) || !(bitmapH > 0)) return [0, 0];
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [0, 0];
+  return [x * (bitmapW / rect.width), y * (bitmapH / rect.height)];
+}
+
+export function installDpr(host) {
+  const size = host.size;
+  let applying = false;
+  let queued = false;
+  function measure() {
+    const r = host.cv.getBoundingClientRect();
+    let cssW = Math.round(r.width);
+    let cssH = Math.round(r.height);
+    if (!(cssW > 0) || !(cssH > 0)) {
+      cssW = size.cssW;
+      cssH = size.cssH;
+    }
+    return { cssW, cssH, dpr: readDpr(window.devicePixelRatio) };
+  }
+  function apply(kick) {
+    if (applying) return;
+    if (host.painting && host.painting()) {
+      if (!queued) {
+        queued = true;
+        requestAnimationFrame(() => { queued = false; apply(true); });
+      }
+      return;
+    }
+    const fn = host.ex && host.ex.web_resize;
+    if (typeof fn !== 'function') return;
+    const m = measure();
+    if (!(m.dpr > 0) || !(m.cssW > 0) || !(m.cssH > 0)) return;
+    applying = true;
+    try {
+      const phys = unpackPhys(fn(host.st, m.cssW | 0, m.cssH | 0, m.dpr) | 0);
+      if (!phys) return;
+      const changed = phys.w !== size.physW || phys.h !== size.physH ||
+        m.cssW !== size.cssW || m.cssH !== size.cssH || m.dpr !== size.dpr;
+      size.cssW = m.cssW;
+      size.cssH = m.cssH;
+      size.dpr = m.dpr;
+      size.physW = phys.w;
+      size.physH = phys.h;
+      const cv = host.cv;
+      if (cv.width !== phys.w) cv.width = phys.w;
+      if (cv.height !== phys.h) cv.height = phys.h;
+      const glcv = host.glcv;
+      if (glcv) {
+        if (glcv.width !== phys.w) glcv.width = phys.w;
+        if (glcv.height !== phys.h) glcv.height = phys.h;
+      }
+      if (!changed) return;
+      if (host.invalidate) host.invalidate();
+      if (kick && host.noteResize) host.noteResize();
+      if (kick && host.kick) host.kick(true);
+    } finally {
+      applying = false;
+    }
+  }
+  function armResolution() {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)');
+    const on = () => {
+      q.removeEventListener('change', on);
+      apply(true);
+      armResolution();
+    };
+    q.addEventListener('change', on);
+  }
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => apply(true));
+    ro.observe(host.cv);
+  } else {
+    window.addEventListener('resize', () => apply(true));
+  }
+  // Chrome does not fire a resolution media query for every devicePixelRatio
+  // change. This check stays off the frame and ignores a stable ratio.
+  setInterval(() => {
+    const dpr = readDpr(window.devicePixelRatio);
+    if (dpr > 0 && dpr !== size.dpr) apply(true);
+  }, 50);
+  armResolution();
+  apply(false);
+}
+
 const shaders = {"vert":"#version 300 es\nprecision highp float;\nprecision highp int;\nlayout (location = 0) in vec2 aPos;\nlayout (location = 1) in vec2 aUV;\nlayout (location = 2) in vec4 aColor;\nlayout (location = 3) in float aMode;\n\nuniform vec2 uViewport;\n\nout vec2 vUV;\nout vec2 vPos;\nout vec4 vColor;\nflat out float vMode;\n\nvoid main() {\n    vec2 ndc = vec2((aPos.x / uViewport.x) * 2.0 - 1.0,\n                    1.0 - (aPos.y / uViewport.y) * 2.0);\n    gl_Position = vec4(ndc, 0.0, 1.0);\n    vUV = aUV;\n    vPos = aPos;\n    vColor = aColor.bgra;\n    vMode = aMode;\n}\n","frag":"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nin vec2 vUV;\nin vec2 vPos;\nin vec4 vColor;\nflat in float vMode;\n\nuniform sampler2D uAtlas;\nuniform sampler2D uImage;\nuniform sampler2D uSdfParams;\nuniform sampler2D uBackdrop;\nuniform int uBackdropReady;\nuniform int uRClipParam;\nout vec4 FragColor;\n\nuint pcgHash(uint v) {\n    uint state = v * 747796405u + 2891336453u;\n    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;\n    return (word >> 22u) ^ word;\n}\n\nfloat glassDither(uvec2 p) {\n    uint h = pcgHash(p.x + pcgHash(p.y));\n    return ((float(h >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5) * (1.0 / 255.0);\n}\n\nfloat erfcApprox(float x) {\n    float t = min(abs(x), 64.0);\n    float p = 1.0 + t * (0.278393 + t * (0.230389 + t * (0.000972 + t * 0.078108)));\n    float p2 = p * p;\n    float inv_p4 = 1.0 / (p2 * p2);\n    return x >= 0.0 ? inv_p4 : (2.0 - inv_p4);\n}\n\nvoid main() {\n    vec4 outColor;\n    if (vMode > 4103.5) {\n        int pidx = clamp(int(floor(vMode - 4104.0 + 0.5)), 0, 4095);\n        int tx = (pidx & 63) * 3;\n        int ty = pidx >> 6;\n        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);\n        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);\n        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);\n\n        vec2 bc = p0.xy;\n        vec2 bh = p0.zw;\n        float br = p1.x;\n        vec2 bq = abs(vPos - bc) - bh + br;\n        float bd = length(max(bq, vec2(0.0))) + min(max(bq.x, bq.y), 0.0) - br;\n        float bw = max(0.5 * fwidth(bd), 1e-4);\n        float bcov = 1.0 - smoothstep(-bw, bw, bd);\n\n        if (uBackdropReady == 0) {\n            outColor = vec4(vColor.rgb, p2.x * bcov);\n        } else {\n            vec2 bsize = max(vec2(textureSize(uBackdrop, 0)), vec2(1.0));\n            vec2 buv = clamp(gl_FragCoord.xy / bsize, vec2(0.0), vec2(1.0));\n            vec3 col = texture(uBackdrop, buv).rgb;\n            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));\n            col = mix(vec3(luma), col, p1.y);\n            col = mix(col, vColor.rgb, vColor.a);\n            if (p1.z > 0.0) {\n                uvec2 gpx = uvec2(floor(max(gl_FragCoord.xy, vec2(0.0))));\n                uint gh = pcgHash(gpx.x + pcgHash(gpx.y));\n                float gnoise = (float(gh >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5;\n                col += gnoise * p1.z;\n            }\n            outColor = vec4(clamp(col, 0.0, 1.0), bcov);\n        }\n    } else if (vMode > 7.5) {\n        int pidx = clamp(int(floor(vMode - 8.0 + 0.5)), 0, 4095);\n        int tx = (pidx & 63) * 3;\n        int ty = pidx >> 6;\n        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);\n        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);\n        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);\n\n        vec2 caster_c = p0.xy;\n        vec2 caster_h = p0.zw;\n        float r = p1.x;\n        float sigma = max(p1.y, 1e-3);\n        float spread = p1.z;\n        int flags = int(floor(p1.w + 0.5));\n        vec2 offset = p2.xy;\n\n        vec2 sh_c = caster_c + offset;\n        vec2 sh_h = caster_h + vec2(spread);\n        float rs = clamp(r + spread, 0.0, max(min(sh_h.x, sh_h.y), 0.0));\n        vec2 q = abs(vPos - sh_c) - sh_h + rs;\n        float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rs;\n        float coverage = 0.5 * erfcApprox(d / (sigma * 1.41421356));\n\n        float knock = 1.0;\n        if ((flags & 1) != 0) {\n            vec2 q_c = abs(vPos - caster_c) - caster_h + r;\n            float d_caster = length(max(q_c, vec2(0.0))) + min(max(q_c.x, q_c.y), 0.0) - r;\n            float cov_caster = clamp(0.5 - d_caster, 0.0, 1.0);\n            knock = 1.0 - cov_caster;\n        }\n\n        float base_alpha = vColor.a * coverage * knock;\n        if (base_alpha <= 0.0) {\n            outColor = vec4(0.0);\n        } else {\n            uvec2 px = uvec2(floor(max(vPos, vec2(0.0))));\n            float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);\n            outColor = vec4(vColor.rgb, alpha);\n        }\n    } else if (vMode > 1.5) {\n        outColor = texture(uImage, vUV) * vColor;\n    } else if (vMode > 0.5) {\n        float d = texture(uAtlas, vUV).r;\n        // Half the screen-space derivative gives a ~1 px AA ramp around the\n        // 0.5 iso-line (full fwidth was ~2 px wide and read as blur).\n        float w = max(0.5 * fwidth(d), 0.01);\n        float alpha = smoothstep(0.5 - w, 0.5 + w, d);\n        outColor = vec4(vColor.rgb, vColor.a * alpha);\n    } else {\n        outColor = vColor;\n    }\n\n    if (uRClipParam >= 0) {\n        int ridx = clamp(uRClipParam, 0, 4095);\n        int rtx = (ridx & 63) * 3;\n        int rty = ridx >> 6;\n        vec4 rp0 = texelFetch(uSdfParams, ivec2(rtx, rty), 0);\n        vec4 rp1 = texelFetch(uSdfParams, ivec2(rtx + 1, rty), 0);\n        vec2 rc = rp0.xy;\n        vec2 rh = rp0.zw;\n        float rr = rp1.x;\n        vec2 rq = abs(vPos - rc) - rh + rr;\n        float rd = length(max(rq, vec2(0.0))) + min(max(rq.x, rq.y), 0.0) - rr;\n        float rw = max(0.5 * fwidth(rd), 1e-4);\n        float rcov = 1.0 - smoothstep(-rw, rw, rd);\n        outColor.a *= rcov;\n    }\n    if (outColor.a <= 0.0) {\n        discard;\n    }\n    FragColor = outColor;\n}\n","kawaseVert":"#version 300 es\nprecision highp float;\nprecision highp int;\nout vec2 vUV;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0,\n                    (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n    vUV = pos * 0.5 + 0.5;\n}\n","kawaseFrag":"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nin vec2 vUV;\nuniform sampler2D uSrc;\nuniform vec2 uHalfPixel;\nuniform float uOffset;\nuniform int uPassDir;\nout vec4 FragColor;\n\nvoid main() {\n    vec2 uv = vUV;\n    vec2 hp = uHalfPixel * uOffset;\n    vec4 sum;\n    if (uPassDir == 0) {\n        sum  = texture(uSrc, uv) * 4.0;\n        sum += texture(uSrc, uv - hp);\n        sum += texture(uSrc, uv + hp);\n        sum += texture(uSrc, uv + vec2(hp.x, -hp.y));\n        sum += texture(uSrc, uv - vec2(hp.x, -hp.y));\n        sum *= (1.0 / 8.0);\n    } else {\n        sum  = texture(uSrc, uv + vec2(-hp.x * 2.0, 0.0));\n        sum += texture(uSrc, uv + vec2(-hp.x, hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(0.0, hp.y * 2.0));\n        sum += texture(uSrc, uv + vec2(hp.x, hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(hp.x * 2.0, 0.0));\n        sum += texture(uSrc, uv + vec2(hp.x, -hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(0.0, -hp.y * 2.0));\n        sum += texture(uSrc, uv + vec2(-hp.x, -hp.y)) * 2.0;\n        sum *= (1.0 / 12.0);\n    }\n    FragColor = vec4(sum.rgb, 1.0);\n}\n"};
 const embedded = null;
 const canvas = document.querySelector('canvas');
@@ -1112,15 +1227,22 @@ async function boot() {
   ex.reserve(bytes.length);
   new Uint8Array(ex.memory.buffer).set(bytes);
   const app = ex.start(bytes.length);
-  const size = ex.atlas_pixels(app);
-  const atlas = new Uint8Array(ex.memory.buffer, 0, size).slice();
+  const atlasSize = ex.atlas_pixels(app);
+  const atlas = new Uint8Array(ex.memory.buffer, 0, atlasSize).slice();
   const session = createSession(gl, {...shaders, atlas, validated:true});
   let x = -1, y = -1, down = 0, previous = 0;
   const actions = [];
+  const size = {cssW:1680, cssH:1020};
+  installDpr({cv:canvas, size, ex, st:app, invalidate() {
+    x = y = -1;
+    down = 0;
+    actions.length = 0;
+  }});
   function point(e) {
     const rect = canvas.getBoundingClientRect();
-    x = (e.clientX - rect.left) * canvas.width / rect.width;
-    y = (e.clientY - rect.top) * canvas.height / rect.height;
+    // Match the minimum layout size in web_resize, independent of framebuffer density.
+    [x, y] = bitmapPoint(e.clientX, e.clientY, rect,
+                         Math.max(1680, size.cssW), Math.max(1020, size.cssH));
   }
   canvas.onpointermove = e => { if (e.isPrimary) point(e); };
   canvas.onpointerdown = e => {

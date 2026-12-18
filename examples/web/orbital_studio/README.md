@@ -1,6 +1,6 @@
 # Orbital Studio for WebGL 2
 
-The desktop example, browser app and gallery recorder share [the same four Julia views](../../orbital_studio). The [desktop entry point](../../orbital_studio.jl) uses SDL. The browser host maps pointer positions into a 1680 × 1020 canvas and sends them to the Julia code compiled with WasmTarget. Rendering uses Strata’s WebGL 2 executor and the precomputed font atlas from the Element Viewer build tools.
+The desktop example, browser app and gallery recorder share [the same four Julia views](../../orbital_studio). The [desktop entry point](../../orbital_studio.jl) uses SDL. The browser host shares Element Viewer’s resize and pixel density handling. Layout and pointer coordinates use CSS pixels on large displays. Smaller embeds fit the 1680 × 1020 composition into the available space. WebGL draws directly at the displayed size times the browser pixel ratio, capped at 4× and 8192 pixels per edge. Rendering uses Strata’s WebGL 2 executor and the precomputed font atlas from the Element Viewer build tools.
 
 ## Rebuild
 
