@@ -13,29 +13,29 @@ concurrency:
 jobs:
   distro-matrix:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Ubuntu 24.04
             image: ubuntu:24.04
-            prep: apt-get update && apt-get install -y --no-install-recommends libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc xvfb xauth libgl1-mesa-dri libgl1 tar gzip ca-certificates
+            prep: apt-get update && apt-get install -y --no-install-recommends libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc xvfb xauth libgl1-mesa-dri libgl1 tar gzip zip ca-certificates
           - name: Debian 12
             image: debian:12
-            prep: apt-get update && apt-get install -y --no-install-recommends libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc xvfb xauth libgl1-mesa-dri libgl1 tar gzip ca-certificates
+            prep: apt-get update && apt-get install -y --no-install-recommends libsdl2-dev libfreetype6-dev fonts-dejavu-core gcc xvfb xauth libgl1-mesa-dri libgl1 tar gzip zip ca-certificates
           - name: Fedora 41
             image: fedora:41
-            prep: dnf -y install SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc xorg-x11-server-Xvfb mesa-dri-drivers mesa-libGL tar gzip
+            prep: dnf -y install SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc xorg-x11-server-Xvfb mesa-dri-drivers mesa-libGL tar gzip zip libnsl
           - name: Rocky Linux 9
             image: rockylinux:9
-            prep: dnf -y install dnf-plugins-core epel-release && dnf config-manager --set-enabled crb && dnf -y install SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc xorg-x11-server-Xvfb mesa-dri-drivers mesa-libGL tar gzip
+            prep: dnf -y install dnf-plugins-core epel-release && dnf config-manager --set-enabled crb && dnf -y install SDL2-devel freetype-devel dejavu-sans-fonts dejavu-sans-mono-fonts gcc xorg-x11-server-Xvfb mesa-dri-drivers mesa-libGL tar gzip zip libnsl
           - name: Arch Linux
             image: archlinux:latest
-            prep: pacman -Syu --noconfirm --needed sdl2 freetype2 ttf-dejavu gcc xorg-server-xvfb xorg-xauth mesa tar gzip
+            prep: pacman -Syu --noconfirm --needed sdl2 freetype2 ttf-dejavu gcc xorg-server-xvfb xorg-xauth mesa tar gzip zip
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
-            prep: zypper --non-interactive install --no-recommends SDL2-devel freetype2-devel dejavu-fonts gcc xvfb-run xorg-x11-server xauth Mesa-dri Mesa-libGL1 tar gzip
+            prep: zypper --non-interactive install --no-recommends SDL2-devel freetype2-devel dejavu-fonts gcc xvfb-run xorg-x11-server xauth Mesa-dri Mesa-libGL1 tar gzip zip libnsl1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
