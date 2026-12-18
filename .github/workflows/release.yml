@@ -85,6 +85,9 @@ jobs:
           version: '1.12'
 
       - name: Package standalone --trim=safe bundles
+        env:
+          # juliac otherwise embeds the runner's CPU features in the executable.
+          JULIA_CPU_TARGET: generic
         run: |
           ./run.sh package demo --rebuild
           ./run.sh package gallery --rebuild
