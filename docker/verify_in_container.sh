@@ -63,7 +63,7 @@ echo "[Stage 4] Building & smoke-testing --trim=safe binaries + live DevClient a
 ./run.sh shm-lab-trim
 
 julia --startup-file=no --project=. -e '
-using Strata, Test
+using Strata, Strata.Dev, Test
 let
     out_io = Pipe()
     cmd = pipeline(`./build/strata_hmi --headless --backend=cpu --dev-port=auto --frames=250`; stdout = out_io)
