@@ -1426,3 +1426,48 @@ end
         assert_zero_dynamic_dispatch(Strata._tracked_run!, (DrawList, SDFFontAtlas, String, Float32, UInt8, Float32, Float32, Float32, ColorRGBA, Float32))
     end
 end
+
+@testset "Cap-centered label baselines" begin
+    bitmap = empty_sdf_atlas()
+    for (px, scale) in ((2f0,1f0), (11f0,1f0), (12f0,2f0), (20f0,3f0))
+        baseline = text_baseline_at_center(bitmap, 31.25f0, px)
+        @test text_top_at_baseline(bitmap, baseline, px) == 31.25f0 - 3.5f0 * scale
+    end
+    atlas = Strata._load_app_atlas(AppConfig())
+    list = DrawList(32)
+    color = rgba(255,255,255)
+    if atlas.loaded
+        for (mono,bold) in ((false,false),(true,false),(false,true)), px in (16f0,20f0,24f0)
+            baseline = text_baseline_at_center(atlas, 31.25f0, px; mono, bold)
+            top = text_top_at_baseline(atlas, baseline, px)
+            reset!(list)
+            draw_sdf_text!(list, atlas, 8f0, top, "H", px, color; mono, bold)
+            cmd = list.commands[1]
+            @test cmd.p1 ≈ baseline
+            slot = Strata._resolve_font_slot(atlas, mono, bold)
+            h = glyph_metric(atlas, UInt8('H'), slot)
+            @test h.valid
+            y0 = cmd.p1 - h.bearing_y * px / atlas.base_px
+            y1 = y0 + h.ph * px / atlas.base_px
+            @test (y0+y1)/2 ≈ 31.25f0
+            for label in ("8", "19.9", "kg")
+                reset!(list)
+                y = text_top_at_baseline(atlas, baseline, 13f0)
+                draw_sdf_text!(list, atlas, 0f0, y, label, 13f0, color)
+                @test list.commands[1].p1 ≈ baseline
+            end
+            @test (@allocated text_baseline_at_center(atlas, 31.25f0, px; mono, bold)) == 0
+        end
+        idx = Int('H') - Int(' ') + 1
+        saved = atlas.metrics[idx]
+        try
+            atlas.metrics[idx] = Strata._empty_metric()
+            @test text_baseline_at_center(atlas, 0f0, atlas.base_px) == atlas.ascent / 2
+        finally
+            atlas.metrics[idx] = saved
+        end
+    end
+    if @isdefined(assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(text_baseline_at_center, (SDFFontAtlas, Float32, Float32))
+    end
+end

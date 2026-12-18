@@ -344,6 +344,29 @@ end
 end
 
 """
+    text_baseline_at_center(atlas, center_y, size_px; mono=false, bold=false)
+
+Return a baseline that centers the capital height of the selected face on
+`center_y`. The reference glyph is always H, so changing a value or adding
+descenders does not move the label. Coordinates stay fractional. Round the
+result once for a static row if desired, then use [`text_top_at_baseline`](@ref)
+for every run on that row.
+
+Use half the atlas ascent when H is unavailable. The bitmap fallback centers
+its seven pixel rows at the same integer scale used for drawing.
+"""
+@inline function text_baseline_at_center(atlas::SDFFontAtlas, center_y::Float32, size_px::Float32;
+                                         mono::Bool = false, bold::Bool = false)::Float32
+    if !atlas.loaded
+        return center_y + 3.5f0 * max(floor(size_px / 8f0 + 0.5f0), 1f0)
+    end
+    glyph = glyph_metric(atlas, UInt8('H'), _resolve_font_slot(atlas, mono, bold))
+    # Symmetric SDF padding cancels when measuring the midpoint.
+    offset = glyph.valid && glyph.ph > 0 ? glyph.bearing_y - 0.5f0 * glyph.ph : 0.5f0 * atlas.ascent
+    return center_y + offset * (size_px / atlas.base_px)
+end
+
+"""
     text_top_at_baseline(atlas, baseline, size_px)
 
 Return the top coordinate for [`draw_sdf_text!`](@ref) that aligns the run
