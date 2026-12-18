@@ -18,6 +18,8 @@ Open the PNGs in `build/fields-2`. The membrane has three horizontal and two ver
 
 After 20 warmup frames the script prints the grid size, method, median and p95 milliseconds for 60 frames synchronized with GL completion. The methods compare CPU coloring plus image upload, GPU coloring of resident values, a fresh grid upload plus GPU coloring, and reuse of a finished image. All include drawing the UI. The generated values are finite and normalized to ±1. The same grid is deliberately uploaded on every streamed frame to isolate transfer cost.
 
+See [Planet rims, route glow and occlusion](RIM.md) for a comparison of cached textures, layered strokes, CPU compositing and a fragment pass.
+
 ## Adapter boundaries
 
 This example uses private GLBackend functions. Keep the backend current on the calling thread. Close each pass before destroying that backend. The adapter owns the program, framebuffer, vertex array and optional scalar input. Strata owns the destination texture. Each draw finds the image by object identity in the current list because slot order can change. A scalar grid uses Julia's first index as the horizontal axis. Row one appears at the top.

@@ -2183,6 +2183,73 @@ function _emit_icon_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lb
     return nothing
 end
 
+# Spinbox-local flag bits. Keep the LayoutNode representation unchanged.
+const SPIN_HORIZONTAL = UInt8(0x40)
+const SPIN_AT_MIN = UInt8(0x04)
+const SPIN_AT_MAX = UInt8(0x08)
+
+@inline _spinbox_side_width(r::Rect) = min(r.h, r.w * 0.25f0)
+
+function _emit_spinbox_side!(list::DrawList, n::LayoutNode, theme::Theme, side::Float32)
+    r = n.rect
+    w = _spinbox_side_width(r)
+    plus = side > 0f0
+    x = plus ? r.x + r.w - w : r.x
+    dis = _node_disabled(n) || (n.flags & (plus ? SPIN_AT_MAX : SPIN_AT_MIN)) != 0
+    hot = !dis && n.value == side
+    down = hot && (n.flags & NODE_FLAG_PRESSED) != 0
+    bg = down ? theme.accent_active : hot ? theme.accent_hover : theme.surface_alt
+    ink = down || hot ? theme.surface : theme.text
+    draw!(list, RoundedRect(x + 1f0, r.y + 1f0, w - 2f0, r.h - 2f0, n.radius), Fill(_dim_disabled(bg, dis)))
+    cx, cy = x + 0.5f0 * w, r.y + 0.5f0 * r.h
+    arm = w * 0.18f0
+    stroke = Stroke(_dim_disabled(ink, dis), max(1f0, w * 0.065f0))
+    draw!(list, Line(cx - arm, cy, cx + arm, cy), stroke)
+    plus && draw!(list, Line(cx, cy - arm, cx, cy + arm), stroke)
+    return nothing
+end
+
+function _emit_spinbox_value!(list::DrawList, n::LayoutNode, buf::LayoutBuffer,
+                              atlas::SDFFontAtlas, theme::Theme, foc::Bool)
+    r = n.rect
+    w = _spinbox_side_width(r)
+    left, right = r.x + w + 4f0, r.x + r.w - w - 4f0
+    right > left || return nothing
+    dis = _node_disabled(n)
+    1 <= n.tb_idx <= buf.tb_count || return nothing
+    tb = @inbounds buf.text_buffers[n.tb_idx]
+    sz = n.font_size
+    tw = measure_bytes_width(atlas, tb.bytes, tb.len, sz; mono = true)
+    units = _node_str(buf, n.text_idx)
+    uw = max(1.35f0 * sz, measure_text_width(atlas, units, sz))
+    # Drop units before hiding significant digits. Keep a shared column for short units.
+    show_units = !isempty(units) && uw + max(tw, 2f0 * sz) + 6f0 <= right - left
+    if !foc && tw + 1f0 > right - left && tw > 0f0
+        sz = max(1f0, sz * (right - left - 1f0) / tw)
+        tw = measure_bytes_width(atlas, tb.bytes, tb.len, sz; mono = true)
+    end
+    baseline = text_baseline_at_center(atlas, r.y + r.h * 0.5f0, sz; mono = true)
+    ty = text_top_at_baseline(atlas, baseline, sz)
+    if show_units
+        draw_sdf_text!(list, atlas, right - uw, ty, units, sz, _dim_disabled(theme.text_muted, dis))
+        right -= uw + 4f0
+    end
+    cw = measure_bytes_width(atlas, tb.bytes, tb.cursor, sz; mono = true)
+    x = right - tw - 1f0
+    if tw + 1f0 <= right - left
+        !show_units && (x = (left + right - tw) * 0.5f0)
+    elseif foc
+        x = max(x, left - cw + 1f0)
+    end
+    _push_clip!(list, buf, Rect(left, r.y + 2f0, right - left, r.h - 4f0))
+    draw_sdf_bytes!(list, atlas, x, ty, tb.bytes, tb.len, sz, _dim_disabled(n.color_text, dis); mono = true)
+    if foc && mod(tb.blink_t, 1f0) < 0.55f0
+        draw!(list, Line(x + cw, r.y + 5f0, x + cw, r.y + r.h - 5f0), Stroke(theme.accent_hover, 1.5f0))
+    end
+    _pop_clip!(list, buf)
+    return nothing
+end
+
 function _emit_spinbox!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
     r = n.rect
     (r.w <= 4.0f0 || r.h <= 4.0f0) && return nothing
@@ -2194,6 +2261,13 @@ function _emit_spinbox!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas:
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(n.color_bg, dis)))
     bcol = draft ? theme.warning : (foc ? theme.border_focus : (hov ? theme.accent : n.color_border))
     draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), (foc || draft) ? 2.0f0 : 1.0f0))
+
+    if (n.flags & SPIN_HORIZONTAL) != 0
+        r.w > 8f0 || return nothing
+        _emit_spinbox_side!(list, n, theme, -1f0)
+        _emit_spinbox_side!(list, n, theme, 1f0)
+        return _emit_spinbox_value!(list, n, buf, atlas, theme, foc)
+    end
 
     bx = r.x + r.w - step_w
     mid_y = r.y + r.h * 0.5f0
