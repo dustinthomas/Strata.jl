@@ -339,10 +339,25 @@ function save_theme_ini(path::String, th::Theme)::Bool
     return settings_save(st, path)
 end
 
+@inline function _density_name(d::UIDensity)::String
+    d == DENSITY_COMPACT && return "compact"
+    d == DENSITY_COMFORTABLE && return "comfortable"
+    d == DENSITY_TOUCH && return "touch"
+    return "standard"
+end
+
+@inline function _read_density(value::String)::UIDensity
+    value == "compact" && return DENSITY_COMPACT
+    value == "comfortable" && return DENSITY_COMFORTABLE
+    value == "touch" && return DENSITY_TOUCH
+    return DENSITY_STANDARD
+end
+
 function save_theme_ini(path::String, th::Theme, tk::ThemeTokens)::Bool
     st = SettingsStore()
     _populate_theme_ini!(st, th)
     tsec = "theme.tokens"
+    settings_set!(st, tsec, "density", _density_name(tk.density))
     settings_set!(st, tsec, "surface_elevated", _rgba_to_hex(tk.surface_elevated))
     settings_set!(st, tsec, "surface_overlay", _rgba_to_hex(tk.surface_overlay))
     settings_set!(st, tsec, "accent_subtle", _rgba_to_hex(tk.accent_subtle))
@@ -419,7 +434,7 @@ function load_theme_ini_tokens(path::String; base::Theme = dark_theme())::Tuple{
         tfget("anim_speed", fb_tk.anim_speed; min_val = 0.1f0),
         _parse_text_align(settings_get_string(st, tsec, "button_text_align", ""), fb_tk.button_text_align),
         _parse_text_align(settings_get_string(st, tsec, "form_label_align", ""), fb_tk.form_label_align),
-        fb_tk.density,
+        _read_density(settings_get_string(st, tsec, "density", "")),
     )
     return (th, tk)
 end

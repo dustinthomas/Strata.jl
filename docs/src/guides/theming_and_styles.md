@@ -95,3 +95,21 @@ buttons use the body font. Input controls, popup items, tree rows and dock tabs
 use the preset heights. Explicit widget dimensions and the XS, SM and LG button
 sizes keep their own values. When overriding a virtualized table's `row_h`,
 pass the same height to `begin_table!`, `table_row!` and `end_table!`.
+
+### Saving a density preference
+
+`save_theme_ini(path, ui.theme, ui.tokens)` writes `density` under
+`[theme.tokens]`. Valid values are `compact`, `standard`, `comfortable` and
+`touch`. Missing or unrecognized values select Standard. Restore the theme
+before the tokens because `set_theme!` refreshes the other design tokens.
+
+```julia
+theme, tokens = load_theme_ini_tokens(path)
+set_theme!(ui, theme)
+set_tokens!(ui, tokens)
+```
+
+Try the Density menu in `examples/responsive_dashboard.jl`. On narrow
+windows, open Systems to find it. Keyboard zoom changes text size and
+retains the selected preset. The dashboard keeps the choice for the current
+session and leaves your files alone.

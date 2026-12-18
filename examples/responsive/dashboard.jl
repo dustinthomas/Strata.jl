@@ -18,6 +18,8 @@ mutable struct RelayDashboard
     selected::Int
     show_menu::Bool
     show_details::Bool
+    density::UIDensity
+    density_labels::Vector{String}
 end
 
 function RelayDashboard()
@@ -25,7 +27,8 @@ function RelayDashboard()
     traces = [[PlotSeriesView(times, zeros(length(times)), RELAY_COLORS[mod1(i, 4)])]
               for i in eachindex(RELAY_CHANNELS)]
     config = PlotConfig(; show_legend = false, x_ticks_target = Int32(4), y_ticks_target = Int32(3))
-    return RelayDashboard(traces, [PlotState() for _ in traces], config, 0.0, false, 1, 1, false, false)
+    return RelayDashboard(traces, [PlotState() for _ in traces], config, 0.0, false, 1, 1, false, false,
+                          DENSITY_STANDARD, ["Compact", "Standard", "Comfortable", "Touch"])
 end
 
 function step_relay!(app::RelayDashboard, ::InputState, dt::Float32, ::Float32, ::Float32)
@@ -43,7 +46,7 @@ function step_relay!(app::RelayDashboard, ::InputState, dt::Float32, ::Float32, 
 end
 
 function relay_navigation!(ui, app, compact)
-    begin_card!(ui; width = compact ? 0f0 : 184f0, padding = Edges(16f0), gap = 10f0, elevation = ELEV_NONE)
+    begin_card!(ui; width = compact ? 0f0 : 200f0, padding = Edges(16f0), gap = 2f0 + density_metrics(ui).spacing, elevation = ELEV_NONE)
     ui_label!(ui, "SYSTEMS"; size_px = 13f0, mono = true, color = ui.theme.text_muted)
     for i in eachindex(RELAY_GROUPS)
         variant = app.group == i ? VARIANT_PRIMARY : VARIANT_GHOST
@@ -52,6 +55,13 @@ function relay_navigation!(ui, app, compact)
             app.selected = i == 3 ? 5 : 1
             app.show_menu = false
         end
+    end
+    ui_label!(ui, "DENSITY"; size_px = 13f0, mono = true, color = ui.theme.text_muted)
+    selected = Int32(app.density) + Int32(1)
+    next = ui_dropdown!(ui, widget_id("density"), selected, app.density_labels; width = 152f0)
+    if next != selected
+        app.density = UIDensity(next - Int32(1))
+        Strata.ui_request_frame!(ui)
     end
     end_card!(ui)
 end
@@ -79,14 +89,15 @@ end
 function relay_channel!(ui, app, i, plot_height)
     trace = app.traces[i][1]
     name, unit, _, _ = RELAY_CHANNELS[i]
-    begin_card!(ui; id = widget_id(i), padding = Edges(16f0), gap = 10f0, elevation = ELEV_NONE)
+    begin_card!(ui; id = widget_id(i), padding = Edges(16f0), gap = 2f0 + density_metrics(ui).spacing, elevation = ELEV_NONE)
     begin_hstack!(ui; align = ALIGN_CENTER)
     ui_label!(ui, name; bold = true, size_px = 17f0, weight = 1f0)
     ui_label!(ui, unit; mono = true, size_px = 14f0, color = ui.theme.text_muted)
     end_container!(ui)
     ui_metric!(ui, "", Float32(last(trace.ys)); size_px = 26f0, value_color = trace.color)
     ui_plot!(ui, widget_id(i, widget_id("trace")), app.plots[i], app.traces[i], app.config; height = plot_height)
-    if ui_button!(ui, widget_id(i, widget_id("inspect")), "Inspect"; height = 32f0,
+    if ui_button!(ui, widget_id(i, widget_id("inspect")), "Inspect";
+                  height = app.density == DENSITY_STANDARD ? 32f0 : density_metrics(ui).button_h,
                   variant = app.selected == i ? VARIANT_PRIMARY : VARIANT_OUTLINE)
         app.selected = i
         app.show_menu = false
@@ -99,6 +110,7 @@ function build_relay!(list::DrawList, app::RelayDashboard, ui::UIContext,
                       w::Float32, h::Float32, ::AppMetrics)
     reset!(list)
     begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+    set_density!(ui, app.density)
     bp = ui_breakpoint(ui)
     begin_vstack!(ui; padding = Edges(18f0), gap = 16f0)
     begin_hstack!(ui; align = ALIGN_CENTER, gap = 12f0)
