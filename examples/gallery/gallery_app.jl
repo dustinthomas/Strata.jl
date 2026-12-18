@@ -82,6 +82,8 @@ mutable struct GalleryAppState
     knob_freq::Float32
     spin_st::SpinBoxState
     spin_val::Float64
+    playing::Bool
+    playback_rate::Int32
     dd_sel::Int32
     cb_st::ComboBoxState
     cb_sel::Int32
@@ -182,7 +184,7 @@ end"""
     return GalleryAppState(
         Int32(1), 1.0f0, false, Int32(1), Int32(2), Int32(2), true,
         true, true, 0.62f0, 50.0f0, 22.0f0, 78.0f0, 48.0f0, 60.0f0,
-        SpinBoxState(25.0; scientific = false), 25.0,
+        SpinBoxState(25.0; scientific = false), 25.0, false, Int32(1),
         Int32(1), ComboBoxState(), Int32(2), false, false, false,
         DateValue(Int32(2026), Int32(11), Int32(26)),
         ["Strata", "Gallery", "M12 Qt Parity"],
@@ -306,6 +308,47 @@ function _gallery_header!(app::GalleryAppState, ui::UIContext)::Nothing
     return nothing
 end
 
+function _gallery_playback!(app::GalleryAppState, ui::UIContext)
+    fs = ui.theme.font_sm
+    h = max(28f0, fs + 10f0)
+    play_w = 36f0 + measure_text_width(ui.atlas, "Pause", fs)
+    reset_w = 36f0 + measure_text_width(ui.atlas, "Reset", fs)
+    begin_wrap!(ui; gap = 8f0, row_gap = 6f0)
+    begin_button_group!(ui; id = widget_id("gal_transport"), height = h)
+    icon = app.playing ? ICON_PAUSE : ICON_PLAY
+    if ui_icon_button!(ui, widget_id("gal_toggle_play"), icon, app.playing ? "Pause" : "Play";
+                       control_size = SIZE_SM, min_w = play_w, height = h)
+        app.playing = !app.playing
+    end
+    rate = app.playback_rate
+    if ui_button!(ui, widget_id("gal_speed"), rate == 1 ? "1x" : rate == 2 ? "2x" : "4x";
+                  variant = VARIANT_SECONDARY, size = SIZE_SM, min_w = 44f0, height = h)
+        app.playback_rate = rate == 4 ? Int32(1) : rate * Int32(2)
+    end
+    if ui_icon_button!(ui, widget_id("gal_rewind"), ICON_RESET, "Reset";
+                       variant = VARIANT_SECONDARY, control_size = SIZE_SM, min_w = reset_w, height = h)
+        app.spin_val = 0.0
+        app.playing = false
+    end
+    end_button_group!(ui)
+    if app.playing && !ui_is_disabled(ui)
+        app.spin_val = mod(app.spin_val + app.playback_rate, 501.0)
+        ui.animating = true
+    end
+    begin_disabled!(ui, app.playing)
+    app.spin_val, _ = ui_spinbox!(ui, widget_id("gal_spin"), app.spin_st, app.spin_val,
+                                   0.0, 500.0; horizontal = true, units = "frames",
+                                   width = 2f0 * h + 7f0 * fs, height = h)
+    end_disabled!(ui)
+    end_wrap!(ui)
+    begin_disabled!(ui, app.playing)
+    seek = ui_slider!(ui, widget_id("gal_seek"), "Seek", Float32(app.spin_val), 0f0, 500f0;
+                      step = 1f0, is_int = true, height = h + 8f0)
+    seek != Float32(app.spin_val) && (app.spin_val = Float64(seek))
+    end_disabled!(ui)
+    return nothing
+end
+
 function _gallery_tab_controls!(app::GalleryAppState, ui::UIContext)::Nothing
     th = ui.theme
     begin_hstack!(ui; gap = 12.0f0, weight = 1.0f0)
@@ -355,12 +398,11 @@ function _gallery_tab_controls!(app::GalleryAppState, ui::UIContext)::Nothing
     end_container!(ui)
     app.vslider_val = ui_slider!(ui, widget_id("gal_vsld"), "Trim", app.vslider_val, 0.0f0, 100.0f0; height = 120.0f0, is_int = true, step = 10.0f0, ticks = Int32(11), vertical = true)
     end_container!(ui)
-    begin_hstack!(ui; gap = 22.0f0, height = 108.0f0)
+    begin_hstack!(ui; gap = 22.0f0, align = ALIGN_START)
     app.knob_gain = ui_knob!(ui, widget_id("gal_k1"), app.knob_gain, 0.0f0, 100.0f0; label = "Gain", units = "%", size = 64.0f0, color = th.accent)
     app.knob_freq = ui_knob!(ui, widget_id("gal_k2"), app.knob_freq, 10.0f0, 200.0f0; label = "Frequency", units = "Hz", size = 64.0f0, color = th.accent_alt)
     begin_vstack!(ui; gap = 6.0f0, weight = 1.0f0)
-    app.spin_val, _ = ui_spinbox!(ui, widget_id("gal_spin"), app.spin_st, app.spin_val, 0.0, 500.0; step = 1.0, units = "°C")
-    ui_progress!(ui, app.slider_val; height = 16.0f0)
+    _gallery_playback!(app, ui)
     end_container!(ui)
     end_container!(ui)
     end_disabled!(ui)

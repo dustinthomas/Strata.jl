@@ -321,17 +321,55 @@ function _spinbox_handle_keys!(st::SpinBoxState, ui::UIContext, out_val::Float64
     return (out_val, committed)
 end
 
+# The pointer uses the previous resolved rectangle, just like the renderer.
+@inline function _spinbox_side(r::Rect, mp::Vec2, horizontal::Bool, height::Float32)::Float32
+    if horizontal
+        w = _spinbox_side_width(r)
+        return mp.x < r.x + w ? -1f0 : mp.x >= r.x + r.w - w ? 1f0 : 0f0
+    end
+    mp.x < r.x + r.w - clamp(height * 0.78f0, 18f0, 26f0) && return 0f0
+    return mp.y < r.y + r.h * 0.5f0 ? 1f0 : -1f0
+end
+
+@inline function _spinbox_horizontal_flags(v::Float64, lo::Float64, hi::Float64, pressed::Bool)
+    return SPIN_HORIZONTAL | (v <= lo ? SPIN_AT_MIN : 0x00) |
+           (v >= hi ? SPIN_AT_MAX : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00)
+end
+
+function _spinbox_pointer!(ui::UIContext, sid::WidgetID, st::SpinBoxState, side::Float32,
+                           val::Float64, lo::Float64, hi::Float64, step::Float64,
+                           scientific::Bool, horizontal::Bool)::Tuple{Float64, Bool}
+    ui.hot_id = sid
+    if horizontal && ((side < 0f0 && val <= lo) || (side > 0f0 && val >= hi))
+        return (val, false)
+    end
+    ui_set_cursor!(ui, CURSOR_HAND)
+    ui.input.mouse_clicked || return (val, false)
+    ui.active_id = sid
+    ui.focus.focused_id = sid
+    ui.focus.clicked_any_focusable = true
+    if side == 0f0
+        st.editing = true
+        text_buffer_select_all!(st.tb)
+        return (val, false)
+    end
+    v = val + Float64(side) * step * _spinbox_step_mult(ui.input.key_mod)
+    return (_spinbox_commit!(st, v, lo, hi, scientific), true)
+end
+
 """
-    ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64, min_v::Float64, max_v::Float64; step = 1.0, units = "", scientific = false, live = false, width = 180.0f0, height = 28.0f0, weight = 0.0f0) -> Tuple{Float64, Bool}
+    ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64, min_v::Float64, max_v::Float64; step = 1.0, units = "", scientific = false, live = false, horizontal = false, width = 180.0f0, height = 28.0f0, weight = 0.0f0) -> Tuple{Float64, Bool}
 
 Emit a numeric spinbox with `+/-` steppers and keyboard editing (`0 B/frame`).
+Set `horizontal = true` for full-height minus and plus buttons on either side of the editable value.
+The controls dim at the bounds. Up and Down step the focused field.
 `step` is a keyword, not a positional argument. The return is `(value, committed)`.
 When `live = false`, edits commit on Enter/focus-loss (`Escape` cancels); when `live = true`, changes commit immediately.
 """
 function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64,
                      min_v::Float64, max_v::Float64;
                      step::Float64 = 1.0, units::String = "",
-                     scientific::Bool = false, live::Bool = false,
+                     scientific::Bool = false, live::Bool = false, horizontal::Bool = false,
                      width::Float32 = 180.0f0, height::Float32 = 28.0f0,
                      weight::Float32 = 0.0f0)::Tuple{Float64, Bool}
     sid = _scoped_id(ui, id)
@@ -340,12 +378,7 @@ function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     hov = _hit_visible(ui, prev, mp)
 
-    step_w = clamp(height * 0.78f0, 18.0f0, 26.0f0)
-    bx_step = prev.x + prev.w - step_w
-    mid_y = prev.y + prev.h * 0.5f0
-    hov_up = hov && prev.w > 0.0f0 && mp.x >= bx_step && mp.y < mid_y
-    hov_dn = hov && prev.w > 0.0f0 && mp.x >= bx_step && mp.y >= mid_y
-
+    side = hov ? _spinbox_side(prev, mp, horizontal, height) : 0f0
     out_val = clamp(val, min_v, max_v)
     committed = false
     if !st.editing && val != st.last_val
@@ -353,21 +386,7 @@ function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64
     end
 
     if hov
-        ui.hot_id = sid
-        ui_set_cursor!(ui, CURSOR_HAND)
-        if ui.input.mouse_clicked
-            ui.active_id = sid
-            ui.focus.focused_id = sid
-            ui.focus.clicked_any_focusable = true
-            if hov_up || hov_dn
-                dir = hov_up ? 1.0 : -1.0
-                out_val = _spinbox_commit!(st, out_val + dir * step * _spinbox_step_mult(ui.input.key_mod), min_v, max_v, scientific)
-                committed = true
-            else
-                st.editing = true
-                text_buffer_select_all!(st.tb)
-            end
-        end
+        out_val, committed = _spinbox_pointer!(ui, sid, st, side, out_val, min_v, max_v, step, scientific, horizontal)
     end
 
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
@@ -383,8 +402,16 @@ function ui_spinbox!(ui::UIContext, id::WidgetID, st::SpinBoxState, val::Float64
     u_idx = push_str!(ui.layout, units)
     th = ui.theme
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (st.draft_dirty ? NODE_FLAG_DRAFT : 0x00)
+    if horizontal
+        pressed = ui.active_id == sid && ui.input.mouse_down
+        flags |= _spinbox_horizontal_flags(out_val, min_v, max_v, pressed)
+        # Ignore repeated steps into a bound without changing text commit semantics.
+        if ui.input.last_key == KEY_UP || ui.input.last_key == KEY_DOWN || ui.input.wheel_y != 0f0
+            committed &= out_val != val
+        end
+    end
     push_node!(ui.layout, _make_node(
-        NODE_SPINBOX; flags = flags, id = sid, min_w = width, min_h = height,
+        NODE_SPINBOX; flags = flags, value = side, id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = u_idx, tb_idx = tb_idx,
         font_size = th.font_sm, radius = th.radius_sm,
         color_bg = th.surface, color_border = th.border, color_text = th.text

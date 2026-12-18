@@ -625,6 +625,44 @@ end
         app_g = _TestWidgetGallery.GalleryAppState()
         metrics_g = AppMetrics()
         @test length(app_g.tab_labels) == 5
+        @testset "Compact playback group" begin
+            function frame!()
+                _TestWidgetGallery.build_gallery_frame!(list_g, app_g, ui_g, 1280f0, 800f0, metrics_g)
+            end
+            function click!(name)
+                r = widget_rect(ui_g, widget_id(name))
+                @test r.w > 0f0 && r.h > 0f0
+                ui_g.input.mouse_x = r.x + r.w / 2
+                ui_g.input.mouse_y = r.y + r.h / 2
+                ui_g.input.mouse_clicked = true
+                frame!()
+                ui_g.input.mouse_clicked = false
+            end
+            frame!()
+            click!("gal_toggle_play")
+            @test app_g.playing
+            v = app_g.spin_val
+            click!("gal_speed")
+            @test app_g.playback_rate == 2 && app_g.spin_val == v + 2
+            click!("gal_spin")
+            @test !app_g.spin_st.editing
+            app_g.locked = true
+            v = app_g.spin_val
+            click!("gal_rewind")
+            @test app_g.playing && app_g.spin_val == v
+            app_g.locked = false
+            click!("gal_rewind")
+            @test !app_g.playing && app_g.spin_val == 0.0
+            click!("gal_seek")
+            @test 0 < app_g.spin_val < 500
+            ui_g.focus.focused_id = widget_id("gal_toggle_play")
+            ui_g.input.last_key = KEY_SPACE
+            frame!()
+            ui_g.input.last_key = Int32(0)
+            @test app_g.playing
+            click!("gal_toggle_play")
+            @test !app_g.playing
+        end
 
         for ti in Int32(1):Int32(5)
             app_g.active_tab = ti

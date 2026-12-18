@@ -428,3 +428,77 @@ end
         @test isapprox(lbl_gx0, r_lbl.x + 8.0f0 + 16.0f0 + 6.0f0; atol = 2.0f0)
     end
 end
+
+function _quantity_frame!(ui, list, st, value, disabled, units)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, 320f0, 80f0), 0.016f0)
+    begin_vstack!(ui; align = ALIGN_START)
+    begin_disabled!(ui, disabled)
+    result = ui_spinbox!(ui, widget_id("quantity"), st, value, 0.0, 4000.0;
+                         step = 10.0, horizontal = true, units = units, width = 150f0, height = 30f0)
+    end_disabled!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return result
+end
+
+@testset "Horizontal quantity stepping and editing" begin
+    input = InputState()
+    ui = UIContext(empty_sdf_atlas(), input)
+    list = DrawList(1024)
+    st = SpinBoxState(10.0)
+    id = widget_id("quantity")
+    step!(v, disabled = false, units = "kg") = _quantity_frame!(ui, list, st, v, disabled, units)
+    @test step!(10.0) == (10.0, false)
+    r = widget_rect(ui, id)
+    @test r.w == 150f0 && r.h == 30f0
+    input.mouse_x = r.x + 10f0
+    input.mouse_y = r.y + r.h - 2f0
+    @test step!(10.0) == (10.0, false)
+    @test ui.hot_id == id
+    input.mouse_down = input.mouse_clicked = true
+    @test step!(10.0) == (0.0, true)
+    @test step!(0.0) == (0.0, false)
+    input.mouse_x = r.x + r.w - 6f0
+    @test step!(0.0) == (10.0, true)
+    @test ui.focus.focused_id == id
+    @test step!(3995.0) == (4000.0, true)
+    @test step!(4000.0) == (4000.0, false)
+    @test step!(50.0, true) == (50.0, false)
+    @test ui.focus.focus_count == 0
+    input.mouse_y = r.y + 2f0
+    input.key_mod = MOD_SHIFT
+    @test step!(50.0) == (150.0, true)
+    input.key_mod = MOD_NONE
+    input.mouse_clicked = input.mouse_down = false
+    input.last_key = KEY_UP
+    for v in (3980.0, 3990.0)
+        @test step!(v) == (v + 10.0, true)
+    end
+    @test step!(4000.0) == (4000.0, false)
+    input.last_key = KEY_DOWN
+    @test step!(4000.0) == (3990.0, true)
+    @test step!(3990.0, true) == (3990.0, false)
+    input.last_key = Int32(0)
+    input.mouse_clicked = true
+    input.mouse_x = r.x + r.w / 2f0
+    @test step!(100.0) == (100.0, false)
+    @test st.editing
+    input.mouse_clicked = false
+    # A long draft must scroll with the caret without covering either stepper.
+    input_push_text!(input, "1234567890123456")
+    @test step!(100.0) == (100.0, false)
+    reset_frame_input!(input)
+    input.last_key = KEY_HOME
+    @test step!(100.0) == (100.0, false)
+    @test st.tb.cursor == 0
+    input.last_key = KEY_ESCAPE
+    @test step!(100.0) == (100.0, false)
+    @test !st.editing
+    input.last_key = Int32(0)
+    for units in ("", "L", "extremely long units")
+        step!(1234.567, false, units)
+        @test ui.layout.clip_depth == 0
+        @test (@allocated _quantity_frame!(ui, list, st, 1234.567, false, units)) == 0
+    end
+end
