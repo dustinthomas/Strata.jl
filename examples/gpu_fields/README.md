@@ -1,5 +1,7 @@
 # Experimental GPU fields
 
+Start with the [thermal and membrane workbenches](WORKBENCH.md) to compare two solvers using the same view.
+
 See [the concurrent heat solver](HANDOFF.md) for a bounded display handoff.
 
 See [the CPU snapshot example](GRID.md) for grid coordinates and ownership. It runs without a graphics context.

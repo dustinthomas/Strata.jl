@@ -249,3 +249,73 @@ include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "inspection.jl"))
     I.observe!(p, grid)
     @test p.i == p.j == p.count == 1 && isnan(I.history_at(p, 1))
 end
+
+include(joinpath(@__DIR__, "..", "examples", "gpu_fields", "workbench.jl"))
+
+@testset "Thermal and membrane workbenches" begin
+    W = FieldWorkbench
+    thermal = W.ThermalPlate()
+    wave = W.membrane_image()
+    @test thermal.image.source.samples[84, 48] ≈ 369f0
+    W.advance!(thermal)
+    temperatures = thermal.image.source.samples
+    @test 293f0 < temperatures[84, 48] < 369f0
+    @test all(==(373f0), temperatures[1, :])
+    @test all(==(293f0), temperatures[end, :])
+    @test all(t -> 293f0 <= t <= 373f0, temperatures)
+    @test temperatures[2, 64] > 293f0
+    W.restart!(thermal)
+    @test temperatures == thermal.initial
+    for _ in 1:15
+        W.advance!(wave)
+    end
+    @test wave.image.source.samples[86, 64] == 0f0
+    @test isnan(wave.image.source.samples[380, 84])
+    for _ in 1:15
+        W.advance!(wave)
+    end
+    @test wave.image.source.samples[86, 64] == -wave.mode[86, 64]
+    W.restart!(wave)
+    @test isequal(wave.image.source.samples, wave.mode)
+
+    function exercise_controls(app)
+        ui = UIContext(empty_sdf_atlas(), InputState())
+        list = DrawList(4096)
+        metrics = AppMetrics()
+        frame() = FieldWorkbench.explorer_frame!(list, app, ui, 880f0, 702f0, metrics)
+        function press(name)
+            r = widget_rect(ui, widget_id(name))
+            ui.input.mouse_x, ui.input.mouse_y = r.x + r.w/2, r.y + r.h/2
+            ui.input.mouse_clicked = true
+            frame()
+            ui.input.mouse_clicked = false
+        end
+        frame()
+        frame()
+        @test app.probe.count == 1
+        press("field.step")
+        @test app.probe.count == 2
+        press("field.play")
+        @test app.playing
+        frame()
+        @test (@allocated frame()) == 0
+        press("field.step")
+        @test !app.playing
+        press("field.play")
+        press("field.play")
+        @test !app.playing
+        generation = app.image.source.generation
+        frame()
+        @test app.image.source.generation == generation
+        press("field.reset")
+        @test app.probe.count == 1
+        for (w, h) in ((640f0, 420f0), (880f0, 702f0), (1300f0, 480f0))
+            FieldWorkbench.explorer_frame!(list, app, ui, w, h, metrics)
+            r = widget_rect(ui, widget_id("field.image"))
+            @test r.w == 2r.h && r.x + r.w <= w && r.y + r.h + 106 <= h
+        end
+        @test (@allocated FieldWorkbench.explorer_frame!(list, app, ui, 300f0, 200f0, metrics)) == 0
+    end
+    exercise_controls(thermal)
+    exercise_controls(wave)
+end
