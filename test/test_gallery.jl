@@ -2,16 +2,6 @@ using Test
 using TOML
 using Strata
 
-module _TestOrbitalStudio
-    using Strata
-    include(joinpath(@__DIR__, "..", "examples", "orbital_studio", "studio.jl"))
-
-    function frame!(list, app, ui, metrics)
-        step_studio!(app, ui.input, 1f0 / 60f0, 1680f0, 1020f0)
-        build_studio_frame!(list, app, ui, 1680f0, 1020f0, metrics)
-    end
-end
-
 module _TestElementViewer
     using Strata
     include(joinpath(@__DIR__, "..", "examples", "element_viewer", "element_viewer_app.jl"))
@@ -225,33 +215,87 @@ end
         @test allocs == 0
     end
 
-    @testset "Orbital Studio navigation and motion" begin
-        studio = _TestOrbitalStudio.StudioApp(1)
+    @testset "Live science gallery" begin
+        P = _TestGalleryRecorder._GalPelagic
+        F = _TestGalleryRecorder._GalFlux
         input = InputState()
         ui = UIContext(Strata._load_app_atlas(AppConfig()), input)
-        list = DrawList(65536)
+        list = DrawList(16384)
         metrics = AppMetrics()
-        for (i, key) in enumerate((KEY_1, KEY_2, KEY_3, KEY_4))
+        app = P.Survey()
+        function frame(x = 0, y = 0, click = false, key = 0)
+            input.mouse_x, input.mouse_y = x, y
+            input.mouse_clicked = click
             input.last_key = key
-            _TestOrbitalStudio.frame!(list, studio, ui, metrics)
-            @test studio.view_drawn == i
-            input.last_key = Int32(0)
-            @test (@allocated _TestOrbitalStudio.frame!(list, studio, ui, metrics)) == 0
-            @test list.count > 0
+            P.advance!(app, input, 0.016f0, 1320f0, 820f0)
+            P.render!(list, app, ui, 1320f0, 820f0, metrics)
         end
-        before = studio.tog[1]
-        input.mouse_x = 100f0
-        input.mouse_y = 225f0
-        input.mouse_clicked = true
-        _TestOrbitalStudio.frame!(list, studio, ui, metrics)
-        @test studio.tog[1] != before
-        input.mouse_x = 385f0
-        input.mouse_y = 50f0
-        _TestOrbitalStudio.frame!(list, studio, ui, metrics)
-        @test studio.view_drawn == 1
-        site = joinpath(@__DIR__, "..", "docs", "src", "assets", "demos", "orbital_studio")
-        @test read(joinpath(site, "studio.wasm"))[1:4] == UInt8[0, 97, 115, 109]
-        @test filesize(joinpath(site, "atlas.bin.gz")) > 0
+        frame()
+        before = app.texture.version
+        @test (@allocated frame()) == 0
+        @test app.texture.version == before
+        frame(40, 20, true)
+        frame(60, 55, true)
+        frame(60, 55)
+        @test (@allocated frame(60, 55)) == 0
+        frame(280, 87, true)
+        @test app.selected == 2 && app.texture.version > before
+        @test !app.pinned
+        frame(500, 280, true)
+        @test app.pinned
+        saved = (app.x, app.y)
+        frame(410, 20, true)
+        frame(410, 55, true)
+        frame(410, 55)
+        frame(640, 55, true)
+        @test app.marks[1].area == 2
+        frame(0, 0, false, 51)
+        frame(350, 195, true)
+        @test app.selected == 3 && (app.x, app.y) != saved
+        frame(410, 20, true)
+        frame(410, 86, true)
+        frame(410, 86)
+        frame(640, 86, true)
+        @test app.selected == 2 && app.pinned && (app.x, app.y) == saved
+        frame(1100, 510, true)
+        @test !app.pinned
+        frame(0, 0, false, 32)
+        @test !app.running
+        frame(0, 0, false, 51)
+        @test app.selected == 3
+        @test all(d -> 10 <= d <= 340, app.relief)
+        @test length(unique(app.texture.pixels)) > 100
+
+        pack = F.Pack()
+        function flux_frame(x, y, click)
+            input.mouse_x, input.mouse_y = x, y
+            input.mouse_clicked = click
+            input.last_key = 0
+            F.advance!(pack, input, 0.06f0, 1320f0, 820f0)
+            F.render!(list, pack, ui, 1320f0, 820f0, metrics)
+        end
+        flux_frame(645, 210, true)
+        flux_frame(1050, 416, true)
+        @test pack.fault == 5 && pack.selected == 5
+        for _ in 1:200
+            flux_frame(0, 0, false)
+        end
+        @test pack.peak == pack.temps[5] > 90
+        @test (@allocated flux_frame(0, 0, false)) == 0
+        flux_frame(1050, 475, true)
+        for _ in 1:200
+            flux_frame(0, 0, false)
+        end
+        @test pack.fault == 5 && pack.peak < 40
+        flux_frame(1040, 40, true)
+        generation = pack.image.source.generation
+        flux_frame(785, 126, true)
+        @test pack.palette == 2 && pack.image.source.generation == generation
+        for name in ("pelagic", "flux")
+            site = joinpath(@__DIR__, "..", "docs", "src", "assets", "demos", name)
+            @test read(joinpath(site, "app.wasm"))[1:4] == UInt8[0, 97, 115, 109]
+            @test filesize(joinpath(site, "atlas.bin.gz")) > 0
+        end
     end
 
     @testset "Gallery manifest, AST resolution & recorder drift guard" begin
@@ -317,10 +361,12 @@ end
                 @test occursin("sg-grid-2", idx_md)
 
                 expected_prefix = pretty ? "../../" : "../"
-                live_path = "assets/demos/orbital_studio/index.html"
-                @test occursin("href=\"../$(live_path)\"", idx_md)
-                studio = read(joinpath(tmp_out, "orbital-studio.md"), String)
-                @test occursin("href=\"$(expected_prefix)$(live_path)\"", studio)
+                for name in ("pelagic", "flux")
+                    live_path = "assets/demos/$(name)/index.html"
+                    @test occursin("href=\"../$(live_path)\"", idx_md)
+                    demo = read(joinpath(tmp_out, "$(name).md"), String)
+                    @test occursin("href=\"$(expected_prefix)$(live_path)\"", demo)
+                end
                 for s in scenes
                     id = s["id"]
                     @test occursin(id, idx_md)

@@ -343,9 +343,12 @@ end
 # Isolated Example Submodules (Zero-Drift: calls real functions in examples/*)
 # ---------------------------------------------------------------------------
 
-module _GalOrbitalStudio
-    using Strata
-    include(joinpath(@__DIR__, "..", "..", "examples", "orbital_studio", "studio.jl"))
+module _GalPelagic
+    include(joinpath(@__DIR__, "..", "..", "examples", "pelagic", "view.jl"))
+end
+
+module _GalFlux
+    include(joinpath(@__DIR__, "..", "..", "examples", "flux", "view.jl"))
 end
 
 module _GalElementViewer
@@ -423,21 +426,44 @@ const GALLERY_ASSET_DIR = joinpath(@__DIR__, "..", "src", "assets", "gallery")
 const GAL_FPS = 24
 const GAL_HIDPI_SCALE = 1.5f0
 
-function record_orbital_studio!(atlas::SDFFontAtlas)::Nothing
-    app = _GalOrbitalStudio.StudioApp(1, "CPU")
+function record_pelagic!(atlas::SDFFontAtlas)::Nothing
+    app = _GalPelagic.Survey()
     metrics = AppMetrics()
-    tl = Timeline(; x = 385f0, y = 50f0)
-    for (i, frame) in enumerate((42, 84, 126))
-        tl_move_click!(tl, frame - 10, frame, (385f0 + 146f0 * i, 50f0))
-    end
+    tl = Timeline(; x = 365f0, y = 320f0)
+    tl_move_click!(tl, 20, 30, (40f0, 20f0))
+    tl_move!(tl, 34, 43, (120f0, 55f0))
+    tl_move_click!(tl, 60, 74, (288f0, 87f0))
+    tl_move_click!(tl, 95, 110, (590f0, 310f0))
+    tl_move_click!(tl, 137, 152, (1110f0, 510f0))
     record_scene(
-        joinpath(GALLERY_ASSET_DIR, "orbital_studio.mp4"),
-        1680, 1020, GAL_FPS, 174,
+        joinpath(GALLERY_ASSET_DIR, "pelagic.mp4"),
+        1320, 820, GAL_FPS, 180,
         (list, ui, fi, dt) -> begin
-            _GalOrbitalStudio.step_studio!(app, ui.input, dt, 1680f0, 1020f0)
-            _GalOrbitalStudio.build_studio_frame!(list, app, ui, 1680f0, 1020f0, metrics)
+            _GalPelagic.advance!(app, ui.input, dt, 1320f0, 820f0)
+            _GalPelagic.render!(list, app, ui, 1320f0, 820f0, metrics)
         end,
-        tl; atlas = atlas, scale = 1f0, poster_frame = 30, crf = 21,
+        tl; atlas = atlas, scale = 1f0, poster_frame = 56, crf = 20,
+    )
+    return nothing
+end
+
+function record_flux!(atlas::SDFFontAtlas)::Nothing
+    app = _GalFlux.Pack()
+    metrics = AppMetrics()
+    tl = Timeline(; x = 570f0, y = 285f0)
+    tl_move_click!(tl, 10, 19, (645f0, 210f0))
+    tl_move_click!(tl, 24, 34, (1050f0, 416f0))
+    tl_move_click!(tl, 38, 50, (1140f0, 42f0))
+    tl_move_click!(tl, 98, 110, (1050f0, 476f0))
+    tl_move_click!(tl, 140, 155, (785f0, 126f0))
+    record_scene(
+        joinpath(GALLERY_ASSET_DIR, "flux.mp4"),
+        1320, 820, GAL_FPS, 180,
+        (list, ui, fi, dt) -> begin
+            _GalFlux.advance!(app, ui.input, dt, 1320f0, 820f0)
+            _GalFlux.render!(list, app, ui, 1320f0, 820f0, metrics)
+        end,
+        tl; atlas = atlas, scale = 1f0, poster_frame = 95, crf = 21,
     )
     return nothing
 end
@@ -824,7 +850,8 @@ function main()::Cint
     atlas = _gallery_atlas()
     println("Generating Strata Showcase Gallery assets into: ", GALLERY_ASSET_DIR)
     record_element_viewer!(atlas)
-    record_orbital_studio!(atlas)
+    record_pelagic!(atlas)
+    record_flux!(atlas)
     record_interactive_widgets!(atlas)
     record_live_streaming_plot!(atlas)
     record_docking_tabs!(atlas)

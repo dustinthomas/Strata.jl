@@ -2,7 +2,7 @@
 
 Engineering applications need to display simulation results while the user pans, adjusts a color scale or inspects samples. A solver can publish new values much less often than the display refreshes. Keep the latest complete field available so a change to the view can redraw immediately.
 
-This extends [the Orbital plan](orbital-parity.md) at I–L. The panel paint, motion, typography and path PRs remain independent of graphics resources. Each step below is a separate review. The examples can use private adapter functions to test feasibility. They establish no public resource types.
+The panel paint, motion, typography and path PRs remain independent of graphics resources. Each step below is a separate review. The examples can use private adapter functions to test feasibility. They establish no public resource types.
 
 ## I. Native offscreen rendering
 
@@ -23,7 +23,7 @@ The CPU path also displays through GL in this comparison. Full-grid streaming st
 
 ## J. Browser and fallback
 
-Use one GLSL ES source per shader and Strata's desktop conversion. Feed validated Strata command buffers to the existing WebGL 2 executor. Draw each effect into an image before UI composition. Keep driver identifiers out of the serialized frame. Test a missing context, an explicit context loss and restoration, switching scenes while unavailable, shader failure and CPU selection. Compare the same phase, palette and sample orientation. Exercise both missions in the independent Orbital application with graphics disabled. Keep mission logic in that application.
+Use one GLSL ES source per shader and Strata's desktop conversion. Feed validated Strata command buffers to the existing WebGL 2 executor. Draw each effect into an image before UI composition. Keep driver identifiers out of the serialized frame. Test a missing context, an explicit context loss and restoration, switching scenes while unavailable, shader failure and CPU selection. Compare the same phase, palette and sample orientation. Exercise both scientific examples with graphics disabled.
 
 ## K. Solver update cadence
 

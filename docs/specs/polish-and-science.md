@@ -1,6 +1,6 @@
 # Visual polish and scientific visualization
 
-Start from the framework at `51f2eee` and the Orbital Desktop R3 comparison. Finish the visual review before moving to the scientific API. The goal is reusable Strata behavior with a convincing application example for each change. The [original parity study](orbital-parity.md) and [field experiments](scientific-fields.md) describe the earlier prototypes.
+The goal is reusable Strata behavior with a concrete application example for each change. The [field experiments](scientific-fields.md) describe the earlier prototypes.
 
 ## Phase one · Visual polish
 
@@ -13,10 +13,10 @@ Each row is a review milestone. Keep implementation PRs limited to one concern a
 | V0 | R3 | Capture the idle fleet in the browser and desktop GL at 1320 × 820. | Compare the header, quantities, ship icons, map controls and console. Retain the R3 captures as a baseline. |
 | V1 | V0 | Replace guessed vertical offsets with font metrics. Inspect label weights, digit spacing, SDF edges and small text in separate crops. | Check regular, bold, mono and bitmap fallbacks. Keep alignment steady as values change. Compare CPU and GL at three scales. Only adjust rasterization or add font weights if the specimens justify it. |
 | V2 | V0 | Audit existing icons. Add missing reusable outline symbols for actions and units on a consistent grid. | Show 16, 20 and 24 px specimens with labels, disabled states and fractional scaling. Retain semantic names and keyboard access. |
-| V3 | V1, V2 | Compose compact quantity steppers and grouped playback controls. Keep sliders available for large changes. | Check focus, hover, press, held keys, bounds, disabled actions, long values and unit alignment. Compare a gallery example and all six Orbital quantities. |
+| V3 | V1, V2 | Compose compact quantity steppers and grouped playback controls. Keep sliders available for large changes. | Check focus, hover, press, held keys, bounds, disabled actions, long values and unit alignment. Compare a gallery example and six quantities in a second application. |
 | V4 | V0 | Tune opt-in panel and selected-control treatments using existing gradients, borders and shadows. | Compare dark and light themes, clipping and contrast. Avoid painting beneath opaque map textures. Preserve unchanged defaults. |
 | V5 | V4 | Compare cached lighting, layered strokes and a GPU pass for planet rims, route glow and occlusion. | Measure moving and paused frames, resize, transfers and fallback. Keep the simplest approach meeting the visual goal. No public shader contract is assumed. |
-| V6 | V1–V5 | Rebuild Orbital Desktop with the reviewed treatments and compare the two missions. | Verify packaged CPU and GL builds, six quantity fields, pause, speed, disabled states, console alignment and narrow layouts. Record remaining differences. |
+| V6 | V1–V5 | Compare two application scenarios with the reviewed treatments. | Verify packaged CPU and GL builds, six quantity fields, pause, speed, disabled states, console alignment and narrow layouts. Record remaining differences. |
 | V7 | V6 | Review matched images and motion with the maintainer. | Document accepted differences and remaining issues before starting phase two. Publication is a separate decision. |
 
 V1, V2 and V4 can proceed independently. Integrate shared exports, gallery code and visual changes in sequence. Do not replace golden images to make a visual difference disappear.

@@ -11,7 +11,7 @@ CurrentModule = Strata
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
 
-Try [Orbital Studio](@ref demo_orbital_studio) in your browser to explore the new panel, vector, text and animation APIs in Strata 1.3.
+Explore a synthetic seabed in [Pelagic](@ref demo_pelagic) or test cooling controls in [Flux](@ref demo_flux). Both Julia simulations run in your browser with WebGL 2.
 
 ## Architecture at a Glance
 

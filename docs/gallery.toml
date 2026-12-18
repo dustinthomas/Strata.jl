@@ -15,16 +15,28 @@ width = 2160
 height = 1350
 
 [[scenes]]
-id = "orbital-studio"
-title = "Orbital Studio"
-description = "Explore Strata 1.3 through a mission dashboard, layered glass panels, Bézier trajectories and interactive motion controls."
-source = "examples/orbital_studio/studio.jl"
-functions = ["step_studio!", "build_studio_frame!"]
-video = "docs/src/assets/gallery/orbital_studio.mp4"
-poster = "docs/src/assets/gallery/orbital_studio.webp"
-live = "docs/src/assets/demos/orbital_studio/index.html"
-width = 1680
-height = 1020
+id = "pelagic"
+title = "Pelagic • Sonar survey"
+description = "Chart three synthetic seabeds. Use nested menus to change route, tune sonar and save survey stations."
+source = "examples/pelagic/view.jl"
+functions = ["chart!", "profile", "render!"]
+video = "docs/src/assets/gallery/pelagic.mp4"
+poster = "docs/src/assets/gallery/pelagic.webp"
+live = "docs/src/assets/demos/pelagic/index.html"
+width = 1320
+height = 820
+
+[[scenes]]
+id = "flux"
+title = "Flux • Battery thermal lab"
+description = "Inject a fault in one of 18 cells, adjust cooling and compare the selected temperature with the pack mean."
+source = "examples/flux/view.jl"
+functions = ["field", "chart", "render!"]
+video = "docs/src/assets/gallery/flux.mp4"
+poster = "docs/src/assets/gallery/flux.webp"
+live = "docs/src/assets/demos/flux/index.html"
+width = 1320
+height = 820
 
 [[scenes]]
 id = "interactive-widgets"
