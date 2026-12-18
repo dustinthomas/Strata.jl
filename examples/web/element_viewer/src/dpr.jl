@@ -11,28 +11,7 @@ import Strata: CMD_FILL_RECT, CMD_STROKE_RECT, CMD_FILL_ROUNDED_RECT, CMD_STROKE
                CMD_DROP_SHADOW, CMD_GLOW_RECT, CMD_BLUR_BACKDROP,
                CMD_SET_ROUNDED_CLIP, CMD_SCROLL_HINT
 
-const _DPR_MAX = 4.0f0
-const _EDGE_MAX = Int32(8192)
-
-@inline function _css_ok(v::Int32)::Bool
-    return v > Int32(0) && v <= _EDGE_MAX
-end
-
-@inline function _dpr_use(dpr::Float32)::Float32
-    (isfinite(dpr) && dpr > 0.0f0) || return 0.0f0
-    return dpr > _DPR_MAX ? _DPR_MAX : dpr
-end
-
-@inline function _phys_edge(css::Int32, dpr::Float32)::Int32
-    p = round(Int, Float32(css) * dpr)
-    p < 1 && return Int32(0)
-    p > Int(_EDGE_MAX) && return _EDGE_MAX
-    return Int32(p)
-end
-
-@inline function _pack_phys(w::Int32, h::Int32)::Int32
-    return Int32((UInt32(w) << 16) | UInt32(h))
-end
+include("../../viewport.jl")
 
 @inline function _i8(b::UInt8)::Int
     v = Int(b)
@@ -134,6 +113,9 @@ function _resize_state!(st, css_w::Int32, css_h::Int32, dpr::Float32, cmd_cap::I
     st.css_h = css_h
     st.sx = Float32(pw) / Float32(css_w)
     st.sy = Float32(ph) / Float32(css_h)
+    st.input.dpi_scale = st.metrics.dpi_scale = st.sx
+    # A zoom change can alter layout while preserving both framebuffer edges.
+    st.gl_latched = false
     st.fb = Framebuffer(Int(pw), Int(ph))
     st.cache = LayerCache(Int(pw), Int(ph); cmd_cap = cmd_cap)
     st.present_synced = false
@@ -145,11 +127,5 @@ function _resize_state!(st, css_w::Int32, css_h::Int32, dpr::Float32, cmd_cap::I
 end
 
 function ev_resize(st::EVState, css_w::Int32, css_h::Int32, dpr::Float32)::Int32
-    pw0 = Int32(st.fb.width)
-    ph0 = Int32(st.fb.height)
-    packed = _resize_state!(st, css_w, css_h, dpr, EV_LIST_CAP)
-    if packed != Int32(0) && (Int32(st.fb.width) != pw0 || Int32(st.fb.height) != ph0)
-        st.gl_latched = false
-    end
-    return packed
+    return _resize_state!(st, css_w, css_h, dpr, EV_LIST_CAP)
 end

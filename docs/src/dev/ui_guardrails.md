@@ -6,6 +6,15 @@ CurrentModule = Strata
 
 Rules for Core widgets (`src/ui_*.jl`, `src/layout_engine.jl`) and apps (`examples/**/*.jl`).
 
+## Display scaling
+
+Keep layout and hit testing in the same logical coordinates. UI scale changes theme sizes. Display density determines the number of physical pixels used to draw them. Applying the display ratio to both the theme and the renderer makes controls too large.
+
+- On SDL, use the window size for layout and query both drawable edges on resize or display change. Compute each axis from its actual drawable and logical sizes so fractional rounding stays aligned.
+- On the web, give the canvas a CSS size independent of its bitmap. Use the shared resize observer in `examples/web/element_viewer/host/dpr.mjs` and the conversion helpers in `examples/web/viewport.jl`. Map pointer positions through the displayed canvas rectangle into layout coordinates.
+- Invalidate cached frames when either size changes. For example, a 1440 × 960 viewport at 100% and a 1152 × 768 viewport at 125% have the same bitmap but different layouts.
+- Check text edges and click targets at 100%, 125%, 150%, 160% and 200%, including a return to 100%. Run the web smoke tests after rebuilding both demos.
+
 ## Layout sizing, fixed heights, and stretch
 
 - Never hardcode a container `height` smaller than `panel_header_h + padding + worst_case_children`. `dark_theme()` and `light_theme()` use `panel_header_h = 40px` and `font_md = 19px`. Compute the worst-case content height, including the maximum dynamic item count and `1.5×` UI scale, or leave `height = 0.0f0` and wrap variable-height lists in `begin_scroll!`.

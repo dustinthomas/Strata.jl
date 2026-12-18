@@ -23,6 +23,8 @@ Strata's **Periodic Table Element Viewer** compiled from Julia `1.12` to **WebAs
 </div>
 ```
 
+The table fits smaller windows and stays centered at up to 1440 × 900 CSS pixels on larger displays. Use browser zoom to adjust its size.
+
 ## Controls
 
 - **Click any element** in the 118-element periodic table (18 columns, with Lanthanides `57–71` and Actinides `89–103` below) to inspect its name, atomic number (`Z`), category, current phase at 1 atm (`Solid`, `Liquid`, `Gas`, or `Plasma`), melting/sublimation and boiling points, first ionization energy, and (for Gas/Plasma) Saha ionization percentage (`>= 10%` shown as Plasma).
