@@ -77,6 +77,24 @@ end_container!(ui)
 Put the grid inside [`begin_scroll!`](@ref) if narrow layouts can exceed the
 available height. Keep each cell's widget IDs stable when rows change.
 
+### Changing the composition
+
+Use [`ui_breakpoint`](@ref) for larger changes, such as showing an inspector
+beside a plot. The viewport class is immediate. For a named pane, query under
+the same ID scope that creates it. Its class follows the last resolved width
+and starts at `BP_SMALL`. A class change schedules a follow-up frame even in
+idle mode. Keep the pane mounted and let the parent assign its width.
+
+```julia
+pane = widget_id("workspace")
+begin_hstack!(ui; id = pane, weight = 1f0)
+ui_label!(ui, "Signal"; weight = 1f0)
+if ui_breakpoint(ui, pane) >= BP_LARGE
+    ui_label!(ui, "Inspector")
+end
+end_container!(ui)
+```
+
 ## 2. Interactive Widget Gallery
 
 **Concept:** Strata includes buttons (with [`IconKind`](@ref) vector icons), checkboxes, toggles, sliders, text inputs, dropdowns, tab bars, segmented controls, spinboxes, rotary gauges, and status LEDs.

@@ -486,3 +486,32 @@ end
         @test (@allocated split_grid!(ui, list, w, height)) == 0
     end
 end
+
+@testset "Viewport and scoped container breakpoints" begin
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(64)
+    function breakpoint_frame!(ui, list, w)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, w, 120f0), 0.016f0)
+        pane = widget_id("pane")
+        push_id!(ui, "scope")
+        begin_vstack!(ui; id = pane)
+        bp = ui_breakpoint(ui, pane)
+        end_container!(ui)
+        pop_id!(ui)
+        other = ui_breakpoint(ui, pane)
+        viewport = ui_breakpoint(ui)
+        end_frame!(ui, list)
+        return (viewport, bp, other, ui_needs_redraw(ui))
+    end
+    prev = BP_SMALL
+    for (w, bp) in ((2240f0, BP_WIDE), (1600f0, BP_LARGE), (1599f0, BP_MEDIUM),
+                    (960f0, BP_MEDIUM), (959f0, BP_SMALL))
+        @test breakpoint_frame!(ui, list, w) == (bp, prev, BP_SMALL, bp != prev)
+        @test breakpoint_frame!(ui, list, w) == (bp, bp, BP_SMALL, false)
+        @test (@allocated breakpoint_frame!(ui, list, w)) == 0
+        prev = bp
+    end
+    @test BP_SMALL < BP_MEDIUM < BP_LARGE < BP_WIDE
+    assert_zero_dynamic_dispatch(ui_breakpoint, (UIContext, WidgetID))
+end

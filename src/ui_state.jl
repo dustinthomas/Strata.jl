@@ -44,6 +44,17 @@ Cross-axis alignment mode (`UInt8` enum) for layout containers ([`begin_hstack!`
 Align, ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH
 
 """
+    Breakpoint
+
+Width classes returned by [`ui_breakpoint`](@ref), ordered from `BP_SMALL` to
+`BP_WIDE`. Thresholds are measured in logical pixels.
+"""
+@enum Breakpoint::UInt8 BP_SMALL BP_MEDIUM BP_LARGE BP_WIDE
+
+"""`Breakpoint` values for small, medium, large and wide containers."""
+BP_SMALL, BP_MEDIUM, BP_LARGE, BP_WIDE
+
+"""
     WidgetID(raw::UInt64)
 
 Concrete `isbits` 64-bit FNV-1a widget identifier for retained state lookup in [`WidgetStateStore`](@ref).
