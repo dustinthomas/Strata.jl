@@ -1,5 +1,7 @@
 # Experimental GPU fields
 
+See [the concurrent heat solver](HANDOFF.md) for a bounded display handoff.
+
 See [the CPU snapshot example](GRID.md) for grid coordinates and ownership. It runs without a graphics context.
 
 Run from the repository root with Julia 1.12, an instantiated Strata environment, a desktop session and OpenGL 3.3.
