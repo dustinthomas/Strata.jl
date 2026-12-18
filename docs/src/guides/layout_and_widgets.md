@@ -82,6 +82,28 @@ ui_led!(ui, "TURBO OK", STATUS_OK)
 ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 ```
 
+For a compact quantity row, keep a `SpinBoxState` in your application state
+and pass `horizontal = true`. Click the center to edit or use Up and Down
+while focused. Shift multiplies the step by ten and Ctrl divides it by ten.
+The minus and plus buttons dim at their respective bounds. Short units
+share a fixed column. If space runs out the number takes priority.
+
+```julia
+# Initialize once
+mass = 140.0
+mass_edit = SpinBoxState(mass)
+
+# Each frame
+mass, committed = ui_spinbox!(ui, widget_id("mass"), mass_edit, mass, 0.0, 300.0;
+                              horizontal = true, step = 10.0, units = "kg",
+                              width = 150f0, height = 30f0)
+```
+
+The gallery's Controls tab pairs a horizontal spinbox with a seek slider
+for large changes. Its playback group uses `begin_button_group!` with
+a stable ID for Play and Pause so keyboard focus follows the action.
+Playback disables both editing controls while leaving Pause and Reset available.
+
 ![Interactive Widget Gallery](../assets/manual/guide_widgets_gallery.png)
 
 Strata draws icons with geometric primitives and needs no icon font. Use
