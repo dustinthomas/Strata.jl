@@ -107,7 +107,8 @@ end
 
 # Run immediately before Strata's normal UI pass. An invalid shader or a
 # missing target leaves the caller free to populate the CPU image instead.
-function render_field!(a::FieldPass, list::DrawList, image::Texture2D, tick::Float32)
+bind_inputs!(::Nothing, a) = nothing
+function render_field!(a::FieldPass, list::DrawList, image::Texture2D, tick::Float32, inputs = nothing)
     g = a.backend
     a.prog != 0 && a.vao != 0 && a.fbo != 0 && S._gl_is_live(g) || return false
     a.needs_grid && a.source == 0 && return false
@@ -131,6 +132,7 @@ function render_field!(a::FieldPass, list::DrawList, image::Texture2D, tick::Flo
         ccall(p.glDisable, Cvoid, (UInt32,), S.GL_SCISSOR_TEST)
         ccall(p.glUseProgram, Cvoid, (UInt32,), a.prog)
         ccall(p.glUniform1f, Cvoid, (Cint,Float32), a.loc, tick)
+        bind_inputs!(inputs, a)
         ccall(p.glActiveTexture, Cvoid, (UInt32,), S.GL_TEXTURE0)
         ccall(p.glBindTexture, Cvoid, (UInt32,UInt32), S.GL_TEXTURE_2D, a.source)
         ccall(p.glBindVertexArray, Cvoid, (UInt32,), a.vao)

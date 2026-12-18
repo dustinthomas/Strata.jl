@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strata • Membrane displacement</title>
+<style>
+  :root{color-scheme:dark;font:16px system-ui;background:#0b101e;color:#e5ebfb}
+  body{max-width:960px;margin:6vh auto;padding:0 4vw}
+  header,section,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  header,footer{justify-content:space-between}
+  h1{font-size:clamp(22px,4vw,36px);letter-spacing:-.04em}
+  small,footer{font-size:14px;color:#abc1dd}
+  button,input,select{font:inherit;padding:7px;border:1px solid #526582;border-radius:6px;background:#19243b}
+  input[type=number]{width:5em}
+  button{background:#2457bf;cursor:pointer;padding-inline:16px}
+  canvas{width:100%;margin:20px 0 12px}
+  #legend{height:12px;margin:0}
+  b{font-weight:500;color:#86e5cc}
+  i{display:inline-block;background:#ff00b4;width:12px;height:12px}
+</style>
+<header><h1>Membrane displacement</h1><b id="backend"></b></header>
+<section>
+<select aria-label="Palette" id="palette"><option>Viridis</option><option>Inferno</option><option>Plasma</option><option>Grayscale</option></select>
+<label>Min <input type="number" id="low" value="-10" step="any"></label>
+<label>Max <input type="number" id="high" value="10" step="any"></label>
+<button id="step">Step</button><label><input type="checkbox" id="manual"> CPU</label>
+</section>
+<canvas width="512" height="256" id="gpu" hidden></canvas>
+<canvas width="512" height="256" id="cpu" hidden></canvas>
+<canvas width="1025" height="1" id="legend"></canvas>
+<footer><span id="lower"></span><span><i></i> Missing</span><span id="upper"></span></footer>
+<p><small id="metrics"></small></p>
