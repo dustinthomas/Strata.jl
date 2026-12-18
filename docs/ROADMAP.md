@@ -7,6 +7,8 @@
 
 ## Roadmap Overview
 
+**Next work** — [Visual polish and scientific visualization](specs/polish-and-science.md) sequences the Orbital R3 comparison, reusable UI improvements and a later scalar field API review.
+
 **Proposed follow-up after 1.2** — [Orbital visual parity](specs/orbital-parity.md) starts with the native fleet manifest and uses the widget gallery to evaluate reusable improvements to styling, motion, type, vector drawing and GPU surfaces. The [scientific visualization plan](specs/scientific-fields.md) tests the rendering approach on large simulation grids before a public API decision.
 
 | Milestone | Theme | Vertical Slices | Specification & DAG |
