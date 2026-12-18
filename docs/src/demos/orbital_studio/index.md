@@ -23,7 +23,7 @@ For a recording and the Julia frame code, see [Orbital Studio in the Showcase Ga
 
 ## Run locally
 
-From a Strata checkout with Julia 1.12 and the project instantiated, run the desktop example with OpenGL.
+Use the checkout that includes this example and instantiate the project with Julia 1.12. The example uses icons and `text_baseline_at_center` added after the 1.3.0 tag. Run the desktop version with OpenGL.
 
 ```sh
 julia --project=. examples/orbital_studio.jl
