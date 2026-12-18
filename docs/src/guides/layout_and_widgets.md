@@ -95,6 +95,18 @@ end
 end_container!(ui)
 ```
 
+### Try the cooling loop dashboard
+
+From the repository root, run `julia --project=. examples/responsive_dashboard.jl`.
+Resize the window from 900 to 1440, 1920 and 2560 logical pixels to see
+one, two, three and four columns. The grid fills the space left by the
+navigation and inspector. Each plot keeps its own zoom as the rows change.
+
+Choose **Systems** on a narrow window to filter the simulated channels.
+Select **Inspect** to see the current value and the range over the last
+30 seconds. The inspector appears above the plots on small screens and
+beside them on large screens. **Pause** freezes the simulated samples.
+
 ## 2. Interactive Widget Gallery
 
 **Concept:** Strata includes buttons (with [`IconKind`](@ref) vector icons), checkboxes, toggles, sliders, text inputs, dropdowns, tab bars, segmented controls, spinboxes, rotary gauges, and status LEDs.

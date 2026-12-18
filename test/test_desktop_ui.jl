@@ -435,3 +435,37 @@ end
         end
     end
 end
+
+module ResponsiveDashboardTest
+using Strata
+include(joinpath(@__DIR__, "..", "examples", "responsive", "dashboard.jl"))
+end
+
+@testset "Cooling loop dashboard reflows without losing channel state" begin
+    app = ResponsiveDashboardTest.RelayDashboard()
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(32768)
+    metrics = AppMetrics()
+    function dashboard_frame!(ui, list, app, metrics, width)
+        ResponsiveDashboardTest.step_relay!(app, ui.input, 0.016f0, width, 900f0)
+        ResponsiveDashboardTest.build_relay!(list, app, ui, width, 900f0, metrics)
+    end
+    for (width, cols) in ((900f0, 1), (1440f0, 2), (1920f0, 3), (2560f0, 4), (900f0, 1))
+        dashboard_frame!(ui, list, app, metrics, width)
+        first = widget_rect(ui, widget_id(1))
+        @test first.w >= 432f0
+        @test widget_rect(ui, widget_id(cols)).y == first.y
+        @test widget_rect(ui, widget_id(cols + 1)).y > first.y
+        @test (@allocated dashboard_frame!(ui, list, app, metrics, width)) == 0
+    end
+    btn = widget_rect(ui, widget_id(2, widget_id("inspect")))
+    ui.input.mouse_x = btn.x + btn.w / 2f0
+    ui.input.mouse_y = btn.y + btn.h / 2f0
+    ui.input.mouse_clicked = true
+    dashboard_frame!(ui, list, app, metrics, 900f0)
+    @test app.show_details && app.selected == 2
+    ui.input.mouse_clicked = false
+    dashboard_frame!(ui, list, app, metrics, 1920f0)
+    @test app.selected == 2
+    @test widget_rect(ui, widget_id("reset")).x > widget_rect(ui, widget_id(3)).x
+end
