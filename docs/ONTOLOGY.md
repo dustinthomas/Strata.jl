@@ -9,6 +9,10 @@
 
 ## 1. Layer & Dependency Ontology (Inward Only)
 
+Downstream packaging scripts can include `scripts/StrataBuild.jl` and call
+`StrataBuild.bundle_native_dependencies!` to stage native libraries for macOS
+JuliaC bundles. This build utility sits outside the runtime dependency graph.
+
 `Strata` enforces Clean Architecture mechanically in `test/runtests.jl` (`Clean Architecture Dependency Rule`). Dependencies flow strictly inward:
 
 ```mermaid

@@ -566,6 +566,33 @@ end
     @test !occursin("mktemp -d)", run_sh_src)
 end
 
+include(joinpath(@__DIR__, "..", "scripts", "StrataBuild.jl"))
+
+@testset "Downstream JuliaC bundle" begin
+    mktempdir() do bundle
+        root = dirname(@__DIR__)
+        stage() = StrataBuild.bundle_native_dependencies!(bundle; project = root)
+        @test_throws ArgumentError stage()
+        @test isempty(readdir(bundle))
+        mkdir(joinpath(bundle, "bin"))
+        lib = mkdir(joinpath(bundle, "lib"))
+        if Sys.isapple()
+            files = stage()
+            @test stage() == files
+            for name in ("libSDL2-2.0.0.dylib", "libfreetype.6.dylib")
+                @test name in files
+                path = joinpath(lib, name)
+                @test success(`codesign --verify $path`)
+                probe = "using Libdl; Libdl.dlopen(ARGS[1], Libdl.RTLD_NOW)"
+                @test success(`$(Base.julia_cmd()) --startup-file=no -e $probe $path`)
+            end
+        else
+            @test_throws ArgumentError stage()
+            @test isempty(readdir(lib))
+        end
+    end
+end
+
 @testset "macOS trimmed binary dylib bundling helpers" begin
     @test _TrimBuildHelperTest._macos_is_system_dylib("/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa")
     @test _TrimBuildHelperTest._macos_is_system_dylib("/usr/lib/libSystem.B.dylib")

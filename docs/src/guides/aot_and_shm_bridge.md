@@ -28,6 +28,31 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 **Key Takeaways:**
 - Every Core type (`DrawCommand`, `PlotSeriesView`, `WidgetID`, `Theme`) is `isbits` or backed by preallocated typed buffers so `juliac --trim=safe` tree-shakes unused runtime code cleanly.
 
+### Downstream JuliaC bundles on macOS
+
+Keep the default JLL preferences for desktop use. In a temporary copy of your app
+project, set `lib_source = "system"` under `[Strata]` in `LocalPreferences.toml`
+and compile with `juliac --output-exe my_app --bundle build --experimental --trim=safe .`.
+JuliaC stores artifacts under hashed directories. System mode loads SDL2 and
+FreeType by filename, so stage the libraries in the bundle's `lib` directory
+before signing or distributing the application.
+
+Run this packaging script with `julia --project=. package.jl` from the instantiated
+app project on the target Mac with Xcode Command Line Tools installed.
+
+```julia
+scripts = joinpath(dirname(dirname(Base.find_package("Strata"))), "scripts")
+include(joinpath(scripts, "StrataBuild.jl"))
+StrataBuild.bundle_native_dependencies!("build")
+run(`build/bin/my_app --headless --backend=cpu --frames=5`)
+```
+
+Use a fresh bundle with `bin/` and `lib/` directories. The helper uses the
+project manifest to discover JLL libraries, follows non-system dependencies
+with `otool`, rewrites references relative to the loading library, and ad hoc
+signs the staged copies. It assumes the JuliaC executable searches
+`@executable_path/../lib`. Keep the helper out of the compiled application.
+
 ### Packaging & GitHub Release Bundles
 
 On Linux and macOS (note: macOS has so far been tested only in CI on GitHub-hosted runners, not on real Mac hardware; real Mac hardware testing is coming), `./run.sh package <app>` (`scripts/package_app.jl`) packages a `--trim=safe` binary, its Julia runtime libraries (`lib/` and `lib/julia/`), bundled `assets/fonts/`, and a top-level launcher script setting `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` into `build/dist/<bin>-<os>-<arch>.tar.gz` (excluding host driver/system libraries such as `libSDL2`, `libfreetype`, `libGL`, `libX11`, and `libwayland`).
