@@ -411,3 +411,46 @@
         assert_zero_dynamic_dispatch(Strata._sanitize_dt, (Float32,))
     end
 end
+
+@testset "Grid sizing follows the resolved inner width" begin
+    grid = Strata._make_node(Strata.NODE_GRID; value = 100f0, gap = 8f0, tb_idx = Int32(3))
+    @test Strata._grid_columns(grid, prevfloat(208f0)) == 1
+    @test Strata._grid_columns(grid, 208f0) == 2
+    @test Strata._grid_columns(grid, 316f0) == 3
+    @test Strata._grid_columns(grid, 4096f0) == 3
+    for w in (0f0, -1f0, NaN32, Inf32)
+        @test Strata._grid_columns(grid, w) == 1
+    end
+    fixed = Strata._make_node(Strata.NODE_GRID; tb_idx = Int32(5))
+    @test Strata._grid_columns(fixed, 1f0) == 5
+    assert_zero_dynamic_dispatch(Strata._grid_columns, (LayoutNode, Float32))
+
+    function grid_geometry!(ui, list, w)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, w, 300f0), 0.016f0)
+        begin_vstack!(ui; gap = 0f0)
+        idx = Strata.push_node!(ui.layout, Strata._make_node(Strata.NODE_GRID;
+            value = 100f0, gap = 8f0, tb_idx = Int32(3), padding = Edges(4f0)))
+        Strata._push_parent!(ui.layout, idx)
+        for h in (20f0, 40f0, 10f0, 30f0, 15f0)
+            ui_rect!(ui, rgba(0, 0, 0); height = h)
+        end
+        end_container!(ui)
+        ui_rect!(ui, rgba(0, 0, 0); height = 8f0)
+        end_container!(ui)
+        end_frame!(ui, list)
+        return nothing
+    end
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(64)
+    for (w, cols, h) in ((324f0, 3, 86f0), (216f0, 2, 109f0), (108f0, 1, 155f0), (324f0, 3, 86f0))
+        grid_geometry!(ui, list, w)
+        nodes = ui.layout.nodes
+        @test nodes[3].rect.h == h
+        @test nodes[4].rect.w == 100f0
+        @test nodes[4 + cols].rect.x == 4f0
+        @test nodes[4 + cols].rect.y == nodes[4].rect.y + nodes[4].rect.h + 8f0
+        @test nodes[9].rect.y == h
+        @test (@allocated grid_geometry!(ui, list, w)) == 0
+    end
+end

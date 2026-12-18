@@ -1192,29 +1192,67 @@ function _measure_split(n::LayoutNode, nodes::Vector{LayoutNode})::Tuple{Float32
     end
 end
 
-function _measure_grid(n::LayoutNode, nodes::Vector{LayoutNode})::Tuple{Float32, Float32}
-    cols = max(Int(n.tb_idx), 1)
+# NODE_GRID uses tb_idx for the column limit and aux for the row height.
+# A positive value is the minimum logical cell width. Zero keeps a fixed grid.
+@inline _responsive_grid(n::LayoutNode) = n.kind == NODE_GRID && n.value > 0.0f0
+@inline _width_dependent(n::LayoutNode) = n.kind == NODE_WRAP || _responsive_grid(n)
+
+@inline function _grid_columns(n::LayoutNode, inner_w::Float32)::Int
+    limit = max(Int(n.tb_idx), 1)
+    _responsive_grid(n) || return limit
+    isfinite(inner_w) && inner_w > 0.0f0 || return 1
+    # Bound the quotient before converting to Int, even for subpixel minima.
+    fit = (inner_w + n.gap) / (n.value + n.gap)
+    isnan(fit) && return 1
+    cols = floor(Int, clamp(fit, 1.0f0, Float32(limit)))
+    # Addition of the gap can round a width just below a threshold up to it.
+    if cols > 1 && Float32(cols) * n.value + Float32(cols - 1) * n.gap > inner_w
+        cols -= 1
+    elseif cols < limit && Float32(cols + 1) * n.value + Float32(cols) * n.gap <= inner_w
+        cols += 1
+    end
+    return min(cols, limit)
+end
+
+@inline function _grid_child(nodes::Vector{LayoutNode}, n::LayoutNode, c::Int32)::Int32
+    _responsive_grid(n) || return c
+    @inbounds while c > 0 && _node_hidden(nodes[c])
+        c = nodes[c].next_sibling
+    end
+    return c
+end
+
+function _measure_grid(n::LayoutNode, nodes::Vector{LayoutNode}, use_rect::Bool = false)::Tuple{Float32, Float32}
+    # A provisional stack of single-column rows could reserve a scrollbar
+    # before the parent has assigned any width. Defer row heights to refinement.
+    if _responsive_grid(n) && !use_rect
+        return (n.value + n.padding.left + n.padding.right, n.padding.top + n.padding.bottom)
+    end
+    cols = _grid_columns(n, _inset_rect(n.rect, n.padding).w)
     max_cw = 0.0f0
     row_h = 0.0f0
     total_h = 0.0f0
     rows = 0
     col_i = 0
-    c = n.first_child
+    c = _grid_child(nodes, n, n.first_child)
     @inbounds while c > Int32(0)
         cn = nodes[c]
         cn.meas_w > max_cw && (max_cw = cn.meas_w)
         ch = n.aux > 0.0f0 ? n.aux : cn.meas_h
         ch > row_h && (row_h = ch)
         col_i += 1
-        if col_i == cols || cn.next_sibling <= Int32(0)
+        c = _grid_child(nodes, n, cn.next_sibling)
+        if col_i == cols || c <= Int32(0)
             total_h += row_h
             rows += 1
             col_i = 0
             row_h = 0.0f0
         end
-        c = cn.next_sibling
     end
-    w = Float32(cols) * max_cw + n.gap * Float32(max(cols - 1, 0)) + n.padding.left + n.padding.right
+    # Keep intrinsic width independent of the chosen column count. A parent
+    # measuring a horizontal stack must not feed the arranged width back in.
+    cw = _responsive_grid(n) ? n.value : Float32(cols) * max_cw + n.gap * Float32(cols - 1)
+    w = cw + n.padding.left + n.padding.right
     h = total_h + n.gap * Float32(max(rows - 1, 0)) + n.padding.top + n.padding.bottom
     return (w, h)
 end
@@ -1317,7 +1355,7 @@ function _measure_node!(buf::LayoutBuffer, i::Int32, atlas::SDFFontAtlas, theme:
     elseif k == NODE_BUTTON_GROUP
         (n.flags & NODE_FLAG_VERTICAL) != 0x00 ? _measure_vstack(n, buf.nodes) : _measure_hstack(n, buf.nodes)
     elseif k == NODE_GRID
-        _measure_grid(n, buf.nodes)
+        _measure_grid(n, buf.nodes, use_rect)
     elseif k == NODE_WRAP
         _measure_wrap(n, buf.nodes, use_rect)
     elseif k == NODE_ZSTACK || k == NODE_DOCK_SPACE || k == NODE_FREE_CANVAS || k == NODE_FREE_ITEM
@@ -1498,10 +1536,10 @@ end
 
 function _place_grid!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
     inner = _inset_rect(n.rect, n.padding)
-    cols = max(Int(n.tb_idx), 1)
+    cols = _grid_columns(n, inner.w)
     col_w = max((inner.w - n.gap * Float32(max(cols - 1, 0))) / Float32(cols), 0.0f0)
     y = inner.y
-    c = n.first_child
+    c = _grid_child(nodes, n, n.first_child)
     @inbounds while c > Int32(0)
         # Pass A: compute row height
         row_h = 0.0f0
@@ -1510,7 +1548,7 @@ function _place_grid!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
             rc <= Int32(0) && break
             ch = n.aux > 0.0f0 ? n.aux : nodes[rc].meas_h
             ch > row_h && (row_h = ch)
-            rc = nodes[rc].next_sibling
+            rc = _grid_child(nodes, n, nodes[rc].next_sibling)
         end
         # Pass B: place cells in row
         x = inner.x
@@ -1519,7 +1557,7 @@ function _place_grid!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
             cn = nodes[c]
             nodes[c] = _with_rect(cn, Rect(x, y, col_w, row_h))
             x += col_w + n.gap
-            c = cn.next_sibling
+            c = _grid_child(nodes, n, cn.next_sibling)
         end
         y += row_h + n.gap
     end
@@ -1575,15 +1613,15 @@ function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
     return nothing
 end
 
-function _refine_wraps!(buf::LayoutBuffer, viewport::Rect, atlas::SDFFontAtlas, theme::Theme, cnt::Int)::Nothing
+function _refine_widths!(buf::LayoutBuffer, viewport::Rect, atlas::SDFFontAtlas, theme::Theme, cnt::Int)::Nothing
     for _ in 1:6
         changed = false
         for i in Int32(cnt):-Int32(1):Int32(1)
             @inbounds old_w = buf.nodes[i].meas_w
             @inbounds old_h = buf.nodes[i].meas_h
-            @inbounds is_wrap = buf.nodes[i].kind == NODE_WRAP
+            @inbounds depends_on_width = _width_dependent(buf.nodes[i])
             _measure_node!(buf, i, atlas, theme, true)
-            if is_wrap
+            if depends_on_width
                 @inbounds (abs(buf.nodes[i].meas_h - old_h) > 0.01f0 || abs(buf.nodes[i].meas_w - old_w) > 0.01f0) && (changed = true)
             end
         end
@@ -1605,16 +1643,16 @@ over all [`LayoutNode`](@ref)s in `buf` within `viewport` (`0 B/frame`).
 function resolve_layout!(buf::LayoutBuffer, viewport::Rect, atlas::SDFFontAtlas, theme::Theme)::Nothing
     cnt = Int(buf.count)
     cnt <= 0 && return nothing
-    has_wrap = false
+    needs_refinement = false
     for i in Int32(cnt):-Int32(1):Int32(1)
-        @inbounds buf.nodes[i].kind == NODE_WRAP && (has_wrap = true)
+        @inbounds _width_dependent(buf.nodes[i]) && (needs_refinement = true)
         _measure_node!(buf, i, atlas, theme, false)
     end
     @inbounds buf.nodes[1] = _with_rect(buf.nodes[1], viewport)
     for i in Int32(1):Int32(cnt)
         _place_children!(buf, i, theme)
     end
-    has_wrap && _refine_wraps!(buf, viewport, atlas, theme, cnt)
+    needs_refinement && _refine_widths!(buf, viewport, atlas, theme, cnt)
     return nothing
 end
 
