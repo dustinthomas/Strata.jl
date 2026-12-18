@@ -141,14 +141,35 @@ function ui_glass_panel!(ui::UIContext, style::GlassStyle = glass_style(ui.theme
     return nothing
 end
 
+@inline function _panel_body(th::Theme, tokens::ThemeTokens, selected::Bool)
+    selected || return GradientFill(tokens.surface_elevated, th.surface)
+    tint = tokens.accent_subtle
+    strength = Float32(color_a(tint)) / 255f0
+    top = _lerp_rgba(tokens.surface_elevated, with_alpha(tint, UInt8(color_a(tokens.surface_elevated))), strength)
+    bottom = _lerp_rgba(th.surface, with_alpha(tint, UInt8(color_a(th.surface))), 0.5f0 * strength)
+    return GradientFill(top, bottom)
+end
+
+@inline function _panel_border(th::Theme, selected::Bool)
+    selected || return GradientStroke(th.border, th.border, th.border_width, 0f0)
+    top = _lerp_rgba(th.accent, th.text, 0.32f0)
+    bottom = _lerp_rgba(th.accent, th.text, 0.20f0)
+    return GradientStroke(top, bottom, th.border_width, 0f0)
+end
+
 """
-    PanelPaint(theme; tokens=theme_tokens(theme), elevation=ELEV_MD, body, border, inset)
+    PanelPaint(theme; tokens=theme_tokens(theme), elevation=ELEV_MD, selected=false, body, border, inset)
 
 Layered paint for custom cards and controls. Use `draw!(list, rounded_rect, paint)`
 to emit an exterior shadow, a gradient body, a border and an inner highlight.
 Supply a [`GradientFill`](@ref) for the body and [`GradientStroke`](@ref) values
 for both outlines. Zero width disables an outline. `ELEV_NONE` skips the shadow.
 Drawing consumes at most four commands and leaves the current clip unchanged.
+
+Set `selected = true` for an accent-tinted surface and outline. Explicit `body`
+and `border` arguments override their respective defaults. To frame existing
+content, call `draw!(list, rounded_rect, paint; fill_body = false)`. This skips
+the gradient fill and keeps the exterior shadow and both strokes.
 
 ```julia
 paint = PanelPaint(theme; body = GradientFill(theme.accent, theme.surface))
@@ -166,14 +187,15 @@ end
 
 function PanelPaint(th::Theme; tokens::ThemeTokens = theme_tokens(th),
                     elevation::ElevationLevel = ELEV_MD,
-                    body::GradientFill = GradientFill(tokens.surface_elevated, th.surface),
-                    border::GradientStroke = GradientStroke(th.border, th.border, th.border_width, 0f0),
+                    selected::Bool = false,
+                    body::GradientFill = _panel_body(th, tokens, selected),
+                    border::GradientStroke = _panel_border(th, selected),
                     inset::GradientStroke = GradientStroke(rgba(255,255,255,40), rgba(255,255,255,0), 1f0, 0f0))
     color, blur, offset = elevation_shadow(tokens, elevation)
     return PanelPaint(body, border, inset, color, blur, offset)
 end
 
-function draw!(list::DrawList, r::RoundedRect, paint::PanelPaint)::Nothing
+function draw!(list::DrawList, r::RoundedRect, paint::PanelPaint; fill_body::Bool = true)::Nothing
     limit = min(r.w, r.h) * 0.5f0
     isfinite(limit) && limit > 0f0 || return nothing
     radius = min(_glass_mag(r.radius), limit)
@@ -182,7 +204,7 @@ function draw!(list::DrawList, r::RoundedRect, paint::PanelPaint)::Nothing
         draw!(list, DropShadow(r.x, r.y, r.w, r.h, radius, paint.blur, 0f0,
                                0f0, paint.offset, true), Fill(paint.shadow))
     end
-    draw!(list, outer, paint.body)
+    fill_body && draw!(list, outer, paint.body)
     width = min(_glass_mag(paint.border.width), limit)
     if width > 0f0
         b = paint.border
