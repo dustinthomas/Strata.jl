@@ -3,6 +3,7 @@ scripts/sysimage_env/
 Manifest.toml
 !examples/web/element_viewer/Manifest.toml
 !examples/web/science/Manifest.toml
+!examples/web/orbital_studio/Manifest.toml
 *.ppm
 *.png
 !docs/src/assets/**/*.png

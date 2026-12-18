@@ -2,6 +2,16 @@ using Test
 using TOML
 using Strata
 
+module _TestOrbitalStudio
+    using Strata
+    include(joinpath(@__DIR__, "..", "examples", "orbital_studio", "studio.jl"))
+
+    function frame!(list, app, ui, metrics)
+        step_studio!(app, ui.input, 1f0 / 60f0, 1680f0, 1020f0)
+        build_studio_frame!(list, app, ui, 1680f0, 1020f0, metrics)
+    end
+end
+
 module _TestElementViewer
     using Strata
     include(joinpath(@__DIR__, "..", "examples", "element_viewer", "element_viewer_app.jl"))
@@ -298,6 +308,35 @@ end
         end
     end
 
+    @testset "Orbital Studio navigation and motion" begin
+        studio = _TestOrbitalStudio.StudioApp(1)
+        input = InputState()
+        ui = UIContext(Strata._load_app_atlas(AppConfig()), input)
+        list = DrawList(65536)
+        metrics = AppMetrics()
+        for (i, key) in enumerate((KEY_1, KEY_2, KEY_3, KEY_4))
+            input.last_key = key
+            _TestOrbitalStudio.frame!(list, studio, ui, metrics)
+            @test studio.view_drawn == i
+            input.last_key = Int32(0)
+            @test (@allocated _TestOrbitalStudio.frame!(list, studio, ui, metrics)) == 0
+            @test list.count > 0
+        end
+        before = studio.tog[1]
+        input.mouse_x = 100f0
+        input.mouse_y = 225f0
+        input.mouse_clicked = true
+        _TestOrbitalStudio.frame!(list, studio, ui, metrics)
+        @test studio.tog[1] != before
+        input.mouse_x = 385f0
+        input.mouse_y = 50f0
+        _TestOrbitalStudio.frame!(list, studio, ui, metrics)
+        @test studio.view_drawn == 1
+        site = joinpath(@__DIR__, "..", "docs", "src", "assets", "demos", "orbital_studio")
+        @test read(joinpath(site, "studio.wasm"))[1:4] == UInt8[0, 97, 115, 109]
+        @test filesize(joinpath(site, "atlas.bin.gz")) > 0
+    end
+
     @testset "Gallery manifest, AST resolution & recorder drift guard" begin
         root = normpath(joinpath(@__DIR__, ".."))
         n_scenes, errs = _TestGalleryPages.validate_gallery_manifest(root)
@@ -361,10 +400,11 @@ end
                 @test occursin("sg-grid-2", idx_md)
 
                 expected_prefix = pretty ? "../../" : "../"
-                for name in ("pelagic", "flux")
+                for name in ("pelagic", "flux", "orbital_studio")
                     live_path = "assets/demos/$(name)/index.html"
                     @test occursin("href=\"../$(live_path)\"", idx_md)
-                    demo = read(joinpath(tmp_out, "$(name).md"), String)
+                    scene_id = replace(name, '_' => '-')
+                    demo = read(joinpath(tmp_out, "$(scene_id).md"), String)
                     @test occursin("href=\"$(expected_prefix)$(live_path)\"", demo)
                 end
                 for s in scenes

@@ -11,7 +11,7 @@ CurrentModule = Strata
 
 ![Strata Live Multi-App Showcase](assets/manual/hero_showcase.mp4)
 
-Explore a synthetic seabed in [Pelagic](@ref demo_pelagic) or test cooling controls in [Flux](@ref demo_flux). Both Julia simulations run in your browser with WebGL 2.
+Explore a synthetic seabed in [Pelagic](@ref demo_pelagic) or test cooling controls in [Flux](@ref demo_flux). Try [Orbital Studio](@ref demo_orbital_studio) to explore animated controls, glass panels and vector paths. All three demos run in your browser with WebGL 2.
 
 ## Architecture at a Glance
 
