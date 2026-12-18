@@ -241,6 +241,9 @@ end
         end
 
         rel_txt = read(_WA_RELEASE_YML, String)
+        linux_job = first(split(rel_txt, "  build-windows:"))
+        @test occursin("JULIA_CC: gcc -Wl,--push-state,--no-as-needed -lm -Wl,--pop-state", linux_job)
+        @test occursin(r"JULIA_CPU_TARGET: generic\s+run: \|\s+\./run\.sh package demo --rebuild", linux_job)
         @test occursin("build-windows:", rel_txt)
         @test occursin("runs-on: windows-latest", rel_txt)
         @test occursin("scripts/build_apps.jl all", rel_txt)

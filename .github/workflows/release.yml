@@ -85,6 +85,11 @@ jobs:
           version: '1.12'
 
       - name: Package standalone --trim=safe bundles
+        env:
+          # juliac otherwise embeds the runner's CPU features in the executable.
+          # Generic code calls libm for operations such as floorf. juliac places CC flags first.
+          JULIA_CC: gcc -Wl,--push-state,--no-as-needed -lm -Wl,--pop-state
+          JULIA_CPU_TARGET: generic
         run: |
           ./run.sh package demo --rebuild
           ./run.sh package gallery --rebuild
