@@ -63,15 +63,8 @@ function widget_rect(ui::UIContext, id::WidgetID)::Rect
     return @inbounds ui.store.entries[slot].last_rect
 end
 
-@inline function _width_class(w::Float32)::Breakpoint
-    w >= 2240f0 && return BP_WIDE
-    w >= 1600f0 && return BP_LARGE
-    w >= 960f0 && return BP_MEDIUM
-    return BP_SMALL
-end
-
 """
-    ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE) -> Breakpoint
+    ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE; breakpoints::Breakpoints = Breakpoints()) -> Breakpoint
 
 Classify the current viewport or an identified container in the current ID scope.
 `BP_SMALL` covers widths below 960 logical pixels. `BP_MEDIUM`, `BP_LARGE` and
@@ -83,27 +76,27 @@ requests another frame when the resolved class changes. Give the container
 a width determined by its parent so changing its children cannot flip it
 between two classes. For same-frame reflow use [`begin_responsive_grid!`](@ref).
 """
-function ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE)::Breakpoint
-    id == WIDGET_ID_NONE && return _width_class(ui.viewport.w)
+function ui_breakpoint(ui::UIContext, id::WidgetID = WIDGET_ID_NONE; breakpoints::Breakpoints = Breakpoints())::Breakpoint
+    id == WIDGET_ID_NONE && return width_class(ui.viewport.w, breakpoints)
     sid = _scoped_id(ui, id)
     slot = state_find_slot(ui.store, sid)
     bp = BP_SMALL
     if slot > 0
         @inbounds entry = ui.store.entries[slot]
         if ui.frame_index - entry.last_seen_frame <= UInt32(1)
-            bp = _width_class(entry.last_rect.w)
+            bp = width_class(entry.last_rect.w, breakpoints)
         end
     end
-    push!(ui.layout.breakpoint_queries, (sid, bp))
+    push!(ui.layout.breakpoint_queries, (sid, bp, breakpoints))
     return bp
 end
 
 function _check_breakpoints!(ui::UIContext)::Nothing
-    for (sid, previous) in ui.layout.breakpoint_queries
+    for (sid, previous, breakpoints) in ui.layout.breakpoint_queries
         slot = state_find_slot(ui.store, sid)
         slot > 0 || continue
         @inbounds entry = ui.store.entries[slot]
-        if entry.last_seen_frame == ui.frame_index && _width_class(entry.last_rect.w) != previous
+        if entry.last_seen_frame == ui.frame_index && width_class(entry.last_rect.w, breakpoints) != previous
             ui_request_frame!(ui)
             break
         end
@@ -569,6 +562,44 @@ function begin_zstack!(ui::UIContext; padding::Edges = Edges(0.0f0), weight::Flo
         weight = weight, fixed_w = width, fixed_h = height
     ))
     _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_page!(ui, id; overflow=PAGE_CLIP, gap=density_metrics(ui).spacing, ...)
+
+Open a root page with the sizing keywords of [`page_geometry`](@ref) and return
+its geometry. Children form a vertical stack. Select `PAGE_SCROLL` for a
+vertically scrolling body. Close with [`end_page!`](@ref) before drawing
+persistent navigation or opening overlays.
+"""
+function begin_page!(ui::UIContext, id::WidgetID; overflow::PageOverflow = PAGE_CLIP,
+                     gap::Float32 = density_metrics(ui).spacing, reserved::Edges = Edges(0f0),
+                     padding::Union{Edges,NTuple{4,Edges}} = Edges(0f0),
+                     breakpoints::Breakpoints = Breakpoints(), limits::SizeLimits = SizeLimits(),
+                     width::Float32 = ui.viewport.w, height::Float32 = ui.viewport.h)
+    ui.layout.stack_depth == 1 || throw(ArgumentError("begin_page! requires the frame root"))
+    v = ui.viewport
+    page = page_geometry(v; reserved, padding, breakpoints, limits, width, height)
+    r = page.bounds
+    left, top = r.x - v.x, r.y - v.y
+    begin_zstack!(ui; padding = Edges(top, v.w - left - r.w, v.h - top - r.h, left))
+    if overflow == PAGE_SCROLL
+        _begin_scroll!(ui, id, r; padding = Edges(0f0), gap)
+    else
+        idx = push_node!(ui.layout, _make_node(NODE_VSTACK; flags = NODE_FLAG_CLIP,
+                                              id = _opt_scoped_id(ui, id), gap))
+        _push_parent!(ui.layout, idx)
+        _push_input_clip!(ui, r)
+    end
+    return page
+end
+
+"""Close the clipped or scrolling body and its page positioning stack."""
+function end_page!(ui::UIContext)::Nothing
+    _pop_input_clip!(ui)
+    end_container!(ui)
+    end_container!(ui)
     return nothing
 end
 
@@ -1342,16 +1373,25 @@ function begin_scroll!(ui::UIContext, id::WidgetID; height::Float32 = 0.0f0, wid
                        padding::Edges = Edges(ui.tokens.space_sm), content_height::Float32 = 0.0f0,
                        content_width::Float32 = 0.0f0, horizontal::Bool = false,
                        smooth::Bool = false)::Nothing
+    _begin_scroll!(ui, id, nothing; height, width, weight, gap, padding, content_height, content_width, horizontal, smooth)
+end
+
+function _begin_scroll!(ui::UIContext, id::WidgetID, viewport::Union{Nothing,Rect}; height::Float32 = 0.0f0, width::Float32 = 0.0f0,
+                       weight::Float32 = 1.0f0, gap::Float32 = ui.tokens.space_xs,
+                       padding::Edges = Edges(ui.tokens.space_sm), content_height::Float32 = 0.0f0,
+                       content_width::Float32 = 0.0f0, horizontal::Bool = false,
+                       smooth::Bool = false)::Nothing
     sid = _scoped_id(ui, id)
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
     e = @inbounds ui.store.entries[slot]
+    view = viewport === nothing ? e.last_rect : viewport
     eff_content = max(content_height, e.content_h)
     scroll_y, target_y, drag_off, new_flags, hov_sb, dragging = _scroll_handle_interaction!(
-        ui, sid, e.last_rect, eff_content, e.scroll_y, e.scroll_target_y, e.drag_offset, e.flags, smooth
+        ui, sid, view, eff_content, e.scroll_y, e.scroll_target_y, e.drag_offset, e.flags, smooth
     )
     scroll_x = e.scroll_x
     if horizontal
-        scroll_x, new_flags, hov_hb, dragging_h = _scroll_handle_horiz(ui, sid, e.last_rect, content_width, scroll_x, new_flags)
+        scroll_x, new_flags, hov_hb, dragging_h = _scroll_handle_horiz(ui, sid, view, content_width, scroll_x, new_flags)
         hov_sb = hov_sb || hov_hb
         dragging = dragging || dragging_h
     end
@@ -1368,7 +1408,7 @@ function begin_scroll!(ui::UIContext, id::WidgetID; height::Float32 = 0.0f0, wid
     ))
     _push_parent!(ui.layout, idx)
     clip_r = (e.last_rect.w > 0.0f0 && e.last_rect.h > 0.0f0) ? e.last_rect : ui.viewport
-    _push_input_clip!(ui, clip_r)
+    _push_input_clip!(ui, viewport === nothing ? clip_r : viewport)
     return nothing
 end
 

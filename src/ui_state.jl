@@ -55,6 +55,58 @@ Width classes returned by [`ui_breakpoint`](@ref), ordered from `BP_SMALL` to
 BP_SMALL, BP_MEDIUM, BP_LARGE, BP_WIDE
 
 """
+    Breakpoints(medium=960f0, large=1600f0, wide=2240f0)
+
+Inclusive lower bounds for the three larger width classes in logical pixels.
+"""
+struct Breakpoints
+    medium::Float32
+    large::Float32
+    wide::Float32
+    function Breakpoints(medium::Float32 = 960f0, large::Float32 = 1600f0, wide::Float32 = 2240f0)
+        0f0 < medium < large < wide < Inf32 || throw(ArgumentError("breakpoints must be positive, finite and increasing"))
+        new(medium, large, wide)
+    end
+end
+
+"""Classify a logical width for layout or direct drawing without a UI context."""
+@inline function width_class(w::Float32, thresholds::Breakpoints = Breakpoints())::Breakpoint
+    w >= thresholds.wide && return BP_WIDE
+    w >= thresholds.large && return BP_LARGE
+    w >= thresholds.medium && return BP_MEDIUM
+    return BP_SMALL
+end
+
+"""
+    SizeLimits(; min_width=0f0, min_height=0f0, max_width=Inf32, max_height=Inf32)
+
+Bounds on preferred dimensions, in logical pixels. A smaller available rectangle
+takes precedence over a minimum so reserved space always remains available.
+"""
+struct SizeLimits
+    min_width::Float32
+    min_height::Float32
+    max_width::Float32
+    max_height::Float32
+    function SizeLimits(; min_width::Float32 = 0f0, min_height::Float32 = 0f0,
+                        max_width::Float32 = Inf32, max_height::Float32 = Inf32)
+        0f0 <= min_width <= max_width && isfinite(min_width) || throw(ArgumentError("invalid width limits"))
+        0f0 <= min_height <= max_height && isfinite(min_height) || throw(ArgumentError("invalid height limits"))
+        new(min_width, min_height, max_width, max_height)
+    end
+end
+
+@enum PageOverflow::UInt8 PAGE_CLIP PAGE_SCROLL
+"""
+    PageOverflow
+    PAGE_CLIP
+    PAGE_SCROLL
+
+Clip to the page or retain vertical scroll state and show a scrollbar on overflow.
+"""
+PageOverflow, PAGE_CLIP, PAGE_SCROLL
+
+"""
     WidgetID(raw::UInt64)
 
 Concrete `isbits` 64-bit FNV-1a widget identifier for retained state lookup in [`WidgetStateStore`](@ref).
