@@ -206,6 +206,19 @@ ui_led!(ui, "TURBO OK", STATUS_OK)
 ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 ```
 
+Tab and Shift+Tab follow the previous frame's enabled controls in declaration
+order. In a radio group, Tab lands on the selected option and arrow keys wrap
+through the options. Tab again leaves the group. A range slider has two stops,
+lower thumb first. Arrow keys move the focused thumb by one step or 5% of the
+range. Home and End stop at the other thumb or the range boundary. Knobs use
+the same arrow keys, with Shift reducing movement to 1% of the range.
+
+For custom controls, use [`is_focused`](@ref) to handle keys and
+[`is_focus_visible`](@ref) to draw the keyboard ring. A click hides the ring
+while retaining focus. A key press or [`request_focus!`](@ref) restores it.
+Moving the pointer alone leaves the ring visible. Text inputs continue to
+show the caret and selection after a click.
+
 For a compact quantity row, keep a `SpinBoxState` in your application state
 and pass `horizontal = true`. Click the center to edit or use Up and Down
 while focused. Shift multiplies the step by ten and Ctrl divides it by ten.

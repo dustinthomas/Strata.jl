@@ -605,14 +605,14 @@ function _bool_widget!(ui::UIContext, kind::NodeKind, id::WidgetID, label::Strin
         end
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    if foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
         toggled = true
     end
     new_val = toggled ? !state_val : state_val
     ht, at, moving = state_step_anim!(ui.store, sid, hov, new_val, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00) |
+            (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00) |
             (new_val ? NODE_FLAG_CHECKED : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
@@ -798,7 +798,7 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
         v = _slider_drag_value(ui, prev, mp, ncodeunits(label) > 0, vertical, v, min_v, max_v, span, step, has_step)
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc
+    if foc && !ui.overlays.menu_keys_captured
         v = _slider_key_value(ui.input.last_key, vertical, v, min_v, max_v, span, step)
     end
 
@@ -806,12 +806,12 @@ function ui_slider!(ui::UIContext, id::WidgetID, label::String, value::Float32,
     dragging = (ui.active_id == sid && ui.input.mouse_down)
     ht, at, moving = state_step_anim!(ui.store, sid, hov || foc, dragging, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = _slider_node_flags(hov, foc, is_int, vertical)
+    flags = _slider_node_flags(hov, foc && ui.focus.show_ring, is_int, vertical)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     anim_t = max(ht, at)
     thumb_r = 7.0f0 + anim_t * 1.0f0
-    bcol = foc ? th.border_focus : th.accent
+    bcol = foc && ui.focus.show_ring ? th.border_focus : th.accent
     push_node!(ui.layout, _make_node(
         NODE_SLIDER; flags = flags, id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = _clamp_slider_ticks(ticks), font_size = th.font_sm,
@@ -1014,7 +1014,7 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     _tab_bar_store_drag!(ui, sid, e, labels, new_drag)
 
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc
+    if foc && !ui.overlays.menu_keys_captured
         if ui.input.last_key == KEY_LEFT
             act = act > Int32(1) ? (act - Int32(1)) : Int32(n)
         elseif ui.input.last_key == KEY_RIGHT || ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE
@@ -1028,7 +1028,7 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     end
     ht, _, moving = state_step_anim!(ui.store, sid, hov_tab > Int32(0), act > Int32(0), ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
+    flags = (hov_bar ? NODE_FLAG_HOVERED : 0x00) | (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00) | (closable ? NODE_FLAG_CHECKED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_TAB_BAR; flags = flags, id = sid, min_h = height, weight = weight,
         fixed_h = _compact_height(ui, height),
@@ -1115,7 +1115,7 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     end
 
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    if foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
         is_open = !is_open
     end
 
@@ -1133,7 +1133,7 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     disp = (sel >= Int32(1) && sel <= Int32(n)) ? (@inbounds options[sel]) : ""
     tidx = push_str!(ui.layout, disp)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-             (foc ? NODE_FLAG_FOCUSED : 0x00) |
+             (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00) |
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_DROPDOWN; fixed_h = _compact_height(ui, height), flags = nflags, text_align = _pack_text_align(text_align),
@@ -1928,10 +1928,13 @@ function ui_badge!(ui::UIContext, text::String;
     return nothing
 end
 
+@inline _radio_option_id(sid::WidgetID, i::Int) =
+    WidgetID(sid.raw ⊻ (UInt64(i) * UInt64(0x9e3779b97f4a7c15)))
+
 """
     ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String}, selected::Int32; horizontal = false) -> Int32
 
-Emit a mutually exclusive radio option group returning the 1-based selected index (`0 B/frame`).
+Tab focuses the selected option. Arrow keys wrap within the group. Return the 1-based selected index (`0 B/frame`).
 """
 function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
                          selected::Int32; horizontal::Bool = false)::Int32
@@ -1939,41 +1942,44 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
     n = length(options)
     n <= 0 && return Int32(0)
     out = clamp(selected, Int32(1), Int32(n))
-    horizontal ? begin_hstack!(ui; gap = 12.0f0) : begin_vstack!(ui; gap = 4.0f0)
+    _register_focusable!(ui, sid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    # Resolve selection before emitting the first option so a reverse step
+    # updates both the checked state and the ring in this frame.
+    if ui.input.mouse_clicked
+        @inbounds for i in 1:n
+            oid = _radio_option_id(sid, i)
+            if _hit_visible(ui, widget_rect(ui, oid), mp)
+                ui.active_id = oid
+                ui.focus.focused_id = sid
+                ui.focus.clicked_any_focusable = true
+                out = Int32(i)
+                break
+            end
+        end
+    elseif ui.focus.focused_id == sid && _keys_allowed(ui) && !ui.overlays.menu_keys_captured
+        k = ui.input.last_key
+        if k == KEY_DOWN || k == KEY_RIGHT
+            out = out == n ? Int32(1) : out + Int32(1)
+        elseif k == KEY_UP || k == KEY_LEFT
+            out = out == 1 ? Int32(n) : out - Int32(1)
+        end
+    end
+    horizontal ? begin_hstack!(ui; gap = 12.0f0) : begin_vstack!(ui; gap = 4.0f0)
     @inbounds for i in 1:n
-        oid = WidgetID(sid.raw ⊻ (UInt64(i) * UInt64(0x9e3779b97f4a7c15)))
-        _register_focusable!(ui, oid)
-        prev = widget_rect(ui, oid)
-        hov = _hit_visible(ui, prev, mp)
-        foc = is_focused(ui, oid)
+        oid = _radio_option_id(sid, i)
+        hov = _hit_visible(ui, widget_rect(ui, oid), mp)
         if hov
             ui.hot_id = oid
             ui_set_cursor!(ui, CURSOR_HAND)
-            if ui.input.mouse_clicked
-                ui.active_id = oid
-                request_focus!(ui, oid)
-                out = Int32(i)
-            end
         end
-        if foc && _keys_allowed(ui)
-            k = ui.input.last_key
-            if k == KEY_DOWN || k == KEY_RIGHT
-                out = Int32(i == n ? 1 : (i + 1))
-                request_focus!(ui, WidgetID(sid.raw ⊻ (UInt64(out) * UInt64(0x9e3779b97f4a7c15))))
-            elseif k == KEY_UP || k == KEY_LEFT
-                out = Int32(i == 1 ? n : (i - 1))
-                request_focus!(ui, WidgetID(sid.raw ⊻ (UInt64(out) * UInt64(0x9e3779b97f4a7c15))))
-            elseif k == KEY_SPACE || k == KEY_RETURN
-                out = Int32(i)
-            end
-        end
+        foc = ui.focus.focused_id == sid && _keys_allowed(ui) && out == i
         is_sel = out == Int32(i)
         ht, at, moving = state_step_anim!(ui.store, oid, hov, is_sel, ui.dt, ui.frame_index, ui.tokens.anim_speed)
         moving && (ui.animating = true)
         nflags = (is_sel ? NODE_FLAG_CHECKED : 0x00) |
                  (hov ? NODE_FLAG_HOVERED : 0x00) |
-                 (foc ? NODE_FLAG_FOCUSED : 0x00)
+                 (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
         tidx = push_str!(ui.layout, options[i])
         push_node!(ui.layout, _make_node(
             NODE_RADIO; flags = nflags, id = oid, min_h = _row_height(ui, 26f0), fixed_h = _row_height(ui, 26f0),
@@ -1989,6 +1995,8 @@ end
 
 Emit a dual-thumb `[lo, hi]` interval slider returning the updated `(lo, hi)` tuple (`0 B/frame`).
 
+Tab visits the lower and upper thumbs separately. Arrow keys adjust the focused thumb. Home and End move it to its limits.
+
 - `step > 0` (finite): mouse drag snaps the active thumb to `min_v + k * step` (`k` integer), clamped to `[min_v, max_v]` with `max_v` reachable as an endpoint, while preserving `lo <= hi`. Values exactly halfway between two grid marks snap using half-to-even rounding on the step index `k`. Incoming `(lo, hi)` are not re-snapped on frames without drag interaction.
 - `ticks`: draws `ticks` evenly spaced tick marks along the track including both endpoints (`ticks >= 2`, clamped to `101`; `<= 1` draws none). Visual only; independent of `step` and does not affect hit testing.
 """
@@ -1997,7 +2005,9 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
                           height::Float32 = _control_height(ui, 38f0), weight::Float32 = 0.0f0,
                           step::Float32 = 0.0f0, ticks::Int32 = Int32(0))::Tuple{Float32, Float32}
     sid = _scoped_id(ui, id)
+    upper_id = widget_id("upper", sid)
     _register_focusable!(ui, sid)
+    _register_focusable!(ui, upper_id)
     prev = widget_rect(ui, sid)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     span = max(max_v - min_v, 1.0f-6)
@@ -2017,7 +2027,6 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
         ui_set_cursor!(ui, CURSOR_HAND)
         if ui.input.mouse_clicked
             ui.active_id = sid
-            request_focus!(ui, sid)
             tx0 = prev.x + 8.0f0
             tw = max(prev.w - 16.0f0, 10.0f0)
             x0 = tx0 + tw * t0
@@ -2027,6 +2036,8 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
             else
                 drag_lo = false; drag_hi = true
             end
+            ui.focus.focused_id = drag_hi ? upper_id : sid
+            ui.focus.clicked_any_focusable = true
         end
     end
     if (drag_lo || drag_hi) && ui.input.mouse_down && !ui_is_disabled(ui) && prev.w > 16.0f0
@@ -2053,12 +2064,26 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
     else
         drag_lo = false; drag_hi = false
     end
+    upper = ui.focus.focused_id == upper_id
+    foc = (upper || ui.focus.focused_id == sid) && _keys_allowed(ui)
+    if foc && !drag_lo && !drag_hi && !ui.overlays.menu_keys_captured && ui.input.last_key != 0
+        key = ui.input.last_key
+        if upper
+            vhi = max(vlo, _slider_key_value(key, true, vhi, min_v, max_v, span, step))
+            t1 = clamp((vhi - min_v) / span, t0, 1f0)
+        else
+            vlo = min(vhi, _slider_key_value(key, true, vlo, min_v, max_v, span, step))
+            t0 = clamp((vlo - min_v) / span, 0f0, t1)
+        end
+    end
     new_flags = (drag_lo ? ENTRY_FLAG_DRAGGING : UInt32(0)) | (drag_hi ? ENTRY_FLAG_OPEN : UInt32(0))
     state_update_flags!(ui.store, sid, new_flags, ui.frame_index)
 
     ht, at, moving = state_step_anim!(ui.store, sid, hov, drag_lo || drag_hi, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    nflags = (hov ? NODE_FLAG_HOVERED : 0x00)
+    nflags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+             (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00) |
+             (upper ? NODE_FLAG_CHECKED : 0x00)
     tidx = ncodeunits(label) > 0 ? push_str!(ui.layout, label) : Int32(0)
     th = ui.theme
     anim_t = max(ht, at)
@@ -2463,7 +2488,7 @@ function ui_chip!(ui::UIContext, id::WidgetID, label::String;
     txt_eff = color_a(bg) >= 0x80 ? _contrast_on(bg, txt) : txt
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00) |
+            (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00) |
             (selected ? NODE_FLAG_CHECKED : 0x00) |
             (closable ? NODE_FLAG_OPEN : 0x00) |
             (close_hov ? NODE_FLAG_HAS_BORDER : 0x00)

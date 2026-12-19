@@ -257,12 +257,12 @@ function ui_icon_button!(ui::UIContext, id::WidgetID, icon::IconKind, label::Str
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
     ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (pressed ? NODE_FLAG_PRESSED : 0x00) | (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
     tidx = push_str!(ui.layout, label)
     th = ui.theme
     bg, bg_hov, bg_act, bdr, txt = _resolve_icon_button_colors(th, ui.tokens, variant)
     fill = _lerp_rgba(_lerp_rgba(bg, bg_hov, ht), bg_act, at)
-    bdr_eff = foc ? th.border_focus : _lerp_rgba(bdr, with_alpha(bdr, 0xff), ht)
+    bdr_eff = foc && ui.focus.show_ring ? th.border_focus : _lerp_rgba(bdr, with_alpha(bdr, 0xff), ht)
     rad = _resolve_icon_button_metrics(th, control_size)[4]
     push_node!(ui.layout, _make_node(
         NODE_ICON_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
@@ -608,7 +608,7 @@ function ui_segmented!(ui::UIContext, id::WidgetID, labels::Vector{String}, acti
         end
     end
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc
+    if foc && !ui.overlays.menu_keys_captured
         if ui.input.last_key == KEY_LEFT
             act = act > Int32(1) ? (act - Int32(1)) : Int32(n)
         elseif ui.input.last_key == KEY_RIGHT
@@ -623,7 +623,7 @@ function ui_segmented!(ui::UIContext, id::WidgetID, labels::Vector{String}, acti
     th = ui.theme
     ht, _, moving = state_step_anim!(ui.store, sid, hov, false, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00)
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_SEGMENTED; flags = flags, id = sid, min_w = Float32(n) * 60.0f0, min_h = height,
         weight = weight, text_idx = start_idx, tb_idx = act, aux = Float32(n),
@@ -668,7 +668,7 @@ end
 """
     ui_knob!(ui::UIContext, id::WidgetID, value::Float32, min_v::Float32, max_v::Float32; label = "", units = "", size = 64.0f0, color = ui.theme.accent) -> Float32
 
-Emit a rotary control knob adjusted by vertical dragging (`Shift` for 0.2× fine control, `0 B/frame`).
+Emit a rotary control knob adjusted by vertical dragging, arrow keys or Home/End (`Shift` for 0.2× fine control, `0 B/frame`).
 """
 function ui_knob!(ui::UIContext, id::WidgetID, value::Float32, min_v::Float32, max_v::Float32;
                   label::String = "", units::String = "", size::Float32 = 64.0f0,
@@ -690,7 +690,8 @@ function ui_knob!(ui::UIContext, id::WidgetID, value::Float32, min_v::Float32, m
         ui_set_cursor!(ui, CURSOR_VRESIZE)
         if ui.input.mouse_clicked
             ui.active_id = sid
-            request_focus!(ui, sid)
+            ui.focus.focused_id = sid
+            ui.focus.clicked_any_focusable = true
             dragging = true
             prev_y = mp.y
         end
@@ -708,10 +709,15 @@ function ui_knob!(ui::UIContext, id::WidgetID, value::Float32, min_v::Float32, m
     new_flags = dragging ? (e.flags | ENTRY_FLAG_DRAGGING) : (e.flags & ~ENTRY_FLAG_DRAGGING)
     state_update_scroll!(ui.store, sid, e.scroll_x, e.scroll_y, prev_y, new_flags, ui.frame_index)
 
+    foc = ui.focus.focused_id == sid && _keys_allowed(ui)
+    if foc && !dragging && !ui.overlays.menu_keys_captured
+        fine = (ui.input.key_mod & MOD_SHIFT) != 0
+        val = _slider_key_value(ui.input.last_key, true, val, min_v, max_v, fine ? span * 0.2f0 : span, 0f0)
+    end
     frac = clamp((val - min_v) / span, 0.0f0, 1.0f0)
     lidx = ncodeunits(label) > 0 ? push_str!(ui.layout, label) : Int32(0)
     uidx = ncodeunits(units) > 0 ? push_str!(ui.layout, units) : Int32(0)
-    nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (is_focused(ui, sid) ? NODE_FLAG_FOCUSED : 0x00)
+    nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(
         NODE_KNOB; flags = nflags, id = sid, min_w = size + 12.0f0, min_h = size + 34.0f0,
         text_idx = lidx, tb_idx = uidx, font_size = size, value = val, aux = frac,
@@ -720,7 +726,7 @@ function ui_knob!(ui::UIContext, id::WidgetID, value::Float32, min_v::Float32, m
     return val
 end
 
-function _emit_knob!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_knob!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens)::Nothing
     r = n.rect
     (r.w <= 16.0f0 || r.h <= 16.0f0) && return nothing
     dis = _node_disabled(n)
@@ -733,6 +739,9 @@ function _emit_knob!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
     rad = clamp(min((r.w - 10.0f0) * 0.45f0, (r.h - top_pad - bot_pad) * 0.48f0), 12.0f0, 44.0f0)
     cx = r.x + r.w * 0.5f0
     cy = r.y + top_pad + rad
+    if !dis && (n.flags & NODE_FLAG_FOCUSED) != 0
+        draw!(list, Circle(cx, cy, rad + 3f0), Stroke(theme.border_focus, tokens.focus_ring_width))
+    end
     if ncodeunits(lbl) > 0
         lw = measure_text_width(atlas, lbl, lfs)
         draw_sdf_text!(list, atlas, r.x + max((r.w - lw) * 0.5f0, 2.0f0), r.y + 1.0f0,
