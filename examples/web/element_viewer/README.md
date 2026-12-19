@@ -28,6 +28,16 @@ Run the Node.js WasmGC smoke test:
 node examples/web/element_viewer/test/smoke_node.mjs
 ```
 
+Verify the shared atlas API against native text rendering in Node.js.
+The probe writes its own files in the build directory. To repeat it in a
+browser, copy `test/atlas_runtime.mjs` beside `probe.wasm`, `probe.bin` and
+`reference.argb` and load it from a module script on the same HTTP server.
+Success prints `ATLAS_RUNTIME_OK`.
+
+```bash
+julia --project=examples/web/element_viewer examples/web/element_viewer/test/atlas_runtime.jl
+```
+
 Serve locally over HTTP (Chrome/Edge required for WasmGC; `file://` is not supported):
 
 ```bash
