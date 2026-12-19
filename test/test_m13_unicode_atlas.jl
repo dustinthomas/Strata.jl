@@ -329,3 +329,53 @@ end
     @test_throws ArgumentError load_atlas(meta, pixels)
     @test measure_text_width(baked, sample, 19f0) == measure_text_width(native, sample, 19f0)
 end
+
+@testset "Shared glyph geometry on CPU, tiled CPU and OpenGL" begin
+    # Different bake sizes expose accidental use of the shell's default 40 px metrics.
+    sample = "FOUNDRY equipment • café 24 °C"
+    meta, pixels = bake_atlas(default_system_font_path(), 48, sample; atlas_size = 2048)
+    atlas = load_atlas(meta, pixels)
+    width, height = 720, 80
+    gl = gl_create_backend("Text geometry", width, height, atlas; hidden = true, vsync = false)
+    try
+        w, h = Int(gl.drawable_width), Int(gl.drawable_height)
+        sx, sy = Float32(w / width), Float32(h / height)
+        cpu, tiled = Framebuffer(w, h), Framebuffer(w, h)
+        work = TileWork(tiled; ntiles = 4)
+        list = DrawList(256)
+        bg, fg = rgba(0, 0, 0), rgba(255, 255, 255)
+        gpu = zeros(UInt32, w * h)
+        function ink_bounds(pixels, w, h)
+            left, right, top, bottom = w, 0, h, 0
+            for y in 1:h, x in 1:w
+                pixels[(y - 1) * w + x] & 0xff >= 0x80 || continue
+                left, right = min(left, x), max(right, x)
+                top, bottom = min(top, y), max(bottom, y)
+            end
+            return (left, right, top, bottom)
+        end
+        for size in (16f0, 19f0, 21f0, 22f0), (mono, bold) in ((false, false), (true, false), (false, true))
+            reset!(list)
+            clear!(cpu, bg)
+            clear!(tiled, bg)
+            advance = measure_text_width(atlas, sample, size; mono, bold)
+            stop = draw_sdf_text!(list, atlas, 8.25f0, 12.5f0, sample, size, fg; mono, bold)
+            @test stop ≈ 8.25f0 + advance
+            execute!(cpu, list, atlas, sx, sy)
+            execute_tiled!(tiled, list, atlas, work, sx, sy)
+            @test cpu.pixels == tiled.pixels
+            execute!(gl, list, bg)
+            gl_finish!(gl)
+            @test gl_read_framebuffer!(gl, gpu)
+            a, b = ink_bounds(cpu.pixels, w, h), ink_bounds(gpu, w, h)
+            @test a[1] < a[2] < w && a[3] < a[4] < h
+            # The shader and software rasterizer use different antialiasing ramps.
+            @test maximum(abs.(a .- b)) <= 1
+        end
+        @test (@allocated execute!(cpu, list, atlas, sx, sy)) == 0
+        @test (@allocated execute_tiled!(tiled, list, atlas, work, sx, sy)) == 0
+        @test (@allocated execute!(gl, list, bg)) == 0
+    finally
+        gl_destroy!(gl)
+    end
+end
