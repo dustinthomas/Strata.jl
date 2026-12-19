@@ -242,6 +242,76 @@ function _dyn_cache_insert!(c::DynamicGlyphCache, cp::UInt32, slot::UInt8, m::Gl
     return didx
 end
 
+function _valid_cached_metric(m::GlyphMetric, exp_w::Int32, exp_h::Int32)::Bool
+    (isfinite(m.u0) && isfinite(m.v0) && isfinite(m.u1) && isfinite(m.v1)) || return false
+    (isfinite(m.bearing_x) && isfinite(m.bearing_y) && isfinite(m.advance)) || return false
+    if m.valid
+        (m.px >= Int32(0) && m.py >= Int32(0) && m.pw >= Int32(0) && m.ph >= Int32(0)) || return false
+        (m.px <= exp_w - m.pw && m.py <= exp_h - m.ph) || return false
+    end
+    return true
+end
+
+"""
+    AtlasMetadata
+
+Font dimensions, metrics and Unicode glyphs produced by [`bake_atlas`](@ref).
+Keep this metadata paired with the returned pixel vector. It contains no
+font paths, native handles or mutable paging state.
+"""
+struct AtlasMetadata
+    width::Int32
+    height::Int32
+    base_px::Float32
+    spread_px::Float32
+    ascent::Float32
+    line_height::Float32
+    mono_loaded::Bool
+    bold_loaded::Bool
+    metrics::Vector{GlyphMetric}
+    extra::Vector{Tuple{GlyphKey, GlyphMetric}}
+end
+
+function _check_atlas_metadata(meta::AtlasMetadata, pixels::Vector{UInt8})
+    (meta.width > 0 && meta.height > 0 &&
+     Int64(meta.width) * meta.height == length(pixels)) ||
+        throw(ArgumentError("atlas pixel count does not match its dimensions"))
+    (isfinite(meta.ascent) && isfinite(meta.base_px) && meta.base_px > 0 &&
+     isfinite(meta.spread_px) && meta.spread_px > 0 &&
+     isfinite(meta.line_height) && meta.line_height > 0) ||
+        throw(ArgumentError("invalid atlas font dimensions"))
+    length(meta.metrics) == GLYPH_TOTAL_METRICS ||
+        throw(ArgumentError("invalid atlas metric count"))
+    length(meta.extra) <= DYN_GLYPH_CAP || throw(ArgumentError("too many extra glyphs"))
+    for m in meta.metrics
+        _valid_cached_metric(m, meta.width, meta.height) ||
+            throw(ArgumentError("invalid atlas metric"))
+    end
+    return nothing
+end
+
+"""
+    load_atlas(meta::AtlasMetadata, pixels::Vector{UInt8}) -> SDFFontAtlas
+
+Reconstruct a baked atlas without font discovery, file access or FreeType.
+The atlas shares `pixels` with the caller. Treat that buffer as read-only.
+Missing characters use the question-mark glyph without paging.
+"""
+function load_atlas(meta::AtlasMetadata, pixels::Vector{UInt8})::SDFFontAtlas
+    _check_atlas_metadata(meta, pixels)
+    cache = _empty_dyn_cache()
+    for (i, (key, metric)) in enumerate(meta.extra)
+        (key.slot <= UInt8(FONT_BOLD) && isvalid(Char, key.cp) &&
+         _valid_cached_metric(metric, meta.width, meta.height)) ||
+            throw(ArgumentError("invalid extra atlas glyph"))
+        _dyn_cache_insert!(cache, key.cp, key.slot, metric) == i ||
+            throw(ArgumentError("duplicate atlas glyph"))
+    end
+    return SDFFontAtlas(pixels, meta.width, meta.height, meta.base_px, meta.spread_px,
+                        meta.ascent, meta.line_height, copy(meta.metrics), true,
+                        meta.mono_loaded, meta.bold_loaded, cache)
+end
+
 @inline function _encode_dyn_code(didx::Int32)::Tuple{UInt8, UInt8}
     z = Int(didx) - 1
     return (UInt8(z & 0xff), UInt8(0x80 | ((z >> 8) & 0x01)))
@@ -277,6 +347,9 @@ falling back to Regular or dynamic cache if needed (`0 B` allocation on hit).
     return m
 end
 
+# Static targets can override this hook at compile time to remove the native pager.
+@inline _glyph_paging_enabled() = true
+
 @inline function _resolve_glyph!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::Tuple{UInt8, UInt8, GlyphMetric}
     if cp < UInt32(0x20) || cp == UInt32(0x7f)
         return (UInt8(' '), slot, glyph_metric(atlas, UInt8(' '), slot))
@@ -293,7 +366,7 @@ end
         dc, ds = _encode_dyn_code(didx)
         return (dc, ds, @inbounds(atlas.cache.metrics[didx]))
     end
-    if atlas.loaded && atlas.cache.count < Int32(DYN_GLYPH_CAP) && ncodeunits(atlas.cache.face_paths[1]) > 0
+    if _glyph_paging_enabled() && atlas.loaded && atlas.cache.count < Int32(DYN_GLYPH_CAP) && ncodeunits(atlas.cache.face_paths[1]) > 0
         didx = _page_dynamic_glyph!(atlas, cp, slot)
         if didx > Int32(0)
             dc, ds = _encode_dyn_code(didx)
