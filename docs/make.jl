@@ -30,6 +30,7 @@ makedocs(
         "Home" => "index.md",
         "Gallery" => [
             "Showcase Gallery" => "gallery/index.md",
+            "Live Meridian (WebAssembly)" => "demos/meridian/index.md",
             "Live Pelagic (WebAssembly)" => "demos/pelagic/index.md",
             "Live Flux (WebAssembly)" => "demos/flux/index.md",
             "Live Orbital Studio (WebAssembly)" => "demos/orbital_studio/index.md",

@@ -112,6 +112,8 @@ Sci-fi bridge console showcasing the public [`GlassStyle`](@ref) API (`begin_gla
 
 ## Meridian solar production
 
+[Try Meridian in your browser](@ref demo_meridian) or [watch the walkthrough and view its source](gallery/meridian.md).
+
 Run `./run.sh meridian` for a responsive operations dashboard with simulated
 solar generation. Compare three sites across a week, inspect five-minute
 samples, and switch between four UI densities and two themes. The same

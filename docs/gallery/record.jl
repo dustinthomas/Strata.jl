@@ -356,6 +356,11 @@ module _GalOrbitalStudio
     include(joinpath(@__DIR__, "..", "..", "examples", "orbital_studio", "studio.jl"))
 end
 
+module _GalMeridian
+    using Strata
+    include(joinpath(@__DIR__, "..", "..", "examples", "meridian", "dashboard.jl"))
+end
+
 module _GalElementViewer
     using Strata
     include(joinpath(@__DIR__, "..", "..", "examples", "element_viewer", "element_viewer_app.jl"))
@@ -489,6 +494,26 @@ function record_orbital_studio!(atlas::SDFFontAtlas)::Nothing
         end,
         tl; atlas = atlas, scale = 1f0, poster_frame = 30, crf = 21,
     )
+    return nothing
+end
+
+function record_meridian!()::Nothing
+    app = _GalMeridian.Meridian()
+    metrics = AppMetrics()
+    tl = Timeline(; x = 220f0, y = 630f0)
+    tl_move!(tl, 5, 47, ui -> _wpoint(ui, widget_id("power"), 0.72f0, 0.54f0))
+    tl_move_click!(tl, 55, 70, ui -> _wcenter(ui, widget_id(3, widget_id("site"))))
+    tl_move_click!(tl, 86, 103, ui -> _wcenter(ui, widget_id(4, widget_id("date"))))
+    tl_move_click!(tl, 120, 136, ui -> _wcenter(ui, widget_id("theme")))
+    tl_move!(tl, 145, 170, ui -> _wpoint(ui, widget_id("power"), 0.38f0, 0.52f0))
+    tl_move!(tl, 177, 210, ui -> _wpoint(ui, widget_id("power"), 0.65f0, 0.52f0))
+    record_scene(
+        joinpath(GALLERY_ASSET_DIR, "meridian.mp4"),
+        1440, 900, GAL_FPS, 228,
+        (list, ui, fi, dt) -> _GalMeridian.build_meridian!(list, app, ui, 1440f0, 900f0, metrics),
+        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = 1f0, poster_frame = 32,
+    )
+    @assert app.site == 3 && app.day == 4 && app.dark
     return nothing
 end
 
@@ -877,6 +902,7 @@ function main()::Cint
     record_pelagic!(atlas)
     record_flux!(atlas)
     record_orbital_studio!(atlas)
+    record_meridian!()
     record_interactive_widgets!(atlas)
     record_live_streaming_plot!(atlas)
     record_docking_tabs!(atlas)

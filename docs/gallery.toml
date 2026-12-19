@@ -51,6 +51,18 @@ width = 1680
 height = 1020
 
 [[scenes]]
+id = "meridian"
+title = "Meridian • Solar production"
+description = "Compare simulated output from three solar sites with the forecast. Follow five-minute readings on the chart, select a site and a day, then switch to dark mode."
+source = "examples/meridian/dashboard.jl"
+functions = ["meridian_theme", "meridian_header!", "meridian_period!", "meridian_metrics!", "meridian_sites!", "meridian_graph!", "meridian_week!", "meridian_curve!", "build_meridian!"]
+video = "docs/src/assets/gallery/meridian.mp4"
+poster = "docs/src/assets/gallery/meridian.webp"
+live = "docs/src/assets/demos/meridian/index.html"
+width = 1440
+height = 900
+
+[[scenes]]
 id = "interactive-widgets"
 title = "Interactive Widgets & Controls"
 description = "Immediate-mode buttons, dwell tooltips, checkboxes, toggles, radio groups, sliders, rotary knobs, and floating popovers running at 0 B/frame."
