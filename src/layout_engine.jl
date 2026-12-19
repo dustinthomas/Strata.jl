@@ -2697,7 +2697,7 @@ end
         _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_DOCK_SPACE
         didx = Int(n.tb_idx)
-        didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_space!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme)
+        didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_space!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme, n.value)
     elseif n.kind == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), ui.atlas, ui.theme)
         _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + ui.theme.panel_header_h,

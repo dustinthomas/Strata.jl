@@ -111,7 +111,7 @@ function begin_tree_node!(ui::UIContext, id::WidgetID, label::String;
              (foc ? NODE_FLAG_FOCUSED : 0x00) |
              (is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_TREE_ROW; flags = nflags, id = sid, min_h = 26.0f0, fixed_h = 26.0f0,
+        NODE_TREE_ROW; flags = nflags, id = sid, min_h = _row_height(ui, 26f0), fixed_h = _row_height(ui, 26f0),
         text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(th.font_sm - 2.0f0, 14.0f0),
         aux = Float32(ui.tree_depth),
         color_bg = _lerp_rgba(ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xd0), ht),
@@ -167,7 +167,7 @@ function ui_tree_leaf!(ui::UIContext, id::WidgetID, label::String;
              (selected ? NODE_FLAG_CHECKED : 0x00) |
              (foc ? NODE_FLAG_FOCUSED : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_TREE_ROW; flags = nflags, id = sid, min_h = 26.0f0, fixed_h = 26.0f0,
+        NODE_TREE_ROW; flags = nflags, id = sid, min_h = _row_height(ui, 26f0), fixed_h = _row_height(ui, 26f0),
         text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = max(th.font_sm - 2.0f0, 14.0f0),
         aux = Float32(ui.tree_depth),
         color_bg = _lerp_rgba(ColorRGBA(0x00000000), with_alpha(th.surface_alt, 0xd0), ht),
@@ -239,7 +239,7 @@ function _combobox_popup!(ui::UIContext, sid::WidgetID, prev::Rect, st::ComboBox
                           options::Vector{String}, sel::Int32, width::Float32, was_open::Bool)::Int32
     _combobox_filter!(st, options)
     cnt = Int(st.match_count)
-    item_h = 28.0f0
+    item_h = density_metrics(ui).row_h
     list_h = Float32(max(cnt, 1)) * item_h + 8.0f0
     pop_w = max(prev.w, width)
     px = clamp(prev.x, ui.viewport.x + 4.0f0, max(ui.viewport.x + ui.viewport.w - pop_w - 4.0f0, ui.viewport.x + 4.0f0))
@@ -312,7 +312,7 @@ Emit a searchable dropdown combobox backed by [`ComboBoxState`](@ref) and return
 function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
                       options::Vector{String}, selected::Int32;
                       placeholder::String = "Filter...",
-                      width::Float32 = 220.0f0, height::Float32 = 30.0f0,
+                      width::Float32 = 220.0f0, height::Float32 = _control_height(ui, 30f0),
                       weight::Float32 = 0.0f0,
                       text_align::TextAlign = TEXT_START)::Int32
     n = length(options)
@@ -354,7 +354,7 @@ function ui_combobox!(ui::UIContext, id::WidgetID, st::ComboBoxState,
     moving && (ui.animating = true)
     nflags = (hov ? NODE_FLAG_HOVERED : 0x00) | (foc ? NODE_FLAG_FOCUSED : 0x00) | (st.is_open ? NODE_FLAG_OPEN : 0x00)
     push_node!(ui.layout, _make_node(
-        NODE_DROPDOWN; flags = nflags, text_align = _pack_text_align(text_align),
+        NODE_DROPDOWN; fixed_h = _compact_height(ui, height), flags = nflags, text_align = _pack_text_align(text_align),
         id = sid, min_w = width, min_h = height,
         weight = weight, text_idx = tidx, font_size = th.font_sm, radius = th.radius_sm,
         color_bg = _lerp_rgba(th.surface_alt, th.surface, ht * 0.6f0),
@@ -554,7 +554,7 @@ function ui_command_palette!(ui::UIContext, id::WidgetID, st::CommandPaletteStat
     close_req = begin_modal!(ui, id, "Command Palette (Esc to close)"; width = width, height = height, padding = Edges(12.0f0), gap = 8.0f0)
     in_id = widget_id("cp_query", id)
     request_focus!(ui, in_id)
-    ui_text_input!(ui, in_id, st.query; placeholder = "Type a command...", height = 34.0f0)
+    ui_text_input!(ui, in_id, st.query; placeholder = "Type a command...", height = _control_height(ui, 34f0))
 
     _palette_filter!(st, items)
     cnt = Int(st.match_count)
@@ -575,7 +575,7 @@ function ui_command_palette!(ui::UIContext, id::WidgetID, st::CommandPaletteStat
         is_sel = Int32(r) == st.selected_idx
         push_style!(ui; accent = is_sel ? th.accent : th.surface_alt,
                     accent_hover = th.accent_hover, radius_sm = 4.0f0)
-        if ui_button!(ui, widget_id(Int32(r), id), it.label; height = 28.0f0) && was_open
+        if ui_button!(ui, widget_id(Int32(r), id), it.label; height = _row_height(ui, 28f0)) && was_open
             executed = it.id
             st.is_open = false
         end

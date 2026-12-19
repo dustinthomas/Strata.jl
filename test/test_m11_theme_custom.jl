@@ -407,3 +407,50 @@ end
     @test ui.tokens.space_md == 9f0
     end_frame!(ui, DrawList(64))
 end
+
+function _density_frame!(ui, list, tb, options)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, 600f0, 720f0), 0.016f0)
+    begin_vstack!(ui)
+    ui_button!(ui, widget_id("button"), "Submit")
+    ui_checkbox!(ui, widget_id("check"), "Remember", false)
+    ui_text_input!(ui, widget_id("text"), tb)
+    ui_button!(ui, widget_id("custom"), "Back"; height = 31f0)
+    ui_icon_button!(ui, widget_id("icon"), ICON_NONE)
+    sel = ui_dropdown!(ui, widget_id("list"), Int32(1), options)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return sel
+end
+
+@testset "Control dimensions and popup selection follow density" begin
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(2048)
+    tb = TextBuffer("a")
+    options = ["a", "b", "c"]
+    for d in (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
+        set_density!(ui, d)
+        m = density_metrics(ui)
+        _density_frame!(ui, list, tb, options)
+        @test (@allocated _density_frame!(ui, list, tb, options)) == 0
+        b = widget_rect(ui, widget_id("button"))
+        c = widget_rect(ui, widget_id("check"))
+        @test b.h == m.button_h
+        @test c.h == m.row_h
+        @test c.y == b.y + b.h + m.spacing
+        @test widget_rect(ui, widget_id("text")).h == (d == DENSITY_STANDARD ? 38f0 : m.button_h)
+        @test widget_rect(ui, widget_id("icon")).h == (d == DENSITY_STANDARD ? 30f0 : m.button_h)
+        @test widget_rect(ui, widget_id("custom")).h == 31f0
+        r = widget_rect(ui, widget_id("list"))
+        @test r.h == m.button_h
+        ui.input.mouse_x = r.x + 5f0
+        ui.input.mouse_y = r.y + 5f0
+        ui.input.mouse_clicked = true
+        _density_frame!(ui, list, tb, options)
+        item_h = d == DENSITY_STANDARD ? 30f0 : m.row_h
+        ui.input.mouse_y = r.y + r.h + 8f0 + 1.5f0 * item_h
+        ui.input.mouse_clicked = true
+        @test _density_frame!(ui, list, tb, options) == 2
+        ui.input.mouse_clicked = false
+    end
+end

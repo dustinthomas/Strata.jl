@@ -89,3 +89,9 @@ The body font follows the theme's `font_md` and the gap follows `space_md`.
 Changing the theme retains the density. Passing an explicit token set
 replaces it. Use `with_tokens(ui.tokens; density = DENSITY_TOUCH)` for a
 temporary override with `push_theme!` and `pop_style!`.
+
+Stacks, grids and cards use the preset gap by default. Labels and medium
+buttons use the body font. Input controls, popup items, tree rows and dock tabs
+use the preset heights. Explicit widget dimensions and the XS, SM and LG button
+sizes keep their own values. When overriding a virtualized table's `row_h`,
+pass the same height to `begin_table!`, `table_row!` and `end_table!`.
