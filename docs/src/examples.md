@@ -109,3 +109,10 @@ Six-tab flagship of Milestones 1–13 plus `SpriteQuad`: controls, live plots an
 ## 11. Glassmorphism Starship Console (`./run.sh starship`)
 
 Sci-fi bridge console showcasing the public [`GlassStyle`](@ref) API (`begin_glass_panel!`, Dual Kawase backdrop blur on OpenGL 3.3, translucent tint fallback on CPU) over an animated parallax starfield, drifting nebula wisps, and an orbiting ringed planet. Includes warp and thruster controls, budget-constrained Shields/Reactor/Weapons/Engines power allocation, tactical radar sweep with contacts, scrolling subspace waveforms, and Green/Yellow/Red alert-state lighting (`./run.sh starship-trim` builds `build/strata_starship`).
+
+## Meridian solar production
+
+Run `./run.sh meridian` for a responsive operations dashboard with simulated
+solar generation. Compare three sites across a week, inspect five-minute
+samples, and switch between four UI densities and two themes. The same
+application runs with `julia --project=. examples/meridian.jl`.

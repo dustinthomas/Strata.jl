@@ -351,3 +351,24 @@ end_container!(ui)
 - **OpenGL 3.3 Core:** Captures and blurs the backdrop using Dual Kawase (with saturation, frost grain, and rounded SDF masking) before compositing the gradient tint and diagonal specular border.
 - **CPU & Tiled CPU:** Never blur (preserving tile independence and determinism); [`draw_glass!`](@ref) renders the analytic shadow/glow, flat tint fallback at `fallback_alpha`, gradient sheen, and specular border. Similarly, [`set_rounded_clip!`](@ref) masks corners on OpenGL and applies bounding-box scissor clipping on CPU/Tiled.
 - **Blur Budget & Snapshot Reuse:** OpenGL caps capturing backdrop blurs at `8` per frame; extra panels fall back to `fallback_alpha`. Set `reuse_backdrop = true` (e.g. `glass_style(ui.theme; reuse_backdrop = true)`) so sibling cards in the same layer reuse the previous blur snapshot.
+
+## Explore a complete responsive application
+
+Run `./run.sh meridian` or `julia --project=. examples/meridian.jl` to open
+a solar production dashboard. The simulation covers three sites over a week
+in June 2026. It uses five-minute samples and requires no data service.
+
+- Select a day to compare its generation, peak power and capacity factor.
+  The highlighted bar in each weekly series follows the selected date.
+- Pick a site to filter the chart and figures. Choose **All sites** to return
+  to the fleet. The share bars always use the fleet total.
+- Move over the power chart to inspect samples. Toggle **Forecast** to hide
+  the dashed comparison line.
+- Change density or switch themes. Resize the window to move the site
+  selector below the chart and reflow the metrics without losing selection.
+
+The view lives in `examples/meridian/dashboard.jl`. It precomputes the sample
+data and labels when the app starts. Each frame builds the controls, draws
+the charts inside the scroll clip and emits overlays last. Run
+`./run.sh meridian-trim` to compile a standalone executable and check
+steady-state allocations on all three renderers.

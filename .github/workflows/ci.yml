@@ -147,7 +147,7 @@ jobs:
       matrix:
         include:
           - name: core
-            targets: "trim gallery-trim showcase-trim"
+            targets: "trim gallery-trim showcase-trim meridian-trim"
           - name: apps-a
             targets: "rga-trim vacuum-trim vtools-trim plife-trim"
           - name: apps-b

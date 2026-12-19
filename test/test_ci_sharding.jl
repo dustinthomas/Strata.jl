@@ -20,6 +20,7 @@ const _O7_EXPECTED_TRIM_TARGETS = Set{String}([
     "trim",
     "gallery-trim",
     "showcase-trim",
+    "meridian-trim",
     "rga-trim",
     "vacuum-trim",
     "vtools-trim",
@@ -340,7 +341,7 @@ end
             @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
 
-        # 3. trim-matrix: covers all 11 trim targets without drops or duplicates
+        # 3. trim-matrix: covers all 12 trim targets without drops or duplicates
         @test haskey(jobs, "trim-matrix")
         if haskey(jobs, "trim-matrix")
             ttxt = jobs["trim-matrix"]

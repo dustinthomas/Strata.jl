@@ -169,3 +169,72 @@ include(joinpath(@__DIR__, "..", "examples", "showcase", "showcase_app.jl"))
     build_showcase_frame!(list_sm, app_sm, ui_sm, 1280.0f0, 800.0f0, metrics_sm)
     @test _sc_dd_count(ui_sm) == 0
 end
+
+module MeridianExample
+using Strata
+include(joinpath(@__DIR__, "..", "examples", "meridian", "dashboard.jl"))
+end
+
+@testset "Meridian production UI" begin
+    app = MeridianExample.Meridian()
+    atlas = load_sdf_font(default_system_font_path())
+    ui = UIContext(atlas, InputState())
+    metrics = AppMetrics()
+    list = DrawList(16384)
+    render!(list, app, ui, w, metrics) = MeridianExample.build_meridian!(list, app, ui, w, 900f0, metrics)
+    for day in 1:7
+        fleet = app.data[1, day]
+        @test fleet.power ≈ sum(app.data[s, day].power for s in 2:4)
+        @test fleet.values[1] == round(Int, sum(fleet.power) / 12)
+        @test fleet.values[2] == round(Int, maximum(fleet.power))
+        @test all(0 .<= fleet.power .<= 1200)
+    end
+    for w in (390f0, 480f0, 960f0, 1024f0, 1240f0, 1440f0, 2560f0)
+        for d in (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
+            app.density = d
+            render!(list, app, ui, w, metrics)
+            render!(list, app, ui, w, metrics)
+            @test (@allocated render!(list, app, ui, w, metrics)) == 0
+            for id in (widget_id("theme"), widget_id("power"), widget_id(7, widget_id("date")),
+                       widget_id(4, widget_id("site")), widget_id(4, widget_id("metric")))
+                r = widget_rect(ui, id)
+                @test 0 <= r.x < r.x + r.w <= w
+                @test r.h > 0
+            end
+            first = widget_rect(ui, widget_id(1, widget_id("date")))
+            last = widget_rect(ui, widget_id(7, widget_id("date")))
+            @test first.x + first.w < last.x && first.y == last.y
+            chart = widget_rect(ui, widget_id("power"))
+            site = widget_rect(ui, widget_id(1, widget_id("site")))
+            @test w >= 980f0 ? site.x >= chart.x + chart.w : site.y >= chart.y + chart.h
+        end
+    end
+    app.density = DENSITY_STANDARD
+    function click!(id)
+        render!(list, app, ui, 1440f0, metrics)
+        r = widget_rect(ui, id)
+        ui.input.mouse_x = r.x + r.w / 2
+        ui.input.mouse_y = r.y + r.h / 2
+        ui.input.mouse_clicked = true
+        render!(list, app, ui, 1440f0, metrics)
+        ui.input.mouse_clicked = false
+        render!(list, app, ui, 1440f0, metrics)
+    end
+    click!(widget_id(2, widget_id("date")))
+    @test app.day == 2
+    click!(widget_id(3, widget_id("site")))
+    @test app.site == 3
+    click!(widget_id("forecast"))
+    @test !app.forecast
+    click!(widget_id("theme"))
+    @test app.dark
+    chart = widget_rect(ui, widget_id("power"))
+    n = length(list)
+    ui.input.mouse_x = chart.x + chart.w / 2
+    ui.input.mouse_y = chart.y + chart.h / 2
+    render!(list, app, ui, 1440f0, metrics)
+    @test length(list) > n
+    @test (@allocated render!(list, app, ui, 1440f0, metrics)) == 0
+    render!(list, app, ui, 480f0, metrics)
+    @test app.site == 3 && app.day == 2 && app.dark && !app.forecast
+end
