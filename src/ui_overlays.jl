@@ -155,6 +155,9 @@ mutable struct OverlayQueue
     aux_strings::Vector{String}
     item_meta::Vector{MenuItemMeta}
     str_count::Int32
+    dropdown_owner::WidgetID
+    dropdown_initial::Int32
+    dropdown_frame::UInt32
     pointer_hit_id::WidgetID
     modal_active::Bool
     ctx_menu_id::WidgetID
@@ -194,6 +197,7 @@ function OverlayQueue(cap::Int = 64, str_cap::Int = 256)
         fill("", str_cap), fill("", str_cap),
         fill(MenuItemMeta(0x00, 0x00, 0.0f0), str_cap),
         Int32(0),
+        WIDGET_ID_NONE, Int32(0), UInt32(0),
         WIDGET_ID_NONE, false,
         WIDGET_ID_NONE, 0.0f0, 0.0f0, 180.0f0,
         Int32(0), Int32(0), Int32(0), Int32(0),
