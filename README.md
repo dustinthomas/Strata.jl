@@ -123,12 +123,13 @@ That opens a window on the default backend, OpenGL 3.3 (`BACKEND_GL`). Pass `bac
 
 ## Demos
 
-Each `./run.sh` app target runs `build/strata_*` when that executable already exists, and otherwise runs the Julia file. On Windows the matching launcher is `.\run.ps1` and the executable name ends in `.exe` (except `showcase`, `showcase-trim`, and `package`, which are `./run.sh`/POSIX-only; on Windows run `examples/showcase.jl` or `scripts/build_showcase_trimmed.jl` directly via `julia`). Add `--headless --backend=cpu --frames=20` to run without a window. `./run.sh demo` defaults to the CPU backend; `--backend=gl` selects OpenGL. The other launchers below pass `--backend=gl` for you (and `--idle-wait` where the table shows it).
+Each `./run.sh` app target runs `build/strata_*` when that executable already exists, and otherwise runs the Julia file. On Windows the matching launcher is `.\run.ps1` and the executable name ends in `.exe` (except `showcase`, `showcase-trim`, `meridian`, `meridian-trim`, and `package`, which are `./run.sh`/POSIX-only; on Windows run `examples/showcase.jl` or `scripts/build_showcase_trimmed.jl` directly via `julia`). Add `--headless --backend=cpu --frames=20` to run without a window. `./run.sh demo` defaults to the CPU backend; `--backend=gl` selects OpenGL. The other launchers below pass `--backend=gl` for you (and `--idle-wait` where the table shows it).
 
 | App | `./run.sh` | Julia |
 | :--- | :--- | :--- |
 | Interactive demo | `./run.sh demo` | `julia --startup-file=no --project=. examples/demo.jl` |
 | Widget gallery | `./run.sh gallery` | `julia --startup-file=no --project=. examples/widget_gallery.jl --backend=gl --idle-wait` |
+| Meridian solar production | `./run.sh meridian` | `julia --startup-file=no --project=. examples/meridian.jl` |
 | Complete platform showcase | `./run.sh showcase` | `julia --startup-file=no --project=. examples/showcase.jl --backend=gl --idle-wait` |
 | RGA spectrum analyzer | `./run.sh rga` | `julia --startup-file=no --project=. examples/rga_viewer.jl --backend=gl --idle-wait` |
 | Vacuum monitor | `./run.sh vacuum` | `julia --startup-file=no --project=. examples/vacuum_monitor.jl --backend=gl` |
@@ -146,10 +147,11 @@ Native demo binary:
 ./run.sh trim
 ```
 
-That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other apps have matching `./run.sh` targets: `gallery-trim`, `showcase-trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, and `shm-lab-trim` (`.\run.ps1` implements all of these except `showcase-trim` and `package`).
+That writes `build/strata_demo` (on Windows, `build\strata_demo.exe`). The other apps have matching `./run.sh` targets: `gallery-trim`, `showcase-trim`, `meridian-trim`, `rga-trim`, `vacuum-trim`, `vtools-trim`, `plife-trim`, `hmi-trim`, `studio-trim`, and `shm-lab-trim` (`.\run.ps1` implements all of these except `showcase-trim` and `meridian-trim` and `package`).
 
 | Command | Purpose |
 | :--- | :--- |
+| `./run.sh meridian-trim` | Build the standalone solar production dashboard and check CPU, tiled CPU and OpenGL frame allocations. |
 | `./run.sh showcase` | Complete Platform Showcase (`examples/showcase.jl`). The launcher adds `--backend=gl --idle-wait`, and uses `build/strata_showcase` when that executable exists. |
 | `./run.sh showcase-trim` | Build `build/strata_showcase` with `juliac --trim=safe` and smoke-check headless CPU and OpenGL. |
 | `./run.sh package <app>` | Package a `--trim=safe` app and its Julia runtime libraries into `build/dist/` (`scripts/package_app.jl`). |

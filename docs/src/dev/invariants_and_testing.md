@@ -85,6 +85,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/**` (Milestone 11 desktop polish) | `test/test_m11_cursors_disabled.jl`, `test/test_m11_anim_shadow.jl`, `test/test_m11_theme_custom.jl`, `test/test_m11_widgets.jl`, `test/test_m11_plot_v4_knob.jl`, `test/test_m11_ergonomics.jl` |
 | `src/**` (Milestone 12 ergonomics, assets, `ShmBridge` v2) | `test/test_m12_text_editing.jl`, `test/test_m12_dnd_window.jl`, `test/test_m12_assets_markdown.jl`, `test/test_m12_qt_widgets.jl`, `test/test_m12_table_v2.jl`, `test/test_m12_shm_v2.jl`, `./run.sh gallery-trim`, `./run.sh shm-lab-trim` |
 | `src/**` (Milestone 13 Unicode, HiDPI, packaging) | `test/test_m13_unicode_atlas.jl`, `test/test_m13_hidpi.jl`, `test/test_platform_dialogs.jl`, `./run.sh package gallery` |
+| `examples/meridian.jl`, `examples/meridian/**` | `test/test_showcase_example.jl`, `./run.sh meridian-trim` |
 | `examples/showcase.jl`, `examples/showcase/**` | `test/test_showcase_example.jl`, `./run.sh showcase-trim` |
 | `scripts/docker_distro_matrix.sh`, `docker/verify_in_container.sh` | `./run.sh distro-test` (`all`, `rocky`, `debian`, `ubuntu`, `fedora`, `arch`, `opensuse`) |
 | `examples/studio_inspector.jl`, `examples/studio_inspector/**` | `test/test_studio_example.jl`, `./run.sh studio-trim` |

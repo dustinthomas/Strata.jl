@@ -30,6 +30,8 @@ Subcommands:
   demo [args...]  Launch interactive demo (uses build/strata_demo if built)
   gallery [args]  Launch the interactive Widget & M11–M12 Gallery (uses build/strata_gallery if built)
   gallery-trim    Build juliac --trim=safe standalone Widget Gallery binary and smoke-check it
+  meridian [args] Launch the responsive solar production showcase
+  meridian-trim   Build and verify the standalone Meridian UI on CPU, tiled CPU and GL
   showcase [args] Launch the Complete Platform Showcase (M1–M13, uses build/strata_showcase if built)
   showcase-trim   Build juliac --trim=safe standalone Complete Platform Showcase and smoke-check it
   rga [args...]   Launch the RGA Spectrum Analyzer (uses build/strata_rga if built)
@@ -338,6 +340,20 @@ case "$cmd" in
         else
             exec julia --startup-file=no --project=. examples/widget_gallery.jl --backend=gl --idle-wait "$@"
         fi
+        ;;
+    meridian)
+        shift
+        if [[ -x "./build/strata_meridian" ]]; then
+            exec ./build/strata_meridian "$@"
+        fi
+        exec julia --startup-file=no --project=. examples/meridian.jl "$@"
+        ;;
+    meridian-trim)
+        julia --startup-file=no --project=. scripts/build_meridian_trimmed.jl
+        for backend in cpu tiled gl; do
+            check_zero_alloc_headless "trimmed Meridian $backend" \
+                ./build/strata_meridian --headless --backend="$backend" --frames=20
+        done
         ;;
     showcase-trim)
         julia --startup-file=no --project=. scripts/build_showcase_trimmed.jl
