@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
+### Added
+- Compare text positioning across CPU, tiled CPU and OpenGL with custom atlas sizes and multiple font styles. ([#178](https://github.com/dustinthomas/Strata.jl/pull/178))
+- Run `./run.sh visual-matrix` to check 32 combinations of window size, UI density and theme. Add `--snapshots` to save PNGs. ([#180](https://github.com/dustinthomas/Strata.jl/pull/180))
+
+### Changed
+- Open Orbital Studio alongside Pelagic and Flux in the Showcase Gallery. ([#166](https://github.com/dustinthomas/Strata.jl/pull/166))
+- OpenGL windows refresh both drawable dimensions when moving between displays with different pixel densities. ([#167](https://github.com/dustinthomas/Strata.jl/pull/167))
+- Orbital Studio and Element Viewer render at browser pixel density and keep pointer input aligned when zoom or display scale changes. ([#168](https://github.com/dustinthomas/Strata.jl/pull/168))
+- Responsive grids use the available inner width during both measurement and placement. ([#169](https://github.com/dustinthomas/Strata.jl/pull/169))
+- Use `begin_responsive_grid!` to set a minimum column width and a column limit. ([#170](https://github.com/dustinthomas/Strata.jl/pull/170))
+- Use `ui_breakpoint` to adapt a view to the window or to a named pane. ([#171](https://github.com/dustinthomas/Strata.jl/pull/171))
+- Run `examples/responsive_dashboard.jl` to explore live plots that reflow when the window resizes. ([#172](https://github.com/dustinthomas/Strata.jl/pull/172))
+- Choose Compact, Standard, Comfortable or Touch per window using `set_density!` and `density_metrics`. ([#173](https://github.com/dustinthomas/Strata.jl/pull/173))
+- Controls, table rows, menus and dock tabs follow the selected density. Standard preserves existing dimensions. ([#174](https://github.com/dustinthomas/Strata.jl/pull/174))
+- Save density in theme files and switch presets in the responsive dashboard without resetting keyboard zoom. ([#175](https://github.com/dustinthomas/Strata.jl/pull/175))
+- Pass an existing `SDFFontAtlas` to `AppConfig` so layout and rendering share the same font metrics. ([#176](https://github.com/dustinthomas/Strata.jl/pull/176), [#99](https://github.com/dustinthomas/Strata.jl/issues/99))
+- Use `bake_atlas` and `load_atlas` to prepare fonts before deployment and load them without FreeType. ([#177](https://github.com/dustinthomas/Strata.jl/pull/177), [#77](https://github.com/dustinthomas/Strata.jl/issues/77))
+- Web demos use the shared font atlas API. A WasmGC test compares rendered text with native pixels. ([#179](https://github.com/dustinthomas/Strata.jl/pull/179))
+- Run `./run.sh meridian` to explore a responsive solar dashboard with seven days of simulated site data. ([#181](https://github.com/dustinthomas/Strata.jl/pull/181))
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
@@ -249,7 +271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.4.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.1.0...v1.2.0
