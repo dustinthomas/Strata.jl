@@ -31,6 +31,50 @@ using Strata
     w2 = wm.windows[i2]
     eb = zeros(UInt8, 56)
 
+    @testset "F9 performance panel" begin
+        wm_begin_frame_inputs!(wm)
+        fill!(eb, 0x00)
+        _write_u32!(eb, 0, Strata.SDL_KEYDOWN)
+        _write_u32!(eb, 8, w2.win_id)
+        _write_i32!(eb, 20, KEY_F9)
+        eb[25] = UInt8(MOD_SHIFT)
+        wm_route_event!(wm, eb)
+        @test w2.input.last_key == KEY_F9
+        @test !w2.stats.visible
+        eb[25] = 0
+        @test (@allocated wm_route_event!(wm, eb)) == 0
+        @test w2.stats.visible && !w1.stats.visible
+        @test w2.input.last_key == 0
+        eb[14] = 1
+        wm_route_event!(wm, eb)
+        @test w2.stats.visible
+        @test w2.input.last_key == 0
+        bg = rgba(5, 8, 12)
+        wm_present_window!(wm, i2, bg)
+        @test w2.list.count == 0
+        @test any(!=(bg.argb), w2.fb.pixels)
+        s = w2.stats
+        s.since = UInt64(0)
+        Strata._sample_stats!(s, UInt64(1))
+        Strata._sample_stats!(s, UInt64(250_000_001))
+        @test s.fps == 0f0
+        s.peak = 1024
+        Strata._sample_stats!(s, UInt64(500_000_001))
+        @test s.fps == 4f0
+        @test s.displayed_peak >= 1024
+        @test s.peak == 0
+        wm_present_window!(wm, i2, bg)
+        s.since = UInt64(1)
+        @test (@allocated wm_present_window!(wm, i2, bg)) == 0
+        @test w2.list.count == 0
+        eb[14] = 0
+        wm_route_event!(wm, eb)
+        @test !s.visible
+        wm_present_window!(wm, i2, bg)
+        @test all(==(bg.argb), w2.fb.pixels)
+        wm_begin_frame_inputs!(wm)
+    end
+
     # Route mouse click strictly to Window 2
     fill!(eb, 0x00)
     _write_u32!(eb, 0, Strata.SDL_MOUSEBUTTONDOWN)
