@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Particle Life 2D Simulation · Strata.jl</title><meta name="title" content="Particle Life 2D Simulation · Strata.jl"/><meta property="og:title" content="Particle Life 2D Simulation · Strata.jl"/><meta property="twitter:title" content="Particle Life 2D Simulation · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/particle-life/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/particle-life/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/particle-life/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li class="is-active"><a class="tocitem" href>Particle Life 2D Simulation</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/particle_life/plife_app.jl"><span>Synced Source: <code>examples/particle_life/plife_app.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Particle Life 2D Simulation</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Particle Life 2D Simulation</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/particle-life.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Particle-Life-2D-Simulation"><a class="docs-heading-anchor" href="#Particle-Life-2D-Simulation">Particle Life 2D Simulation</a><a id="Particle-Life-2D-Simulation-1"></a><a class="docs-heading-anchor-permalink" href="#Particle-Life-2D-Simulation" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Six-species artificial-life particle physics powered by a 0 B/step uniform spatial grid, fading trail ring buffers, named presets, and a live click-and-drag 6x6 force matrix editor.</p><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="1920" height="1200" style="aspect-ratio: 1920 / 1200;" poster="../../assets/gallery/particle_life.webp">
+  <source src="../../assets/gallery/particle_life.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/particle_life/plife_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/particle_life/plife_app.jl">Synced Source: <code>examples/particle_life/plife_app.jl</code></a><a id="Synced-Source:-examples/particle_life/plife_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/particle_life/plife_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/particle_life/plife_app.jl#L230-L388">View lines 230–388 on GitHub</a></p><pre><code class="language-julia hljs">function step_plife!(bridge::SnapshotBridge{PLifeSnapshot}, ctrl::PLifeControl, dt::Float64)::Int64
+    pset = Threads.atomic_xchg!(ctrl.pending_preset, Int32(0))
+    pset &gt; Int32(0) &amp;&amp; _apply_plife_preset!(ctrl, pset)
+    n = clamp(Int(ctrl.active_n[]), PLIFE_MIN_N, PLIFE_MAX_N)
+    do_step = !ctrl.paused[] || Threads.atomic_xchg!(ctrl.step_once, false)
+
+    if do_step
+        t0 = time_ns()
+        fric = ctrl.friction[]
+        fscale = ctrl.force_scale[] * 32.0 * dt
+        rmax = max(ctrl.radius[], 10.0)
+        rmax2 = rmax * rmax
+        rmin = rmax * 0.24
+        mid = (rmin + rmax) * 0.5
+        inv_half = 1.0 / max((rmax - rmin) * 0.5, 1e-6)
+        inv_rmin = 1.0 / max(rmin, 1e-6)
+
+        xs = ctrl.xs; ys = ctrl.ys; vxs = ctrl.vxs; vys = ctrl.vys; sp = ctrl.species
+        rules = ctrl.rules
+
+        # Uniform spatial grid cell-list (cell size &gt;= rmax so 3x3 covers all neighbors)
+        nx_c = clamp(unsafe_trunc(Int, floor(PLIFE_W / rmax)), 3, PLIFE_CELL_MAX)
+        ny_c = clamp(unsafe_trunc(Int, floor(PLIFE_H / rmax)), 3, PLIFE_CELL_MAX)
+        inv_cw = Float64(nx_c) / PLIFE_W
+        inv_ch = Float64(ny_c) / PLIFE_H
+        n_cells = nx_c * ny_c
+        chead = ctrl.cell_head
+        cnext = ctrl.cell_next
+
+        @inbounds for c in 1:n_cells
+            chead[c] = Int32(0)
+        end
+        @inbounds for i in 1:n
+            cx = clamp(unsafe_trunc(Int, floor(xs[i] * inv_cw)), 0, nx_c - 1)
+            cy = clamp(unsafe_trunc(Int, floor(ys[i] * inv_ch)), 0, ny_c - 1)
+            cid = cy * nx_c + cx + 1
+            cnext[i] = chead[cid]
+            chead[cid] = Int32(i)
+        end
+
+        hw = PLIFE_W * 0.5
+        hh = PLIFE_H * 0.5
+        @inbounds for i in 1:n
+            xi = xs[i]; yi = ys[i]; si = Int(sp[i])
+            cxi = clamp(unsafe_trunc(Int, floor(xi * inv_cw)), 0, nx_c - 1)
+            cyi = clamp(unsafe_trunc(Int, floor(yi * inv_ch)), 0, ny_c - 1)
+            fx = 0.0; fy = 0.0
+
+            for oy in -1:1
+                ny_idx = cyi + oy
+                ny_idx &lt; 0 &amp;&amp; (ny_idx += ny_c)
+                ny_idx &gt;= ny_c &amp;&amp; (ny_idx -= ny_c)
+                row_off = ny_idx * nx_c
+                for ox in -1:1
+                    nx_idx = cxi + ox
+                    nx_idx &lt; 0 &amp;&amp; (nx_idx += nx_c)
+                    nx_idx &gt;= nx_c &amp;&amp; (nx_idx -= nx_c)
+                    j = Int(chead[row_off + nx_idx + 1])
+                    while j != 0
+                        if j != i
+                            dx = xs[j] - xi
+                            dy = ys[j] - yi
+                            dx &gt;  hw &amp;&amp; (dx -= PLIFE_W)
+                            dx &lt; -hw &amp;&amp; (dx += PLIFE_W)
+                            dy &gt;  hh &amp;&amp; (dy -= PLIFE_H)
+                            dy &lt; -hh &amp;&amp; (dy += PLIFE_H)
+                            d2 = dx * dx + dy * dy
+                            if d2 &gt; 1e-6 &amp;&amp; d2 &lt; rmax2
+                                d = sqrt(d2)
+                                f = if d &lt; rmin
+                                    1.6 * (d * inv_rmin - 1.0)
+                                else
+                                    att = rules[si, Int(sp[j])]
+                                    att * (1.0 - abs(d - mid) * inv_half)
+                                end
+                                inv_d = f / d
+                                fx += dx * inv_d
+                                fy += dy * inv_d
+                            end
+                        end
+                        j = Int(cnext[j])
+                    end
+                end
+            end
+
+            vx = vxs[i] * fric + fx * fscale
+            vy = vys[i] * fric + fy * fscale
+            v2 = vx * vx + vy * vy
+            if v2 &gt; 144.0
+                s = 12.0 / sqrt(v2)
+                vx *= s
+                vy *= s
+            end
+            vxs[i] = vx
+            vys[i] = vy
+        end
+
+        head = Int(ctrl.trail_head) + 1
+        head &gt; PLIFE_TRAIL_LEN &amp;&amp; (head = 1)
+        ctrl.trail_head = Int32(head)
+        tx = ctrl.trail_x; ty = ctrl.trail_y
+
+        ke_sum = 0.0
+        fill!(ctrl.density, 0.0)
+        @inbounds for i in 1:n
+            nx = _wrap_coord(xs[i] + vxs[i] * dt * 60.0, PLIFE_W)
+            ny = _wrap_coord(ys[i] + vys[i] * dt * 60.0, PLIFE_H)
+            xs[i] = nx; ys[i] = ny
+            tx[head, i] = Float32(nx)
+            ty[head, i] = Float32(ny)
+            ke_sum += 0.5 * (vxs[i] * vxs[i] + vys[i] * vys[i])
+            gx = clamp(unsafe_trunc(Int, floor((nx / PLIFE_W) * Float64(PLIFE_GRID))) + 1, 1, PLIFE_GRID)
+            gy = clamp(unsafe_trunc(Int, floor((ny / PLIFE_H) * Float64(PLIFE_GRID))) + 1, 1, PLIFE_GRID)
+            ctrl.density[gy, gx] += 1.0
+        end
+
+        mean_ke = ke_sum / Float64(n)
+        kc = Int(ctrl.ke_count)
+        if kc &gt;= PLIFE_HIST
+            @inbounds for i in 1:(PLIFE_HIST - 1)
+                ctrl.ke_ys[i] = ctrl.ke_ys[i + 1]
+            end
+            ctrl.ke_ys[PLIFE_HIST] = mean_ke
+        else
+            kc += 1
+            @inbounds ctrl.ke_ys[kc] = mean_ke
+            ctrl.ke_count = Int32(kc)
+        end
+        ctrl.step_count += Int64(1)
+        ctrl.step_ms = Float32(time_ns() - t0) * 1.0f-6
+    end
+
+    dst = writer_buffer(bridge)
+    @inbounds for i in 1:n
+        dst.xs[i] = ctrl.xs[i]
+        dst.ys[i] = ctrl.ys[i]
+        dst.species[i] = ctrl.species[i]
+        for k in 1:PLIFE_TRAIL_LEN
+            dst.trail_x[k, i] = ctrl.trail_x[k, i]
+            dst.trail_y[k, i] = ctrl.trail_y[k, i]
+        end
+    end
+    @inbounds for i in 1:PLIFE_HIST
+        dst.ke_ys[i] = ctrl.ke_ys[i]
+    end
+    @inbounds for i in eachindex(ctrl.density)
+        dst.density[i] = ctrl.density[i]
+    end
+    @inbounds for i in eachindex(ctrl.rules)
+        dst.rules_snap[i] = ctrl.rules[i]
+    end
+    dst.n_particles = Int32(n)
+    dst.step_count = ctrl.step_count
+    dst.ke_count = ctrl.ke_count
+    dst.trail_head = ctrl.trail_head
+    dst.step_ms = ctrl.step_ms
+    dst.active_preset = ctrl.active_preset
+    return publish!(bridge)
+end</code></pre><p>... <em>(lines 389–693 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/particle_life/plife_app.jl#L694-L856">View lines 694–856 on GitHub</a></p><pre><code class="language-julia hljs">function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w::Float32, h::Float32,
+                            metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    th = ui.theme
+
+    snap, _, changed = acquire_latest!(app.bridge)
+    if changed
+        update_heatmap!(app.density_hm, snap.density; auto_range = true)
+        @inbounds app.series_views[1] = PlotSeriesView(snap.ke_xs, snap.ke_ys, rgba(56, 189, 248); label = &quot;Mean KE&quot;)
+    end
+
+    canvas_id = widget_id(&quot;plife_canvas&quot;)
+    plot_id = widget_id(&quot;plife_plot&quot;)
+    matrix_id = widget_id(&quot;pl_rules_mat&quot;)
+
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+
+    # Top Telemetry Toolbar
+    begin_hstack!(ui; gap = 10.0f0, align = ALIGN_CENTER, height = 34.0f0)
+    ui_label!(ui, &quot;Particle Life&quot;; size_px = 20.0f0, color = th.text, bold = true)
+    ui_label!(ui, app.status_msg; size_px = 13.0f0, color = th.text_muted, weight = 1.0f0)
+    ui_metric!(ui, &quot;N:&quot;, Float32(snap.n_particles); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.text)
+    ui_metric!(ui, &quot;Step ms:&quot;, snap.step_ms; is_int = false, size_px = 13.0f0, label_color = th.text_muted, value_color = th.accent_hover)
+    ui_metric!(ui, &quot;Steps:&quot;, Float32(snap.step_count); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.accent_hover)
+    th_id = widget_id(&quot;plife_theme&quot;)
+    if ui_button!(ui, th_id, app.light_mode ? &quot;Dark&quot; : &quot;Light&quot;; min_w = 58.0f0, height = 28.0f0,
+                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
+        app.light_mode = !app.light_mode
+    end
+    ui_tooltip!(ui, th_id, &quot;Toggle Light / Dark theme&quot;)
+    ui_app_metrics!(ui, metrics; size_px = 13.0f0)
+    end_container!(ui)
+
+    begin_split!(ui, widget_id(&quot;plife_split&quot;); vertical = false, default_ratio = 0.27f0, min_px = 310.0f0, weight = 1.0f0)
+    begin_panel!(ui, &quot;Simulation Controls&quot;; weight = 1.0f0, padding = Edges(10.0f0), gap = 6.0f0)
+
+    # Playback controls
+    is_paused = app.ctrl.paused[]
+    begin_hstack!(ui; gap = 6.0f0)
+    if ui_button!(ui, widget_id(&quot;pl_pause&quot;), is_paused ? &quot;Play&quot; : &quot;Pause&quot;; min_w = 72.0f0, height = 28.0f0, weight = 1.0f0)
+        app.ctrl.paused[] = !is_paused
+    end
+    if ui_button!(ui, widget_id(&quot;pl_step&quot;), &quot;Step&quot;; min_w = 64.0f0, height = 28.0f0, weight = 1.0f0)
+        app.ctrl.paused[] = true
+        app.ctrl.step_once[] = true
+    end
+    if ui_button!(ui, widget_id(&quot;pl_scatter&quot;), &quot;Reset&quot;; min_w = 64.0f0, height = 28.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(5)
+    end
+    end_container!(ui)
+
+    # Named presets (2 clean rows of 3)
+    ui_label!(ui, &quot;Rule Presets&quot;; size_px = 12.0f0, color = th.text_muted)
+    begin_hstack!(ui; gap = 6.0f0)
+    if ui_button!(ui, widget_id(&quot;pl_p1&quot;), &quot;Symbiosis&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(1)
+    end
+    if ui_button!(ui, widget_id(&quot;pl_p2&quot;), &quot;Chains&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(2)
+    end
+    if ui_button!(ui, widget_id(&quot;pl_p3&quot;), &quot;Clusters&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(3)
+    end
+    end_container!(ui)
+
+    begin_hstack!(ui; gap = 6.0f0)
+    if ui_button!(ui, widget_id(&quot;pl_p6&quot;), &quot;Snakes&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(6)
+    end
+    if ui_button!(ui, widget_id(&quot;pl_p4&quot;), &quot;Chaos&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(4)
+    end
+    if ui_button!(ui, widget_id(&quot;pl_rand&quot;), &quot;Randomize&quot;; min_w = 64.0f0, height = 26.0f0, weight = 1.0f0)
+        app.ctrl.pending_preset[] = Int32(4)
+    end
+    end_container!(ui)
+
+    # Sliders
+    new_n = ui_slider!(ui, widget_id(&quot;pl_count&quot;), &quot;Particles&quot;, app.count_s, Float32(PLIFE_MIN_N), Float32(PLIFE_MAX_N); width = 200.0f0, height = 34.0f0, is_int = true)
+    if new_n != app.count_s
+        app.count_s = new_n
+        app.ctrl.active_n[] = Int32(clamp(round(Int, new_n), PLIFE_MIN_N, PLIFE_MAX_N))
+    end
+    new_f = ui_slider!(ui, widget_id(&quot;pl_fric&quot;), &quot;Friction&quot;, app.friction_s, 0.50f0, 0.98f0; width = 200.0f0, height = 34.0f0)
+    if new_f != app.friction_s
+        app.friction_s = new_f; app.ctrl.friction[] = Float64(new_f)
+    end
+    new_fs = ui_slider!(ui, widget_id(&quot;pl_force&quot;), &quot;Force&quot;, app.force_s, 0.2f0, 3.0f0; width = 200.0f0, height = 34.0f0)
+    if new_fs != app.force_s
+        app.force_s = new_fs; app.ctrl.force_scale[] = Float64(new_fs)
+    end
+    new_r = ui_slider!(ui, widget_id(&quot;pl_rad&quot;), &quot;Radius&quot;, app.radius_s, 25.0f0, 140.0f0; width = 200.0f0, height = 34.0f0)
+    if new_r != app.radius_s
+        app.radius_s = new_r; app.ctrl.radius[] = Float64(new_r)
+    end
+
+    begin_hstack!(ui; gap = 6.0f0)
+    app.show_trails = ui_toggle!(ui, widget_id(&quot;pl_trails_tog&quot;), &quot;Trails&quot;, app.show_trails; height = 24.0f0, weight = 1.0f0)
+    app.show_density_hm = ui_toggle!(ui, widget_id(&quot;pl_hm_tog&quot;), &quot;Map&quot;, app.show_density_hm; height = 24.0f0, weight = 1.0f0)
+    app.show_ke_plot = ui_toggle!(ui, widget_id(&quot;pl_ke_tog&quot;), &quot;KE&quot;, app.show_ke_plot; height = 24.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    ui_label!(ui, &quot;Force Matrix (Click/Drag, R-Click, Scroll)&quot;; size_px = 12.0f0, color = th.text_muted)
+    ui_canvas!(ui, matrix_id; width = 240.0f0, height = 210.0f0, weight = 1.0f0)
+    end_container!(ui)
+
+    split_second!(ui)
+    if app.show_ke_plot
+        begin_split!(ui, widget_id(&quot;plife_right&quot;); vertical = true, default_ratio = 0.72f0, min_px = 140.0f0, weight = 1.0f0)
+        if app.show_density_hm
+            ui_heatmap!(ui, canvas_id, app.density_hm, snap.density;
+                        title = &quot;Spatial Density Heatmap&quot;, show_colorbar = true, width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        else
+            ui_canvas!(ui, canvas_id; width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        end
+        split_second!(ui)
+        ui_plot!(ui, plot_id, app.plot_state, app.series_views, app.plot_config;
+                 width = 360.0f0, height = 130.0f0, weight = 1.0f0)
+        end_split!(ui)
+    else
+        if app.show_density_hm
+            ui_heatmap!(ui, canvas_id, app.density_hm, snap.density;
+                        title = &quot;Spatial Density Heatmap&quot;, show_colorbar = true, width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        else
+            ui_canvas!(ui, canvas_id; width = 360.0f0, height = 240.0f0, weight = 1.0f0)
+        end
+    end
+    end_split!(ui)
+
+    end_container!(ui)
+
+    if app.show_ke_plot &amp;&amp; begin_context_menu!(ui, widget_id(&quot;plife_ctx&quot;), plot_id; width = 168.0f0)
+        if ui_menu_item!(ui, widget_id(&quot;pl_ctx_reset&quot;), &quot;Reset Zoom&quot;)
+            reset_plot_zoom!(app.plot_state)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;pl_ctx_csv&quot;), &quot;Export CSV&quot;)
+            ok = export_plot_csv(&quot;plife_export.csv&quot;, app.series_views)
+            app.status_msg = ok ? &quot;Exported plife_export.csv&quot; : &quot;CSV export failed&quot;
+        end
+        if ui_menu_item!(ui, widget_id(&quot;pl_ctx_png&quot;), &quot;Export Heatmap PNG&quot;)
+            ok = export_png(&quot;plife_heatmap.png&quot;, app.density_hm.tex)
+            app.status_msg = ok ? &quot;Exported plife_heatmap.png&quot; : &quot;PNG export failed&quot;
+        end
+        end_context_menu!(ui)
+    end
+
+    end_base!(ui, list)
+    mr, m_interact = begin_canvas!(ui, list, matrix_id)
+    _draw_and_handle_rules_matrix!(list, ui, app, mr, snap, m_interact)
+    end_canvas!(ui, list)
+    if !app.show_density_hm
+        cr, _ = begin_canvas!(ui, list, canvas_id)
+        _draw_particles!(list, ui.layout, ui.atlas, th, cr, snap, app.light_mode, app.show_trails)
+        end_canvas!(ui, list)
+    end
+    end_overlays!(ui, list)
+    return nothing
+end
+
+build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w::Float32, h::Float32)::Nothing =
+    build_plife_frame!(list, app, ui, w, h, app.default_metrics)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../process-hmi/">« Vacuum &amp; Thermal Process HMI</a><a class="docs-footer-nextpage" href="../starship-console/">Glassmorphism Starship Console »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 12 December 2026 12:22">Saturday 12 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
