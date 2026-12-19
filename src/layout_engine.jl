@@ -331,7 +331,7 @@ mutable struct LayoutBuffer
     glass_styles::Vector{GlassStyle}
     glass_count::Int32
     glass_overflow_count::Int32
-    breakpoint_queries::Vector{Tuple{WidgetID,Breakpoint}}
+    breakpoint_queries::Vector{Tuple{WidgetID,Breakpoint,Breakpoints}}
     disabled_active::Bool
 end
 
@@ -355,7 +355,7 @@ function LayoutBuffer(node_cap::Int = 512, str_cap::Int = 512, depth_cap::Int = 
     dspaces = DockSpace[]
     sizehint!(dspaces, 4)
     gstyles = fill(GlassStyle(), max(glass_cap, 0))
-    queries = Tuple{WidgetID,Breakpoint}[]
+    queries = Tuple{WidgetID,Breakpoint,Breakpoints}[]
     sizehint!(queries, 8)
     return LayoutBuffer(nodes, Int32(0), strings, Int32(0), tbs, Int32(0),
                         pstack, Int32(0), cstack, Int32(0), enstack, ecstack,
@@ -886,6 +886,45 @@ end
 @inline function _ui_frame_req_after_ms(ui::UIContext)::Int32
     idx = _ui_frame_req_find(_side_key(ui))
     return idx > 0 ? (@inbounds _UI_FRAME_REQ_TABLE.req_after_ms[idx]) : Int32(-1)
+end
+
+"""
+    constrained_rect(area, limits; width=area.w, height=area.h)
+
+Clamp a preferred size to the limits and available space. Center it horizontally
+and align it to the top. The result works with both DrawList and hit testing.
+"""
+function constrained_rect(area::Rect, limits::SizeLimits; width::Float32 = area.w, height::Float32 = area.h)::Rect
+    aw = _wrap_nonneg(area.w)
+    w = min(aw, clamp(_wrap_nonneg(width), limits.min_width, limits.max_width))
+    h = min(_wrap_nonneg(area.h), clamp(_wrap_nonneg(height), limits.min_height, limits.max_height))
+    return Rect(area.x + (aw - w) * 0.5f0, area.y, w, h)
+end
+
+@inline function _page_inset(r::Rect, edges::Edges)
+    w, h = _wrap_nonneg(r.w), _wrap_nonneg(r.h)
+    x, y = min(w, _wrap_nonneg(edges.left)), min(h, _wrap_nonneg(edges.top))
+    return Rect(r.x + x, r.y + y, max(w - x - _wrap_nonneg(edges.right), 0f0),
+                max(h - y - _wrap_nonneg(edges.bottom), 0f0))
+end
+
+"""
+    page_geometry(viewport; reserved, padding, breakpoints, limits, width, height)
+
+Return `(available, breakpoint, bounds)` as a named tuple. Remove persistent
+navigation and overlay insets first. The remaining width selects either the
+single padding value or one of four `Edges` ordered from small to wide.
+Apply padding before centering the constrained page. All units are logical.
+"""
+function page_geometry(viewport::Rect; reserved::Edges = Edges(0f0),
+                       padding::Union{Edges,NTuple{4,Edges}} = Edges(0f0),
+                       breakpoints::Breakpoints = Breakpoints(), limits::SizeLimits = SizeLimits(),
+                       width::Float32 = viewport.w, height::Float32 = viewport.h)
+    available = _page_inset(viewport, reserved)
+    breakpoint = width_class(available.w, breakpoints)
+    pad = padding isa Edges ? padding : padding[Int(breakpoint) + 1]
+    bounds = constrained_rect(_page_inset(available, pad), limits; width, height)
+    return (; available, breakpoint, bounds)
 end
 
 @inline function _inset_rect(r::Rect, e::Edges)::Rect
@@ -2690,7 +2729,8 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
     return nothing
 end
 
-@inline _needs_rect_clip(k::NodeKind)::Bool = (k == NODE_DOCK_PANE || k == NODE_FREE_CANVAS)
+@inline _needs_rect_clip(n::LayoutNode)::Bool = n.kind == NODE_DOCK_PANE || n.kind == NODE_FREE_CANVAS ||
+    (n.kind == NODE_VSTACK && (n.flags & NODE_FLAG_CLIP) != 0)
 
 @inline function _scroll_hint_id(id::WidgetID)::UInt32
     h = xor(UInt32(id.raw & 0xffffffff), UInt32(id.raw >> 32))
@@ -2734,7 +2774,7 @@ end
         (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_CARD
         _emit_card!(list, buf, n, ui.theme, ui.tokens)
-    elseif _needs_rect_clip(n.kind)
+    elseif _needs_rect_clip(n)
         _push_clip!(list, buf, n.rect)
     elseif n.kind == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
@@ -2750,7 +2790,7 @@ end
         _pop_clip!(list, buf)
         n.value > n.rect.h + 1.0f0 && _emit_scroll_bar!(list, n, ui.theme)
         n.tb_idx > Int32(0) && Float32(n.tb_idx) > n.rect.w + 1.0f0 && _emit_scroll_bar_h!(list, n, ui.theme)
-    elseif n.kind == NODE_MODAL || n.kind == NODE_POPOVER || n.kind == NODE_PANEL || _needs_rect_clip(n.kind)
+    elseif n.kind == NODE_MODAL || n.kind == NODE_POPOVER || n.kind == NODE_PANEL || _needs_rect_clip(n)
         _pop_clip!(list, buf)
     elseif n.kind == NODE_GLASS_PANEL
         (n.flags & NODE_FLAG_CLIP) != 0x00 && _pop_clip!(list, buf)

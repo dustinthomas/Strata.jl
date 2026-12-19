@@ -515,3 +515,81 @@ end
     @test BP_SMALL < BP_MEDIUM < BP_LARGE < BP_WIDE
     assert_zero_dynamic_dispatch(ui_breakpoint, (UIContext, WidgetID))
 end
+
+@testset "Responsive page geometry, bounds and overflow" begin
+    limits = SizeLimits(; min_width = 120f0, max_width = 480f0, min_height = 60f0, max_height = 300f0)
+    bp = Breakpoints(400f0, 600f0, 800f0)
+    @test isbitstype(Breakpoints) && isbitstype(SizeLimits) && isbitstype(PageOverflow)
+    @test_throws ArgumentError Breakpoints(10f0, 10f0, 15f0)
+    @test_throws ArgumentError Breakpoints(1f0, 2f0, Inf32)
+    @test_throws ArgumentError SizeLimits(; min_width = 120f0, max_width = 12f0)
+    @test_throws ArgumentError SizeLimits(; max_height = NaN32)
+    @test constrained_rect(Rect(10f0, 15f0, 300f0, 200f0), limits; width = 40f0, height = 20f0) ==
+          Rect(100f0, 15f0, 120f0, 60f0)
+    tiny = Rect(5f0, 7f0, 30f0, 20f0)
+    @test constrained_rect(tiny, limits) == tiny
+    @test page_geometry(tiny; reserved = Edges(60f0)).bounds == Rect(35f0, 27f0, 0f0, 0f0)
+    padding = (Edges(2f0, 4f0), Edges(6f0, 8f0), Edges(10f0, 12f0), Edges(14f0, 16f0))
+    reserved = Edges(40f0, 20f0, 30f0, 80f0)
+    for (i, w) in enumerate((499f0, 500f0, 700f0, 900f0))
+        g = page_geometry(Rect(5f0, 10f0, w, 500f0); reserved, padding, breakpoints = bp, limits)
+        @test isbits(g)
+        @test Int(g.breakpoint) == i - 1
+        @test g.available == Rect(85f0, 50f0, w - 100f0, 430f0)
+        @test g.bounds.y == 50f0 + padding[i].top
+        @test g.bounds.h == 300f0 && g.bounds.w == min(w - 100f0 - 2 * padding[i].left, 480f0)
+        @test 2 * g.bounds.x + g.bounds.w == 170f0 + w - 100f0
+    end
+    function page_frame!(ui, list, policy, w, bp, reserved, padding, limits)
+        reset!(list)
+        begin_frame!(ui, Rect(5f0, 10f0, w, 500f0), 0.016f0)
+        page = begin_page!(ui, widget_id("page"); reserved, padding, limits, breakpoints = bp, overflow = policy)
+        seen = ui_breakpoint(ui, widget_id("page"); breakpoints = bp)
+        ui_canvas!(ui, widget_id("plot"); height = 800f0, weight = 0f0, width = 0f0)
+        end_page!(ui)
+        end_frame!(ui, list)
+        return page.bounds, seen
+    end
+    ui, list = UIContext(empty_sdf_atlas(), InputState()), DrawList()
+    for overflow in (PAGE_CLIP, PAGE_SCROLL)
+        for w in (900f0, 475f0, 900f0)
+            r, _ = page_frame!(ui, list, overflow, w, bp, reserved, padding, limits)
+            @test ui_needs_redraw(ui) || w == 900f0
+            @test r == widget_rect(ui, widget_id("page"))
+            @test ui.input_clip_depth == 0
+            @test last(page_frame!(ui, list, overflow, w, bp, reserved, padding, limits)) == width_class(r.w, bp)
+            @test !ui_needs_redraw(ui)
+            @test (@allocated page_frame!(ui, list, overflow, w, bp, reserved, padding, limits)) == 0
+        end
+        ui.input.wheel_y = -1f0
+        ui.input.mouse_x = 10f0
+        ui.input.mouse_y = 100f0
+        r, _ = page_frame!(ui, list, overflow, 900f0, bp, reserved, padding, limits)
+        @test widget_rect(ui, widget_id("plot")).y == r.y
+        ui.input.mouse_x = 400f0
+        page_frame!(ui, list, overflow, 900f0, bp, reserved, padding, limits)
+        @test widget_rect(ui, widget_id("plot")).y == r.y - (overflow == PAGE_SCROLL ? 36f0 : 0f0)
+        ui.input.wheel_y = 0f0
+    end
+    # Tall content must never paint or receive input in the dock.
+    bg, fg = rgba(8, 12, 14), rgba(80, 160, 210)
+    fb = Framebuffer(120, 100)
+    for policy in (PAGE_CLIP, PAGE_SCROLL)
+        reset!(list)
+        clear!(fb, bg)
+        begin_frame!(ui, Rect(0f0, 0f0, 120f0, 100f0), 0.016f0)
+        begin_page!(ui, widget_id("bounded"); reserved = Edges(10f0, 10f0, 30f0, 10f0), overflow = policy)
+        @test !Strata._hit_visible(ui, ui.viewport, Vec2(30f0, 80f0))
+        @test Strata._hit_visible(ui, ui.viewport, Vec2(30f0, 40f0))
+        ui_rect!(ui, fg; height = 150f0, radius = 0f0)
+        end_page!(ui)
+        @test Strata._hit_visible(ui, ui.viewport, Vec2(30f0, 80f0))
+        end_frame!(ui, list)
+        execute!(fb, list, ui.atlas)
+        @test fb.pixels[40 * 120 + 31] == fg.argb
+        @test fb.pixels[80 * 120 + 31] == bg.argb
+    end
+    assert_zero_dynamic_dispatch(width_class, (Float32, Breakpoints))
+    assert_zero_dynamic_dispatch(page_geometry, (Rect,))
+    assert_zero_dynamic_dispatch(constrained_rect, (Rect, SizeLimits))
+end

@@ -255,10 +255,13 @@ function build_meridian!(list::DrawList, app::Meridian, ui::UIContext,
     set_density!(ui, app.density)
     set_theme!(ui, scale_theme(meridian_theme(app.dark), ui.ui_scale))
     gap = 8f0 + density_metrics(ui).spacing
-    side = w >= 980f0
-    margin = max(12f0, w * 0.026f0, (w - 1860f0) * 0.5f0)
+    page = begin_page!(ui, widget_id("page"); gap = 12f0,
+                       breakpoints = Breakpoints(980f0, 1600f0, 2240f0),
+                       padding = (Edges(14f0, 12f0), Edges(16f0, 32f0),
+                                  Edges(18f0, 48f0), Edges(20f0, 64f0)),
+                       limits = SizeLimits(; max_width = 1860f0))
+    side = page.breakpoint >= BP_MEDIUM
     panel_h = max(350f0 + 4f0 * (density_metrics(ui).button_h - 28f0), min(h - 440f0, 720f0))
-    begin_vstack!(ui; padding = Edges(16f0, margin, 12f0, margin), gap = 12f0)
     meridian_header!(ui, app, w)
     ui_separator!(ui)
     begin_scroll!(ui, widget_id("body"); padding = Edges(6f0), gap)
@@ -271,7 +274,7 @@ function build_meridian!(list::DrawList, app::Meridian, ui::UIContext,
     ui_label!(ui, w < 590f0 ? "Simulated data   /   June 2026   /   5 min" : "Simulated solar data   /   June 2026   /   Local time   /   5 min intervals";
               size_px = 14f0, color = ui.theme.text_muted)
     end_scroll!(ui)
-    end_container!(ui)
+    end_page!(ui)
     end_base!(ui, list)
     # Custom plots share the scrolled viewport, including partially visible cards.
     body = widget_rect(ui, widget_id("body"))

@@ -56,6 +56,44 @@ end_container!(ui)
 
 ---
 
+### Compose a responsive page
+
+Choose dimensions in logical pixels. Reserve persistent UI first so an open
+navigation rail can move the page into a narrower class. The four padding
+values correspond to small, medium, large and wide. A single `Edges` value
+works at every size.
+
+```julia
+cuts = Breakpoints(640f0, 1024f0, 1440f0)
+rail = Edges(56f0, 0f0, 72f0, 88f0)
+pads = (Edges(12f0), Edges(16f0, 24f0), Edges(24f0, 40f0), Edges(32f0, 64f0))
+limits = SizeLimits(; min_width = 320f0, max_width = 1280f0)
+begin_frame!(ui, viewport, dt)
+page = begin_page!(ui, widget_id("content"); reserved = rail, padding = pads,
+                   breakpoints = cuts, limits, overflow = PAGE_SCROLL)
+ui_label!(ui, page.breakpoint >= BP_MEDIUM ? "Equipment overview" : "Equipment")
+end_page!(ui)
+end_frame!(ui, list)
+```
+
+The page is a direct child of the frame root. Its bounds describe the visible
+body before scrollbar space. Use `PAGE_CLIP` for a fixed header and a separate
+scrolling child, as in Meridian. Use `PAGE_SCROLL` for a single scrollable
+column. Both clip input and rendering. Place persistent controls outside the
+page. For a nested pane use `ui_breakpoint(ui, pane_id; breakpoints = cuts)`.
+
+A painter can use the same geometry without building widgets. A preferred
+width or height is clamped to the supplied limits. If a minimum cannot fit,
+the available space wins. The content stays centered horizontally and top
+aligned. Reuse the resolved rectangle for pointer tests.
+
+```julia
+page = page_geometry(viewport; reserved = rail, padding = pads, breakpoints = cuts, limits)
+banner = constrained_rect(page.bounds, SizeLimits(; max_height = 48f0))
+draw!(list, banner, Fill(rgba(30, 60, 90)))
+hovered = hit_test(banner, pointer)
+```
+
 ### Responsive grids
 
 Use [`begin_responsive_grid!`](@ref) when a pane can change width. The grid

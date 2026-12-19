@@ -75,6 +75,10 @@ function meridian_case!(ui, list, w, h, density, light)
         build_meridian!(list, app, ui, w, h, metrics)
     end
     @test (@allocated build_meridian!(list, app, ui, w, h, metrics)) == 0
+    page = widget_rect(ui, widget_id("page"))
+    @test page.w == min(1860f0, w - (w < 980 ? 24f0 : w < 1600 ? 64f0 : w < 2240 ? 96f0 : 128f0))
+    @test 2 * page.x + page.w == w
+    @test widget_rect(ui, widget_id("body")).y > page.y
     cols = w == 480 ? 2 : 4
     for i in 1:4
         card = widget_rect(ui, widget_id(i, widget_id("metric")))
