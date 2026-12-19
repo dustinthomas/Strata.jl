@@ -76,7 +76,7 @@ A Strata web target pairs a Julia wrapper module with a thin JavaScript host (`e
    - **WebGL2 path (`?backend=gl`):** Julia exports the frame's `SGCB` v1.0 binary command buffer via [`gpu_export_frame!`](@ref) into linear memory (`ev_export`), and `gl_exec.mjs` replays it on a WebGL2 `<canvas>` using portable GLSL ES 3.00 shaders emitted at build time via [`gpu_shader_source`](@ref)`(kind, GPU_SHADER_ES300)`. See [GPU Command-Buffer Export & Portable Shaders](@ref guide_gpu_command_export) for the wire format and shader pipeline. If WebGL2 context creation fails or is lost, `host.js` falls back to CPU rasterization automatically.
 
 3. **Prebaked SDF glyph atlas:**
-   FreeType (`libfreetype`) does not run inside WasmGC. At build time, `src/shims/fonts.jl` runs FreeType once on the host to bake a static SDF glyph atlas (`ev_atlas.bin`: Latin-1, app punctuation, all string literals in the app, and `U+25A1` `□`). At startup in the browser, `host.js` copies the atlas blob into linear memory and `atlas_from_linear` reconstructs [`SDFFontAtlas`](@ref) without touching FreeType. A `WasmTarget.@wasm_overlay` on `Strata._page_dynamic_glyph!` substitutes the prebaked `U+25A1` (`□`) metric for any codepoint outside the baked charset so FreeType symbols never enter the `.wasm` binary.
+   FreeType (`libfreetype`) does not run inside WasmGC. At build time, `src/shims/fonts.jl` calls [`bake_atlas`](@ref) on the host to prepare an SDF glyph atlas (`ev_atlas.bin`: Latin-1, app punctuation, all string literals in the app, and `U+25A1` `□`). At startup in the browser, `host.js` copies the atlas blob into linear memory and `atlas_from_linear` decodes the web format and calls [`load_atlas`](@ref) without touching FreeType. A `WasmTarget.@wasm_overlay` on `Strata._page_dynamic_glyph!` substitutes the prebaked `U+25A1` (`□`) metric for any codepoint outside the baked charset so FreeType symbols never enter the `.wasm` binary.
 
 4. **Text & IME input:**
    `host/ime.mjs` binds a hidden `<textarea>` input sink that captures `beforeinput`, `input`, and `compositionstart`/`compositionupdate`/`compositionend` events and queues UTF-8 bytes and IME preedit events into the host input queue, forwarded to Wasm via `ev_push_text` (or optional `web_push_utf8` / `web_push_edit` exports if a target defines them).
@@ -173,11 +173,22 @@ Compiling `examples/element_viewer/element_viewer_app.jl` under `WasmTarget` sur
 
 ---
 
+### Check native and WasmGC text rendering
+
+Run the standalone atlas test from the repository root after instantiating
+the web environment. It bakes a fresh font, compiles the actual web decoder
+and renderer, and compares all framebuffer bytes against a native FreeType
+reference in Node. It also checks a missing character, two consecutive loads,
+and the module's import list.
+
+```bash
+julia --project=examples/web/element_viewer examples/web/element_viewer/test/atlas_runtime.jl
+```
+
 ## 6. Known Limitations & Issue Status
 
 ### Open Web Issues
 
-- **#77 — Prebaked atlas API:** Strata does not yet export a first-class `bake_atlas` / `load_atlas` API, so `src/shims/fonts.jl` currently implements the binary atlas codec and `Strata._page_dynamic_glyph!` overlay.
 - **#78 — Sysinfo seam:** `Strata.app_sample_rss_mib!` requires a target-local `@wasm_overlay` because Strata does not yet expose a platform-agnostic sysinfo hook.
 - **#81 — Wasm-safe single-thread tiled rasterizer:** Web builds currently use the single-threaded CPU rasterizer or WebGL2 command export rather than the multi-threaded tiled rasterizer.
 - **#82 — DPR & resize without reallocating the atlas:** HiDPI resize handling (`host/dpr.mjs` + `src/dpr.jl`) is wired at the target level; dynamic atlas reallocation on resize is avoided.

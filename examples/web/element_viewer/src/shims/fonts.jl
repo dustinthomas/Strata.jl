@@ -6,11 +6,8 @@
 # used SDF rows, and the dynamic-cache trailer. atlas_from_linear reads that
 # blob from linear memory and does not call FreeType.
 #
-# Strata does not yet export bake_atlas/load_atlas. Those two functions are
-# the swap point when it does. Nothing here resizes or empties a Strata or
-# FUIDesktop pixel const. The wasm overlay on Strata._page_dynamic_glyph! is
-# inert on native. In wasm it copies the prebaked U+25A1 metric, so a
-# codepoint outside the set draws as "□" and FreeType is not reachable.
+# Strata owns font baking and reconstruction. The web adapter owns the
+# compact file format, literal scan and square fallback for missing glyphs.
 #
 # Pixel bytes are read with WasmTarget.linear_mem_load_u8. That primitive is
 # the wasm atlas accessor: native code stages the same bytes in linear memory,
@@ -104,7 +101,7 @@ end
     write_glass_atlas_bin(path) -> Int
 
 Bake charset v1 once and write it. The source atlas vector is not resized.
-`bake_glass_atlas` is the seam to replace with `Strata.bake_atlas`.
+The same binary format is shared by the science and orbital demos.
 """
 function write_glass_atlas_bin(path::String)::Int
     atlas = bake_glass_atlas(_default_src_dir())
@@ -175,9 +172,11 @@ function atlas_from_linear(nbytes::Int32)::SDFFontAtlas
     @inbounds for i in 1:Int(npixels)
         pixels[i] = WasmTarget.linear_mem_load_u8(data_off + Int32(i - 1))
     end
-    atlas = SDFFontAtlas(pixels, w, h, base_px, spread, ascent, line_h, ms,
-                         (flags & 0x01) != 0, (flags & 0x02) != 0, (flags & 0x04) != 0)
-    _load_cache!(atlas, nbytes, data_off, npixels)
+    flags & 0x01 != 0 || return _atlas_bad("glass atlas is unloaded")
+    extra = _read_cache(w, h, nbytes, data_off, npixels)
+    meta = AtlasMetadata(w, h, base_px, spread, ascent, line_h,
+                         (flags & 0x02) != 0, (flags & 0x04) != 0, ms, extra)
+    atlas = load_atlas(meta, pixels)
     # Non-empty so a cache miss reaches the wasm overlay. The string is not a font file.
     atlas.cache.face_paths = (_PREBAKED_FACE, "", "")
     return atlas
@@ -246,15 +245,6 @@ function _write_cache!(io::IO, atlas::SDFFontAtlas)::Nothing
     return nothing
 end
 
-function _metric_ok(m::GlyphMetric, w::Int32, h::Int32)::Bool
-    isfinite(m.u0) && isfinite(m.v0) && isfinite(m.u1) && isfinite(m.v1) &&
-        isfinite(m.bearing_x) && isfinite(m.bearing_y) && isfinite(m.advance) || return false
-    m.valid || return true
-    m.px >= Int32(0) && m.py >= Int32(0) && m.pw >= Int32(0) && m.ph >= Int32(0) || return false
-    m.px <= w && m.py <= h || return false
-    return m.pw <= w - m.px && m.ph <= h - m.py
-end
-
 function _pen_ok(v::Int32, limit::Int32)::Bool
     return v >= Int32(0) && v <= limit
 end
@@ -279,15 +269,16 @@ function _cache_bad(why::String)::Nothing
     throw(ArgumentError(why))
 end
 
-function _load_cache!(atlas::SDFFontAtlas, nbytes::Int32, data_off::Int32, npixels::Int32)::Nothing
+function _read_cache(w::Int32, h::Int32, nbytes::Int32, data_off::Int32, npixels::Int32)
+    extra = Tuple{GlyphKey,GlyphMetric}[]
     off = data_off + npixels
     rem = off & Int32(3)
     if rem != Int32(0)
         off += Int32(4) - rem
     end
-    off + Int32(24) > nbytes && return nothing
+    off + Int32(24) > nbytes && return extra
     @inbounds for i in 0:7
-        WasmTarget.linear_mem_load_u8(off + Int32(i)) == CACHE_MAGIC[i + 1] || return nothing
+        WasmTarget.linear_mem_load_u8(off + Int32(i)) == CACHE_MAGIC[i + 1] || return extra
     end
     off += Int32(8)
     count = WasmTarget.linear_mem_load_i32(off)
@@ -299,26 +290,21 @@ function _load_cache!(atlas::SDFFontAtlas, nbytes::Int32, data_off::Int32, npixe
     off += Int32(4)
     row_h = WasmTarget.linear_mem_load_i32(off)
     off += Int32(4)
-    _pen_ok(pen_x, atlas.width) && _pen_ok(pen_y, atlas.height) && _pen_ok(row_h, atlas.height) ||
+    _pen_ok(pen_x, w) && _pen_ok(pen_y, h) && _pen_ok(row_h, h) ||
         _cache_bad("glass atlas cache pen")
     tail = off + count * CACHE_STRIDE
     tail <= nbytes || _cache_bad("glass atlas cache truncated")
-    for _ in 1:Int(count)
+    resize!(extra, Int(count))
+    for i in 1:Int(count)
         cp = reinterpret(UInt32, WasmTarget.linear_mem_load_i32(off))
         off += Int32(4)
         slot = WasmTarget.linear_mem_load_u8(off)
         off += Int32(4)
         m = _metric_at(off)
         off += METRIC_BYTES
-        slot <= UInt8(0x02) || _cache_bad("glass atlas cache slot")
-        _metric_ok(m, atlas.width, atlas.height) || _cache_bad("glass atlas cache glyph")
-        Strata._dyn_cache_insert!(atlas.cache, cp, slot, m) > Int32(0) ||
-            _cache_bad("glass atlas cache insert")
+        extra[i] = (GlyphKey(cp, slot, 0x00, 0x00, 0x00), m)
     end
-    atlas.cache.pen_x = pen_x
-    atlas.cache.pen_y = pen_y
-    atlas.cache.row_h = row_h
-    return nothing
+    return extra
 end
 
 """
@@ -711,17 +697,6 @@ function check_literal_glyphs!(atlas::SDFFontAtlas, cps::Vector{UInt32})::Nothin
     return _glyph_set_missing!(atlas, cps, "literal glyph missing")
 end
 
-function _bake_charset!(atlas::SDFFontAtlas, cps::Vector{UInt32})::Nothing
-    slots = (UInt8(FONT_REGULAR), UInt8(FONT_MONO), UInt8(FONT_BOLD))
-    for cp in cps
-        _needs_page(cp) || continue
-        for slot in slots
-            ensure_glyph!(atlas, cp, slot)
-        end
-    end
-    return nothing
-end
-
 function _stamp_box!(atlas::SDFFontAtlas, slot::UInt8)::Nothing
     c = atlas.cache
     bw = Int32(28)
@@ -804,15 +779,20 @@ end
 """
     bake_glass_atlas(src_dir) -> SDFFontAtlas
 
-Build-time charset v1 bake. FreeType runs here only. When Strata exports
-`bake_atlas`, this function should call it and keep the literal-scan check.
+Build-time charset v1 bake with a literal scan and square fallback.
 """
 function bake_glass_atlas(src_dir::String)::SDFFontAtlas
-    atlas = Strata._load_app_atlas(Strata.AppConfig(width = 1440, height = 900))
-    atlas.loaded || error("glass atlas bake failed")
     lits = scan_src_literals(src_dir)
     need = charset_v1(lits)
-    _bake_charset!(atlas, need)
+    meta, pixels = bake_atlas(default_system_font_path(), 40, String(Char.(need)))
+    atlas = load_atlas(meta, pixels)
+    # The immutable bake omits packing state. Start a fresh row below the
+    # baked glyphs if the font lacks the square used by the web fallback.
+    bottom = maximum(m -> m.py + m.ph, meta.metrics)
+    for (_, m) in meta.extra
+        bottom = max(bottom, m.py + m.ph)
+    end
+    atlas.cache.pen_y = min(atlas.height, bottom + Int32(3))
     _ensure_real_box!(atlas)
     _blank_absent!(atlas, need, lits)
     _glyph_set_missing!(atlas, need, "atlas glyph missing")
