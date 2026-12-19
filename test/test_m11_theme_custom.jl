@@ -454,3 +454,31 @@ end
         ui.input.mouse_clicked = false
     end
 end
+
+@testset "Density survives theme files and keyboard zoom" begin
+    mktempdir() do dir
+        path = joinpath(dir, "density.ini")
+        ui = UIContext(empty_sdf_atlas(), InputState())
+        base = ui.theme
+        ui.input.key_mod = MOD_CTRL
+        for d in (DENSITY_STANDARD, DENSITY_COMPACT, DENSITY_COMFORTABLE, DENSITY_TOUCH)
+            set_density!(ui, d)
+            @test save_theme_ini(path, base, ui.tokens)
+            _, tk = load_theme_ini_tokens(path)
+            @test tk.density == d
+            initial = density_metrics(ui)
+            for key in (KEY_PLUS, KEY_MINUS, KEY_0)
+                ui.input.last_key = key
+                @test Strata._apply_ui_zoom!(ui, base, ui.input)
+                @test ui.tokens.density == d
+                @test density_metrics(ui).body_font ≈ initial.body_font * ui.ui_scale
+                @test density_metrics(ui).button_h == initial.button_h
+            end
+            @test density_metrics(ui) === initial
+        end
+        for contents in ("[theme.tokens]\ndensity=unknown\n", "[theme]\n")
+            write(path, contents)
+            @test last(load_theme_ini_tokens(path)).density == DENSITY_STANDARD
+        end
+    end
+end

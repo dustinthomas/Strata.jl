@@ -468,4 +468,21 @@ end
     dashboard_frame!(ui, list, app, metrics, 1920f0)
     @test app.selected == 2
     @test widget_rect(ui, widget_id("reset")).x > widget_rect(ui, widget_id(3)).x
+    selector = widget_rect(ui, widget_id("density"))
+    ui.input.mouse_x = selector.x + 10f0
+    ui.input.mouse_y = selector.y + 10f0
+    ui.input.mouse_clicked = true
+    dashboard_frame!(ui, list, app, metrics, 1920f0)
+    ui.input.mouse_y = selector.y + selector.h + 8f0 + 3.5f0 * 30f0
+    dashboard_frame!(ui, list, app, metrics, 1920f0)
+    ui.input.mouse_clicked = false
+    dashboard_frame!(ui, list, app, metrics, 1920f0)
+    @test ui.tokens.density == DENSITY_TOUCH
+    @test widget_rect(ui, widget_id("pause")).h == 48f0
+    @test app.selected == 2
+    for d in (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
+        app.density = d
+        dashboard_frame!(ui, list, app, metrics, 1440f0)
+        @test (@allocated dashboard_frame!(ui, list, app, metrics, 1440f0)) == 0
+    end
 end
