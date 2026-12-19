@@ -16,6 +16,7 @@ Subcommands:
   app             Run golden visual regression + headless CPU zero-alloc checks
   e2e-ui          Run deterministic multi-frame synthetic InputState E2E UI replay (CPU + GL)
   visual-check    Render headless CPU & OpenGL 3.3 Core UI snapshots into build/ui_snapshots/
+  visual-matrix   Check responsive layout and CPU, tiled CPU and GL rendering (--cpu-only, --snapshots)
   distro-test     Run Docker verification across Linux distros (all|rocky|debian|ubuntu|fedora|arch|opensuse)
   docs            Build and verify Documenter.jl HTML documentation in docs/build/
   docs-assets     Generate reproducible PNG screenshots and MP4 clips for the User Manual
@@ -494,6 +495,10 @@ case "$cmd" in
         else
             exec julia --startup-file=no --project=. examples/shm_workbench.jl --backend=gl "$@"
         fi
+        ;;
+    visual-matrix)
+        shift
+        julia --startup-file=no --project=. scripts/ui_visual_matrix.jl "$@"
         ;;
     visual-check)
         shift

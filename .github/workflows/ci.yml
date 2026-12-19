@@ -136,6 +136,9 @@ jobs:
       - name: Run golden visual & headless zero-alloc app gate
         run: ./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only
 
+      - name: Compare responsive CPU and tiled UI across densities and scales
+        run: ./run.sh visual-matrix --cpu-only
+
   trim-matrix:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
