@@ -337,6 +337,12 @@ end
         @test filesize(joinpath(site, "atlas.bin.gz")) > 0
     end
 
+    @testset "Meridian web assets" begin
+        site = joinpath(@__DIR__, "..", "docs", "src", "assets", "demos", "meridian")
+        @test read(joinpath(site, "meridian.wasm"))[1:4] == UInt8[0, 97, 115, 109]
+        @test filesize(joinpath(site, "atlas.bin.gz")) > 0
+    end
+
     @testset "Gallery manifest, AST resolution & recorder drift guard" begin
         root = normpath(joinpath(@__DIR__, ".."))
         n_scenes, errs = _TestGalleryPages.validate_gallery_manifest(root)
@@ -400,7 +406,11 @@ end
                 @test occursin("sg-grid-2", idx_md)
 
                 expected_prefix = pretty ? "../../" : "../"
-                for name in ("pelagic", "flux", "orbital_studio")
+                meridian = read(joinpath(tmp_out, "meridian.md"), String)
+                @test occursin("$(expected_prefix)assets/gallery/meridian.mp4", meridian)
+                @test occursin("function meridian_theme(", meridian)
+                @test occursin("function build_meridian!(", meridian)
+                for name in ("pelagic", "flux", "orbital_studio", "meridian")
                     live_path = "assets/demos/$(name)/index.html"
                     @test occursin("href=\"../$(live_path)\"", idx_md)
                     scene_id = replace(name, '_' => '-')
