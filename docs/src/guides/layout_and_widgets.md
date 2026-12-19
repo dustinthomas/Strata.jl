@@ -282,6 +282,28 @@ end
 
 ---
 
+## 2c. Multiline form fields
+
+Give [`ui_text_area!`](@ref) a persistent [`CodeBuffer`](@ref) to edit plain text.
+The `LogBuffer` overload remains a read-only log viewer.
+
+```julia
+# Initialize once in application state
+notes = CodeBuffer(""; capacity = 4096)
+
+# While building the form
+ui_label!(ui, "Inspection notes")
+changed = ui_text_area!(ui, widget_id("notes"), notes;
+                        height = 136f0, placeholder = "Add observations")
+```
+
+Enter inserts a newline. Tab and Shift+Tab move between fields. Select text
+with Shift and the arrow keys or drag with the pointer. The caret follows
+explicit lines and scrolls horizontally on long lines. Use `read_only = true`
+for selectable text that users can copy. Call `code_buffer_string(notes)`
+when saving to avoid constructing a string on every frame. This field handles
+committed UTF-8 input. Inline IME preedit is available in `ui_text_input!`.
+
 ## 3. Themes & Scoped Styling
 
 **Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).
