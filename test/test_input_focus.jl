@@ -871,3 +871,59 @@ end
     controls!()
     @test is_focus_visible(ui, button)
 end
+
+@testset "Field messages and first invalid focus" begin
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(4096)
+    tb = TextBuffer()
+    function validation_frame!(ui, list, tb, first_bad, second_bad, submit, nested)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, 340f0, 180f0), 0.016f0)
+        begin_scroll!(ui, widget_id("outer"); smooth = true)
+        begin_disabled!(ui)
+        begin_field!(ui, "Locked")
+        ui_button!(ui, widget_id("locked"), "Locked")
+        end_field!(ui; error = "Unavailable")
+        end_disabled!(ui)
+        begin_field!(ui, "Name")
+        push_id!(ui, "site")
+        ui_text_input!(ui, widget_id("name"), tb)
+        pop_id!(ui)
+        end_field!(ui; hint = "Full name", error = first_bad ? "Enter a name" : "")
+        ui_spacer!(ui; weight = 0f0, min_px = 300f0)
+        nested && begin_scroll!(ui, widget_id("inner"); weight = 0f0, height = 144f0)
+        nested && ui_spacer!(ui; weight = 0f0, min_px = 300f0)
+        begin_field!(ui, "Review")
+        ui_button!(ui, widget_id("review"), "Confirm")
+        end_field!(ui; error = second_bad ? "Confirm review" : "")
+        nested && end_scroll!(ui)
+        end_scroll!(ui)
+        found = submit && focus_first_invalid!(ui)
+        end_frame!(ui, list)
+        return found
+    end
+    scroll_pos(ui, id) = ui.store.entries[Strata.state_find_slot(ui.store, widget_id(id))].scroll_y
+    @test validation_frame!(ui, list, tb, true, true, true, false)
+    @test ui.focus.requested_focus == ui.focus.focus_order[1]
+    @test ui.focus.requested_focus != widget_id("name")
+    @test !("Full name" in ui.layout.strings[1:ui.layout.str_count])
+    validation_frame!(ui, list, tb, true, true, false, false)
+    @test ui.focus.focused_id == ui.focus.focus_order[1]
+    @test !ui.layout.reveal_invalid
+    @test validation_frame!(ui, list, tb, false, true, true, true)
+    @test "Full name" in ui.layout.strings[1:ui.layout.str_count]
+    @test ui.focus.requested_focus == widget_id("review")
+    @test scroll_pos(ui, "inner") > 0f0
+    @test scroll_pos(ui, "outer") > 300f0
+    validation_frame!(ui, list, tb, false, true, false, true)
+    @test is_focused(ui, widget_id("review"))
+    field = ui.layout.nodes[ui.layout.first_invalid].rect
+    @test 0f0 <= field.y < field.y + field.h <= 180f0
+    @test validation_frame!(ui, list, tb, true, true, true, true)
+    @test scroll_pos(ui, "outer") < 150f0
+    @test !validation_frame!(ui, list, tb, false, false, true, true)
+    @test ui.focus.requested_focus == Strata.WIDGET_ID_NONE
+    validation_frame!(ui, list, tb, false, true, true, true)
+    @test (@allocated validation_frame!(ui, list, tb, false, true, true, true)) == 0
+    assert_zero_dynamic_dispatch(focus_first_invalid!, (UIContext,))
+end

@@ -468,6 +468,7 @@ function end_base!(ui::UIContext, list::DrawList)::Nothing
     f.prev_focus_count = f.focus_count
     ui.dev.enabled ? resolve_layout_dev!(ui) : resolve_layout!(ui.layout, ui.viewport, ui.atlas, ui.theme)
     emit_layout!(list, ui)
+    ui.layout.reveal_invalid && _reveal_invalid!(ui)
     _check_breakpoints!(ui)
     return nothing
 end
@@ -827,6 +828,95 @@ Close the open [`begin_form_row!`](@ref) row (`0 B` allocation).
 """
 @inline function end_form_row!(ui::UIContext)::Nothing
     end_container!(ui)
+    return nothing
+end
+
+"""
+    begin_field!(ui, label; gap = ui.tokens.space_xs)
+
+Open a stacked field. Emit the control after its label, then call
+[`end_field!`](@ref). The first enabled tab stop in the field receives focus
+when navigating to an error.
+"""
+function begin_field!(ui::UIContext, label::String; gap::Float32 = ui.tokens.space_xs)::Nothing
+    # Save the start of this field's slice of the scoped tab order.
+    idx = push_node!(ui.layout, _make_node(
+        NODE_VSTACK; align = ALIGN_STRETCH, gap, tb_idx = ui.focus.focus_count
+    ))
+    _push_parent!(ui.layout, idx)
+    ui_label!(ui, label; bold = true)
+    return nothing
+end
+
+"""
+    end_field!(ui; hint = "", error = "", message_width = 240f0)
+
+Close a [`begin_field!`](@ref) group. A nonempty error replaces the hint.
+Supply a wrapping width no wider than the available content area.
+"""
+function end_field!(ui::UIContext; hint::String = "", error::String = "",
+                    message_width::Float32 = 240f0)::Nothing
+    buf = ui.layout
+    idx = buf.parent_stack[buf.stack_depth]
+    invalid = !isempty(error)
+    if invalid && buf.first_invalid == 0 && ui.focus.focus_count > buf.nodes[idx].tb_idx
+        buf.first_invalid = idx
+    end
+    message = invalid ? error : hint
+    if !isempty(message)
+        ui_text_wrapped!(ui, message; width = message_width,
+                         color = invalid ? ui.theme.danger : ui.theme.text_muted)
+    end
+    end_container!(ui)
+    return nothing
+end
+
+"""
+    focus_first_invalid!(ui) -> Bool
+
+Call once on submission after closing the fields. Queue keyboard focus and
+vertical scroll reveal for the first invalid field with an enabled tab stop
+in this frame. Return false if there is no such field.
+"""
+function focus_first_invalid!(ui::UIContext)::Bool
+    buf = ui.layout
+    idx = buf.first_invalid
+    idx == 0 && return false
+    ui.focus.requested_focus = ui.focus.focus_order[buf.nodes[idx].tb_idx + 1]
+    buf.reveal_invalid = true
+    ui_request_frame!(ui)
+    return true
+end
+
+function _reveal_in_scroll!(ui::UIContext, n::LayoutNode, target::Rect)::Rect
+    slot = state_find_slot(ui.store, n.id)
+    slot <= 0 && return target
+    e = ui.store.entries[slot]
+    view = _inset_rect(n.rect, n.padding)
+    # Prefer the label when the entire field cannot fit.
+    dy = if target.y < view.y || target.h > view.h
+        target.y - view.y
+    else
+        max(0f0, target.y + target.h - (view.y + view.h))
+    end
+    sy = clamp(n.aux + dy, 0f0, max(0f0, n.value - n.rect.h))
+    state_update_scroll!(ui.store, n.id, e.scroll_x, sy, e.drag_offset, e.flags, ui.frame_index)
+    moved = Rect(target.x, target.y + n.aux - sy, target.w, target.h)
+    return _intersect_rect(moved, view)
+end
+
+function _reveal_invalid!(ui::UIContext)::Nothing
+    nodes = ui.layout.nodes
+    field = nodes[ui.layout.first_invalid]
+    target = field.rect
+    idx = field.parent
+    while idx > 0
+        n = nodes[idx]
+        if n.kind == NODE_SCROLL
+            target = _reveal_in_scroll!(ui, n, target)
+        end
+        idx = n.parent
+    end
     return nothing
 end
 
