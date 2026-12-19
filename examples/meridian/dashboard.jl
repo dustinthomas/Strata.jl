@@ -94,12 +94,8 @@ end
 
 function meridian_period!(ui, app, w)
     wide = w >= 1240f0
-    if wide
-        begin_hstack!(ui; align = ALIGN_CENTER)
-    else
-        begin_vstack!(ui)
-    end
-    begin_vstack!(ui; gap = 3f0, weight = wide ? 1f0 : 0f0)
+    begin_reflow!(ui; stack_below = 1140f0)
+    begin_vstack!(ui; gap = 3f0, weight = 1f0)
     ui_label!(ui, "Solar production"; bold = true, size_px = w < 600f0 ? 26f0 : 32f0)
     begin_hstack!(ui; gap = 10f0)
     ui_label!(ui, SITES[app.site]; color = ui.theme.text_muted, size_px = 16f0)

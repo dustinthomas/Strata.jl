@@ -455,6 +455,88 @@ end
     end
 end
 
+@testset "Grid spans, track geometry and reflow in a nested pane" begin
+    @test grid_columns(prevfloat(316f0), 100f0; gap = 8f0) == 2
+    @test grid_columns(316f0, 100f0; gap = 8f0) == 3
+    @test grid_columns(316f0, 100f0; gap = 8f0, max_columns = 2) == 2
+    @test grid_columns(316f0, NaN32) == 1
+    row = Rect(5f0, 10f0, 316f0, 40f0)
+    @test grid_cell_rect(row, 3, 2; span = 2, gap = 8f0) == Rect(113f0, 10f0, 208f0, 40f0)
+    @test grid_cell_rect(row, 3, 0; span = typemax(Int), gap = 8f0) == row
+    @test grid_cell_rect(row, 3, 3; gap = 500f0).w == 0f0
+    for w in (1301f0, 1380f0, 1483f0)
+        fractional = Rect(0f0, 0f0, w, 24f0)
+        first = grid_cell_rect(fractional, 3, 1; gap = 16f0)
+        last = grid_cell_rect(fractional, 3, 3; gap = 16f0)
+        @test first.w == last.w && last.x + last.w <= w
+    end
+    assert_zero_dynamic_dispatch(grid_columns, (Float32, Float32))
+    assert_zero_dynamic_dispatch(grid_cell_rect, (Rect, Int, Int))
+    function spans!(ui, list, w, fixed)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, w, 400f0), 0.016f0)
+        begin_vstack!(ui; gap = 0f0)
+        if fixed
+            begin_grid!(ui, 3; gap = 8f0)
+        else
+            begin_responsive_grid!(ui; min_column_width = 100f0, max_columns = 3, gap = 8f0)
+        end
+        for (i, span, h) in ((1, 2, 24f0), (2, 2, 30f0), (3, 1, 40f0), (4, 9, 50f0))
+            begin_grid_cell!(ui; span, id = widget_id(i))
+            ui_rect!(ui, ui.theme.accent; height = h)
+            end_container!(ui)
+        end
+        end_container!(ui)
+        ui_canvas!(ui, widget_id("next"); height = 5f0, weight = 0f0)
+        end_container!(ui)
+        end_frame!(ui, list)
+    end
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList()
+    for (w, fixed, cols) in ((316f0, true, 3), (316f0, false, 3), (208f0, false, 2),
+                             (70f0, false, 1), (316f0, false, 3))
+        spans!(ui, list, w, fixed)
+        a, b, c, d = ntuple(i -> widget_rect(ui, widget_id(i)), 4)
+        @test a == grid_cell_rect(Rect(0f0, 0f0, w, 24f0), cols, 1; span = 2, gap = 8f0)
+        @test b.y == 32f0 && b.x == 0f0
+        @test b.h == (cols == 3 ? 40f0 : 30f0)
+        @test c.y == (cols == 3 ? b.y : b.y + b.h + 8f0)
+        @test d.x == 0f0 && d.w == w && d.y == c.y + c.h + 8f0
+        @test widget_rect(ui, widget_id("next")).y == d.y + 50f0
+        @test (@allocated spans!(ui, list, w, fixed)) == 0
+    end
+    function flow!(ui, list, w)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, 900f0, 300f0), 0.016f0)
+        begin_hstack!(ui; gap = 0f0)
+        begin_vstack!(ui; width = w, gap = 0f0)
+        begin_reflow!(ui; stack_below = 300f0, gap = 10f0, padding = Edges(5f0))
+        for i in 1:2
+            ui_canvas!(ui, widget_id(i); width = 0f0, weight = 1f0, height = Float32(i * 30))
+        end
+        end_container!(ui)
+        ui_canvas!(ui, widget_id(3); weight = 0f0, height = 10f0)
+        end_container!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+    end
+    for w in (310f0, 309f0, 410f0, 200f0)
+        flow!(ui, list, w)
+        a, b, c = ntuple(i -> widget_rect(ui, widget_id(i)), 3)
+        @test a.x == a.y == 5f0
+        if w >= 310f0
+            @test a.w == b.w == (w - 20f0) / 2
+            @test a.x + a.w + 10f0 == b.x && b.y == a.y
+            @test c.y == 70f0
+        else
+            @test a.h == 30f0 && b.h == 60f0
+            @test a.w == b.w == w - 10f0 && a.x == b.x
+            @test b.y == 45f0 && c.y == 110f0
+        end
+        @test (@allocated flow!(ui, list, w)) == 0
+    end
+end
+
 @testset "Responsive grids in a scrolling split pane" begin
     function split_grid!(ui, list, w, h)
         reset!(list)
