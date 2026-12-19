@@ -286,3 +286,46 @@ using Strata
         end
     end
 end
+
+@testset "Baked atlas preserves native glyphs without font paths" begin
+    path = default_system_font_path()
+    sample = "Café déjà vu • 24 °C ± 2 µm → Ω"
+    meta, pixels = bake_atlas(path, 40, sample)
+    native = load_sdf_font(path; use_cache = false)
+    baked = load_atlas(meta, pixels)
+    @test baked.pixels === pixels
+    @test baked.metrics == native.metrics
+    @test baked.cache.face_paths == ("", "", "")
+    @test baked.cache.count == length(meta.extra) > 0
+    @test baked.cache.dirty_version == 0
+    for (mono, bold) in ((false, false), (true, false), (false, true))
+        @test measure_text_width(baked, sample, 19f0; mono, bold) ==
+              measure_text_width(native, sample, 19f0; mono, bold)
+        function render_text!(fb, list, atlas, sample, mono, bold)
+            reset!(list)
+            clear!(fb, rgba(4, 8, 16))
+            draw_sdf_text!(list, atlas, 8f0, 4f0, sample, 19f0, rgba(255, 255, 255); mono, bold)
+            execute!(fb, list, atlas)
+        end
+        a, b = Framebuffer(600, 48), Framebuffer(600, 48)
+        list = DrawList(256)
+        render_text!(a, list, native, sample, mono, bold)
+        render_text!(b, list, baked, sample, mono, bold)
+        @test a.pixels == b.pixels
+        @test any(!=(a.pixels[1]), a.pixels)
+        @test (@allocated render_text!(b, list, baked, sample, mono, bold)) == 0
+    end
+    count = baked.cache.count
+    @test ensure_glyph!(baked, UInt32('水')) == glyph_metric(baked, UInt8('?'))
+    @test baked.cache.count == count
+    @test baked.cache.dirty_version == 0
+    @test_throws ArgumentError load_atlas(meta, UInt8[])
+    @test_throws ArgumentError bake_atlas("", 40, sample)
+    @test_throws ArgumentError bake_atlas(path, 0, sample)
+    push!(meta.extra, first(meta.extra))
+    @test_throws ArgumentError load_atlas(meta, pixels)
+    pop!(meta.extra)
+    pop!(meta.metrics)
+    @test_throws ArgumentError load_atlas(meta, pixels)
+    @test measure_text_width(baked, sample, 19f0) == measure_text_width(native, sample, 19f0)
+end

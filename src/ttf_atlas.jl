@@ -639,16 +639,6 @@ function _sdf_cache_path(path::String, base_px::Int, atlas_size::Int, mono_path:
     return dir * sep * "strata_sdf_" * string(h; base = 16) * ".bin"
 end
 
-function _valid_cached_metric(m::GlyphMetric, exp_w::Int32, exp_h::Int32)::Bool
-    (isfinite(m.u0) && isfinite(m.v0) && isfinite(m.u1) && isfinite(m.v1)) || return false
-    (isfinite(m.bearing_x) && isfinite(m.bearing_y) && isfinite(m.advance)) || return false
-    if m.valid
-        (m.px >= Int32(0) && m.py >= Int32(0) && m.pw >= Int32(0) && m.ph >= Int32(0)) || return false
-        (m.px + m.pw <= exp_w && m.py + m.ph <= exp_h) || return false
-    end
-    return true
-end
-
 function _load_sdf_cache(cpath::String, exp_w::Int32, exp_h::Int32, exp_px::Float32)::Union{Nothing, SDFFontAtlas}
     (isempty(cpath) || exp_w <= Int32(0) || exp_h <= Int32(0)) && return nothing
     fp = ccall(:fopen, Ptr{Cvoid}, (Cstring, Cstring), cpath, "rb")
@@ -976,4 +966,39 @@ function _load_sdf_font_impl(path::String, base_px::Int, atlas_size::Int,
     finally
         _ft_close_win_procs(pr)
     end
+end
+
+"""
+    bake_atlas(path::String, base_px::Int, charset::AbstractString; atlas_size = 1536,
+               mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path())
+
+Bake the standard glyphs plus the characters in `charset` for each available
+font slot. Return `(meta, pixels)` for [`load_atlas`](@ref). Run this step
+on a machine with FreeType. Up to 512 additional character and slot pairs
+fit in the dynamic cache. Unsupported glyphs use the native fallback.
+"""
+function bake_atlas(path::String, base_px::Int, charset::AbstractString;
+                    atlas_size::Int = 1536, mono_path::String = default_system_mono_font_path(),
+                    bold_path::String = default_system_bold_font_path())
+    base_px > 0 && atlas_size > 0 || throw(ArgumentError("atlas dimensions must be positive"))
+    atlas = load_sdf_font(path; base_px, atlas_size, mono_path, bold_path, use_cache = false)
+    atlas.loaded || throw(ArgumentError("could not bake the requested font"))
+    extra = Tuple{GlyphKey, GlyphMetric}[]
+    for ch in charset
+        cp = UInt32(ch)
+        (cp <= 0x7f || _eng_codepoint_to_code(cp) != UInt8('?')) && continue
+        for slot in UInt8(FONT_REGULAR):UInt8(FONT_BOLD)
+            slot == UInt8(FONT_MONO) && !atlas.mono_loaded && continue
+            slot == UInt8(FONT_BOLD) && !atlas.bold_loaded && continue
+            _dyn_cache_lookup(atlas.cache, cp, slot) > 0 && continue
+            metric = ensure_glyph!(atlas, cp, slot)
+            _dyn_cache_lookup(atlas.cache, cp, slot) > 0 ||
+                throw(ArgumentError("atlas glyph capacity exceeded"))
+            push!(extra, (GlyphKey(cp, slot, 0x00, 0x00, 0x00), metric))
+        end
+    end
+    meta = AtlasMetadata(atlas.width, atlas.height, atlas.base_px, atlas.spread_px,
+                         atlas.ascent, atlas.line_height, atlas.mono_loaded, atlas.bold_loaded,
+                         atlas.metrics, extra)
+    return meta, atlas.pixels
 end

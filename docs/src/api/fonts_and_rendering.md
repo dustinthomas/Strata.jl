@@ -26,3 +26,30 @@ Modules = [Strata]
 Private = false
 Pages = ["src/font.jl", "src/font_atlas.jl", "src/ttf_atlas.jl", "src/rasterizer.jl", "src/tiled_rasterizer.jl", "src/layer_cache.jl", "src/gpu_shaders.jl", "src/gl_backend.jl", "src/gpu_export.jl", "src/png_export.jl", "src/png_decode.jl"]
 ```
+
+## Prepare an atlas before deployment
+
+Run [`bake_atlas`](@ref) on a native build machine with FreeType. Include the
+non-ASCII characters your application uses in each language. The built-in
+ASCII and engineering symbol sets are always present.
+
+```julia
+meta, pixels = bake_atlas(default_system_font_path(), 40, "Café • 24 °C ± 2 µm")
+```
+
+Bundle both outputs with your app. The metadata contains typed Julia values
+and the pixel vector holds the full row-major 8-bit texture. Keep the pair
+together when encoding them in your asset format. At startup, reconstruct
+the atlas and share it with the app shell.
+
+```julia
+atlas = load_atlas(meta, pixels)
+config = AppConfig(; atlas)
+```
+
+[`load_atlas`](@ref) requires no files or FreeType. Unbaked characters fall
+back to `?` and leave the texture unchanged. The dynamic cache holds up to
+512 extra character and font slot pairs. Repeated characters share entries.
+Omit unused faces with `mono_path = ""` or `bold_path = ""` when baking.
+Static targets that also need to exclude the native pager from compiled
+drawing code can overlay `Strata._glyph_paging_enabled()` to return `false`.
