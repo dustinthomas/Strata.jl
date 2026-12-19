@@ -1990,6 +1990,16 @@ function ui_radio_group!(ui::UIContext, id::WidgetID, options::Vector{String},
     return out
 end
 
+@inline function _range_slider_keys(ui::UIContext, upper::Bool, lo::Float32, hi::Float32,
+                                    min_v::Float32, max_v::Float32, span::Float32, step::Float32)
+    key = ui.input.last_key
+    (key == 0 || ui.overlays.menu_keys_captured) && return (lo, hi)
+    if upper
+        return (lo, max(lo, _slider_key_value(key, true, hi, min_v, max_v, span, step)))
+    end
+    return (min(hi, _slider_key_value(key, true, lo, min_v, max_v, span, step)), hi)
+end
+
 """
     ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32, min_v::Float32, max_v::Float32; label = "", height = 38.0f0, weight = 0.0f0, step = 0.0f0, ticks = Int32(0)) -> Tuple{Float32, Float32}
 
@@ -2040,6 +2050,8 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
             ui.focus.clicked_any_focusable = true
         end
     end
+    upper = ui.focus.focused_id == upper_id
+    foc = (upper || ui.focus.focused_id == sid) && _keys_allowed(ui)
     if (drag_lo || drag_hi) && ui.input.mouse_down && !ui_is_disabled(ui) && prev.w > 16.0f0
         ui.active_id = sid
         ui_set_cursor!(ui, CURSOR_HAND)
@@ -2063,17 +2075,10 @@ function ui_range_slider!(ui::UIContext, id::WidgetID, lo::Float32, hi::Float32,
         end
     else
         drag_lo = false; drag_hi = false
-    end
-    upper = ui.focus.focused_id == upper_id
-    foc = (upper || ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc && !drag_lo && !drag_hi && !ui.overlays.menu_keys_captured && ui.input.last_key != 0
-        key = ui.input.last_key
-        if upper
-            vhi = max(vlo, _slider_key_value(key, true, vhi, min_v, max_v, span, step))
+        if foc
+            vlo, vhi = _range_slider_keys(ui, upper, vlo, vhi, min_v, max_v, span, step)
+            t0 = clamp((vlo - min_v) / span, 0f0, 1f0)
             t1 = clamp((vhi - min_v) / span, t0, 1f0)
-        else
-            vlo = min(vhi, _slider_key_value(key, true, vlo, min_v, max_v, span, step))
-            t0 = clamp((vlo - min_v) / span, 0f0, t1)
         end
     end
     new_flags = (drag_lo ? ENTRY_FLAG_DRAGGING : UInt32(0)) | (drag_hi ? ENTRY_FLAG_OPEN : UInt32(0))
