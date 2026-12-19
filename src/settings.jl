@@ -419,6 +419,7 @@ function load_theme_ini_tokens(path::String; base::Theme = dark_theme())::Tuple{
         tfget("anim_speed", fb_tk.anim_speed; min_val = 0.1f0),
         _parse_text_align(settings_get_string(st, tsec, "button_text_align", ""), fb_tk.button_text_align),
         _parse_text_align(settings_get_string(st, tsec, "form_label_align", ""), fb_tk.form_label_align),
+        fb_tk.density,
     )
     return (th, tk)
 end

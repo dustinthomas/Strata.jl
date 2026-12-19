@@ -370,3 +370,40 @@ using Strata
         @test (@allocated _render_tok!(u, l)) == 0
     end
 end
+
+@testset "Logical UI density" begin
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    other = UIContext(empty_sdf_atlas(), InputState())
+    @test isbitstype(DensityMetrics)
+    @test ui.tokens.density == DENSITY_STANDARD
+    @test ThemeTokens(ntuple(i -> getfield(ui.tokens, i), 22)...) === ui.tokens
+    @test density_metrics(ui) === DensityMetrics(19f0, 36f0, 28f0, 16f0, 8f0)
+    for (d, font, button, row, icon, gap) in (
+        (DENSITY_COMPACT, 16, 28, 22, 14, 4),
+        (DENSITY_STANDARD, 19, 36, 28, 16, 8),
+        (DENSITY_COMFORTABLE, 21, 40, 36, 20, 12),
+        (DENSITY_TOUCH, 22, 48, 48, 24, 16))
+        begin_frame!(ui, Rect(0f0, 0f0, 320f0, 240f0), 0.016f0)
+        set_density!(ui, d)
+        @test ui_needs_redraw(ui)
+        m = density_metrics(ui)
+        @test m.body_font ≈ font
+        @test (m.button_h, m.row_h, m.icon_size, m.spacing) == (button, row, icon, gap)
+        @test (@allocated density_metrics(ui)) == 0
+        @test other.tokens.density == DENSITY_STANDARD
+        end_frame!(ui, DrawList(64))
+    end
+    begin_frame!(ui, Rect(0f0, 0f0, 320f0, 240f0), 0.016f0)
+    set_density!(ui, DENSITY_TOUCH)
+    @test !ui_needs_redraw(ui)
+    push_theme!(ui, light_theme())
+    @test ui.tokens.density == DENSITY_TOUCH
+    pop_style!(ui)
+    set_theme!(ui, scale_theme(default_theme(), 1.5f0))
+    @test density_metrics(ui).body_font ≈ 33f0
+    set_tokens!(ui, with_tokens(ui.tokens; space_md = 9f0))
+    @test density_metrics(ui).spacing == 18f0
+    @test (@allocated set_density!(ui, DENSITY_STANDARD)) == 0
+    @test ui.tokens.space_md == 9f0
+    end_frame!(ui, DrawList(64))
+end
