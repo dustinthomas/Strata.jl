@@ -88,6 +88,7 @@
         reset!(list); sel, under_clicked = run_dd!(ui, list, sel)
         @test sel == Int32(3)
         @test !under_clicked
+        @test is_focused(ui, dd_id)
         @test ui.overlays.prev_count == Int32(0) # closed on selection
 
         # Re-open and close with Escape (clears input.quit!)
@@ -223,4 +224,55 @@
         assert_zero_dynamic_dispatch(ui_dropdown!, (UIContext, WidgetID, Int32, Vector{String}))
         assert_zero_dynamic_dispatch(overlay_hit_test, (OverlayQueue, Vec2))
     end
+end
+
+@testset "Scoped dropdown preview, cancellation and focus" begin
+    input = InputState()
+    ui = UIContext(empty_sdf_atlas(), input)
+    list = DrawList(1024)
+    opts = ["One", "Two", "Three"]
+    sel = Ref(Int32(2))
+    function dropdown_frame!(key, show = true)
+        reset_frame_input!(input)
+        input.last_key = key
+        reset!(list)
+        begin_frame!(ui, Rect(0f0,0f0,500f0,400f0), 0.016f0)
+        begin_vstack!(ui)
+        push_id!(ui, "scope")
+        if show
+            sel[] = ui_dropdown!(ui, widget_id("choice"), sel[], opts)
+        end
+        focused = is_focused(ui, widget_id("choice"))
+        pop_id!(ui)
+        ui_button!(ui, widget_id("apply"), "Apply")
+        end_container!(ui)
+        end_frame!(ui, list)
+        return (sel[], focused, ui.overlays.prev_count)
+    end
+    dropdown_frame!(Int32(0))
+    @test dropdown_frame!(KEY_TAB) == (2,true,0)
+    @test dropdown_frame!(KEY_RETURN) == (2,true,1)
+    @test dropdown_frame!(KEY_END) == (3,true,1)
+    @test dropdown_frame!(KEY_DOWN) == (1,true,1)
+    @test dropdown_frame!(KEY_ESCAPE) == (2,true,0)
+    @test dropdown_frame!(KEY_SPACE) == (2,true,1)
+    @test dropdown_frame!(KEY_HOME) == (1,true,1)
+    @test dropdown_frame!(KEY_UP) == (3,true,1)
+    @test (@allocated dropdown_frame!(KEY_UP)) == 0
+    @test dropdown_frame!(KEY_END) == (3,true,1)
+    @test dropdown_frame!(KEY_RETURN) == (3,true,0)
+    dropdown_frame!(KEY_RETURN)
+    dropdown_frame!(KEY_HOME)
+    pop!(opts)
+    @test dropdown_frame!(KEY_ESCAPE) == (2,true,0)
+    dropdown_frame!(KEY_SPACE)
+    dropdown_frame!(KEY_HOME)
+    @test dropdown_frame!(KEY_TAB) == (1,false,0)
+    @test is_focused(ui, widget_id("apply"))
+    dropdown_frame!(KEY_TAB)
+    dropdown_frame!(KEY_SPACE)
+    dropdown_frame!(Int32(0), false)
+    @test dropdown_frame!(Int32(0)) == (1,true,0)
+    empty!(opts)
+    @test dropdown_frame!(KEY_RETURN) == (0,true,0)
 end

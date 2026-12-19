@@ -219,6 +219,13 @@ while retaining focus. A key press or [`request_focus!`](@ref) restores it.
 Moving the pointer alone leaves the ring visible. Text inputs continue to
 show the caret and selection after a click.
 
+Open a dropdown with Enter or Space. Up and Down wrap through the options.
+Home and End move to the first and last entries. The returned index updates
+as you navigate, so a chart or theme can preview the change. Escape restores
+the index from when the popup opened. If the options shrank, the index is
+clamped to the remaining entries. Enter, Space or a pointer selection keeps
+focus on the trigger. Tab accepts the preview and advances focus.
+
 For a compact quantity row, keep a `SpinBoxState` in your application state
 and pass `horizontal = true`. Click the center to edit or use Up and Down
 while focused. Shift multiplies the step by ten and Ctrl divides it by ten.

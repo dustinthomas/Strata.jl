@@ -1059,14 +1059,20 @@ function _dropdown_open_step!(ui::UIContext, sid::WidgetID, prev::Rect, width::F
     end
     is_open = true
     if ui.input.last_key == KEY_ESCAPE
+        sel = clamp(ui.overlays.dropdown_initial, Int32(1), Int32(n))
         is_open = false
         ui.input.quit = false
+    elseif ui.input.last_key == KEY_HOME
+        sel = Int32(1)
+    elseif ui.input.last_key == KEY_END
+        sel = Int32(n)
     elseif ui.input.last_key == KEY_UP
         sel = sel > Int32(1) ? (sel - Int32(1)) : Int32(n)
     elseif ui.input.last_key == KEY_DOWN
         sel = sel < Int32(n) ? (sel + Int32(1)) : Int32(1)
     elseif ui.input.mouse_clicked
         if in_pop && hov_opt > Int32(0)
+            ui.focus.clicked_any_focusable = true
             sel = hov_opt
             is_open = false
         elseif !hov
@@ -1086,6 +1092,9 @@ end
     ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String}; width = 200.0f0, height = 36.0f0, weight = 0.0f0, text_align = TEXT_START) -> Int32
 
 Emit a dropdown selector with `Z_POPUP` menu and return the selected 1-based index (`0 B/frame`).
+Up/Down wrap and Home/End jump to the first/last option. Navigation returns live
+previews. Escape restores the opening index, clamped to the current options.
+Enter or Space accepts the preview. Tab accepts and moves to the next control.
 """
 function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String};
                       width::Float32 = 200.0f0, height::Float32 = _control_height(ui, 36f0), weight::Float32 = 0.0f0,
@@ -1095,7 +1104,9 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     _register_focusable!(ui, sid)
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
     e = @inbounds ui.store.entries[slot]
-    is_open = (e.flags & ENTRY_FLAG_OPEN) != UInt32(0)
+    q = ui.overlays
+    # Only the trigger that emitted a popup last frame may continue its preview.
+    was_open = q.dropdown_owner == sid && ui.frame_index - q.dropdown_frame == UInt32(1)
     sel = n > 0 ? clamp(selected, Int32(1), Int32(n)) : Int32(0)
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     prev = e.last_rect
@@ -1110,19 +1121,25 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
             ui.active_id = sid
             ui.focus.focused_id = sid
             ui.focus.clicked_any_focusable = true
-            is_open = !is_open
         end
     end
 
     foc = (ui.focus.focused_id == sid) && _keys_allowed(ui)
-    if foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
-        is_open = !is_open
+    activate = (hov && ui.input.mouse_clicked) || ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE
+    is_open = foc && !q.menu_keys_captured && n > 0 && (was_open != activate)
+    if is_open
+        if !was_open
+            q.dropdown_initial = sel
+        end
+        if prev.w > 0f0
+            sel, is_open = _dropdown_open_step!(ui, sid, prev, width, n, sel, hov, options, item_h)
+        end
     end
-
-    if is_open && n > 0 && prev.w > 0.0f0
-        sel, is_open = _dropdown_open_step!(ui, sid, prev, width, n, sel, hov, options, item_h)
-    elseif ui.input.mouse_clicked && !hov
-        is_open = false
+    if is_open
+        q.dropdown_owner = sid
+        q.dropdown_frame = ui.frame_index
+    elseif q.dropdown_owner == sid
+        q.dropdown_owner = WIDGET_ID_NONE
     end
 
     new_flags = is_open ? (e.flags | ENTRY_FLAG_OPEN) : (e.flags & ~ENTRY_FLAG_OPEN)
