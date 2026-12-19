@@ -2,9 +2,14 @@
 # Eliminates duplicated SDL2/GL/CPU/headless runner boilerplate across Strata apps.
 
 """
-    AppConfig(; title = "Strata App", width = 1280, height = 800, backend = BACKEND_GL, vsync = true, idle_wait = false, headless = false, frames = 20, drawlist_cap = 16384, show_help = false, dev_enabled = false, dev_port = -1, dev_token = UInt64(0), dev_no_auth = false, dev_caps = DEV_CAP_ALL)
+    AppConfig(; title = "Strata App", width = 1280, height = 800, backend = BACKEND_GL, vsync = true, idle_wait = false, headless = false, frames = 20, drawlist_cap = 16384, show_help = false, dev_enabled = false, dev_port = -1, dev_token = UInt64(0), dev_no_auth = false, dev_caps = DEV_CAP_ALL, font_path = "", mono_font_path = "", bold_font_path = "", ui_scale = 1f0, atlas = nothing)
 
 Typed application configuration passed to [`run_app!`](@ref) and updated from CLI flags via [`parse_app_args`](@ref).
+
+Pass `atlas::SDFFontAtlas` to share an existing atlas across layout, CPU,
+tiled CPU, OpenGL and managed windows. A supplied atlas takes precedence
+over font paths, including CLI overrides. With `atlas = nothing`, the shell
+loads the configured fonts at 40 px in a 1536 × 1536 atlas as usual.
 
 # Stable fields
 
@@ -34,6 +39,7 @@ struct AppConfig
     mono_font_path::String
     bold_font_path::String
     ui_scale::Float32
+    atlas::Union{Nothing, SDFFontAtlas}
 end
 
 function AppConfig(; title::String = "Strata App",
@@ -54,12 +60,13 @@ function AppConfig(; title::String = "Strata App",
                    font_path::String = "",
                    mono_font_path::String = "",
                    bold_font_path::String = "",
-                   ui_scale::Float32 = 1.0f0)
+                   ui_scale::Float32 = 1.0f0,
+                   atlas::Union{Nothing, SDFFontAtlas} = nothing)
     return AppConfig(
         title, width, height, backend, vsync, idle_wait,
         headless, frames, drawlist_cap, show_help,
         dev_enabled, dev_port, dev_token, dev_no_auth, dev_caps,
-        font_path, mono_font_path, bold_font_path, clamp(ui_scale, 0.75f0, 2.0f0)
+        font_path, mono_font_path, bold_font_path, clamp(ui_scale, 0.75f0, 2.0f0), atlas
     )
 end
 
@@ -401,7 +408,7 @@ function parse_app_args(base::AppConfig, args::Vector{String})::AppConfig
         base.title, width, height, backend, vsync, idle_wait,
         headless, frames, base.drawlist_cap, show_help,
         dev_enabled, dev_port, dev_token, dev_no_auth, dev_caps,
-        font_path, mono_font_path, bold_font_path, ui_scale
+        font_path, mono_font_path, bold_font_path, ui_scale, base.atlas
     )
 end
 
@@ -415,6 +422,8 @@ function _load_app_atlas()::SDFFontAtlas
 end
 
 function _load_app_atlas(cfg::AppConfig)::SDFFontAtlas
+    atlas = cfg.atlas
+    atlas === nothing || return atlas
     fpath = isempty(cfg.font_path) ? default_system_font_path() : cfg.font_path
     mpath = isempty(cfg.mono_font_path) ? default_system_mono_font_path() : cfg.mono_font_path
     bpath = isempty(cfg.bold_font_path) ? default_system_bold_font_path() : cfg.bold_font_path

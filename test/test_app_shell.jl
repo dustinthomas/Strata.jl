@@ -724,3 +724,55 @@ end
         wm_destroy!(wm)
     end
 end
+
+@testset "AppConfig shares one custom atlas across layout and rendering" begin
+    @test AppConfig().atlas === nothing
+    fallback = empty_sdf_atlas()
+    @test Strata._load_app_atlas(AppConfig(; atlas = fallback)) === fallback
+    supplied = load_sdf_font(default_system_font_path(); base_px = 48, atlas_size = 2048)
+    @test supplied.loaded
+    cfg = parse_app_args(AppConfig(; atlas = supplied, width = 320, height = 96),
+                         ["--font=missing.ttf", "--mono-font=missing.ttf", "--bold-font=missing.ttf", "--dev"])
+    @test cfg.atlas === supplied
+    atlas = Strata._load_app_atlas(cfg)
+    @test atlas === supplied
+    @test atlas.base_px == 48f0
+    @test (@allocated Strata._load_app_atlas(cfg)) == 0
+
+    function render_shared!(list, expected, ui, w, h, metrics)
+        ui.atlas === expected || error("The app shell replaced the supplied atlas")
+        reset!(list)
+        draw_sdf_text!(list, ui.atlas, 8f0, 8f0, "Equipment", 19f0, rgba(255, 255, 255))
+        return nothing
+    end
+    for backend in (BACKEND_CPU, BACKEND_TILED, BACKEND_GL)
+        config = AppConfig(; atlas, backend, width = 320, height = 96, headless = true, frames = 2)
+        metrics = AppMetrics()
+        @test run_app!(supplied, render_shared!; config, metrics, print_stats = false) == 0
+        @test metrics.alloc_bytes == 0
+    end
+    wm = WindowManager(atlas; backend = BACKEND_CPU, headless = true)
+    try
+        for name in ("Main", "Inspector")
+            idx = wm_open_window!(wm, name, 320, 96; tag = widget_id(name))
+            win = wm.windows[idx]
+            @test win.ui.atlas === supplied
+            render_shared!(win.list, supplied, win.ui, 320f0, 96f0, AppMetrics())
+            bg = rgba(0, 0, 0)
+            wm_present_window!(wm, idx, bg)
+            expected = Framebuffer(320, 96)
+            clear!(expected, bg)
+            execute!(expected, win.list, supplied)
+            @test any(!=(expected.pixels[1]), expected.pixels)
+            @test win.fb.pixels == expected.pixels
+        end
+    finally
+        wm_destroy!(wm)
+    end
+    gl = gl_create_backend("Shared atlas", 320, 96, atlas; vsync = false, hidden = true)
+    try
+        @test gl.atlas === supplied
+    finally
+        gl_destroy!(gl)
+    end
+end
