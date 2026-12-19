@@ -537,6 +537,33 @@ const TEXT_BOTTOM_START  = TextAlign(TEXT_ALIGN_START, TEXT_VALIGN_BOTTOM)
 const TEXT_BOTTOM_CENTER = TextAlign(TEXT_ALIGN_CENTER, TEXT_VALIGN_BOTTOM)
 const TEXT_BOTTOM_END    = TextAlign(TEXT_ALIGN_END, TEXT_VALIGN_BOTTOM)
 
+"""
+    TextStyle(size_px; font=FONT_REGULAR, tracking=0f0, line_height=1.3f0 * size_px, align=TEXT_TOP_START)
+
+Reusable typography in logical pixels. Tracking separates adjacent glyphs
+within a line. Line height controls the label box and the distance between
+wrapped lines. Use the same style for measurement, labels and custom drawing.
+"""
+struct TextStyle
+    size_px::Float32
+    font::FontSlot
+    tracking::Float32
+    line_height::Float32
+    align::TextAlign
+
+    function TextStyle(size_px::Float32; font::FontSlot = FONT_REGULAR, tracking::Float32 = 0f0,
+                       line_height::Float32 = 1.3f0 * size_px, align::TextAlign = TEXT_TOP_START)
+        isfinite(size_px) && size_px > 0 || throw(ArgumentError("size_px must be finite and positive"))
+        isfinite(line_height) && line_height > 0 || throw(ArgumentError("line_height must be finite and positive"))
+        isfinite(tracking) || throw(ArgumentError("tracking must be finite"))
+        return new(size_px, font, tracking, line_height, align)
+    end
+end
+
+@inline measure_text_width(atlas::SDFFontAtlas, text::String, s::TextStyle) =
+    measure_text_width(atlas, text, s.size_px; mono = s.font == FONT_MONO,
+                       bold = s.font == FONT_BOLD, tracking = s.tracking)
+
 @inline _pack_text_align(ta::TextAlign)::UInt8 = UInt8(ta.h) | (UInt8(ta.v) << 0x02)
 @inline _unpack_text_align_h(b::UInt8)::TextAlignH = TextAlignH(b & 0x03)
 @inline _unpack_text_align_v(b::UInt8)::TextAlignV = TextAlignV((b >> 0x02) & 0x03)

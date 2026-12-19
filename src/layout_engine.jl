@@ -1009,8 +1009,8 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
     if k == NODE_LABEL
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size;
                                 mono = (n.flags & NODE_FLAG_MONO) != 0x00,
-                                bold = (n.flags & NODE_FLAG_BOLD) != 0x00)
-        return (tw, n.font_size * 1.25f0)
+                                bold = (n.flags & NODE_FLAG_BOLD) != 0x00, tracking = n.gap)
+        return (tw, _line_height(n, 1.25f0))
     elseif k == NODE_BUTTON
         isz = clamp(n.font_size * 0.85f0, 12.0f0, 20.0f0)
         icon_w = n.tb_idx > Int32(0) ? (isz + 6.0f0) : 0.0f0
@@ -1094,8 +1094,8 @@ function _measure_ext_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas
         return (max(n.min_w, 160.0f0), max(n.min_h, 38.0f0))
     elseif k == NODE_TEXT_WRAPPED
         w = n.min_w > 0.0f0 ? n.min_w : 240.0f0
-        lines = _wrapped_text_walk(nothing, atlas, _node_str(buf, n.text_idx), 0.0f0, 0.0f0, w, n.font_size, n.color_text, Int(n.aux))
-        return (w, max(n.min_h, Float32(max(lines, 1)) * n.font_size * 1.3f0))
+        lines = _wrapped_text_walk(nothing, atlas, _node_str(buf, n.text_idx), 0.0f0, 0.0f0, w, n, Int(n.aux))
+        return (w, max(n.min_h, Float32(max(lines, 1)) * _line_height(n, 1.3f0)))
     elseif k == NODE_KNOB
         sz = max(n.font_size, 44.0f0)
         return (max(n.min_w, sz + 12.0f0), max(n.min_h, sz + 34.0f0))
@@ -2343,8 +2343,34 @@ function _emit_spinbox!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas:
     return nothing
 end
 
+# Text leaves store tracking in gap and the optional line height in value.
+@inline _line_height(n::LayoutNode, factor::Float32) = n.value > 0f0 ? n.value : n.font_size * factor
+
+function draw_sdf_text!(list::DrawList, atlas::SDFFontAtlas, box::Rect, text::String,
+                        style::TextStyle, color::ColorRGBA)::Float32
+    x = style.align.h == TEXT_ALIGN_START ? box.x :
+        _text_align_x(box.x, box.w, measure_text_width(atlas, text, style), style.align.h)
+    y = _text_align_y(box.y, box.h, style.line_height, style.align.v)
+    return draw_sdf_text!(list, atlas, x, y, text, style.size_px, color;
+                          mono = style.font == FONT_MONO, bold = style.font == FONT_BOLD,
+                          tracking = style.tracking)
+end
+
+@inline function _wrapped_run!(list, atlas, text, lo, hi, node::LayoutNode, x, y)
+    mono = (node.flags & NODE_FLAG_MONO) != 0
+    bold = (node.flags & NODE_FLAG_BOLD) != 0
+    if node.gap == 0f0
+        if list === nothing
+            return measure_text_range_width(atlas, text, lo, hi, node.font_size; mono, bold)
+        end
+        return draw_sdf_text_range!(list, atlas, x, y, text, lo, hi, node.font_size, node.color_text; mono, bold) - x
+    end
+    slot = _resolve_font_slot(atlas, mono, bold)
+    return _tracked_run!(list, atlas, text, node.font_size, slot, node.gap, x, y, node.color_text, Inf32, lo, hi)
+end
+
 function _wrapped_line_end(atlas::SDFFontAtlas, text::String, i0::Int, n::Int,
-                           max_w::Float32, size_px::Float32)::Tuple{Int, Int}
+                           max_w::Float32, node::LayoutNode)::Tuple{Int, Int}
     last_sp = 0
     i = i0
     @inbounds while i <= n
@@ -2359,7 +2385,7 @@ function _wrapped_line_end(atlas::SDFFontAtlas, text::String, i0::Int, n::Int,
         _, step = _decode_utf8_step(b, b1, b2, avail)
         char_end = min(i + step - 1, n)
         if max_w > 0.0f0 && i > i0
-            w = measure_text_range_width(atlas, text, i0, char_end, size_px)
+            w = _wrapped_run!(nothing, atlas, text, i0, char_end, node, 0f0, 0f0)
             if w > max_w
                 if last_sp > i0
                     return (last_sp - 1, last_sp + 1)
@@ -2374,26 +2400,26 @@ function _wrapped_line_end(atlas::SDFFontAtlas, text::String, i0::Int, n::Int,
 end
 
 function _wrapped_text_walk(list::Union{DrawList, Nothing}, atlas::SDFFontAtlas, text::String,
-                            x::Float32, y::Float32, max_w::Float32, size_px::Float32,
-                            color::ColorRGBA, max_lines::Int,
+                            x::Float32, y::Float32, max_w::Float32, node::LayoutNode,
+                            max_lines::Int,
                             ta_h::TextAlignH = TEXT_ALIGN_START)::Int
     n = ncodeunits(text)
     n == 0 && return 0
     lines = 0
     cy = y
-    lh = size_px * 1.3f0
+    lh = _line_height(node, 1.3f0)
     i = 1
     while i <= n
         (max_lines > 0 && lines >= max_lines) && break
-        e_idx, next_i = _wrapped_line_end(atlas, text, i, n, max_w, size_px)
+        e_idx, next_i = _wrapped_line_end(atlas, text, i, n, max_w, node)
         if list !== nothing && e_idx >= i
             lx = if ta_h == TEXT_ALIGN_START
                 x
             else
-                lw = measure_text_range_width(atlas, text, i, e_idx, size_px)
+                lw = _wrapped_run!(nothing, atlas, text, i, e_idx, node, 0f0, 0f0)
                 _text_align_x(x, max_w, lw, ta_h)
             end
-            draw_sdf_text_range!(list, atlas, lx, cy, text, i, e_idx, size_px, color)
+            _wrapped_run!(list, atlas, text, i, e_idx, node, lx, cy)
         end
         lines += 1
         cy += lh
@@ -2572,10 +2598,10 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
         sy = if ta_v == TEXT_VALIGN_TOP
             n.rect.y
         else
-            n_lines = _wrapped_text_walk(nothing, atlas, txt, n.rect.x, n.rect.y, n.rect.w, n.font_size, n.color_text, max_l, ta_h)
-            _text_align_y(n.rect.y, n.rect.h, Float32(max(n_lines, 1)) * n.font_size * 1.3f0, ta_v)
+            n_lines = _wrapped_text_walk(nothing, atlas, txt, n.rect.x, n.rect.y, n.rect.w, n, max_l, ta_h)
+            _text_align_y(n.rect.y, n.rect.h, Float32(max(n_lines, 1)) * _line_height(n, 1.3f0), ta_v)
         end
-        _wrapped_text_walk(list, atlas, txt, n.rect.x, sy, n.rect.w, n.font_size, n.color_text, max_l, ta_h)
+        _wrapped_text_walk(list, atlas, txt, n.rect.x, sy, n.rect.w, n, max_l, ta_h)
     elseif k == NODE_KNOB
         _emit_knob!(list, n, buf, atlas, theme)
     elseif k == NODE_MARKDOWN
@@ -2609,25 +2635,25 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
         ta_h = _unpack_text_align_h(n.text_align)
         ta_v = _unpack_text_align_v(n.text_align)
         eff_h = (n.align == ALIGN_END || n.align == ALIGN_CENTER) ? _align_to_text_align_h(n.align) : ta_h
-        ty = _text_align_y(n.rect.y, n.rect.h, n.font_size * 1.25f0, ta_v)
+        ty = _text_align_y(n.rect.y, n.rect.h, _line_height(n, 1.25f0), ta_v)
         if (n.flags & NODE_FLAG_ELLIPSIS) != 0x00 && n.rect.w > 4.0f0
-            tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold)
+            tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold, tracking = n.gap)
             if tw > n.rect.w
                 draw_sdf_text_ellipsis!(list, atlas, n.rect.x, ty, txt, n.font_size,
-                                        lcol, n.rect.w; mono = is_mono, bold = is_bold)
+                                        lcol, n.rect.w; mono = is_mono, bold = is_bold, tracking = n.gap)
             else
                 dx = _text_align_x(0.0f0, n.rect.w, tw, eff_h)
                 draw_sdf_text!(list, atlas, n.rect.x + dx, ty, txt,
-                               n.font_size, lcol; mono = is_mono, bold = is_bold)
+                               n.font_size, lcol; mono = is_mono, bold = is_bold, tracking = n.gap)
             end
         else
             dx = 0.0f0
             if eff_h != TEXT_ALIGN_START
-                tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold)
+                tw = measure_text_width(atlas, txt, n.font_size; mono = is_mono, bold = is_bold, tracking = n.gap)
                 dx = _text_align_x(0.0f0, n.rect.w, tw, eff_h)
             end
             draw_sdf_text!(list, atlas, n.rect.x + dx, ty, txt,
-                           n.font_size, lcol; mono = is_mono, bold = is_bold)
+                           n.font_size, lcol; mono = is_mono, bold = is_bold, tracking = n.gap)
         end
     elseif k == NODE_BUTTON
         _emit_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, tokens, ni)

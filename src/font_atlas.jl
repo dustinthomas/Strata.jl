@@ -482,11 +482,10 @@ end
 # an ellipsis, including the gap after the last retained glyph.
 function _tracked_run!(list::Union{Nothing,DrawList}, atlas::SDFFontAtlas, text::String,
                        size_px::Float32, slot::UInt8, gap::Float32, x::Float32, y::Float32,
-                       color::ColorRGBA, budget::Float32)::Float32
+                       color::ColorRGBA, budget::Float32,
+                       i::Int = 1, n::Int = ncodeunits(text))::Float32
     scale = atlas.loaded ? size_px / atlas.base_px : max(floor(size_px / 8f0 + 0.5f0), 1f0)
     baseline = atlas.loaded ? y + atlas.ascent * scale : y
-    n = ncodeunits(text)
-    i = 1
     pen = 0f0
     while i <= n
         code, face, width, valid, step = _tracked_glyph(atlas, text, i, n, slot, scale)

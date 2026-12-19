@@ -2092,6 +2092,19 @@ function ui_text_wrapped!(ui::UIContext, text::String;
     return nothing
 end
 
+function ui_text_wrapped!(ui::UIContext, text::String, style::TextStyle;
+                          color::ColorRGBA = ui.theme.text, weight::Float32 = 0f0,
+                          width::Float32 = 240f0, max_lines::Int = 0)::Nothing
+    flags = style.font == FONT_MONO ? NODE_FLAG_MONO : style.font == FONT_BOLD ? NODE_FLAG_BOLD : 0x00
+    push_node!(ui.layout, _make_node(
+        NODE_TEXT_WRAPPED; flags, text_align = _pack_text_align(style.align),
+        min_w = max(width, 40f0), aux = Float32(max_lines),
+        weight, text_idx = push_str!(ui.layout, text), font_size = style.size_px,
+        gap = style.tracking, value = style.line_height, color_text = color
+    ))
+    return nothing
+end
+
 # ---------------------------------------------------------------------------
 # Zero-Alloc Markdown / Rich Text Viewer (M12-S3, 0 B/frame steady state)
 # ---------------------------------------------------------------------------
