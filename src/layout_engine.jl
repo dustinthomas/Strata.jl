@@ -56,6 +56,7 @@
     NODE_CHIP       = 0x33
     NODE_BUTTON_GROUP = 0x34
     NODE_CARD       = 0x35
+    NODE_TEXT_AREA  = 0x36
 end
 """
     NodeKind
@@ -1060,7 +1061,7 @@ function _measure_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, th
         return (lw + n.font_size * 4.5f0, n.font_size * 1.3f0)
     elseif k == NODE_PROGRESS
         return (max(n.min_w, 80.0f0), n.min_h)
-    elseif k == NODE_TEXT_INPUT
+    elseif k == NODE_TEXT_INPUT || k == NODE_TEXT_AREA
         return (max(n.min_w, 120.0f0), n.min_h)
     elseif k == NODE_CHECKBOX
         tw = measure_text_width(atlas, _node_str(buf, n.text_idx), n.font_size)
@@ -2828,6 +2829,8 @@ end
         _emit_card!(list, buf, n, ui.theme, ui.tokens)
     elseif _needs_rect_clip(n)
         _push_clip!(list, buf, n.rect)
+    elseif n.kind == NODE_TEXT_AREA
+        _emit_text_area!(list, buf, n, ui)
     elseif n.kind == NODE_TEXT_INPUT
         n.tb_idx > Int32(0) && _emit_text_input!(list, buf, n, (@inbounds buf.text_buffers[n.tb_idx]), _node_str(buf, n.text_idx), ui.atlas, ui.theme, ui)
     else

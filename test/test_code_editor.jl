@@ -902,6 +902,8 @@ end
             assert_zero_dynamic_dispatch(code_buffer_replace_keep_view!, (CodeBuffer, String))
             assert_zero_dynamic_dispatch(code_buffer_line_col, (CodeBuffer,))
             assert_zero_dynamic_dispatch(code_buffer_handle_input!, (CodeBuffer, InputState, Bool))
+            assert_zero_dynamic_dispatch(ui_text_area!, (UIContext, WidgetID, CodeBuffer))
+            assert_zero_dynamic_dispatch(Strata._emit_text_area!, (DrawList, Strata.LayoutBuffer, Strata.LayoutNode, UIContext))
             assert_zero_dynamic_dispatch(ui_code_editor!, (UIContext, WidgetID, CodeBuffer))
             assert_zero_dynamic_dispatch(draw_sdf_bytes_range!, (DrawList, SDFFontAtlas, Float32, Float32, Vector{UInt8}, Int, Int, Float32, ColorRGBA))
             assert_zero_dynamic_dispatch(measure_bytes_range_width, (SDFFontAtlas, Vector{UInt8}, Int, Int, Float32))
@@ -919,4 +921,85 @@ end
             assert_zero_dynamic_dispatch(code_buffer_redo!, (CodeBuffer,))
         end
     end
+end
+
+@testset "Plain multiline field" begin
+    input = InputState()
+    ui = UIContext(empty_sdf_atlas(), input)
+    list = DrawList(4096)
+    cb = CodeBuffer("aβ")
+    id = widget_id("notes")
+    function notes!(key=Int32(0), mods=MOD_NONE; locked=false, disabled=false)
+        input.last_key = key
+        input.key_mod = mods
+        reset!(list)
+        begin_frame!(ui, Rect(0f0,0f0,300f0,220f0), 0.016f0)
+        begin_vstack!(ui)
+        begin_disabled!(ui, disabled)
+        changed = ui_text_area!(ui, id, cb; height = 76f0, placeholder = "Notes", read_only = locked)
+        end_disabled!(ui)
+        ui_button!(ui, widget_id("save"), "Save")
+        end_container!(ui)
+        end_frame!(ui, list)
+        return changed
+    end
+    notes!()
+    @test !notes!(KEY_TAB)
+    @test is_focused(ui, id)
+    @test !notes!(KEY_LEFT)
+    @test notes!(KEY_RETURN)
+    @test code_buffer_string(cb) == "a\nβ"
+    data = codeunits("café\n東京")
+    copyto!(input.clipboard_buf, data)
+    input.clipboard_len = Int32(length(data))
+    @test notes!(KEY_V, MOD_CTRL)
+    @test code_buffer_string(cb) == "a\ncafé\n東京β"
+    @test code_buffer_line_col(cb) == (3,3)
+    @test !notes!(KEY_TAB)
+    @test is_focused(ui, widget_id("save"))
+    @test !notes!(KEY_TAB, MOD_SHIFT)
+    @test code_buffer_string(cb) == "a\ncafé\n東京β"
+    @test !notes!(KEY_LEFT, MOD_SHIFT)
+    @test !notes!(KEY_C, MOD_CTRL; locked = true)
+    @test String(input.clipboard_buf[1:input.clipboard_len]) == "京"
+    @test !notes!(KEY_DELETE; locked = true)
+    @test !notes!(KEY_RETURN; disabled = true)
+    @test !notes!(KEY_F, MOD_CTRL) && !cb.find_open
+    @test notes!(KEY_DELETE)
+    @test code_buffer_string(cb) == "a\ncafé\n東β"
+    @test notes!(KEY_Z, MOD_CTRL)
+    @test code_buffer_string(cb) == "a\ncafé\n東京β"
+    for _ in 1:10
+        notes!(KEY_RETURN)
+    end
+    @test cb.scroll_y > 0
+    caret, focused = ui_caret_rect(ui)
+    r = widget_rect(ui, id)
+    @test focused && r.y <= caret.y <= r.y + r.h - caret.h
+    @test (@allocated notes!()) == 0
+    notes!(KEY_A, MOD_CTRL)
+    notes!(KEY_BACKSPACE)
+    @test cb.len == 0 && cb.scroll_y == 0
+    @test !notes!()
+    @test (@allocated notes!()) == 0
+    code_buffer_set!(cb, "one\ntwo")
+    input.mouse_x = r.x + 10f0
+    input.mouse_y = r.y + 8f0 + 1.35f0 * ui.theme.font_md
+    input.mouse_clicked = true
+    notes!()
+    @test code_buffer_line_col(cb) == (2,1)
+    input.mouse_clicked = false
+    @test notes!(KEY_RETURN)
+    @test code_buffer_string(cb) == "one\n\ntwo"
+    code_buffer_set!(cb, repeat("β", 80))
+    notes!(KEY_END)
+    long_caret, focused = ui_caret_rect(ui)
+    @test focused && long_caret.x + long_caret.w <= r.x + r.w
+    notes!(KEY_HOME)
+    @test ui_caret_rect(ui)[1].x ≈ r.x + 10f0
+    input.text_buf[1] = UInt8('a')
+    input.text_len = Int32(1)
+    notes!()
+    @test (@allocated notes!()) == 0
+    @test startswith(code_buffer_string(cb), "aaβ")
 end

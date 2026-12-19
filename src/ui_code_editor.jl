@@ -1011,3 +1011,140 @@ function ui_code_editor!(ui::UIContext, id::WidgetID, cb::CodeBuffer;
     end
     return changed
 end
+
+# Multi-line form fields use the editor's UTF-8 storage, history and selection
+# without syntax colors, line numbers, indentation or the find toolbar.
+function _area_pointer!(ui::UIContext, sid::WidgetID, cb::CodeBuffer, r::Rect,
+                        fs::Float32, sx::Float32, mp::Vec2, hov::Bool)::Nothing
+    inp = ui.input
+    hov && ui_set_cursor!(ui, CURSOR_IBEAM)
+    if hov && inp.mouse_clicked
+        ui.focus.focused_id = sid
+        ui.focus.clicked_any_focusable = true
+        cb.dragging_sel = true
+        cb.blink_t = 0f0
+    elseif !inp.mouse_down || ui.focus.focused_id != sid || !_keys_allowed(ui)
+        cb.dragging_sel = false
+    end
+    cb.dragging_sel || return nothing
+    line = clamp(floor(Int, (mp.y - r.y - 6f0 + cb.scroll_y) / (fs * 1.35f0)) + 1, 1, Int(cb.line_count))
+    start = Int(cb.line_starts[line])
+    stop = Int32(_code_line_end(cb, line))
+    pos = Int32(start - 1)
+    target = mp.x - r.x - 10f0 + sx
+    prev = 0f0
+    while pos < stop
+        next = _utf8_next_boundary(cb.bytes, stop, pos)
+        width = prev + measure_bytes_range_width(ui.atlas, cb.bytes, Int(pos) + 1, Int(next), fs)
+        target < (prev + width) * 0.5f0 && break
+        pos = next
+        prev = width
+    end
+    _code_update_sel_anchor!(cb, !inp.mouse_clicked || (inp.key_mod & MOD_SHIFT) != 0)
+    cb.cursor = pos
+    cb.desired_col = Int32(0)
+    return nothing
+end
+
+function _area_view!(ui::UIContext, n::LayoutNode, cb::CodeBuffer, foc::Bool, line_h::Float32)
+    r = n.rect
+    ln, _ = code_buffer_line_col(cb)
+    y = Float32(ln - 1) * line_h
+    max_scroll = max(0f0, cb.line_count * line_h - r.h + 12f0)
+    cb.scroll_y = clamp(cb.scroll_y, 0f0, max_scroll)
+    if foc && n.value != 0f0
+        cb.scroll_y = clamp(cb.scroll_y, max(0f0, y + line_h + 12f0 - r.h), y)
+    end
+    start = Int(cb.line_starts[ln])
+    x = measure_bytes_range_width(ui.atlas, cb.bytes, start, Int(cb.cursor), n.font_size)
+    sx = foc ? clamp(n.aux, max(0f0, x - r.w + 22f0), x) : 0f0
+    state_update_scroll!(ui.store, n.id, sx, cb.scroll_y, 0f0, UInt32(0), ui.frame_index)
+    caret = Rect(r.x + 10f0 + x - sx, r.y + 6f0 + y - cb.scroll_y, 2f0, line_h - 2f0)
+    if foc && r.y <= caret.y && caret.y + caret.h <= r.y + r.h
+        ui.caret_rect = caret
+        ui.caret_focused = true
+    end
+    return sx, caret
+end
+
+function _emit_text_area!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, ui::UIContext)::Nothing
+    r = n.rect
+    (r.w <= 20f0 || r.h <= 12f0) && return nothing
+    cb = buf.code_reqs[n.tb_idx].cb
+    dis = _node_disabled(n)
+    foc = !dis && (n.flags & NODE_FLAG_FOCUSED) != 0
+    th = ui.theme
+    box = RoundedRect(r.x, r.y, r.w, r.h, th.radius_sm)
+    draw!(list, box, Fill(_dim_disabled(th.surface_alt, dis)))
+    border = foc ? th.border_focus : th.border
+    draw!(list, box, Stroke(_dim_disabled(border, dis), foc ? ui.tokens.focus_ring_width : 1.2f0))
+    fs = n.font_size
+    line_h = fs * 1.35f0
+    sx, caret = _area_view!(ui, n, cb, foc, line_h)
+    _push_clip!(list, buf, Rect(r.x + 8f0, r.y + 3f0, r.w - 16f0, r.h - 6f0))
+    x = r.x + 10f0 - sx
+    first = floor(Int, cb.scroll_y / line_h) + 1
+    last = min(Int(cb.line_count), first + ceil(Int, r.h / line_h))
+    lo, hi = minmax(Int(cb.sel_anchor), Int(cb.cursor))
+    for ln in first:last
+        y = r.y + 6f0 + (ln - 1) * line_h - cb.scroll_y
+        a = Int(cb.line_starts[ln])
+        b = _code_line_end(cb, ln)
+        if foc && lo >= 0 && lo < hi && hi >= a && lo <= b
+            x0 = x + measure_bytes_range_width(ui.atlas, cb.bytes, a, max(lo, a-1), fs)
+            x1 = x + measure_bytes_range_width(ui.atlas, cb.bytes, a, min(hi, b), fs)
+            draw!(list, Rect(x0, y, max(4f0, x1 - x0), line_h), Fill(with_alpha(th.accent, 0x70)))
+        end
+        draw_sdf_bytes_range!(list, ui.atlas, x, y, cb.bytes, a, b, fs, _dim_disabled(th.text, dis))
+    end
+    if cb.len == 0 && n.text_idx > 0
+        draw_sdf_text!(list, ui.atlas, x, r.y + 6f0, _node_str(buf, n.text_idx), fs, _dim_disabled(th.text_muted, dis))
+    end
+    if foc && mod(cb.blink_t, 1f0) < 0.55f0
+        draw!(list, caret, Fill(th.border_focus))
+    end
+    _pop_clip!(list, buf)
+    return nothing
+end
+
+"""
+    ui_text_area!(ui::UIContext, id::WidgetID, cb::CodeBuffer; width = 0f0, height = 120f0, weight = 0f0, placeholder = "", read_only = false, font_size = ui.theme.font_md) -> Bool
+
+Edit a persistent [`CodeBuffer`](@ref) as a plain multiline form field. Return
+`true` when text changes. Enter inserts a line break and Tab traverses the form.
+Long lines scroll horizontally with the caret. Read-only fields allow selection
+and copying. Use [`code_buffer_string`](@ref) when saving the form.
+"""
+function ui_text_area!(ui::UIContext, id::WidgetID, cb::CodeBuffer;
+                       width::Float32 = 0f0, height::Float32 = 120f0, weight::Float32 = 0f0,
+                       placeholder::String = "", read_only::Bool = false,
+                       font_size::Float32 = ui.theme.font_md)::Bool
+    sid = _scoped_id(ui, id)
+    _register_focusable!(ui, sid)
+    slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
+    e = slot > 0 ? ui.store.entries[slot] : _empty_widget_entry()
+    inp = ui.input
+    mp = Vec2(inp.mouse_x, inp.mouse_y)
+    hov = _hit_visible(ui, e.last_rect, mp)
+    fs = isfinite(font_size) && font_size > 0f0 ? font_size : ui.theme.font_md
+    if hov
+        ui.hot_id = sid
+        cb.scroll_y -= inp.wheel_y * fs * 2.7f0
+    end
+    _area_pointer!(ui, sid, cb, e.last_rect, fs, e.scroll_x, mp, hov)
+    foc = ui.focus.focused_id == sid && _keys_allowed(ui)
+    k = inp.last_key
+    shortcut = (inp.key_mod & MOD_CTRL) != 0 && (k == KEY_F || k == KEY_H)
+    edit = foc && !ui.overlays.menu_keys_captured && k != KEY_TAB && !shortcut
+    changed = code_buffer_handle_input!(cb, inp, edit; read_only)
+    changed |= _code_context_menu!(ui, id, id, cb, read_only)
+    reveal = changed || k != 0 || cb.dragging_sel || cb.blink_t == 0f0
+    cb.blink_t = foc ? (reveal ? ui.dt : cb.blink_t + ui.dt) : 0f0
+    changed && (cb.desired_col = Int32(0))
+    idx = push_code_req!(ui.layout, CodeEditorRenderReq(cb, SYNTAX_NONE, false))
+    push_node!(ui.layout, _make_node(NODE_TEXT_AREA; id = sid, tb_idx = idx,
+        flags = foc ? NODE_FLAG_FOCUSED : 0x00, text_idx = push_str!(ui.layout, placeholder),
+        min_w = width, min_h = max(height, fs * 1.35f0 + 12f0), weight, font_size = fs,
+        value = reveal ? 1f0 : 0f0, aux = e.scroll_x))
+    return changed
+end
