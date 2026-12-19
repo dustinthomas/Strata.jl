@@ -19,6 +19,28 @@ draw_sdf_text!(list, atlas, 120f0 - width, value_y, value, 14f0, color; mono = t
 draw_sdf_text!(list, atlas, 128f0, value_y, "L/s", 14f0, color)
 ```
 
+## Reuse typography across widgets and plots
+
+Define a style once in logical pixels. The same font, tracking and line height
+apply when measuring a title, laying out a validation message and aligning
+a label in a custom plot.
+
+```julia
+caption = TextStyle(15f0; font = FONT_BOLD, tracking = 0.6f0,
+                    line_height = 22f0, align = TEXT_TOP_END)
+ui_label!(ui, "Pressure", caption)
+ui_text_wrapped!(ui, "Select a valid measurement range.", caption; width = 180f0)
+width = measure_text_width(ui.atlas, "Pressure", caption)
+draw_sdf_text!(list, ui.atlas, Rect(0f0, 0f0, 180f0, 22f0),
+               "Pressure", caption, ui.theme.text)
+```
+
+Use `FONT_REGULAR`, `FONT_MONO` or `FONT_BOLD` to select the atlas face.
+Tracking adds space between glyphs within each line. No extra gap follows
+the last glyph. The rectangle overload aligns one line inside the box and
+returns its ending x coordinate. Supply a box wide enough for the text.
+The original keyword-based widget calls retain their existing defaults.
+
 ## Reference
 
 ```@autodocs

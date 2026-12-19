@@ -1471,3 +1471,54 @@ end
         assert_zero_dynamic_dispatch(text_baseline_at_center, (SDFFontAtlas, Float32, Float32))
     end
 end
+
+@testset "Reusable text styles" begin
+    @test isbitstype(TextStyle)
+    @test_throws ArgumentError TextStyle(0f0)
+    @test_throws ArgumentError TextStyle(12f0; line_height = Inf32)
+    @test_throws ArgumentError TextStyle(12f0; tracking = NaN32)
+    function styled_frame!(list, ui, style, width)
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, width, 200f0), 0.016f0)
+        begin_vstack!(ui; gap = 0f0)
+        ui_label!(ui, "AB", style)
+        ui_text_wrapped!(ui, "AB AB", style; width)
+        end_container!(ui)
+        end_frame!(ui, list)
+    end
+    for atlas in (empty_sdf_atlas(), Strata._load_app_atlas(AppConfig())), face in (FONT_REGULAR, FONT_MONO, FONT_BOLD)
+        style = TextStyle(20f0; font = face, tracking = 4f0, line_height = 34f0, align = TEXT_BOTTOM_END)
+        list, ui = DrawList(), UIContext(atlas, InputState())
+        width = measure_text_width(atlas, "AB", style)
+        @test width ≈ measure_text_width(atlas, "AB", 20f0; mono = face == FONT_MONO, bold = face == FONT_BOLD) + 4f0
+        box = Rect(0f0, 0f0, 120f0, 60f0)
+        @test draw_sdf_text!(list, atlas, box, "AB", style, ui.theme.text) ≈ 120f0
+        @test list.commands[1].p0 ≈ 120f0 - width
+        @test list.commands[1].p1 ≈ 26f0 + (atlas.loaded ? atlas.ascent * (20f0 / atlas.base_px) : 0f0)
+        styled_frame!(list, ui, style, 48f0)
+        @test (@allocated styled_frame!(list, ui, style, 48f0)) == 0
+        nodes = @view ui.layout.nodes[1:ui.layout.count]
+        label = only(n for n in nodes if n.kind == Strata.NODE_LABEL)
+        wrapped = only(n for n in nodes if n.kind == Strata.NODE_TEXT_WRAPPED)
+        @test label.meas_w ≈ width
+        @test label.meas_h == 34f0
+        @test wrapped.meas_h == 68f0
+        glyphs = [c for c in list.commands[1:list.count] if c.extra == UInt8('A') || c.extra == UInt8('B')]
+        @test length(glyphs) == 6
+        @test all(i -> glyphs[i].p0 ≈ 48f0 - width, (1, 3, 5))
+        @test glyphs[5].p1 - glyphs[3].p1 ≈ 34f0
+        @test glyphs[2].p0 ≈ glyphs[4].p0 ≈ glyphs[6].p0
+    end
+
+    # A three-byte glyph must stay intact when tracking pushes the next one
+    # to a new line. No leading or trailing tracking on either line.
+    atlas = empty_sdf_atlas()
+    ui = UIContext(atlas, InputState())
+    list = DrawList()
+    begin_frame!(ui, Rect(0f0, 0f0, 40f0, 120f0), 0.016f0)
+    ui_text_wrapped!(ui, "AΩ→B", TextStyle(16f0; tracking = 3f0, line_height = 24f0); width = 40f0)
+    end_frame!(ui, list)
+    glyphs = [c for c in list.commands[1:list.count] if c.kind == Strata.CMD_GLYPH]
+    @test [c.p0 for c in glyphs] == [0f0, 15f0, 0f0, 15f0]
+    @test [c.p1 for c in glyphs] == [0f0, 0f0, 24f0, 24f0]
+end

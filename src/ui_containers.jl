@@ -1027,6 +1027,17 @@ function ui_label!(ui::UIContext, text::String; size_px::Float32 = density_metri
     return nothing
 end
 
+function ui_label!(ui::UIContext, text::String, style::TextStyle;
+                   color::ColorRGBA = ui.theme.text, weight::Float32 = 0f0)::Nothing
+    flags = style.font == FONT_MONO ? NODE_FLAG_MONO : style.font == FONT_BOLD ? NODE_FLAG_BOLD : 0x00
+    push_node!(ui.layout, _make_node(
+        NODE_LABEL; flags, text_align = _pack_text_align(style.align),
+        weight, text_idx = push_str!(ui.layout, text), font_size = style.size_px,
+        gap = style.tracking, value = style.line_height, color_text = color
+    ))
+    return nothing
+end
+
 # Compact controls may be shorter than the legacy layout minimum.
 @inline _compact_height(ui::UIContext, height::Float32) =
     ui.tokens.density == DENSITY_COMPACT ? height : 0f0
