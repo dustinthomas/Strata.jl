@@ -1143,6 +1143,7 @@ mutable struct FocusState
     focused_id::WidgetID
     requested_focus::WidgetID
     clicked_any_focusable::Bool
+    show_ring::Bool
     focus_order::Vector{WidgetID}
     focus_count::Int32
     prev_focus_order::Vector{WidgetID}
@@ -1151,7 +1152,7 @@ end
 
 function FocusState(cap::Int = 256)
     return FocusState(
-        WIDGET_ID_NONE, WIDGET_ID_NONE, false,
+        WIDGET_ID_NONE, WIDGET_ID_NONE, false, false,
         fill(WIDGET_ID_NONE, cap), Int32(0),
         fill(WIDGET_ID_NONE, cap), Int32(0)
     )

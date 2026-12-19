@@ -2594,7 +2594,7 @@ function _emit_radio!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFont
     return nothing
 end
 
-function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens = theme_tokens(theme))::Nothing
     r = n.rect
     (r.w <= 8.0f0 || r.h <= 8.0f0) && return nothing
     dis = _node_disabled(n)
@@ -2622,10 +2622,14 @@ function _emit_range_slider!(list::DrawList, n::LayoutNode, lbl::String, atlas::
     draw!(list, Circle(x_lo, ty, kr), Stroke(fill_col, 1.5f0))
     draw!(list, Circle(x_hi, ty, kr), Fill(kcol))
     draw!(list, Circle(x_hi, ty, kr), Stroke(fill_col, 1.5f0))
+    if !dis && (n.flags & NODE_FLAG_FOCUSED) != 0
+        x = (n.flags & NODE_FLAG_CHECKED) != 0 ? x_hi : x_lo
+        draw!(list, Circle(x, ty, kr), Stroke(theme.border_focus, tokens.focus_ring_width))
+    end
     return nothing
 end
 
-function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme, ni::Int32 = Int32(0))::Nothing
+function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens, ni::Int32 = Int32(0))::Nothing
     k = n.kind
     if k == NODE_IMAGE
         idx = Int(n.tb_idx)
@@ -2662,12 +2666,12 @@ function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas
         idx = Int(n.tb_idx)
         idx >= 1 && idx <= Int(buf.code_count) && _emit_code_editor!(list, buf, n, (@inbounds buf.code_reqs[idx]), atlas, theme)
     else
-        _emit_ext_m11_node!(list, n, buf, atlas, theme)
+        _emit_ext_m11_node!(list, n, buf, atlas, theme, tokens)
     end
     return nothing
 end
 
-function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme)::Nothing
+function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas, theme::Theme, tokens::ThemeTokens)::Nothing
     k = n.kind
     if k == NODE_SEPARATOR
         _emit_separator!(list, n, _node_str(buf, n.text_idx), atlas, theme)
@@ -2676,7 +2680,7 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
     elseif k == NODE_RADIO
         _emit_radio!(list, n, _node_str(buf, n.text_idx), atlas, theme)
     elseif k == NODE_RANGE_SLIDER
-        _emit_range_slider!(list, n, _node_str(buf, n.text_idx), atlas, theme)
+        _emit_range_slider!(list, n, _node_str(buf, n.text_idx), atlas, theme, tokens)
     elseif k == NODE_TEXT_WRAPPED
         txt = _node_str(buf, n.text_idx)
         ta_h = _unpack_text_align_h(n.text_align)
@@ -2690,7 +2694,7 @@ function _emit_ext_m11_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, a
         end
         _wrapped_text_walk(list, atlas, txt, n.rect.x, sy, n.rect.w, n, max_l, ta_h)
     elseif k == NODE_KNOB
-        _emit_knob!(list, n, buf, atlas, theme)
+        _emit_knob!(list, n, buf, atlas, theme, tokens)
     elseif k == NODE_MARKDOWN
         _md_walk!(list, atlas, theme, _node_str(buf, n.text_idx), n.rect.x, n.rect.y, n.rect.w, Vec2(-1.0f0, -1.0f0))
     elseif k == NODE_SPINNER
@@ -2772,7 +2776,7 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
             _emit_plot!(list, buf, atlas, theme, n.rect, (@inbounds buf.plot_reqs[idx]))
         end
     else
-        _emit_ext_node!(list, n, buf, atlas, theme, ni)
+        _emit_ext_node!(list, n, buf, atlas, theme, tokens, ni)
     end
     return nothing
 end

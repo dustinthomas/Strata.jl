@@ -113,6 +113,16 @@ Return `true` if `id` (under the current ID scope) currently holds keyboard focu
     ui.focus.focused_id.raw != UInt64(0) && ui.focus.focused_id == _scoped_id(ui, id)
 
 """
+    is_focus_visible(ui::UIContext, id::WidgetID) -> Bool
+
+Return whether a control in the current ID scope should draw a keyboard focus ring.
+Pointer clicks hide the ring. Keyboard input or a focus request restores it.
+Use [`is_focused`](@ref) for editing and key handling.
+"""
+@inline is_focus_visible(ui::UIContext, id::WidgetID)::Bool =
+    ui.focus.show_ring && _keys_allowed(ui) && is_focused(ui, id)
+
+"""
     request_focus!(ui::UIContext, id::WidgetID)
 
 Request keyboard focus for `id` (under the current ID scope) in `ui.focus` (`0 B` allocation).
@@ -148,8 +158,14 @@ end
 function _step_tab_focus!(ui::UIContext)::Nothing
     f = ui.focus
     if f.requested_focus.raw != UInt64(0)
+        f.show_ring = true
         f.focused_id = f.requested_focus
         f.requested_focus = WIDGET_ID_NONE
+    end
+    if ui.input.mouse_clicked
+        f.show_ring = false
+    elseif ui.input.last_key != 0
+        f.show_ring = true
     end
     prev_n = Int(f.prev_focus_count)
     if prev_n > 0 && ui.input.last_key == KEY_TAB
@@ -1185,16 +1201,16 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
             ui.focus.clicked_any_focusable = true
         end
     end
-    foc = ui.focus.focused_id == sid
+    foc = ui.focus.focused_id == sid && _keys_allowed(ui)
     pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
-    key_act = foc && _keys_allowed(ui) && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    key_act = foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
     clicked = (hov && ui.input.mouse_clicked) || key_act
     ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
     moving && (ui.animating = true)
     fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
     flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
             (pressed ? NODE_FLAG_PRESSED : 0x00) |
-            (foc ? NODE_FLAG_FOCUSED : 0x00)
+            (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
 
     rad = _resolve_control_metrics(ui, size)[4]
     tidx = push_str!(ui.layout, label)

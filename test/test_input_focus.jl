@@ -781,3 +781,93 @@
         assert_zero_dynamic_dispatch(Strata.sdl_sync_text_input_rect!, (Strata.SDLTextInputCache, UIContext))
     end
 end
+
+@testset "Keyboard focus visibility and composite controls" begin
+    input = InputState()
+    ui = UIContext(empty_sdf_atlas(), input)
+    list = DrawList(1024)
+    options = ["First", "Second", "Third"]
+    choice = Ref(Int32(1))
+    gain = Ref(50f0)
+    band = Ref((20f0, 80f0))
+    button = widget_id("Apply")
+    function controls!()
+        reset!(list)
+        begin_frame!(ui, Rect(0f0, 0f0, 480f0, 480f0), 0.016f0)
+        begin_vstack!(ui; gap = 8f0)
+        clicked = ui_button!(ui, button, "Apply")
+        begin_disabled!(ui, true)
+        ui_button!(ui, widget_id("disabled"), "Disabled")
+        end_disabled!(ui)
+        push_id!(ui, "settings")
+        choice[] = ui_radio_group!(ui, widget_id("mode"), options, choice[])
+        gain[] = ui_knob!(ui, widget_id("gain"), gain[], 0f0, 100f0)
+        lo, hi = band[]
+        band[] = ui_range_slider!(ui, widget_id("band"), lo, hi, 0f0, 100f0; step = 10f0)
+        pop_id!(ui)
+        end_container!(ui)
+        end_frame!(ui, list)
+        return clicked
+    end
+    controls!()
+    r = widget_rect(ui, button)
+    input.mouse_x = r.x + 10f0
+    input.mouse_y = r.y + 10f0
+    input.mouse_clicked = true
+    @test controls!()
+    @test is_focused(ui, button) && !is_focus_visible(ui, button)
+    reset_frame_input!(input)
+    input.last_key = KEY_SPACE
+    @test controls!()
+    @test is_focus_visible(ui, button)
+    input.last_key = KEY_TAB
+    controls!()
+    push_id!(ui, "settings")
+    @test is_focus_visible(ui, widget_id("mode"))
+    pop_id!(ui)
+    input.last_key = KEY_LEFT
+    controls!()
+    @test choice[] == 3
+    input.last_key = KEY_RIGHT
+    controls!()
+    @test choice[] == 1
+    input.last_key = KEY_TAB
+    controls!()
+    input.last_key = KEY_UP
+    controls!()
+    @test gain[] == 55f0
+    input.key_mod = MOD_SHIFT
+    input.last_key = KEY_DOWN
+    controls!()
+    @test gain[] == 54f0
+    input.key_mod = MOD_NONE
+    input.last_key = KEY_TAB
+    controls!()
+    input.last_key = KEY_RIGHT
+    controls!()
+    @test band[] == (30f0, 80f0)
+    @test any(i -> list.commands[i].color == ui.theme.border_focus &&
+                   list.commands[i].aux == ui.tokens.focus_ring_width, 1:length(list))
+    input.last_key = KEY_END
+    controls!()
+    @test band[] == (80f0, 80f0)
+    input.last_key = KEY_TAB
+    controls!()
+    input.last_key = KEY_RIGHT
+    controls!()
+    @test band[] == (80f0, 90f0)
+    @test (@allocated controls!()) == 0
+    input.last_key = KEY_HOME
+    controls!()
+    @test band[] == (80f0, 80f0)
+    input.last_key = KEY_TAB
+    input.key_mod = MOD_SHIFT
+    controls!()
+    input.last_key = KEY_HOME
+    controls!()
+    @test band[] == (0f0, 80f0)
+    reset_frame_input!(input)
+    request_focus!(ui, button)
+    controls!()
+    @test is_focus_visible(ui, button)
+end
