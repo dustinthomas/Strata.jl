@@ -21,6 +21,14 @@ ldd --version | head -n 1 || true
 julia --version
 echo "================================================================"
 
+if grep -q opensuse-tumbleweed /etc/os-release; then
+    echo "Tumbleweed compatibility run using a local build of libasyncns 0.8"
+    bash docker/tumbleweed-asyncns.sh
+fi
+
+# The container starts with an empty depot. Resolve the JLLs before loading Strata.
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+
 echo "[Stage 1] Checking LIBSDL2, LIBFREETYPE & TrueType SDF font discovery..."
 julia --startup-file=no --project=. -e '
 using Libdl, Strata
@@ -60,7 +68,7 @@ echo "[Stage 4] Building & smoke-testing --trim=safe binaries + live DevClient a
 ./run.sh shm-lab-trim
 
 julia --startup-file=no --project=. -e '
-using Strata, Test
+using Strata, Strata.Dev, Test
 let
     out_io = Pipe()
     cmd = pipeline(`./build/strata_hmi --headless --backend=cpu --dev-port=auto --frames=250`; stdout = out_io)
