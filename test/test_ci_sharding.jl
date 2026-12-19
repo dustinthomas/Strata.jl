@@ -336,6 +336,7 @@ end
             for ex in _O7_EXPECTED_EXAMPLES
                 @test occursin(ex, etxt)
             end
+            @test occursin("./run.sh visual-matrix --cpu-only", etxt)
             @test occursin("./run.sh app && ./run.sh visual-check --cpu-only && ./run.sh e2e-ui --cpu-only", etxt)
         end
 
