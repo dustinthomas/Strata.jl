@@ -3,6 +3,8 @@ using Strata
 using Test
 include(joinpath(@__DIR__, "..", "examples", "responsive", "dashboard.jl"))
 
+include(joinpath(@__DIR__, "..", "examples", "meridian", "dashboard.jl"))
+
 const MATRIX_WINDOWS = ((480, 800, 1), (1440, 900, 2), (1920, 1080, 3), (2560, 1440, 4))
 const MATRIX_DENSITIES = (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
 const MATRIX_SCALES = (1f0, 1.25f0, 1.5f0, 2f0)
@@ -66,21 +68,115 @@ function gl_comparison(gl, list, bg, w, h, pixels)
     return delta / (3 * dw * dh)
 end
 
-function matrix_case(atlas, gl, w, h, cols, density, scale, light, out, report)
-    ui = UIContext(atlas, InputState(); theme = light ? light_theme() : default_theme())
+function meridian_case!(ui, list, w, h, density, light)
+    app, metrics = Meridian(), AppMetrics()
+    app.dark, app.density = !light, density
+    for _ in 1:2
+        build_meridian!(list, app, ui, w, h, metrics)
+    end
+    @test (@allocated build_meridian!(list, app, ui, w, h, metrics)) == 0
+    cols = w == 480 ? 2 : 4
+    for i in 1:4
+        card = widget_rect(ui, widget_id(i, widget_id("metric")))
+        week = widget_rect(ui, widget_id(i, widget_id("week")))
+        @test 0 <= card.x <= week.x < week.x + week.w <= card.x + card.w <= w
+        @test card.y <= week.y < week.y + week.h <= card.y + card.h
+        if i > cols
+            above = widget_rect(ui, widget_id(i - cols, widget_id("metric")))
+            @test card.x == above.x && card.y >= above.y + above.h
+        elseif i > 1
+            prev = widget_rect(ui, widget_id(i - 1, widget_id("metric")))
+            @test card.x >= prev.x + prev.w && card.y == prev.y
+        end
+    end
+    chart = widget_rect(ui, widget_id("power"))
+    site = widget_rect(ui, widget_id(1, widget_id("site")))
+    @test w >= 980 ? site.x >= chart.x + chart.w : site.y >= chart.y + chart.h
+    return cols
+end
+
+const VALIDATION = "Enter an equipment identifier before requesting a maintenance window."
+
+function equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+    set_density!(ui, density)
+    begin_panel!(ui, "Operations"; padding = Edges(20f0), gap = 12f0)
+    begin_vstack!(ui; gap = 6f0, align = ALIGN_START)
+    ui_text_input!(ui, widget_id("identifier"), field; placeholder = "Equipment ID", width = 280f0)
+    ui_text_wrapped!(ui, VALIDATION; width = 280f0, size_px = 16f0, color = ui.theme.accent)
+    end_container!(ui)
+    begin_hstack!(ui; gap = 8f0)
+    ui_label!(ui, "Equipment"; bold = true, size_px = 22f0, weight = 1f0)
+    ui_button!(ui, widget_id("filters"), "Filters")
+    end_container!(ui)
+    tid = widget_id("equipment")
+    visible = begin_table!(ui, tid, state, columns, length(rows); height = 320f0)
+    for i in visible
+        table_row!(ui, tid, state, i, rows[i], columns)
+    end
+    end_table!(ui, length(rows), visible)
+    end_container!(ui)
+    anchor = widget_rect(ui, widget_id("filters"))
+    if begin_popover!(ui, widget_id("menu"), anchor, true; width = 200f0, height = 130f0)
+        ui_label!(ui, "Status"; bold = true)
+        ui_button!(ui, widget_id("active"), "Active only")
+        end_popover!(ui)
+    end
+    end_frame!(ui, list)
+end
+
+function equipment_case!(ui, list, w, h, density)
+    field, state = TextBuffer(""; capacity = 64), TableState()
+    columns = [TableColumn("Equipment"; width = 262f0), TableColumn("Status"; width = 110f0)]
+    rows = [["Temperature control module $i", isodd(i) ? "Active" : "Idle"] for i in 1:64]
+    for _ in 1:3
+        equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
+    end
+    @test (@allocated equipment_frame!(ui, list, w, h, density, field, state, columns, rows)) == 0
+    menu = widget_rect(ui, widget_id("menu"))
+    item = widget_rect(ui, widget_id("active"))
+    filter = widget_rect(ui, widget_id("filters"))
+    input = widget_rect(ui, widget_id("identifier"))
+    table = widget_rect(ui, widget_id("equipment"))
+    @test 0 <= menu.x <= item.x < item.x + item.w <= menu.x + menu.w <= w
+    @test filter.y + filter.h <= menu.y <= item.y < item.y + item.h <= menu.y + menu.h <= h
+    message = only(n for n in @view(ui.layout.nodes[1:ui.layout.count]) if n.kind == Strata.NODE_TEXT_WRAPPED)
+    @test input.y + input.h <= message.rect.y
+    @test message.rect.h >= 2 * 16f0 * 1.3f0
+    @test message.rect.y + message.rect.h <= filter.y < filter.y + filter.h <= table.y
+    @test message.rect.x + message.rect.w <= w
+    @test 0 <= table.x < table.x + table.w <= w && table.h > 0
+    return length(columns)
+end
+
+function relay_case!(ui, list, w, h, cols, density)
     app = RelayDashboard()
     app.density = density
-    list, metrics = DrawList(32768), AppMetrics()
-    wf, hf = Float32(w), Float32(h)
-    step_relay!(app, ui.input, 0.125f0, wf, hf)
-    build_relay!(list, app, ui, wf, hf, metrics)
-    build_relay!(list, app, ui, wf, hf, metrics)
-    @test (@allocated build_relay!(list, app, ui, wf, hf, metrics)) == 0
+    metrics = AppMetrics()
+    step_relay!(app, ui.input, 0.125f0, w, h)
+    build_relay!(list, app, ui, w, h, metrics)
+    build_relay!(list, app, ui, w, h, metrics)
+    @test (@allocated build_relay!(list, app, ui, w, h, metrics)) == 0
     check_relay_layout(ui, cols, w, h)
+    return cols
+end
+
+function matrix_case(scene, atlas, gl, w, h, cols, density, scale, light, out, report)
+    ui = UIContext(atlas, InputState(); theme = light ? light_theme() : default_theme())
+    list = DrawList(32768)
+    wf, hf = Float32(w), Float32(h)
+    cols = if scene == "relay"
+        relay_case!(ui, list, wf, hf, cols, density)
+    elseif scene == "meridian"
+        meridian_case!(ui, list, wf, hf, density, light)
+    else
+        equipment_case!(ui, list, wf, hf, density)
+    end
     dw, dh = round(Int, w * scale), round(Int, h * scale)
     fb = raster_pair(list, atlas, ui.theme.bg, dw, dh, scale, scale)
     theme = light ? "light" : "dark"
-    name = "$(w)-$(density)-$(theme)-$(scale)x"
+    name = "$(scene)-$(w)-$(density)-$(theme)-$(scale)x"
     err = ""
     if gl !== nothing
         pixels = UInt32[]
@@ -94,7 +190,7 @@ function matrix_case(atlas, gl, w, h, cols, density, scale, light, out, report)
     if out !== nothing
         @test export_png(joinpath(out, name * "-cpu.png"), fb)
     end
-    println(report, w, ',', h, ',', cols, ',', density, ',', theme, ',', scale, ',', dw, ',', dh, ',', err)
+    println(report, scene, ',', w, ',', h, ',', cols, ',', density, ',', theme, ',', scale, ',', dw, ',', dh, ',', err)
 end
 
 function run_visual_matrix(; cpu_only = false, snapshots = false)
@@ -103,15 +199,16 @@ function run_visual_matrix(; cpu_only = false, snapshots = false)
     dir = joinpath(@__DIR__, "..", "build", "ui_matrix")
     mkpath(dir)
     open(joinpath(dir, "results.csv"), "w") do report
-        println(report, "width,height,columns,density,theme,cpu_scale,cpu_width,cpu_height,gl_mean_rgb_error")
+        println(report, "scene,width,height,columns,density,theme,cpu_scale,cpu_width,cpu_height,gl_mean_rgb_error")
         @testset "Responsive visual matrix" begin
             for (row, (w, h, cols)) in enumerate(MATRIX_WINDOWS)
                 gl = cpu_only ? nothing : gl_create_backend("UI matrix", w, h, atlas; hidden = true, vsync = false)
                 try
-                    for (col, density) in enumerate(MATRIX_DENSITIES), light in (false, true)
+                    for (col, density) in enumerate(MATRIX_DENSITIES), light in (false, true),
+                        scene in ("relay", "meridian", "equipment")
                         scale = MATRIX_SCALES[mod1(row + col - 1, 4)]
-                        @testset "$w × $h / $density / light=$light / $scale" begin
-                            matrix_case(atlas, gl, w, h, cols, density, scale, light,
+                        @testset "$scene / $w × $h / $density / light=$light / $scale" begin
+                            matrix_case(scene, atlas, gl, w, h, cols, density, scale, light,
                                         snapshots ? dir : nothing, report)
                         end
                     end

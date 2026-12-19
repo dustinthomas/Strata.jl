@@ -18,7 +18,7 @@ CurrentModule = Strata
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
 | `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
-| `./run.sh visual-matrix` | Run 32 responsive dashboard cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
+| `./run.sh visual-matrix` | Run 96 responsive UI cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
 | `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
@@ -156,17 +156,25 @@ example, visual, trim and Core CRAP checks.
 ## Responsive visual matrix
 
 Run `./run.sh visual-matrix` after changing the dashboard, responsive controls,
-theme density or rasterizers. The 32 cases cover four logical windows
+theme density or rasterizers. Each of three scenes covers 32 combinations.
+Relay checks responsive cards and actions. Meridian checks KPI placement,
+sparkline bounds and the chart-to-site-list transition. The equipment scene
+combines a constrained validation message, text input, filter popup and
+virtualized rows. Its popup stays inside the viewport while the validation
+message stays visible.
+
+The 96 cases cover four logical windows
 (480×800, 1440×900, 1920×1080 and 2560×1440), all four UI densities and
 both light and dark themes. CPU scale rotates through 1×, 1.25×, 1.5× and
 2× so each width and density sees each scale. This is pairwise coverage.
 
-Every case checks column placement, card and control bounds, visible content,
+Every case checks scene geometry, visible content,
 zero steady-state layout allocations and exact CPU versus tiled pixels.
 OpenGL runs at the actual display scale. Its reference is a separate CPU
 render at the drawable dimensions. Mean absolute error across RGB channels
 must stay below 5 on a 0–255 scale to allow for different edge smoothing.
 
-Inspect `build/ui_matrix/results.csv` for dimensions and errors.
+Inspect `build/ui_matrix/results.csv` for scene names, dimensions and errors.
+The column count describes grid tracks for dashboards and fields for tables.
 `--snapshots` adds CPU and GL images to that directory and can use over
 1 GB. Existing golden files are never rewritten.

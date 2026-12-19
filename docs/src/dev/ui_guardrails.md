@@ -63,3 +63,14 @@ Render and inspect all of the following before treating a UI or widget change as
 3. Compact theme (dividers, segmented pills, panel heights).
 4. Scoped-disabled state (every locked widget dimmed).
 5. An open popover, confirm modal, and input modal (opaque surface, button hierarchy, no clipping).
+
+## Review a component change
+
+- Exercise short and long labels in narrow and wide layouts. Check the theme,
+  typography, density, zoom and fractional display scale independently.
+- Verify the hit target against the drawn bounds after resizing. Exercise
+  hover, press, keyboard focus, dismissal and disabled states where applicable.
+- For data views, inspect loading, empty, validation and failure states.
+- Add a representative example or visual assertion. Run the allocation,
+  dispatch and trim checks in the [testing map](invariants_and_testing.md).
+  Compare the actual GL output for effects that use a CPU fallback.
