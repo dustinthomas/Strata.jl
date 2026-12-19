@@ -723,6 +723,37 @@ function begin_responsive_grid!(ui::UIContext; min_column_width::Float32,
 end
 
 """
+    begin_grid_cell!(ui; span=1, id=WIDGET_ID_NONE, gap, padding)
+
+Open a vertical stack occupying consecutive tracks of the parent grid.
+A cell that cannot fit starts a new row. A span larger than the grid fills
+one row. Close with [`end_container!`](@ref).
+"""
+function begin_grid_cell!(ui::UIContext; span::Int = 1, id::WidgetID = WIDGET_ID_NONE,
+                          gap::Float32 = density_metrics(ui).spacing, padding::Edges = Edges(0f0))::Nothing
+    idx = push_node!(ui.layout, _make_node(NODE_VSTACK; id = _opt_scoped_id(ui, id),
+        gap = _wrap_nonneg(gap), padding, tb_idx = Int32(clamp(span, 1, Int(typemax(Int32))))))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
+    begin_reflow!(ui; stack_below, gap, padding, align=ALIGN_STRETCH, weight=0f0, id=WIDGET_ID_NONE)
+
+Open a row that becomes a column below the specified inner width, in the
+current frame. Child weights distribute horizontal room in the row. Stacked
+children use their measured heights. Close with [`end_container!`](@ref).
+"""
+function begin_reflow!(ui::UIContext; stack_below::Float32, gap::Float32 = density_metrics(ui).spacing,
+                       padding::Edges = Edges(0f0), align::Align = ALIGN_STRETCH,
+                       weight::Float32 = 0f0, id::WidgetID = WIDGET_ID_NONE)::Nothing
+    idx = push_node!(ui.layout, _make_node(NODE_HSTACK; value = _wrap_nonneg(stack_below),
+        id = _opt_scoped_id(ui, id), gap = _wrap_nonneg(gap), padding, align, weight))
+    _push_parent!(ui.layout, idx)
+    return nothing
+end
+
+"""
     begin_form!(ui::UIContext; label_width = 130.0f0, gap = 6.0f0, padding = Edges(4.0f0), weight = 0.0f0, id = WIDGET_ID_NONE)
 
 Open a two-column key/value form container with fixed `label_width`. Must be closed with [`end_form!`](@ref).

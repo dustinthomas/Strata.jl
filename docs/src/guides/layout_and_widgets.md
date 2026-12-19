@@ -133,6 +133,41 @@ end
 end_container!(ui)
 ```
 
+### Span tracks and reflow a toolbar
+
+Wrap a group of controls in [`begin_grid_cell!`](@ref) to share one cell.
+A two-column group moves to the next row if only one track remains. In a
+single-column grid it shrinks to one track. A normal child uses one track.
+
+```julia
+begin_responsive_grid!(ui; min_column_width = 300f0, max_columns = 3, gap = 12f0)
+begin_grid_cell!(ui; span = 2)
+begin_reflow!(ui; stack_below = 480f0, gap = 8f0)
+ui_label!(ui, "Equipment"; weight = 1f0)
+ui_button!(ui, widget_id("filter"), "Filters")
+end_container!(ui)  # toolbar
+end_container!(ui)  # two-track group
+ui_label!(ui, "Maintenance queue")
+end_container!(ui)  # grid
+```
+
+[`begin_reflow!`](@ref) measures the width its parent assigns after padding
+in the current frame. At the threshold the children form a row. Below it
+they stack in source order with their natural heights. A weight on a child
+only divides the row's spare horizontal space. Use an inner stack to group
+controls that must stay together.
+
+A custom painter can use [`grid_columns`](@ref) and [`grid_cell_rect`](@ref)
+to match the grid. Supply the row rectangle after padding, including its
+chosen height. Indices start at one.
+
+```julia
+cols = grid_columns(row.w, 300f0; max_columns = 3, gap = 12f0)
+region = grid_cell_rect(row, cols, 1; span = 2, gap = 12f0)
+draw!(list, region, Fill(rgba(20, 42, 55)))
+hovered = hit_test(region, pointer)
+```
+
 ### Try the cooling loop dashboard
 
 From the repository root, run `julia --project=. examples/responsive_dashboard.jl`.

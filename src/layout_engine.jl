@@ -1238,24 +1238,65 @@ end
 # NODE_GRID uses tb_idx for the column limit and aux for the row height.
 # A positive value is the minimum logical cell width. Zero keeps a fixed grid.
 @inline _responsive_grid(n::LayoutNode) = n.kind == NODE_GRID && n.value > 0.0f0
-@inline _width_dependent(n::LayoutNode) = n.kind == NODE_WRAP || _responsive_grid(n)
+# A positive HStack value is the minimum inner width of the row.
+@inline _reflow(n::LayoutNode) = n.kind == NODE_HSTACK && n.value > 0f0
+@inline _stacked(n::LayoutNode) = _reflow(n) && _inset_rect(n.rect, n.padding).w < n.value
+@inline _width_dependent(n::LayoutNode) = n.kind == NODE_WRAP || _responsive_grid(n) || _reflow(n)
 
-@inline function _grid_columns(n::LayoutNode, inner_w::Float32)::Int
-    limit = max(Int(n.tb_idx), 1)
-    _responsive_grid(n) || return limit
+"""
+    grid_columns(inner_w, min_column_width; max_columns=typemax(Int32), gap=0f0)
+
+Return how many equal tracks fit after padding. A narrow or unusable width
+selects one shrinking track. Use the same gap as the responsive grid.
+"""
+@inline function grid_columns(inner_w::Float32, min_column_width::Float32;
+                              max_columns::Int = Int(typemax(Int32)), gap::Float32 = 0f0)::Int
+    limit = clamp(max_columns, 1, Int(typemax(Int32)))
+    gap = _wrap_nonneg(gap)
+    isfinite(min_column_width) && min_column_width > 0f0 || return 1
     isfinite(inner_w) && inner_w > 0.0f0 || return 1
     # Bound the quotient before converting to Int, even for subpixel minima.
-    fit = (inner_w + n.gap) / (n.value + n.gap)
+    fit = (inner_w + gap) / (min_column_width + gap)
     isnan(fit) && return 1
     cols = floor(Int, clamp(fit, 1.0f0, Float32(limit)))
     # Addition of the gap can round a width just below a threshold up to it.
-    if cols > 1 && Float32(cols) * n.value + Float32(cols - 1) * n.gap > inner_w
+    if cols > 1 && Float32(cols) * min_column_width + Float32(cols - 1) * gap > inner_w
         cols -= 1
-    elseif cols < limit && Float32(cols + 1) * n.value + Float32(cols) * n.gap <= inner_w
+    elseif cols < limit && Float32(cols + 1) * min_column_width + Float32(cols) * gap <= inner_w
         cols += 1
     end
     return min(cols, limit)
 end
+
+@inline function _grid_columns(n::LayoutNode, inner_w::Float32)::Int
+    _responsive_grid(n) || return max(Int(n.tb_idx), 1)
+    return grid_columns(inner_w, n.value; max_columns = Int(n.tb_idx), gap = n.gap)
+end
+
+"""
+    grid_cell_rect(row, columns, column; span=1, gap=0f0)
+
+Resolve a one-based cell in an unpadded row for painting and hit testing.
+Columns and spans clamp to the row. A spanning cell includes internal gaps.
+"""
+@inline function grid_cell_rect(row::Rect, columns::Int, column::Int;
+                                span::Int = 1, gap::Float32 = 0f0)::Rect
+    cols = max(columns, 1)
+    col = clamp(column, 1, cols)
+    span = clamp(span, 1, cols - col + 1)
+    w = _wrap_nonneg(row.w)
+    gap = cols > 1 ? min(_wrap_nonneg(gap), w / Float32(cols - 1)) : 0f0
+    cell = max(w - Float32(cols - 1) * gap, 0f0) / Float32(cols)
+    # Round each equal span once. Absorb a fractional-pixel remainder in
+    # the last origin so the final cell keeps exactly the same width.
+    width = span == cols ? w : min(Float32(span) * cell + Float32(span - 1) * gap, w)
+    offset = min(Float32(col - 1) * (cell + gap), w - width)
+    return Rect(row.x + offset, row.y, width, row.h)
+end
+
+# Only the grid-cell wrapper stores a span. A table index on other child
+# kinds (such as text inputs) must never be interpreted as a span.
+@inline _grid_span(n::LayoutNode, cols::Int) = n.kind == NODE_VSTACK ? clamp(Int(n.tb_idx), 1, cols) : 1
 
 @inline function _grid_child(nodes::Vector{LayoutNode}, n::LayoutNode, c::Int32)::Int32
     _responsive_grid(n) || return c
@@ -1265,6 +1306,24 @@ end
     return c
 end
 
+# Measurement and placement must break at the same child, including when
+# a span leaves empty tracks at the end of a partially occupied row.
+function _grid_row(nodes::Vector{LayoutNode}, n::LayoutNode, c::Int32, cols::Int)
+    used = 0
+    height = track = 0f0
+    @inbounds while c > 0
+        cn = nodes[c]
+        span = _grid_span(cn, cols)
+        span > cols - used && break
+        height = max(height, n.aux > 0f0 ? n.aux : cn.meas_h)
+        track = max(track, (cn.meas_w - Float32(span - 1) * n.gap) / Float32(span))
+        used += span
+        c = _grid_child(nodes, n, cn.next_sibling)
+        used == cols && break
+    end
+    return c, height, track
+end
+
 function _measure_grid(n::LayoutNode, nodes::Vector{LayoutNode}, use_rect::Bool = false)::Tuple{Float32, Float32}
     # A provisional stack of single-column rows could reserve a scrollbar
     # before the parent has assigned any width. Defer row heights to refinement.
@@ -1272,25 +1331,14 @@ function _measure_grid(n::LayoutNode, nodes::Vector{LayoutNode}, use_rect::Bool 
         return (n.value + n.padding.left + n.padding.right, n.padding.top + n.padding.bottom)
     end
     cols = _grid_columns(n, _inset_rect(n.rect, n.padding).w)
-    max_cw = 0.0f0
-    row_h = 0.0f0
-    total_h = 0.0f0
+    max_cw = total_h = 0f0
     rows = 0
-    col_i = 0
     c = _grid_child(nodes, n, n.first_child)
-    @inbounds while c > Int32(0)
-        cn = nodes[c]
-        cn.meas_w > max_cw && (max_cw = cn.meas_w)
-        ch = n.aux > 0.0f0 ? n.aux : cn.meas_h
-        ch > row_h && (row_h = ch)
-        col_i += 1
-        c = _grid_child(nodes, n, cn.next_sibling)
-        if col_i == cols || c <= Int32(0)
-            total_h += row_h
-            rows += 1
-            col_i = 0
-            row_h = 0.0f0
-        end
+    while c > 0
+        c, row_h, track = _grid_row(nodes, n, c, cols)
+        max_cw = max(max_cw, track)
+        total_h += row_h
+        rows += 1
     end
     # Keep intrinsic width independent of the chosen column count. A parent
     # measuring a horizontal stack must not feed the arranged width back in.
@@ -1391,7 +1439,12 @@ function _measure_node!(buf::LayoutBuffer, i::Int32, atlas::SDFFontAtlas, theme:
         @inbounds buf.nodes[i] = _with_meas_and_value(n, fw, fh, content_h)
         return nothing
     end
-    w, h = if k == NODE_HSTACK || k == NODE_BAR
+    w, h = if _reflow(n)
+        # Reserve the narrow intrinsic width in either orientation. The actual
+        # parent width determines the height on the refinement pass.
+        cw, ch = _measure_vstack(n, buf.nodes)
+        cw, use_rect && _stacked(n) ? ch : last(_measure_hstack(n, buf.nodes))
+    elseif k == NODE_HSTACK || k == NODE_BAR
         _measure_hstack(n, buf.nodes)
     elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL || k == NODE_CARD
         _measure_vstack(n, buf.nodes)
@@ -1461,6 +1514,8 @@ function _place_hstack!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
 end
 
 function _place_vstack_in!(nodes::Vector{LayoutNode}, n::LayoutNode, inner::Rect)::Nothing
+    # Reflow weights distribute horizontal room only. Keep natural heights in a column.
+    flex = !_reflow(n)
     fixed_h = 0.0f0
     total_flex = 0.0f0
     vis_cnt = 0
@@ -1469,7 +1524,7 @@ function _place_vstack_in!(nodes::Vector{LayoutNode}, n::LayoutNode, inner::Rect
         cn = nodes[c]
         if !_node_hidden(cn)
             vis_cnt += 1
-            if cn.weight > 0.0f0
+            if flex && cn.weight > 0.0f0
                 total_flex += cn.weight
             else
                 fixed_h += cn.meas_h
@@ -1488,7 +1543,7 @@ function _place_vstack_in!(nodes::Vector{LayoutNode}, n::LayoutNode, inner::Rect
         if _node_hidden(cn)
             nodes[c] = _with_rect(cn, Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0))
         else
-            ch = cn.weight > 0.0f0 ? max(cn.weight * flex_unit, 0.0f0) : cn.meas_h
+            ch = flex && cn.weight > 0.0f0 ? max(cn.weight * flex_unit, 0.0f0) : cn.meas_h
             exp_w = ((cn._pad & NODE_PAD_EXPLICIT_W) != 0x00) || cn.kind == NODE_BADGE || cn.kind == NODE_CHIP
             al = (n.align == ALIGN_STRETCH && exp_w) ? ALIGN_START : n.align
             cx, cw = _align_cross(inner.x, inner.w, cn.meas_w, al)
@@ -1580,29 +1635,20 @@ end
 function _place_grid!(nodes::Vector{LayoutNode}, n::LayoutNode)::Nothing
     inner = _inset_rect(n.rect, n.padding)
     cols = _grid_columns(n, inner.w)
-    col_w = max((inner.w - n.gap * Float32(max(cols - 1, 0))) / Float32(cols), 0.0f0)
     y = inner.y
     c = _grid_child(nodes, n, n.first_child)
-    @inbounds while c > Int32(0)
-        # Pass A: compute row height
-        row_h = 0.0f0
-        rc = c
-        for _ in 1:cols
-            rc <= Int32(0) && break
-            ch = n.aux > 0.0f0 ? n.aux : nodes[rc].meas_h
-            ch > row_h && (row_h = ch)
-            rc = _grid_child(nodes, n, nodes[rc].next_sibling)
-        end
-        # Pass B: place cells in row
-        x = inner.x
-        for _ in 1:cols
-            c <= Int32(0) && break
+    @inbounds while c > 0
+        stop, height, _ = _grid_row(nodes, n, c, cols)
+        row = Rect(inner.x, y, inner.w, height)
+        column = 1
+        while c != stop
             cn = nodes[c]
-            nodes[c] = _with_rect(cn, Rect(x, y, col_w, row_h))
-            x += col_w + n.gap
+            span = _grid_span(cn, cols)
+            nodes[c] = _with_rect(cn, grid_cell_rect(row, cols, column; span, gap = n.gap))
+            column += span
             c = _grid_child(nodes, n, cn.next_sibling)
         end
-        y += row_h + n.gap
+        y += height + n.gap
     end
     return nothing
 end
@@ -1631,7 +1677,9 @@ end
 function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
     @inbounds n = buf.nodes[i]
     k = n.kind
-    if k == NODE_HSTACK || k == NODE_BAR
+    if _stacked(n)
+        _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding))
+    elseif k == NODE_HSTACK || k == NODE_BAR
         _place_hstack!(buf.nodes, n)
     elseif k == NODE_VSTACK || k == NODE_FORM || k == NODE_DOCK_PANE || k == NODE_POPOVER || k == NODE_GLASS_PANEL || k == NODE_CARD
         _place_vstack_in!(buf.nodes, n, _inset_rect(n.rect, n.padding))

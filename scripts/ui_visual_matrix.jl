@@ -93,6 +93,11 @@ function meridian_case!(ui, list, w, h, density, light)
             @test card.x >= prev.x + prev.w && card.y == prev.y
         end
     end
+    first_day = widget_rect(ui, widget_id(1, widget_id("date")))
+    last_day = widget_rect(ui, widget_id(7, widget_id("date")))
+    @test 0 <= first_day.x < last_day.x < last_day.x + last_day.w <= w
+    @test first_day.y == last_day.y
+    @test first_day.y + first_day.h <= widget_rect(ui, widget_id(1, widget_id("metric"))).y
     chart = widget_rect(ui, widget_id("power"))
     site = widget_rect(ui, widget_id(1, widget_id("site")))
     @test w >= 980 ? site.x >= chart.x + chart.w : site.y >= chart.y + chart.h
@@ -106,9 +111,17 @@ function equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
     begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
     set_density!(ui, density)
     begin_panel!(ui, "Operations"; padding = Edges(20f0), gap = 12f0)
+    begin_responsive_grid!(ui; min_column_width = 300f0, max_columns = 3, gap = 12f0)
+    begin_grid_cell!(ui; span = 2, id = widget_id("request"))
     begin_vstack!(ui; gap = 6f0, align = ALIGN_START)
     ui_text_input!(ui, widget_id("identifier"), field; placeholder = "Equipment ID", width = 280f0)
     ui_text_wrapped!(ui, VALIDATION; width = 280f0, size_px = 16f0, color = ui.theme.accent)
+    end_container!(ui)
+    end_container!(ui)
+    begin_grid_cell!(ui; id = widget_id("summary"), gap = 6f0)
+    ui_label!(ui, "Maintenance queue"; bold = true)
+    ui_label!(ui, "32 active  /  32 idle"; color = ui.theme.text_muted)
+    end_container!(ui)
     end_container!(ui)
     begin_hstack!(ui; gap = 8f0)
     ui_label!(ui, "Equipment"; bold = true, size_px = 22f0, weight = 1f0)
@@ -143,6 +156,15 @@ function equipment_case!(ui, list, w, h, density)
     filter = widget_rect(ui, widget_id("filters"))
     input = widget_rect(ui, widget_id("identifier"))
     table = widget_rect(ui, widget_id("equipment"))
+    request = widget_rect(ui, widget_id("request"))
+    summary = widget_rect(ui, widget_id("summary"))
+    if w == 480
+        @test summary.x == request.x && summary.y == request.y + request.h + 12f0
+    else
+        @test summary.y == request.y && summary.x ≈ request.x + request.w + 12f0
+        @test request.w ≈ 2 * summary.w + 12f0
+    end
+    @test summary.y + summary.h <= filter.y
     @test 0 <= menu.x <= item.x < item.x + item.w <= menu.x + menu.w <= w
     @test filter.y + filter.h <= menu.y <= item.y < item.y + item.h <= menu.y + menu.h <= h
     message = only(n for n in @view(ui.layout.nodes[1:ui.layout.count]) if n.kind == Strata.NODE_TEXT_WRAPPED)
