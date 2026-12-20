@@ -224,6 +224,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
     else
         execute!(fb, list, atlas, sx, sy)
     end
+    stats = Strata._WindowStats()
     t_prev = time_ns()
     hidden_streak = Int32(0)
 
@@ -237,6 +238,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
             idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
         )
         sdl_wait_or_poll_events!(sw, input, wait_ms)
+        Strata._toggle_stats!(stats, input)
         if input.resized
             sdl_resize_texture!(sw, input.new_width, input.new_height)
             resize_framebuffer!(fb, Int(sw.drawable_width), Int(sw.drawable_height))
@@ -269,6 +271,7 @@ function run_interactive_cpu(width::Int, height::Int, scene::Int, stress_count::
             bytes = @allocated begin
                 clear!(fb, rgba(11, 17, 32))
                 Strata.build_demo_list!(list, st, input, ctx, lw, lh)
+                Strata._draw_stats!(list, atlas, stats, lw, lh, ctx.ui_scale)
                 use_tiled ? execute_tiled!(fb, list, atlas, work, sx, sy) :
                             execute!(fb, list, atlas, sx, sy)
             end
@@ -296,6 +299,7 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
     Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
     execute!(gl, list)
     gl_present!(gl)
+    stats = Strata._WindowStats()
     t_prev = time_ns()
     hidden_streak = Int32(0)
 
@@ -309,6 +313,7 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
             idle_ms = st.text_input_focused ? Int32(100) : Int32(250),
         )
         sdl_wait_or_poll_events!(gl, input, wait_ms)
+        Strata._toggle_stats!(stats, input)
         if input.resized
             gl_resize!(gl, input.new_width, input.new_height)
         end
@@ -328,7 +333,10 @@ function run_interactive_gl(width::Int, height::Int, scene::Int, stress_count::I
         else
             hidden_streak = Int32(0)
             tr0 = time_ns()
-            b1 = @allocated Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+            b1 = @allocated begin
+                Strata.build_demo_list!(list, st, input, ctx, Float32(gl.width), Float32(gl.height))
+                Strata._draw_stats!(list, ctx.atlas, stats, Float32(gl.width), Float32(gl.height), ctx.ui_scale)
+            end
             b2 = @allocated execute!(gl, list)
             tr1 = time_ns()
             render_ms = Float32(Float64(tr1 - tr0) * 1e-6)

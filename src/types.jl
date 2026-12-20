@@ -1024,6 +1024,7 @@ const KEY_DOWN      = Int32(1073741905)
 const KEY_UP        = Int32(1073741906)
 const KEY_HOME      = Int32(1073741898)
 const KEY_END       = Int32(1073741901)
+const KEY_F9        = Int32(1073741890)
 const KEY_F12       = Int32(1073741893)
 """
     KEY_TAB
@@ -1064,6 +1065,7 @@ const KEY_F12       = Int32(1073741893)
     KEY_UP
     KEY_HOME
     KEY_END
+    KEY_F9
     KEY_F12
 
 Platform-agnostic `Int32` virtual keycodes stored in [`InputState`](@ref) `.last_key`.
@@ -1071,7 +1073,7 @@ Platform-agnostic `Int32` virtual keycodes stored in [`InputState`](@ref) `.last
 KEY_TAB, KEY_RETURN, KEY_ESCAPE, KEY_SPACE, KEY_BACKSPACE, KEY_DELETE,
 KEY_PLUS, KEY_MINUS, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_A, KEY_C, KEY_D, KEY_E,
 KEY_F, KEY_G, KEY_H, KEY_I, KEY_K, KEY_M, KEY_O, KEY_P, KEY_R, KEY_S, KEY_T, KEY_V, KEY_X,
-KEY_Y, KEY_Z, KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_F12
+KEY_Y, KEY_Z, KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_HOME, KEY_END, KEY_F9, KEY_F12
 
 @enum CursorKind::UInt8 begin
     CURSOR_ARROW     = 0x00

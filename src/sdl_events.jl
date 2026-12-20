@@ -45,6 +45,8 @@ function _decode_key_event!(ptr::Ptr{UInt8}, ev_type::UInt32, input::InputState)
     sym = unsafe_load(Ptr{Int32}(ptr + 20))
     mod = unsafe_load(Ptr{UInt16}(ptr + 24))
     if ev_type == SDL_KEYDOWN
+        # SDL_KeyboardEvent.repeat is set on auto-repeat while holding F9.
+        sym == KEY_F9 && (mod & 0x0fc3) == 0 && unsafe_load(ptr + 13) != 0 && return nothing
         input.key_mod = mod
         input.last_key = sym
         if sym == KEY_ESCAPE && input.text_len == Int32(0)

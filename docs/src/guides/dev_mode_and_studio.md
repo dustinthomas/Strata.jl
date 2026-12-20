@@ -8,6 +8,22 @@ Strata ships built-in introspection and authoring tools: press **`F12`** in any 
 
 ---
 
+## Window performance panel
+
+Press **F9** in a native Strata window to show or hide its performance panel.
+It starts hidden and works independently in each window, including secondary
+windows, live editing and the standalone demo. Apps using `run_app!` or
+`WindowManager` need no setup. F12 still controls Dev Mode.
+
+- **Frame rate** measures how often the window presents frames, including idle waits.
+- **RAM** shows resident memory for the entire process in MiB.
+- **Alloc peak** shows the largest number of Julia heap bytes allocated between
+  two consecutive presentations during the sample. Other windows and background
+  work in the same process can contribute.
+
+Samples update on presentation roughly every half second. A dash indicates
+a pending or unavailable reading. The panel leaves idle waiting enabled.
+
 ## 1. Engineer Dev Mode (`F12` Overlay)
 
 **Concept:** [`DevState`](@ref) overlays a live node inspector, pixel rulers (`R`), grid overlay (`G`), box-model padding visualization, and live dev-knob sliders directly on top of your running app (`0 B/frame` when closed).

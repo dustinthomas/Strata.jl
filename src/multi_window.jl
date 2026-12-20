@@ -2,6 +2,95 @@
 # Supports primary + N secondary OS windows (CPU & shared OpenGL 3.3 Core context)
 # with strict windowID event routing and 0 B/frame steady-state rendering.
 
+# Sampling is per window. The RSS and Julia allocation counters are process-wide.
+mutable struct _WindowStats
+    visible::Bool
+    since::UInt64
+    frames::Int32
+    fps::Float32
+    rss::Float32
+    peak::Int64
+    displayed_peak::Int64
+    counter::Base.RefValue{Int64}
+    scratch::Vector{UInt8}
+end
+
+_WindowStats() = _WindowStats(false, 0, 0, 0f0, 0f0, 0, 0, Ref(Int64(0)), zeros(UInt8, 64))
+
+@inline function _toggle_stats!(stats::_WindowStats, input::InputState)::Nothing
+    input.last_key == KEY_F9 || return nothing
+    # Ignore lock keys, preserve Shift/Ctrl/Alt/GUI combinations for the app.
+    (input.key_mod & 0x0fc3) == 0 || return nothing
+    input.last_key = Int32(0)
+    stats.visible = !stats.visible
+    stats.since = UInt64(0)
+    return nothing
+end
+
+function _sample_stats!(s::_WindowStats, now::UInt64)::Nothing
+    previous = s.counter[]
+    Base.gc_bytes(s.counter)
+    if s.since == 0
+        s.frames = Int32(0)
+        s.fps = 0f0
+        s.peak = 0
+        s.displayed_peak = 0
+    else
+        s.frames += Int32(1)
+        s.peak = max(s.peak, s.counter[] - previous)
+        elapsed = now - s.since
+        elapsed < UInt64(500_000_000) && return nothing
+        s.fps = Float32(s.frames) * 1f9 / Float32(elapsed)
+        s.displayed_peak = s.peak
+        s.peak = 0
+        s.frames = Int32(0)
+    end
+    s.since = now
+    s.rss = app_sample_rss_mib!(s.scratch)
+    return nothing
+end
+
+function _stats_row!(list::DrawList, atlas::SDFFontAtlas, x::Float32, y::Float32,
+                     scale::Float32, label::String, val::Int64, unit::String,
+                     color::ColorRGBA)::Nothing
+    fs = 14f0 * scale
+    muted = rgba(191, 210, 220)
+    draw_sdf_text!(list, atlas, x, y, label, fs, muted)
+    vx = x + 90f0 * scale
+    if val < 0
+        draw_sdf_text!(list, atlas, vx, y, "--", fs, muted)
+    else
+        v = Int32(min(val, typemax(Int32)))
+        stop = draw_sdf_int!(list, atlas, vx, y, v, fs, color)
+        draw_sdf_text!(list, atlas, stop + 5f0 * scale, y, unit, fs, muted)
+    end
+    return nothing
+end
+
+function _draw_stats!(list::DrawList, atlas::SDFFontAtlas, s::_WindowStats,
+                      w::Float32, h::Float32, ui_scale::Float32)::Nothing
+    s.visible || return nothing
+    _sample_stats!(s, time_ns())
+    scale = min(ui_scale, w / 248f0, h / 106f0)
+    scale > 0f0 || return nothing
+    x = w - 238f0 * scale
+    y = 10f0 * scale
+    panel = RoundedRect(x, y, 228f0 * scale, 86f0 * scale, 9f0 * scale)
+    draw!(list, panel, Fill(rgba(13, 28, 40, 247)))
+    draw!(list, panel, Stroke(rgba(82, 109, 125), scale))
+    x += 14f0 * scale
+    mint = rgba(105, 236, 198)
+    white = rgba(242, 248, 252)
+    ready = s.fps > 0f0
+    _stats_row!(list, atlas, x, y + 10f0 * scale, scale, "Frame rate",
+                ready ? round(Int64, s.fps) : Int64(-1), "FPS", mint)
+    _stats_row!(list, atlas, x, y + 34f0 * scale, scale, "RAM",
+                s.rss > 0f0 ? round(Int64, s.rss) : Int64(-1), "MiB", white)
+    _stats_row!(list, atlas, x, y + 58f0 * scale, scale, "Alloc peak",
+                ready ? s.displayed_peak : Int64(-1), "B", s.displayed_peak > 0 ? rgba(255, 198, 103) : mint)
+    return nothing
+end
+
 """
     ManagedWindow
 
@@ -37,6 +126,7 @@ mutable struct ManagedWindow
     min_h::Int32
     max_w::Int32
     max_h::Int32
+    stats::_WindowStats
 end
 
 """
@@ -185,7 +275,7 @@ function wm_open_window!(wm::WindowManager, title::String, width::Int, height::I
     mw = ManagedWindow(
         win_id, sdl_win, sdl_ren, sdl_tex, fb,
         w32, h32, dw, dh, dpi, input, ui, list, true, primary, tag,
-        Int32(0), Int32(0), Int32(0), Int32(0)
+        Int32(0), Int32(0), Int32(0), Int32(0), _WindowStats()
     )
 
     @inbounds for i in 1:length(wm.windows)
@@ -364,6 +454,7 @@ function wm_route_event!(wm::WindowManager, event_buf::Vector{UInt8}; free_drop:
     idx <= Int32(0) && return UInt32(0)
     w = @inbounds wm.windows[idx]
     decode_sdl_event!(event_buf, w.input; free_drop = free_drop)
+    ev_type == SDL_KEYDOWN && _toggle_stats!(w.stats, w.input)
     w.input.resized && _wm_apply_resize!(wm, w)
     w.input.display_changed && !wm.headless && wm_refresh_dpi!(w)
     if !wm.headless && w.input.last_key == KEY_V && (w.input.key_mod & MOD_CTRL) != UInt16(0)
@@ -429,6 +520,18 @@ function wm_present_window!(wm::WindowManager, idx::Int32, clear_color::ColorRGB
     (idx < Int32(1) || idx > Int32(length(wm.windows))) && return nothing
     w = @inbounds wm.windows[idx]
     w.open || return nothing
+    original = w.list.count
+    try
+        _draw_stats!(w.list, wm.atlas, w.stats, Float32(w.width), Float32(w.height), w.ui.ui_scale)
+        _wm_present_list!(wm, w, clear_color)
+    finally
+        # A caller can present a retained list again without rebuilding it.
+        w.list.count = original
+    end
+    return nothing
+end
+
+function _wm_present_list!(wm::WindowManager, w::ManagedWindow, clear_color::ColorRGBA)::Nothing
     if wm.headless || wm.backend != BACKEND_GL
         sx = Float32(w.fb.width) / Float32(max(w.width, Int32(1)))
         sy = Float32(w.fb.height) / Float32(max(w.height, Int32(1)))
