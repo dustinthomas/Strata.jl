@@ -40,7 +40,7 @@ class Verification(unittest.TestCase):
     def test_matrix(self):
         plan = self.plan()
         self.assertEqual({k for k in plan if k.endswith("trim")},
-                         set("trim gallery-trim showcase-trim meridian-trim starship-trim rga-trim vacuum-trim vtools-trim plife-trim hmi-trim studio-trim shm-lab-trim".split()))
+                         set("trim gallery-trim showcase-trim meridian-trim fab-trim starship-trim rga-trim vacuum-trim vtools-trim plife-trim hmi-trim studio-trim shm-lab-trim".split()))
         self.assertEqual({k[8:] for k in plan if k.startswith("example-")},
                          set("rga vacuum vtools plife hmi studio shm".split()))
         self.assertTrue({"test", "app", "visual-check", "e2e-ui", "docs", "test-png-bounds"} <= plan.keys())

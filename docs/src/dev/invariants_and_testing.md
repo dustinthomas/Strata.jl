@@ -18,7 +18,7 @@ CurrentModule = Strata
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
 | `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
-| `./run.sh visual-matrix` | Run 96 responsive UI cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
+| `./run.sh visual-matrix` | Run 128 responsive UI cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
 | `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
@@ -85,6 +85,7 @@ Run `./run.sh test` for any change under `src/`, `test/`, or `Project.toml`, and
 | `src/**` (Milestone 11 desktop polish) | `test/test_m11_cursors_disabled.jl`, `test/test_m11_anim_shadow.jl`, `test/test_m11_theme_custom.jl`, `test/test_m11_widgets.jl`, `test/test_m11_plot_v4_knob.jl`, `test/test_m11_ergonomics.jl` |
 | `src/**` (Milestone 12 ergonomics, assets, `ShmBridge` v2) | `test/test_m12_text_editing.jl`, `test/test_m12_dnd_window.jl`, `test/test_m12_assets_markdown.jl`, `test/test_m12_qt_widgets.jl`, `test/test_m12_table_v2.jl`, `test/test_m12_shm_v2.jl`, `./run.sh gallery-trim`, `./run.sh shm-lab-trim` |
 | `src/**` (Milestone 13 Unicode, HiDPI, packaging) | `test/test_m13_unicode_atlas.jl`, `test/test_m13_hidpi.jl`, `test/test_platform_dialogs.jl`, `./run.sh package gallery` |
+| `examples/fab.jl`, `examples/fab/**` | `test/test_table.jl`, `./run.sh fab-trim`, `./run.sh visual-matrix` |
 | `examples/meridian.jl`, `examples/meridian/**` | `test/test_showcase_example.jl`, `./run.sh meridian-trim` |
 | `examples/showcase.jl`, `examples/showcase/**` | `test/test_showcase_example.jl`, `./run.sh showcase-trim` |
 | `scripts/docker_distro_matrix.sh`, `docker/verify_in_container.sh` | `./run.sh distro-test` (`all`, `rocky`, `debian`, `ubuntu`, `fedora`, `arch`, `opensuse`) |
@@ -156,14 +157,15 @@ example, visual, trim and Core CRAP checks.
 ## Responsive visual matrix
 
 Run `./run.sh visual-matrix` after changing the dashboard, responsive controls,
-theme density or rasterizers. Each of three scenes covers 32 combinations.
+theme density or rasterizers. Each of four scenes covers 32 combinations.
 Relay checks responsive cards and actions. Meridian checks KPI placement,
 sparkline bounds and the chart-to-site-list transition. The equipment scene
 combines a constrained validation message, text input, filter popup and
 virtualized rows. Its popup stays inside the viewport while the validation
-message stays visible.
+message stays visible. Fab operations checks aligned header and body cells,
+pinned identifiers and reachable row actions after horizontal scrolling.
 
-The 96 cases cover four logical windows
+The 128 cases cover four logical windows
 (480×800, 1440×900, 1920×1080 and 2560×1440), all four UI densities and
 both light and dark themes. CPU scale rotates through 1×, 1.25×, 1.5× and
 2× so each width and density sees each scale. This is pairwise coverage.

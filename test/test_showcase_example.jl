@@ -278,3 +278,41 @@ end
     @test ui.layout.first_invalid == 0
     @test (@allocated frame!(list, app, ui, metrics)) == 0
 end
+
+module FabExample
+using Strata
+include(joinpath(@__DIR__, "..", "examples", "fab", "tables.jl"))
+end
+
+@testset "Fab operations inline actions" begin
+    function fab_frame!(app, ui, list, metrics)
+        FabExample.build_fab!(list, app, ui, 1240f0, 900f0, metrics)
+    end
+    function fab_click!(app, ui, list, metrics, r)
+        ui.input.mouse_x = r.x + r.w/2
+        ui.input.mouse_y = r.y + r.h/2
+        ui.input.mouse_clicked = true
+        fab_frame!(app, ui, list, metrics)
+        reset_frame_input!(ui.input)
+        fab_frame!(app, ui, list, metrics)
+    end
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list, metrics = DrawList(16384), AppMetrics()
+    app = FabExample.FabApp()
+    for _ in 1:3
+        fab_frame!(app, ui, list, metrics)
+    end
+    fab_click!(app, ui, list, metrics, table_cell_rect(app.lots, 2, 6))
+    @test app.menu_row == 2 && !app.equipment_menu
+    @test app.lots.state.selected_row == 0
+    @test (@allocated fab_frame!(app, ui, list, metrics)) == 0
+    button = widget_rect(ui, widget_id("select"))
+    @test button.w > 0 && button.h > 0
+    fab_click!(app, ui, list, metrics, button)
+    @test app.menu_row == 0 && app.lots.state.selected_row == 2
+    @test app.equipment.state.selected_row == 0
+    fab_click!(app, ui, list, metrics, table_cell_rect(app.equipment, 1, 0))
+    @test !app.equipment.rows[1].expanded
+    @test table_cell_rect(app.equipment, 2, 0).h == 0
+    @test (@allocated fab_frame!(app, ui, list, metrics)) == 0
+end
