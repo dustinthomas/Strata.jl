@@ -339,6 +339,48 @@ focus. Keep the validation decision in the app. On the next frame the first
 eligible control receives focus and its enclosing vertical scroll areas
 reveal the field. Corrections can then clear errors without moving focus.
 
+## Inspect visible controls
+
+Allocate an [`AccessibilitySnapshot`](@ref) once per window. Capture it after
+[`end_frame!`](@ref) so geometry, control state and focus all describe the same
+frame. The language tag describes the strings supplied by the application.
+
+```julia
+# At startup
+snapshot = AccessibilitySnapshot(128; language = "fr-CA")
+save_id = widget_id("save")
+
+# During a frame
+begin_field!(ui, "Équipement")
+ui_text_input!(ui, widget_id("equipment"), equipment)
+end_field!(ui; error = missing_id ? "Identifiant requis" : "")
+ui_icon_button!(ui, save_id, ICON_SAVE)
+end_frame!(ui, list)
+
+# After layout
+accessibility_snapshot!(snapshot, ui)
+for i in 1:length(snapshot)
+    node = snapshot[i]
+    if node.id == save_id
+        set_accessible_name!(snapshot, i, "Enregistrer")
+    end
+end
+```
+
+Use [`accessible_name`](@ref) for the field label, [`accessible_description`](@ref)
+for a hint or error and [`accessible_value`](@ref) for a dropdown selection.
+Text input contents stay private. For repeated controls, use the scoped ID
+in the snapshot. Call `request_focus!(ui, node)` to move focus to an enabled
+tab stop on the next frame. Indices can change after scrolling, so apply overrides
+again after each capture.
+
+The snapshot covers labels, buttons, text inputs, checkboxes, toggles,
+sliders, progress indicators, dropdown triggers, dialogs and popovers.
+It omits fully clipped nodes and restricts results to the frontmost dialog
+when one is open. Custom DrawList content and popup option rows require
+separate semantics. Platform screen readers need an adapter to consume
+these records.
+
 ## [Rich virtualized tables](@id rich_tables)
 
 [Watch Equipment Status and Active Lots](../gallery/fab.md) or run

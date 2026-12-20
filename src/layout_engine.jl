@@ -104,6 +104,7 @@ NODE_FREE_CANVAS, NODE_FREE_ITEM, NODE_GLASS_PANEL
 # to the enum raises this maximum and is accepted without a second edit.
 const _NODE_KIND_LAST = maximum(instances(NodeKind))
 
+const NODE_FLAG_FIELD      = UInt8(0x01) # NODE_VSTACK only
 const NODE_FLAG_HOVERED    = UInt8(0x01)
 const NODE_FLAG_PRESSED    = UInt8(0x02)
 const NODE_FLAG_IS_INT     = UInt8(0x04)
@@ -2801,16 +2802,26 @@ end
     return h == UInt32(0) ? UInt32(1) : h
 end
 
+@inline function _content_clip(n::LayoutNode, th::Theme)
+    if n.kind == NODE_SCROLL
+        sb_gutter = n.value > n.rect.h + 1.0f0 ? 14.0f0 : 0.0f0
+        return Rect(n.rect.x + 1.0f0, n.rect.y + 1.0f0,
+                    max(n.rect.w - sb_gutter - 2.0f0, 0.0f0),
+                    max(n.rect.h - 2.0f0, 0.0f0))
+    else
+        return Rect(n.rect.x + 1.0f0, n.rect.y + th.panel_header_h,
+                    max(n.rect.w - 2.0f0, 0.0f0),
+                    max(n.rect.h - th.panel_header_h - 1.0f0, 0.0f0))
+    end
+end
+
 @inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext, ni::Int32 = Int32(0))::Nothing
     if n.kind == NODE_SCROLL
         n.id.raw != UInt64(0) && state_update_content_h!(ui.store, n.id, n.value, ui.frame_index)
         rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
         draw!(list, rr, Fill(n.color_bg))
         draw!(list, rr, Stroke(n.color_border, 1.0f0))
-        sb_gutter = n.value > n.rect.h + 1.0f0 ? 14.0f0 : 0.0f0
-        _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + 1.0f0,
-                                    max(n.rect.w - sb_gutter - 2.0f0, 0.0f0),
-                                    max(n.rect.h - 2.0f0, 0.0f0)))
+        _push_clip!(list, buf, _content_clip(n, ui.theme))
         eff_clip = @inbounds buf.clip_stack[buf.clip_depth]
         sx = n.tb_idx > Int32(0) ? n.font_size : 0.0f0
         begin_scroll_hint!(list, _scroll_hint_id(n.id), eff_clip, sx, n.aux)
@@ -2830,9 +2841,7 @@ end
         didx >= 1 && didx <= Int(buf.dock_count) && _emit_dock_space!(list, n.rect, buf.dock_spaces[didx], ui.atlas, ui.theme, n.value)
     elseif n.kind == NODE_PANEL
         _emit_panel!(list, buf, n, _node_str(buf, n.text_idx), ui.atlas, ui.theme)
-        _push_clip!(list, buf, Rect(n.rect.x + 1.0f0, n.rect.y + ui.theme.panel_header_h,
-                                    max(n.rect.w - 2.0f0, 0.0f0),
-                                    max(n.rect.h - ui.theme.panel_header_h - 1.0f0, 0.0f0)))
+        _push_clip!(list, buf, _content_clip(n, ui.theme))
     elseif n.kind == NODE_GLASS_PANEL
         _emit_glass_panel!(list, buf, n, ui.theme)
         (n.flags & NODE_FLAG_CLIP) != 0x00 && _push_clip!(list, buf, n.rect)

@@ -841,7 +841,7 @@ when navigating to an error.
 function begin_field!(ui::UIContext, label::String; gap::Float32 = ui.tokens.space_xs)::Nothing
     # Save the start of this field's slice of the scoped tab order.
     idx = push_node!(ui.layout, _make_node(
-        NODE_VSTACK; align = ALIGN_STRETCH, gap, tb_idx = ui.focus.focus_count
+        NODE_VSTACK; flags = NODE_FLAG_FIELD, align = ALIGN_STRETCH, gap, tb_idx = ui.focus.focus_count
     ))
     _push_parent!(ui.layout, idx)
     ui_label!(ui, label; bold = true)
@@ -859,6 +859,10 @@ function end_field!(ui::UIContext; hint::String = "", error::String = "",
     buf = ui.layout
     idx = buf.parent_stack[buf.stack_depth]
     invalid = !isempty(error)
+    if invalid
+        field = buf.nodes[idx]
+        buf.nodes[idx] = _with_meas_and_value(field, field.meas_w, field.meas_h, 1f0)
+    end
     if invalid && buf.first_invalid == 0 && ui.focus.focus_count > buf.nodes[idx].tb_idx
         buf.first_invalid = idx
     end
