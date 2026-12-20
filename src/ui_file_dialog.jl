@@ -82,6 +82,10 @@ end
 
 function _fd_set_text!(tb::TextBuffer, s::String)::Nothing
     n = min(ncodeunits(s), length(tb.bytes))
+    # Do not split a UTF-8 code point at the fixed buffer boundary.
+    if n < ncodeunits(s)
+        n = thisind(s, n + 1) - 1
+    end
     @inbounds for i in 1:n
         tb.bytes[i] = codeunit(s, i)
     end
@@ -93,7 +97,7 @@ function _fd_set_text!(tb::TextBuffer, s::String)::Nothing
 end
 
 """
-    open_file_dialog!(st::FileDialogState; mode = FILE_DIALOG_OPEN, title = ..., start_dir = pwd(), default_name = "", filter_ext = "")
+    open_file_dialog!(st::FileDialogState; mode = FILE_DIALOG_OPEN, title = "Open File", start_dir = ".", default_name = "", filter_ext = "")
 
 Open [`FileDialogState`](@ref) `st` in `mode` starting at `start_dir`.
 """
@@ -291,24 +295,26 @@ function _fd_render_entries!(ui::UIContext, st::FileDialogState)::Nothing
 end
 
 """
-    ui_file_dialog!(ui::UIContext, id::WidgetID, st::FileDialogState; width = 560.0f0, height = 400.0f0) -> Bool
+    ui_file_dialog!(ui::UIContext, id::WidgetID, st::FileDialogState; labels = DialogLabels(), width = 580f0, height = 420f0) -> Tuple{Bool, Bool}
 
-Render the modal file/folder dialog when `st.is_open` is `true`, returning `true` when the user
-accepts a path (stored in `st.result_path`).
+Render the modal file or folder dialog. Return `(accepted, needs_scan)`.
+Pass [`DialogLabels`](@ref) to localize actions and placeholders. The title
+comes from [`open_file_dialog!`](@ref).
 """
 function ui_file_dialog!(ui::UIContext, id::WidgetID, st::FileDialogState;
+                         labels::DialogLabels = _DEFAULT_DIALOG_LABELS,
                          width::Float32 = 580.0f0, height::Float32 = 420.0f0)::Tuple{Bool, Bool}
     st.is_open || return (false, false)
     st.accepted = false
     should_close = begin_modal!(ui, id, st.title; width = width, height = height)
     begin_hstack!(ui; gap = 6.0f0, height = 34.0f0)
-    if ui_button!(ui, widget_id("fd_up"), "Up"; min_w = 52.0f0, height = 32.0f0)
+    if ui_button!(ui, widget_id("fd_up"), labels.up; min_w = 52.0f0, height = 32.0f0)
         _fd_set_text!(st.dir_buf, _fd_parent_dir(text_buffer_string(st.dir_buf)))
         st.selected_idx = Int32(0)
         st.scroll_y = 0.0f0
         st.needs_scan = true
     end
-    if ui_text_input!(ui, widget_id("fd_dir"), st.dir_buf; placeholder = "Directory...", height = 32.0f0, weight = 1.0f0)
+    if ui_text_input!(ui, widget_id("fd_dir"), st.dir_buf; placeholder = labels.directory, height = 32.0f0, weight = 1.0f0)
         st.needs_scan = true
     end
     end_container!(ui)
@@ -316,15 +322,15 @@ function ui_file_dialog!(ui::UIContext, id::WidgetID, st::FileDialogState;
     _fd_render_entries!(ui, st)
 
     if st.mode != FILE_DIALOG_FOLDER
-        ui_text_input!(ui, widget_id("fd_file"), st.filename_buf; placeholder = "File name...", height = 34.0f0)
+        ui_text_input!(ui, widget_id("fd_file"), st.filename_buf; placeholder = labels.filename, height = 34.0f0)
     end
 
     begin_hstack!(ui; gap = 8.0f0, height = 34.0f0)
     ui_spacer!(ui; weight = 1.0f0)
-    if ui_button!(ui, widget_id("fd_cancel"), "Cancel"; min_w = 90.0f0, height = 32.0f0)
+    if ui_button!(ui, widget_id("fd_cancel"), labels.cancel; min_w = 90.0f0, height = 32.0f0)
         close_file_dialog!(st)
     end
-    ok_lbl = st.mode == FILE_DIALOG_SAVE ? "Save" : (st.mode == FILE_DIALOG_FOLDER ? "Select" : "Open")
+    ok_lbl = st.mode == FILE_DIALOG_SAVE ? labels.save : (st.mode == FILE_DIALOG_FOLDER ? labels.select : labels.open)
     if ui_button!(ui, widget_id("fd_ok"), ok_lbl; min_w = 90.0f0, height = 32.0f0)
         _fd_accept!(st)
     end

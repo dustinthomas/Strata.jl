@@ -581,6 +581,14 @@ function run_trim_probe(probe_wav::String = "")::Cint
     _ = layer_texture(rl)
     reset!(rl)
 
+    picker = FileDialogState()
+    open_file_dialog!(picker; title = "Ouvrir", default_name = "été.csv")
+    reset!(t_list)
+    begin_frame!(t_ui, Rect(0f0, 0f0, 800f0, 600f0), 0.016f0)
+    ui_file_dialog!(t_ui, widget_id("pick"), picker; labels = DialogLabels(; open = "Ouvrir"))
+    end_frame!(t_ui, t_list)
+    picker.is_open || return Cint(53)
+
     _cputs("trim_probe=ok")
     return Cint(0)
 end
