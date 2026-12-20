@@ -304,6 +304,41 @@ for selectable text that users can copy. Call `code_buffer_string(notes)`
 when saving to avoid constructing a string on every frame. This field handles
 committed UTF-8 input. Inline IME preedit is available in `ui_text_input!`.
 
+## 2d. Field hints and validation
+
+Use a stacked field when a control needs a label and space for feedback.
+Keep the buffers and submission flag in application state. In this example
+`app.name` is a `TextBuffer`, `app.notes` is a `CodeBuffer` and
+`app.checked` starts as `false`. The button stays above the scrolling fields.
+
+```julia
+submit = ui_button!(ui, widget_id("check"), "Check form")
+app.checked |= submit
+begin_scroll!(ui, widget_id("inspection"))
+    begin_field!(ui, "Inspector")
+        ui_text_input!(ui, widget_id("inspector"), app.name)
+    end_field!(ui; hint = "Use your full name.",
+               error = app.checked && app.name.len == 0 ? "Enter your name." : "")
+
+    begin_field!(ui, "Field notes")
+        ui_text_area!(ui, widget_id("notes"), app.notes)
+    end_field!(ui; hint = "Include the site condition.",
+               error = app.checked && app.notes.len == 0 ? "Add an observation." : "")
+end_scroll!(ui)
+submit && focus_first_invalid!(ui)
+```
+
+A nonempty error replaces the hint. Describe how to fix the input in words
+so the feedback also works without color. Set `message_width` to the available
+content width for long messages. Reuse strings to avoid per-frame allocations.
+
+Call `focus_first_invalid!` only on submission, after emitting the fields.
+It considers all fields emitted so far in this frame, in declaration order.
+It skips fields without an enabled tab stop and returns whether it queued
+focus. Keep the validation decision in the app. On the next frame the first
+eligible control receives focus and its enclosing vertical scroll areas
+reveal the field. Corrections can then clear errors without moving focus.
+
 ## 3. Themes & Scoped Styling
 
 **Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).
