@@ -106,6 +106,7 @@ function meridian_case!(ui, list, w, h, density, light)
     return cols
 end
 
+const STATUS_OPTIONS = ["All statuses", "Active", "Idle", "Maintenance", "Offline"]
 const VALIDATION = "Enter an equipment identifier before requesting a maintenance window."
 
 function equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
@@ -139,7 +140,7 @@ function equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
     anchor = widget_rect(ui, widget_id("filters"))
     if begin_popover!(ui, widget_id("menu"), anchor, true; width = 200f0, height = 130f0)
         ui_label!(ui, "Status"; bold = true)
-        ui_button!(ui, widget_id("active"), "Active only")
+        ui_dropdown!(ui, widget_id("active"), Int32(1), STATUS_OPTIONS; width = 172f0)
         end_popover!(ui)
     end
     end_frame!(ui, list)
@@ -175,6 +176,15 @@ function equipment_case!(ui, list, w, h, density)
     @test message.rect.y + message.rect.h <= filter.y < filter.y + filter.h <= table.y
     @test message.rect.x + message.rect.w <= w
     @test 0 <= table.x < table.x + table.w <= w && table.h > 0
+    @test is_focused(ui, widget_id("active"))
+    ui.input.last_key = KEY_RETURN
+    equipment_frame!(ui, list, w, h, density, field, state, columns, rows)
+    ui.input.last_key = KEY_END
+    @test (@allocated equipment_frame!(ui, list, w, h, density, field, state, columns, rows)) == 0
+    drop = ui.overlays.prev_items[2]
+    @test drop.kind == OVERLAY_DROPDOWN && drop.selected == drop.str_count > 0
+    @test 0 <= drop.rect.x < drop.rect.x + drop.rect.w <= w
+    @test 0 <= drop.rect.y < drop.rect.y + drop.rect.h <= h
     return length(columns)
 end
 

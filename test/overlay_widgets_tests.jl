@@ -276,3 +276,76 @@ end
     empty!(opts)
     @test dropdown_frame!(KEY_RETURN) == (0,true,0)
 end
+
+function _filter_frame!(ui, list, vp, anchor, open, options, selected, density)
+    reset!(list)
+    begin_frame!(ui, vp, 0.016f0)
+    set_density!(ui, density)
+    begin_vstack!(ui)
+    begin_scroll!(ui, widget_id("scroll"); height = 60f0)
+    ui_button!(ui, widget_id("filters"), "Filters")
+    open = begin_popover!(ui, widget_id("popup"), anchor, open; width = 220f0, height = 140f0)
+    if open
+        selected = ui_dropdown!(ui, widget_id("status"), selected, options; width = 180f0)
+        ui_button!(ui, widget_id("apply"), "Apply")
+        end_popover!(ui)
+    end
+    end_scroll!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return open, selected
+end
+
+@testset "Equipment filters inside a scroller" begin
+    vp = Rect(100f0, 80f0, 400f0, 360f0)
+    anchor = Rect(440f0, 395f0, 50f0, 35f0)
+    @test Strata._anchored_popup(vp, anchor, 900f0, 900f0) == Rect(104f0,84f0,392f0,352f0)
+    opts = ["Status $i" for i in 1:80]
+    for density in instances(UIDensity)
+        inp = InputState()
+        ui = UIContext(empty_sdf_atlas(), inp)
+        list = DrawList(1024)
+        function frame(key, open = true, selected = Int32(1))
+            inp.last_key = key
+            _filter_frame!(ui, list, vp, anchor, open, opts, selected, density)
+        end
+        frame(0, false)
+        ui.focus.focused_id = widget_id("filters")
+        @test frame(KEY_RETURN) == (true, 1)
+        r = widget_rect(ui, widget_id("popup"))
+        @test r.x + r.w == 496f0 && r.y + r.h < anchor.y
+        @test is_focused(ui, widget_id("status"))
+        @test ui.focus.prev_focus_count == 2
+        frame(KEY_TAB)
+        @test is_focused(ui, widget_id("apply"))
+        frame(KEY_TAB)
+        @test is_focused(ui, widget_id("status"))
+        frame(KEY_RETURN)
+        @test frame(KEY_END) == (true, 80)
+        drop = ui.overlays.prev_items[2]
+        @test 0 < drop.str_count < length(opts)
+        @test drop.selected == drop.str_count
+        @test drop.rect.y >= 84 && drop.rect.y + drop.rect.h <= 436
+        @test drop.rect.x >= 104 && drop.rect.x + drop.rect.w <= 496
+        @test (@allocated _filter_frame!(ui, list, vp, anchor, true, opts, Int32(80), density)) == 0
+        inp.quit = true
+        @test frame(KEY_ESCAPE, true, Int32(80)) == (true, 1)
+        @test !inp.quit && is_focused(ui, widget_id("status"))
+        @test frame(KEY_ESCAPE) == (false, 1)
+        @test is_focused(ui, widget_id("filters"))
+        frame(0)
+        frame(KEY_RETURN)
+        drop = ui.overlays.prev_items[2]
+        inp.mouse_x, inp.mouse_y = drop.rect.x + 12f0, drop.rect.y + 10f0
+        inp.wheel_y = -2f0
+        @test frame(0) == (true, 1)
+        @test ui.overlays.dropdown_first == 3
+        inp.wheel_y = 0f0
+        inp.mouse_clicked = true
+        @test frame(0) == (true, 3)
+        @test ui.overlays.prev_count == 1
+        inp.mouse_x, inp.mouse_y = 110f0, 90f0
+        @test frame(0) == (false, 1)
+        @test is_focused(ui, widget_id("filters"))
+    end
+end

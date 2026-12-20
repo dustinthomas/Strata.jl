@@ -224,7 +224,34 @@ Home and End move to the first and last entries. The returned index updates
 as you navigate, so a chart or theme can preview the change. Escape restores
 the index from when the popup opened. If the options shrank, the index is
 clamped to the remaining entries. Enter, Space or a pointer selection keeps
-focus on the trigger. Tab accepts the preview and advances focus.
+focus on the trigger. Tab accepts the preview and advances focus. Long dropdowns
+show whole rows above or below the trigger. Scroll over the list to browse
+without changing the selection.
+
+### Equipment filter popovers
+
+Keep the open flag between frames. Give the popover a stable ID and emit it
+after its trigger. Its input area can extend outside a parent scroll view.
+The first control receives focus on opening and Tab cycles inside the panel.
+Escape closes a child dropdown first. A second Escape or a click outside
+the filter dismisses the panel and restores the prior focus.
+
+```julia
+trigger = widget_id("filters")
+if ui_button!(ui, trigger, "Filters")
+    filters_open = true
+end
+filters_open = begin_popover!(ui, widget_id("filter-panel"),
+                              widget_rect(ui, trigger), filters_open;
+                              width = 240f0, height = 140f0)
+if filters_open
+    status = ui_dropdown!(ui, widget_id("status"), status, status_options)
+    if ui_button!(ui, widget_id("done"), "Done")
+        filters_open = false
+    end
+    end_popover!(ui)
+end
+```
 
 For a compact quantity row, keep a `SpinBoxState` in your application state
 and pass `horizontal = true`. Click the center to edit or use Up and Down
