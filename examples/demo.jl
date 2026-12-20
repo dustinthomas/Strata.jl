@@ -355,7 +355,7 @@ function _trim_probe_glass_frame!(fb::Framebuffer, list::DrawList, ui::UIContext
     clear!(fb, rgba(12, 18, 32))
     begin_frame!(ui, vp, 0.016f0)
     begin_zstack!(ui; weight = 1.0f0)
-        ui_glass_panel!(ui, style)
+        ui_glass_panel!(ui, surface_style(ui, SURFACE_FLOATING_NAV; glow_blur = 3f0))
         begin_glass_panel!(ui, style; padding = Edges(8.0f0))
             ui_label!(ui, "Glass")
         end_container!(ui)
