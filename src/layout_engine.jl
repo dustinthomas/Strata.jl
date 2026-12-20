@@ -57,6 +57,9 @@
     NODE_BUTTON_GROUP = 0x34
     NODE_CARD       = 0x35
     NODE_TEXT_AREA  = 0x36
+    NODE_TABLE      = 0x37
+    NODE_TABLE_ROW  = 0x38
+    NODE_TABLE_CELL = 0x39
 end
 """
     NodeKind
@@ -1701,6 +1704,8 @@ function _place_children!(buf::LayoutBuffer, i::Int32, theme::Theme)::Nothing
         _place_zstack!(buf.nodes, n)
     elseif k == NODE_FREE_CANVAS
         _place_free_canvas!(buf.nodes, n)
+    elseif k == NODE_TABLE
+        _place_table!(buf.nodes, n)
     elseif k == NODE_SCROLL
         _place_scroll!(buf.nodes, n)
     elseif k == NODE_SPLIT
@@ -2763,6 +2768,8 @@ function _emit_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas::SD
               DrawProgressBarStyle(_dim_disabled(n.color_bg, dis), _dim_disabled(n.color_text, dis), _dim_disabled(n.color_border, dis), n.radius))
     elseif k == NODE_RECT
         _emit_rect!(list, n)
+    elseif k == NODE_TABLE
+        _emit_table!(list, buf, n, atlas, theme, tokens)
     elseif k == NODE_METRIC
         _emit_metric!(list, n, _node_str(buf, n.text_idx), atlas)
     elseif k == NODE_CHECKBOX
@@ -2893,10 +2900,14 @@ function emit_layout!(list::DrawList, ui::UIContext)::Nothing
                 continue
             end
             if n.id.raw != UInt64(0)
+                # Virtual rows use the prior viewport. Refill newly exposed space
+                # after a resize even if the application waits for input.
+                n.kind == NODE_TABLE && widget_rect(ui, n.id) != n.rect && ui_request_frame!(ui)
                 state_update_rect!(ui.store, n.id, n.rect, ui.frame_index)
             end
             _emit_node_enter!(list, n, buf, ui, ni)
-            cstack[depth] = n.first_child
+            # The table paints its clipped row and cell records in one pass.
+            cstack[depth] = n.kind == NODE_TABLE ? Int32(0) : n.first_child
         elseif ch > Int32(0)
             cstack[depth] = nodes[ch].next_sibling
             depth += 1

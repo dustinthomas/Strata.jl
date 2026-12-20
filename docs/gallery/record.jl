@@ -356,6 +356,11 @@ module _GalOrbitalStudio
     include(joinpath(@__DIR__, "..", "..", "examples", "orbital_studio", "studio.jl"))
 end
 
+module _GalFab
+    using Strata
+    include(joinpath(@__DIR__, "..", "..", "examples", "fab", "tables.jl"))
+end
+
 module _GalMeridian
     using Strata
     include(joinpath(@__DIR__, "..", "..", "examples", "meridian", "dashboard.jl"))
@@ -494,6 +499,31 @@ function record_orbital_studio!(atlas::SDFFontAtlas)::Nothing
         end,
         tl; atlas = atlas, scale = 1f0, poster_frame = 30, crf = 21,
     )
+    return nothing
+end
+
+function record_fab!()::Nothing
+    app = _GalFab.FabApp()
+    metrics = AppMetrics()
+    function cell_center(t, row, column)
+        r = table_cell_rect(t, row, column)
+        return (r.x + r.w/2, r.y + r.h/2)
+    end
+    tl = Timeline(; x = 90f0, y = 72f0)
+    tl_move_click!(tl, 6, 26, ui -> cell_center(app.equipment, 3, 1))
+    tl_move_click!(tl, 36, 53, ui -> cell_center(app.equipment, 1, 0))
+    tl_move_click!(tl, 73, 81, ui -> cell_center(app.equipment, 1, 0))
+    tl_move_click!(tl, 99, 126, ui -> cell_center(app.lots, 2, 6))
+    tl_move_click!(tl, 141, 165, ui -> _wcenter(ui, widget_id("select")))
+    tl_move!(tl, 175, 208, ui -> cell_center(app.lots, 4, 5))
+    record_scene(
+        joinpath(GALLERY_ASSET_DIR, "fab.mp4"),
+        1440, 900, GAL_FPS, 224,
+        (list, ui, fi, dt) -> _GalFab.build_fab!(list, app, ui, 1440f0, 900f0, metrics),
+        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = 1f0, poster_frame = 32,
+    )
+    @assert app.equipment.rows[1].expanded
+    @assert app.equipment.state.selected_row == 3 && app.lots.state.selected_row == 2
     return nothing
 end
 
@@ -903,6 +933,7 @@ function main()::Cint
     record_flux!(atlas)
     record_orbital_studio!(atlas)
     record_meridian!()
+    record_fab!()
     record_interactive_widgets!(atlas)
     record_live_streaming_plot!(atlas)
     record_docking_tabs!(atlas)

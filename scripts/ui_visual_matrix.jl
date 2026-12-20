@@ -5,6 +5,8 @@ include(joinpath(@__DIR__, "..", "examples", "responsive", "dashboard.jl"))
 
 include(joinpath(@__DIR__, "..", "examples", "meridian", "dashboard.jl"))
 
+include(joinpath(@__DIR__, "..", "examples", "fab", "tables.jl"))
+
 const MATRIX_WINDOWS = ((480, 800, 1), (1440, 900, 2), (1920, 1080, 3), (2560, 1440, 4))
 const MATRIX_DENSITIES = (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
 const MATRIX_SCALES = (1f0, 1.25f0, 1.5f0, 2f0)
@@ -188,12 +190,48 @@ function relay_case!(ui, list, w, h, cols, density)
     return cols
 end
 
+function fab_case!(ui, list, w, h, density, light)
+    app, metrics = FabApp(!light, density), AppMetrics()
+    for _ in 1:3
+        build_fab!(list, app, ui, w, h, metrics)
+    end
+    @test (@allocated build_fab!(list, app, ui, w, h, metrics)) == 0
+    top = widget_rect(ui, widget_id("tools"))
+    bottom = widget_rect(ui, widget_id("lots"))
+    @test 0 <= top.y < top.y + top.h <= bottom.y < bottom.y + bottom.h <= h
+    for (t, row) in ((app.equipment, 2), (app.lots, 1))
+        name = table_cell_rect(t, row, 1)
+        status = table_cell_rect(t, row, 2)
+        @test name.h > 0 && name.x + name.w <= status.x < status.x + status.w <= w
+        @test status.w == t.columns[2].width
+        if w == 480
+            point = Vec2(name.x + 4f0, name.y + 4f0)
+            ui.input.mouse_x, ui.input.mouse_y = point.x, point.y
+            ui.input.wheel_x = -40f0
+            build_fab!(list, app, ui, w, h, metrics)
+            reset_frame_input!(ui.input)
+            @test table_cell_rect(t, row, 1) == name
+            @test table_cell_rect(t, row, 2).w == 0f0
+        end
+        action = table_cell_rect(t, row, 6)
+        heading = table_cell_rect(t, 0, 6)
+        @test 0 <= action.x < action.x + action.w <= w
+        @test action.w == t.columns[6].width
+        @test (heading.x, heading.w) == (action.x, action.w)
+        @test heading.y + heading.h <= action.y
+    end
+    @test (@allocated build_fab!(list, app, ui, w, h, metrics)) == 0
+    return length(app.lots.columns)
+end
+
 function matrix_case(scene, atlas, gl, w, h, cols, density, scale, light, out, report)
     ui = UIContext(atlas, InputState(); theme = light ? light_theme() : default_theme())
     list = DrawList(32768)
     wf, hf = Float32(w), Float32(h)
     cols = if scene == "relay"
         relay_case!(ui, list, wf, hf, cols, density)
+    elseif scene == "fab"
+        fab_case!(ui, list, wf, hf, density, light)
     elseif scene == "meridian"
         meridian_case!(ui, list, wf, hf, density, light)
     else
@@ -231,7 +269,7 @@ function run_visual_matrix(; cpu_only = false, snapshots = false)
                 gl = cpu_only ? nothing : gl_create_backend("UI matrix", w, h, atlas; hidden = true, vsync = false)
                 try
                     for (col, density) in enumerate(MATRIX_DENSITIES), light in (false, true),
-                        scene in ("relay", "meridian", "equipment")
+                        scene in ("relay", "meridian", "equipment", "fab")
                         scale = MATRIX_SCALES[mod1(row + col - 1, 4)]
                         @testset "$scene / $w × $h / $density / light=$light / $scale" begin
                             matrix_case(scene, atlas, gl, w, h, cols, density, scale, light,

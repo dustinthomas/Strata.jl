@@ -339,6 +339,75 @@ focus. Keep the validation decision in the app. On the next frame the first
 eligible control receives focus and its enclosing vertical scroll areas
 reveal the field. Corrections can then clear errors without moving focus.
 
+## [Rich virtualized tables](@id rich_tables)
+
+[Watch Equipment Status and Active Lots](../gallery/fab.md) or run
+`./run.sh fab` from a checkout. Pass `--dark` for dark mode. Collapse a bay,
+choose **View** on a lot, then **Select record**. Narrow the window and
+use Shift-wheel to see the identifier stay in place.
+
+Build the columns and data once, outside the frame loop. A group controls
+the rows up to the next group. Header and body columns share minimum widths
+and divide any extra space by weight.
+
+```julia
+columns = [
+    TableColumn("Tool"; width = 190f0, weight = 1f0, sortable = false),
+    TableColumn("Status"; width = 140f0, sortable = false),
+    TableColumn("Wafers"; width = 100f0, align = ALIGN_END, mono = true, sortable = false),
+    TableColumn("Cycle"; width = 180f0, sortable = false),
+    TableColumn("Actions"; width = 110f0, sortable = false),
+]
+details = widget_id("view")
+rows = [
+    table_group("Bay A"),
+    TableRow([
+        TableCell("Etcher"; icon = ICON_GAUGE, secondary = "EQ-101"),
+        TableCell("Running"; badge = true),
+        TableCell("125"),
+        TableCell("84%"; progress = 0.84f0),
+        TableCell("View"; action = details),
+    ]),
+]
+tools = RichTable(columns, rows; sticky_columns = 1)
+```
+
+Keep `tools` in application state. Inside a vertical stack, emit the table once
+each frame. Row and column numbers refer to the source vectors, including group
+rows, even when some records are collapsed or scrolled out of view.
+
+```julia
+event = ui_table!(ui, widget_id("tools"), tools; height = 280f0)
+if event.action == details
+    app.detail_row = event.row
+end
+```
+
+- **Row actions.** Activating a cell returns a [`TableEvent`](@ref) and leaves
+  selection alone. Use `event.anchor` to open a [`begin_popover!`](@ref) menu.
+  For a menu that stays open, use [`table_cell_rect`](@ref) each frame with the
+  saved row and column. Close it if either dimension becomes zero.
+- **Navigation.** Tab reaches visible sortable headings, rows, groups and
+  actions. Enter or Space activates the focused item. Up and Down move between
+  rows. Ctrl-click toggles selection and Shift-click selects a source range.
+  Read `tools.state.selected_row` or call [`table_is_row_selected`](@ref).
+- **Sizing.** A secondary label adds a second line. Badges and actions reserve
+  their own height. Use `TableRow(cells; min_height = 60f0)` for extra room.
+  Long individual lines truncate. The first `sticky_columns` visible columns
+  pin while at least 48 logical pixels remain for scrolling.
+- **Updating data.** Replace preformatted cells in `tools.rows[i].cells`.
+  Call [`table_refresh!`](@ref) after reordering, changing group membership or
+  modifying a cell in a way that changes its height. Density, row count,
+  column visibility and disclosure clicks invalidate the index automatically.
+  For sortable columns, handle `tools.state.sort_changed` in your app and
+  preserve group boundaries. Selection is positional, so clear or remap it
+  after sorting. Use [`begin_table!`](@ref) for editable string cells.
+
+The first frame builds an index of expanded rows and cumulative heights.
+Steady frames use a binary search and emit only visible rows. Reuse the table,
+rows, labels and buffers to avoid frame allocations. Run `./run.sh fab-trim`
+to verify the native example on CPU, tiled CPU and OpenGL.
+
 ## 3. Themes & Scoped Styling
 
 **Concept:** Switch globally between [`dark_theme`](@ref), [`light_theme`](@ref), [`starship_theme`](@ref), or [`theme_from_seed`](@ref) (paired with [`ThemeTokens`](@ref)), and override colors or corner radii locally for a subtree using [`push_style!`](@ref) / [`pop_style!`](@ref), [`push_theme!`](@ref), [`with_style!`](@ref), or [`@with_style`](@ref). Controls accept [`ControlVariant`](@ref), [`ControlSize`](@ref), leading [`IconKind`](@ref) (`ICON_NONE` default), and per-element [`TextAlign`](@ref) (`text_align` keyword).

@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 JULIA = ["julia", "--startup-file=no", "--project=."]
-TRIMS = "trim gallery-trim showcase-trim meridian-trim starship-trim rga-trim vacuum-trim vtools-trim plife-trim hmi-trim studio-trim shm-lab-trim".split()
+TRIMS = "trim gallery-trim showcase-trim meridian-trim fab-trim starship-trim rga-trim vacuum-trim vtools-trim plife-trim hmi-trim studio-trim shm-lab-trim".split()
 EXAMPLES = {
     "rga": ("rga", "rga_viewer"),
     "vacuum": ("vacuum", "vacuum_monitor"),
