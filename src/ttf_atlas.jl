@@ -714,12 +714,12 @@ mutable struct _FtPagerPool
     paths::Vector{String}
     faces::Vector{Ptr{Cvoid}}
     face_bytes::Vector{Vector{UInt8}}
-    base_px::Int32
+    base_px::Vector{Int32}
 end
 
 const _FT_PAGER = _FtPagerPool(
-    C_NULL, _FT_NULL_PROCS, ["", "", ""], [C_NULL, C_NULL, C_NULL],
-    [UInt8[], UInt8[], UInt8[]], Int32(0)
+    C_NULL, _FT_NULL_PROCS, fill("", 4), fill(C_NULL, 4),
+    [UInt8[] for _ in 1:4], zeros(Int32, 4)
 )
 
 function _ft_drop_pager_face!(pr::_FTProcs, slot_idx::Int)::Nothing
@@ -734,7 +734,7 @@ function _ft_drop_pager_face!(pr::_FTProcs, slot_idx::Int)::Nothing
 end
 
 function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
-    (slot_idx < 1 || slot_idx > 3 || ncodeunits(path) == 0) && return C_NULL
+    (slot_idx < 1 || slot_idx > length(_FT_PAGER.faces) || ncodeunits(path) == 0) && return C_NULL
     if _FT_PAGER.ft_lib == C_NULL
         pr0 = _FT_USE_WIN_LOADER ? _ft_load_win_procs() : _FT_NULL_PROCS
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
@@ -755,7 +755,7 @@ function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
         _FT_PAGER.ft_lib = ft_lib
     end
     pr = _FT_PAGER.procs
-    if _FT_PAGER.paths[slot_idx] != path || _FT_PAGER.base_px != base_px || _FT_PAGER.faces[slot_idx] == C_NULL
+    if _FT_PAGER.paths[slot_idx] != path || _FT_PAGER.base_px[slot_idx] != base_px || _FT_PAGER.faces[slot_idx] == C_NULL
         _ft_drop_pager_face!(pr, slot_idx)
         bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
         (code != READ_FILE_OK || isempty(bytes)) && return C_NULL
@@ -769,7 +769,7 @@ function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
         _ft_set_pixel_sizes(pr, fref[], Int(base_px))
         _FT_PAGER.faces[slot_idx] = fref[]
         _FT_PAGER.paths[slot_idx] = path
-        _FT_PAGER.base_px = base_px
+        _FT_PAGER.base_px[slot_idx] = base_px
     end
     return _FT_PAGER.faces[slot_idx]
 end
@@ -780,20 +780,30 @@ function _page_fallback_qmark!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::In
     return _dyn_cache_insert!(atlas.cache, cp, slot, q)
 end
 
+# Check coverage before loading a glyph. FreeType can otherwise render
+# the face's missing-glyph box as if the requested character were present.
+@inline function _face_with_glyph(path::String, index::Int, px::Int32, cp::UInt32)
+    face = _ft_pager_face(path, index, px)
+    face == C_NULL && return C_NULL
+    return _ft_get_char_index(_FT_PAGER.procs, face, cp) == 0 ? C_NULL : face
+end
+
+function _dynamic_face(c::DynamicGlyphCache, sidx::Int, px::Int32, cp::UInt32)
+    face = _face_with_glyph(c.face_paths[sidx], sidx, px, cp)
+    if face == C_NULL && sidx != 1
+        face = _face_with_glyph(c.face_paths[1], 1, px, cp)
+    end
+    return face == C_NULL ? _face_with_glyph(c.fallback_path, 4, px, cp) : face
+end
+
 function _page_dynamic_glyph!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::Int32
     c = atlas.cache
     c.count >= Int32(DYN_GLYPH_CAP) && return Int32(0)
 
     bpx = unsafe_trunc(Int32, round(atlas.base_px))
     sidx = Int(slot & 0x03) + 1
-    face = _ft_pager_face(c.face_paths[sidx], sidx, bpx)
+    face = _dynamic_face(c, sidx, bpx, cp)
     pr = _FT_PAGER.procs
-    if face != C_NULL && _ft_get_char_index(pr, face, cp) == Cuint(0)
-        face = sidx != 1 ? _ft_pager_face(c.face_paths[1], 1, bpx) : C_NULL
-        if face != C_NULL && _ft_get_char_index(pr, face, cp) == Cuint(0)
-            face = C_NULL
-        end
-    end
     face == C_NULL && return _page_fallback_qmark!(atlas, cp, slot)
     _ft_load_char(pr, face, cp, FT_LOAD_NO_BITMAP) != 0 &&
         return _page_fallback_qmark!(atlas, cp, slot)
@@ -877,11 +887,15 @@ function _page_dynamic_glyph!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::Int
 end
 
 """
-    load_sdf_font(path::String; base_px = 40, atlas_size = 1536, mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path(), use_cache = true) -> SDFFontAtlas
+    load_sdf_font(path::String; base_px = 40, atlas_size = 1536, mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path(), fallback_path = "", use_cache = true) -> SDFFontAtlas
 
 Load TrueType Regular/Mono/Bold faces via FreeType 2 (`FT_New_Memory_Face` on bytes read
 from a regular file), rasterize signed-distance-field glyphs into an [`SDFFontAtlas`](@ref),
 and optionally cache the result on disk (`SGF2` format).
+For dynamically paged Unicode characters missing from the requested face and
+the regular face, try `fallback_path` before substituting a question mark.
+This leaves the prepacked ASCII and engineering symbols unchanged.
+
 Returns [`empty_sdf_atlas`](@ref) if `path` is missing, not a regular file, or larger than 64 MiB.
 FIFOs and other non-regular paths fail immediately instead of blocking.
 
@@ -893,9 +907,12 @@ set `STRATA_LIBFREETYPE` to the absolute path of a FreeType 2.x library.
 function load_sdf_font(path::String; base_px::Int = 40, atlas_size::Int = 1536,
                        mono_path::String = default_system_mono_font_path(),
                        bold_path::String = default_system_bold_font_path(),
-                       use_cache::Bool = true)::SDFFontAtlas
-    return _load_sdf_font_impl(path, base_px, atlas_size, mono_path, bold_path, use_cache,
-                               _ft_library_version, "")
+                       fallback_path::String = "", use_cache::Bool = true)::SDFFontAtlas
+    atlas = _load_sdf_font_impl(path, base_px, atlas_size, mono_path, bold_path, use_cache,
+                                _ft_library_version, "")
+    # The disk cache holds only static glyphs. Dynamic coverage is per atlas.
+    atlas.loaded && (atlas.cache.fallback_path = fallback_path)
+    return atlas
 end
 
 function _load_sdf_font_impl(path::String, base_px::Int, atlas_size::Int,
@@ -970,18 +987,19 @@ end
 
 """
     bake_atlas(path::String, base_px::Int, charset::AbstractString; atlas_size = 1536,
-               mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path())
+               mono_path = default_system_mono_font_path(), bold_path = default_system_bold_font_path(), fallback_path = "")
 
 Bake the standard glyphs plus the characters in `charset` for each available
 font slot. Return `(meta, pixels)` for [`load_atlas`](@ref). Run this step
 on a machine with FreeType. Up to 512 additional character and slot pairs
-fit in the dynamic cache. Unsupported glyphs use the native fallback.
+fit in the dynamic cache. Glyphs from `fallback_path` are baked into the pixels.
 """
 function bake_atlas(path::String, base_px::Int, charset::AbstractString;
                     atlas_size::Int = 1536, mono_path::String = default_system_mono_font_path(),
-                    bold_path::String = default_system_bold_font_path())
+                    bold_path::String = default_system_bold_font_path(),
+                    fallback_path::String = "")
     base_px > 0 && atlas_size > 0 || throw(ArgumentError("atlas dimensions must be positive"))
-    atlas = load_sdf_font(path; base_px, atlas_size, mono_path, bold_path, use_cache = false)
+    atlas = load_sdf_font(path; base_px, atlas_size, mono_path, bold_path, fallback_path, use_cache = false)
     atlas.loaded || throw(ArgumentError("could not bake the requested font"))
     extra = Tuple{GlyphKey, GlyphMetric}[]
     for ch in charset

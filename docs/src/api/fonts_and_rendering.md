@@ -2,6 +2,32 @@
 
 Signed-distance-field font atlases ([`SDFFontAtlas`](@ref), [`load_sdf_font`](@ref)), CPU [`Framebuffer`](@ref), cached CPU [`LayerCache`](@ref) / [`execute_cached!`](@ref) / [`RetainedLayer`](@ref), multi-threaded [`TileWork`](@ref), OpenGL 3.3 Core [`GLBackend`](@ref), and [`export_png`](@ref).
 
+## Supply a fallback font
+
+Use `fallback_path` for Unicode characters outside the primary font's coverage.
+Strata checks the requested face, then the regular face, then the optional
+fallback. A character missing from all three uses the question mark. The
+prepacked ASCII and engineering symbols keep their existing metrics.
+
+```julia
+primary = "assets/fonts/DejaVuSansMono.ttf"
+fallback = "assets/fonts/DejaVuSans.ttf"
+atlas = load_sdf_font(primary; fallback_path = fallback)
+ensure_glyph!(atlas, UInt32('א'))
+config = AppConfig(; atlas)
+```
+
+Load and warm the atlas before measuring steady-state allocations. Each
+dynamic character and style pair uses a slot in the existing 512-entry
+cache. The fallback face supplies its own advance, which can differ from
+the width of a monospaced cell.
+
+For a baked atlas, pass the same `fallback_path` to [`bake_atlas`](@ref) and
+include each required character in the charset. The resulting pixels and
+metrics travel with the atlas. The consuming application needs no font files.
+Glyph fallback addresses character coverage only. Complex shaping and
+bidirectional ordering remain separate text layout concerns.
+
 ## Align a label with a changing measurement
 
 Center the label's capitals on the row. Reuse its baseline for the number and
