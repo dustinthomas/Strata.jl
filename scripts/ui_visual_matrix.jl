@@ -236,7 +236,7 @@ function surfaces_frame!(ui, list, w, h, density, cols)
     reset!(list)
     begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
     set_density!(ui, density)
-    begin_vstack!(ui; padding = Edges(20f0), gap = 16f0)
+    begin_vstack!(ui; padding = Edges(20f0), gap = cols == 1 ? 12f0 : 16f0)
     for first in 1:cols:length(MATRIX_SURFACES)
         begin_hstack!(ui; gap = 16f0, height = cols == 1 ? 66f0 : 160f0)
         for i in first:first+cols-1
