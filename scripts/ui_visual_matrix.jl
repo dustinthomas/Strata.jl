@@ -247,6 +247,12 @@ function surfaces_frame!(ui, list, w, h, density, cols)
         end
         end_container!(ui)
     end
+    begin_hstack!(ui; gap = 8f0)
+    ui_button!(ui, widget_id("pin"), "Pinned"; variant = VARIANT_SECONDARY, selected = true)
+    ui_button!(ui, widget_id("fix"), "Fix"; invalid = true)
+    ui_icon_button!(ui, widget_id("save"), ICON_SAVE, "Saving"; loading = true, min_w = 110f0)
+    ui_icon_button!(ui, widget_id("lock"), ICON_LOCK; disabled = true)
+    end_container!(ui)
     end_container!(ui)
     end_frame!(ui, list)
 end
@@ -265,6 +271,9 @@ function surfaces_case!(ui, list, w, h, density)
             @test prev.y + prev.h < r.y
         end
     end
+    lock = widget_rect(ui, widget_id("lock"))
+    @test 0 < lock.x + lock.w <= w && 0 < lock.y + lock.h <= h
+    @test ui.focus.focus_count == 2
     return cols
 end
 

@@ -1257,12 +1257,66 @@ end
 
 @inline _resolve_button_colors(th::Theme, v::ControlVariant) = _resolve_button_colors(th, theme_tokens(th), v)
 
+# Both button layouts use the same activation, animation and state precedence.
+function _button_input!(ui::UIContext, sid::WidgetID, blocked::Bool)
+    blocked || _register_focusable!(ui, sid)
+    prev = widget_rect(ui, sid)
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    hov = !blocked && _hit_visible(ui, prev, mp)
+    if hov
+        ui.hot_id = sid
+        ui_set_cursor!(ui, CURSOR_HAND)
+        if ui.input.mouse_clicked
+            ui.active_id = sid
+            ui.focus.focused_id = sid
+            ui.focus.clicked_any_focusable = true
+        end
+    end
+    foc = !blocked && ui.focus.focused_id == sid && _keys_allowed(ui)
+    pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
+    key_act = foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
+    pressed |= key_act
+    clicked = (hov && ui.input.mouse_clicked) || key_act
+    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
+    moving && (ui.animating = true)
+    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
+            (pressed ? NODE_FLAG_PRESSED : 0x00) |
+            (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
+
+    return clicked, flags, ht, at
+end
+
+function _button_state!(ui::UIContext, sid::WidgetID, icon::IconKind,
+                        bg::ColorRGBA, bg_hover::ColorRGBA, bg_active::ColorRGBA,
+                        border::ColorRGBA, selected::Bool, invalid::Bool,
+                        disabled::Bool, loading::Bool)
+    blocked = disabled || loading || ui_is_disabled(ui)
+    clicked, flags, ht, at = _button_input!(ui, sid, blocked)
+    if selected
+        bg = _lerp_rgba(bg, bg_active, 0.65f0)
+        border = ui.theme.accent
+    end
+    invalid && (border = ui.theme.danger)
+    fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
+    glyph = loading ? ICON_MORE : invalid ? ICON_WARNING : icon
+    return clicked, flags, fill, border, glyph, ht
+end
+
+@inline function _push_button!(buf::LayoutBuffer, node::LayoutNode, blocked::Bool)
+    push_node!(buf, blocked ? _with_pad(node, node._pad | NODE_PAD_DISABLED) : node)
+end
+
 """
-    ui_button!(ui::UIContext, id::WidgetID, label::String; variant = VARIANT_PRIMARY, size = SIZE_MD, icon = ICON_NONE, min_w = ..., fixed_w = 0.0f0, height = ..., weight = 0.0f0, font_size = ..., bg = ..., bg_hover = ..., bg_active = ..., border = ..., text_color = ...) -> Bool
+    ui_button!(ui::UIContext, id::WidgetID, label::String; selected = false, invalid = false, disabled = false, loading = false, variant = VARIANT_PRIMARY, size = SIZE_MD, icon = ICON_NONE, min_w = ..., fixed_w = 0.0f0, height = ..., weight = 0.0f0, font_size = ..., bg = ..., bg_hover = ..., bg_active = ..., border = ..., text_color = ...) -> Bool
 
 Emit an interactive push button identified by `id` and return `true` on click (`0 B/frame`).
+Selection persists independently of the focus ring. Invalid actions show a warning.
+Disabled and loading actions skip activation and tab traversal. Loading takes
+precedence over the warning glyph and shows an ellipsis.
 """
 function ui_button!(ui::UIContext, id::WidgetID, label::String;
+                    selected::Bool = false, invalid::Bool = false,
+                    disabled::Bool = false, loading::Bool = false,
                     variant::ControlVariant = VARIANT_PRIMARY,
                     size::ControlSize = SIZE_MD,
                     icon::IconKind = ICON_NONE,
@@ -1278,38 +1332,16 @@ function ui_button!(ui::UIContext, id::WidgetID, label::String;
                     text_color::ColorRGBA = color_a(bg) >= 0x80 ? _contrast_on(bg, _resolve_button_colors(ui.theme, ui.tokens, variant)[5]) : _resolve_button_colors(ui.theme, ui.tokens, variant)[5],
                     text_align::TextAlign = ui.tokens.button_text_align)::Bool
     sid = _scoped_id(ui, id)
-    _register_focusable!(ui, sid)
-    prev = widget_rect(ui, sid)
-    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
-    hov = _hit_visible(ui, prev, mp)
-    if hov
-        ui.hot_id = sid
-        ui_set_cursor!(ui, CURSOR_HAND)
-        if ui.input.mouse_clicked
-            ui.active_id = sid
-            ui.focus.focused_id = sid
-            ui.focus.clicked_any_focusable = true
-        end
-    end
-    foc = ui.focus.focused_id == sid && _keys_allowed(ui)
-    pressed = hov && ui.input.mouse_down && (ui.active_id == sid || ui.active_id == WIDGET_ID_NONE)
-    key_act = foc && !ui.overlays.menu_keys_captured && (ui.input.last_key == KEY_RETURN || ui.input.last_key == KEY_SPACE)
-    clicked = (hov && ui.input.mouse_clicked) || key_act
-    ht, at, moving = state_step_anim!(ui.store, sid, hov, pressed, ui.dt, ui.frame_index, ui.tokens.anim_speed)
-    moving && (ui.animating = true)
-    fill = _lerp_rgba(_lerp_rgba(bg, bg_hover, ht), bg_active, at)
-    flags = (hov ? NODE_FLAG_HOVERED : 0x00) |
-            (pressed ? NODE_FLAG_PRESSED : 0x00) |
-            (foc && ui.focus.show_ring ? NODE_FLAG_FOCUSED : 0x00)
-
+    clicked, flags, fill, border, icon, _ = _button_state!(
+        ui, sid, icon, bg, bg_hover, bg_active, border, selected, invalid, disabled, loading)
     rad = _resolve_control_metrics(ui, size)[4]
     tidx = push_str!(ui.layout, label)
-    push_node!(ui.layout, _make_node(
+    _push_button!(ui.layout, _make_node(
         NODE_BUTTON; flags = flags, text_align = _pack_text_align(text_align),
         id = sid, min_w = min_w, fixed_w = fixed_w, min_h = height,
         weight = weight, text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = font_size,
         radius = rad, color_bg = fill, color_border = border, color_text = text_color
-    ))
+    ), disabled || loading)
     return clicked
 end
 

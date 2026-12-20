@@ -206,6 +206,22 @@ ui_led!(ui, "TURBO OK", STATUS_OK)
 ui_icon_button!(ui, widget_id("gw_i1"), ICON_PLAY, "Start")
 ```
 
+### Action states
+
+Both [`ui_button!`](@ref) and [`ui_icon_button!`](@ref) accept the same state
+keywords. Keep selection in application state. The focus ring follows keyboard
+navigation independently. An invalid action remains available for corrections.
+Disabled and loading actions ignore activation and leave the tab order. A
+loading ellipsis takes priority over the invalid warning icon.
+
+```julia
+ui_icon_button!(ui, widget_id("pin"), ICON_PIN; selected = pinned)
+ui_button!(ui, widget_id("review"), "Review"; invalid = has_errors)
+ui_button!(ui, widget_id("apply"), saving ? "Saving" : "Apply";
+           disabled = has_errors, loading = saving)
+```
+
+
 Tab and Shift+Tab follow the previous frame's enabled controls in declaration
 order. In a radio group, Tab lands on the selected option and arrow keys wrap
 through the options. Tab again leaves the group. A range slider has two stops,

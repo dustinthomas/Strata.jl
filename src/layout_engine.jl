@@ -2279,7 +2279,8 @@ function _emit_split_divider!(list::DrawList, n::LayoutNode, theme::Theme)::Noth
     return nothing
 end
 
-function _emit_icon_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme, ni::Int32 = Int32(0))::Nothing
+function _emit_icon_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::String, atlas::SDFFontAtlas, theme::Theme, ni::Int32 = Int32(0),
+                            tokens::ThemeTokens = theme_tokens(theme))::Nothing
     r = n.rect
     (r.w <= 0.0f0 || r.h <= 0.0f0) && return nothing
     dis = _node_disabled(n)
@@ -2288,11 +2289,11 @@ function _emit_icon_button!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lb
     if slot == 0x00
         draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Fill(_dim_disabled(n.color_bg, dis)))
         bcol = foc ? theme.border_focus : n.color_border
-        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), foc ? 2.0f0 : 1.0f0))
+        draw!(list, RoundedRect(r.x, r.y, r.w, r.h, n.radius), Stroke(_dim_disabled(bcol, dis), foc ? tokens.focus_ring_width : 1.0f0))
     else
         _emit_grouped_fill!(list, buf, r, n.radius, _dim_disabled(n.color_bg, dis), slot)
         if foc
-            _emit_grouped_stroke!(list, buf, r, n.radius, _dim_disabled(theme.border_focus, dis), 2.0f0, slot)
+            _emit_grouped_stroke!(list, buf, r, n.radius, _dim_disabled(theme.border_focus, dis), tokens.focus_ring_width, slot)
         end
     end
     has_icon = n.tb_idx > Int32(0)
@@ -2650,7 +2651,7 @@ function _emit_ext_node!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, atlas
     elseif k == NODE_ICON
         draw_icon!(list, IconKind(UInt8(n.tb_idx)), n.rect.x, n.rect.y, min(n.rect.w, n.rect.h), n.color_text)
     elseif k == NODE_ICON_BUTTON
-        _emit_icon_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, ni)
+        _emit_icon_button!(list, buf, n, _node_str(buf, n.text_idx), atlas, theme, ni, tokens)
     elseif k == NODE_SPINBOX
         _emit_spinbox!(list, n, buf, atlas, theme)
     elseif k == NODE_GAUGE

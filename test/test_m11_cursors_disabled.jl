@@ -133,3 +133,48 @@ using Strata
         @test length(unique(Cint[Strata._sdl_sys_cursor_id(k) for (k, _) in expected_ids])) == 8
     end
 end
+
+function _action_frame!(ui, list, selected, invalid, disabled, loading)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, 320f0, 140f0), 0.016f0)
+    begin_vstack!(ui)
+    a = ui_button!(ui, widget_id("apply"), "Apply"; selected, invalid, disabled, loading)
+    b = ui_icon_button!(ui, widget_id("save"), ICON_SAVE; selected, invalid, disabled, loading)
+    end_container!(ui)
+    end_frame!(ui, list)
+    return a, b
+end
+
+@testset "Shared button states" begin
+    for (i, id) in enumerate((widget_id("apply"), widget_id("save")))
+        inp = InputState()
+        ui = UIContext(empty_sdf_atlas(), inp)
+        list = DrawList(512)
+        frame(args...) = _action_frame!(ui, list, args...)
+        node() = ui.layout.nodes[i + 2]
+        frame(false, false, false, false)
+        rest = node().color_bg
+        frame(true, false, false, false)
+        @test node().color_bg != rest && node().color_border == ui.theme.accent
+        ui.focus.focused_id = id
+        inp.last_key = KEY_SPACE
+        @test frame(true, true, false, false)[i]
+        @test node().tb_idx == Int32(ICON_WARNING)
+        @test node().color_border == ui.theme.danger
+        @test node().flags & Strata.NODE_FLAG_PRESSED != 0
+        @test node().flags & Strata.NODE_FLAG_FOCUSED != 0
+        @test !frame(false, true, false, true)[i]
+        @test node().tb_idx == Int32(ICON_MORE)
+        @test ui.focus.focus_count == 0 && Strata._node_disabled(node())
+        inp.last_key = 0
+        r = widget_rect(ui, id)
+        inp.mouse_x, inp.mouse_y = r.x + 10f0, r.y + 10f0
+        inp.mouse_clicked = inp.mouse_down = true
+        @test !frame(false, false, true, false)[i]
+        @test node().flags == 0 && Strata._node_disabled(node())
+        @test frame(false, false, false, false)[i]
+        @test node().flags & Strata.NODE_FLAG_HOVERED != 0
+        @test ui.focus.focus_count == 2
+        @test (@allocated _action_frame!(ui, list, true, true, false, true)) == 0
+    end
+end
