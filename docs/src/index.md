@@ -140,6 +140,7 @@ Run the test suite or regenerate every screenshot and video in this manual local
 - **[AOT & SHM Worker Bridge](guides/aot_and_shm_bridge.md):** Compile `~3–4 MiB` `--trim=safe` binaries and stream stock-Julia workers over shared memory.
 - **[Dev Mode, Designer & Studio](guides/dev_mode_and_studio.md):** Inspect live layout trees (`F12`), edit `.sgui` designs, and attach remotely.
 - **[Examples Gallery](examples.md):** Explore all 10 reference applications shipped with Strata.
+- **[Comparison: Strata vs. Other UI Frameworks](comparison.md):** Measured head-to-head benchmarks against Blazor WASM, Dear ImGui, egui, and Qt 6.
 
 ## Module Reference
 
