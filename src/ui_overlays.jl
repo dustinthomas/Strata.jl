@@ -158,6 +158,10 @@ mutable struct OverlayQueue
     dropdown_owner::WidgetID
     dropdown_initial::Int32
     dropdown_frame::UInt32
+    dropdown_first::Int32
+    popover_owner::WidgetID
+    popover_return::WidgetID
+    popover_frame::UInt32
     pointer_hit_id::WidgetID
     modal_active::Bool
     ctx_menu_id::WidgetID
@@ -197,7 +201,8 @@ function OverlayQueue(cap::Int = 64, str_cap::Int = 256)
         fill("", str_cap), fill("", str_cap),
         fill(MenuItemMeta(0x00, 0x00, 0.0f0), str_cap),
         Int32(0),
-        WIDGET_ID_NONE, Int32(0), UInt32(0),
+        WIDGET_ID_NONE, Int32(0), UInt32(0), Int32(1),
+        WIDGET_ID_NONE, WIDGET_ID_NONE, UInt32(0),
         WIDGET_ID_NONE, false,
         WIDGET_ID_NONE, 0.0f0, 0.0f0, 180.0f0,
         Int32(0), Int32(0), Int32(0), Int32(0),
@@ -414,10 +419,17 @@ function overlay_push_dropdown!(q::OverlayQueue, layer::OverlayLayer, id::Widget
                                 options::Vector{String}, selected::Int32, hovered::Int32,
                                 item_h::Float32, font_size::Float32,
                                 bg::ColorRGBA, border::ColorRGBA)::Nothing
-    n = length(options)
+    _push_dropdown_rows!(q, layer, id, rect, options, 1, length(options), selected,
+                         hovered, item_h, font_size, bg, border)
+end
+
+function _push_dropdown_rows!(q::OverlayQueue, layer::OverlayLayer, id::WidgetID, rect::Rect,
+                              options::Vector{String}, first::Int, n::Int,
+                              selected::Int32, hovered::Int32, item_h::Float32,
+                              font_size::Float32, bg::ColorRGBA, border::ColorRGBA)::Nothing
     start_idx = Int32(Int(q.str_count) + 1)
     @inbounds for i in 1:n
-        _overlay_push_str!(q, options[i], "")
+        _overlay_push_str!(q, options[first + i - 1], "")
     end
     _overlay_push_item!(q, OverlayItem(
         OVERLAY_DROPDOWN, layer, id, rect,
@@ -721,7 +733,7 @@ function _emit_overlay_dropdown!(list::DrawList, q::OverlayQueue, item::OverlayI
         hint = q.aux_strings[start_i + i - 1]
         if flags == 0x00 && meta.icon == 0x00
             ty = row_r.y + (row_h - item.font_size * 1.15f0) * 0.5f0
-            draw_sdf_text!(list, atlas, row_r.x + 10.0f0, ty, txt, item.font_size, theme.text)
+            draw_sdf_text_ellipsis!(list, atlas, row_r.x + 10f0, ty, txt, item.font_size, theme.text, max(row_r.w - 20f0, 0f0))
             if !isempty(hint)
                 hfs = max(item.font_size - 1.0f0, 11.0f0)
                 hw = measure_text_width(atlas, hint, hfs)

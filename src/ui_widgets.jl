@@ -1039,53 +1039,62 @@ function ui_tab_bar!(ui::UIContext, id::WidgetID, active::Int32, labels::Vector{
     return act
 end
 
+function _dropdown_window(vp::Rect, anchor::Rect, width::Float32, item_h::Float32, n::Int)
+    below = vp.y + vp.h - anchor.y - anchor.h - 8f0
+    above = anchor.y - vp.y - 8f0
+    available = min(vp.h - 8f0, max(below, above))
+    rows = clamp(floor(Int, (available - 8f0) / item_h), 0, n)
+    rect = _anchored_popup(vp, anchor, max(anchor.w, width), rows * item_h + 8f0)
+    return rect, rows
+end
+
+function _dropdown_key(key::Int32, sel::Int32, n::Int32)::Int32
+    key == KEY_HOME && return Int32(1)
+    key == KEY_END && return n
+    key == KEY_UP && return sel > 1 ? sel - Int32(1) : n
+    key == KEY_DOWN && return sel < n ? sel + Int32(1) : Int32(1)
+    return sel
+end
+
+function _dropdown_first!(ui::UIContext, in_pop::Bool, sel::Int, n::Int, rows::Int)
+    q = ui.overlays
+    first = Int(q.dropdown_first)
+    if ui.input.last_key in (KEY_HOME, KEY_END, KEY_UP, KEY_DOWN) || q.dropdown_owner == WIDGET_ID_NONE
+        first = clamp(first, sel - rows + 1, sel)
+    elseif in_pop && ui.input.wheel_y != 0f0
+        first -= round(Int, ui.input.wheel_y, RoundFromZero)
+    end
+    first = clamp(first, 1, n - rows + 1)
+    q.dropdown_first = Int32(first)
+    return first
+end
+
 function _dropdown_open_step!(ui::UIContext, sid::WidgetID, prev::Rect, width::Float32,
                               n::Int, sel::Int32, hov::Bool,
                               options::Vector{String}, item_h::Float32)::Tuple{Int32, Bool}
-    th = ui.theme
-    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
-    pop_h = Float32(n) * item_h + 8.0f0
-    pop_y = (prev.y + prev.h + 4.0f0 + pop_h <= ui.viewport.y + ui.viewport.h) ?
-            (prev.y + prev.h + 4.0f0) : max(ui.viewport.y, prev.y - pop_h - 4.0f0)
-    pop_r = Rect(prev.x, pop_y, max(prev.w, width), pop_h)
-    in_pop = hit_test(pop_r, mp)
-    hov_opt = Int32(0)
-    if in_pop
-        rel_y = mp.y - (pop_r.y + 4.0f0)
-        idx = unsafe_trunc(Int32, floor(rel_y / item_h)) + Int32(1)
-        if idx >= Int32(1) && idx <= Int32(n)
-            hov_opt = idx
-        end
-    end
-    is_open = true
     if ui.input.last_key == KEY_ESCAPE
-        sel = clamp(ui.overlays.dropdown_initial, Int32(1), Int32(n))
-        is_open = false
         ui.input.quit = false
-    elseif ui.input.last_key == KEY_HOME
-        sel = Int32(1)
-    elseif ui.input.last_key == KEY_END
-        sel = Int32(n)
-    elseif ui.input.last_key == KEY_UP
-        sel = sel > Int32(1) ? (sel - Int32(1)) : Int32(n)
-    elseif ui.input.last_key == KEY_DOWN
-        sel = sel < Int32(n) ? (sel + Int32(1)) : Int32(1)
-    elseif ui.input.mouse_clicked
-        if in_pop && hov_opt > Int32(0)
+        return clamp(ui.overlays.dropdown_initial, Int32(1), Int32(n)), false
+    end
+    pop, rows = _dropdown_window(ui.viewport, prev, width, item_h, n)
+    rows == 0 && return sel, false
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    inside = hit_test(pop, mp)
+    sel = _dropdown_key(ui.input.last_key, sel, Int32(n))
+    first = _dropdown_first!(ui, inside, Int(sel), n, rows)
+    idx = inside ? floor(Int, (mp.y - pop.y - 4f0) / item_h) + 1 : 0
+    hovered = 1 <= idx <= rows ? Int32(idx) : Int32(0)
+    if ui.input.mouse_clicked && !hov
+        if hovered > 0
             ui.focus.clicked_any_focusable = true
-            sel = hov_opt
-            is_open = false
-        elseif !hov
-            is_open = false
+            return Int32(first + hovered - 1), false
         end
+        return sel, false
     end
-    if is_open
-        overlay_push_dropdown!(
-            ui.overlays, Z_POPUP, sid, pop_r, options, sel, hov_opt,
-            item_h, th.font_sm, ui.tokens.surface_elevated, th.border_focus
-        )
-    end
-    return (sel, is_open)
+    _push_dropdown_rows!(ui.overlays, Z_POPUP, sid, pop, options, first, rows,
+                         sel - Int32(first - 1), hovered, item_h, ui.theme.font_sm,
+                         ui.tokens.surface_overlay, ui.theme.border_focus)
+    return sel, true
 end
 
 """
@@ -1095,6 +1104,8 @@ Emit a dropdown selector with `Z_POPUP` menu and return the selected 1-based ind
 Up/Down wrap and Home/End jump to the first/last option. Navigation returns live
 previews. Escape restores the opening index, clamped to the current options.
 Enter or Space accepts the preview. Tab accepts and moves to the next control.
+Long lists show whole rows on the side with room. Wheel scrolling moves
+the visible window without changing the selected option.
 """
 function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vector{String};
                       width::Float32 = 200.0f0, height::Float32 = _control_height(ui, 36f0), weight::Float32 = 0.0f0,
@@ -1130,6 +1141,8 @@ function ui_dropdown!(ui::UIContext, id::WidgetID, selected::Int32, options::Vec
     if is_open
         if !was_open
             q.dropdown_initial = sel
+            q.dropdown_first = Int32(1)
+            q.dropdown_owner = WIDGET_ID_NONE
         end
         if prev.w > 0f0
             sel, is_open = _dropdown_open_step!(ui, sid, prev, width, n, sel, hov, options, item_h)

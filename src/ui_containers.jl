@@ -195,6 +195,7 @@ end
     ui.disabled_depth > Int32(0) && return false
     if ui.overlays.modal_active
         ui.in_modal || return false
+        _over_dropdown(ui.overlays, mp) && return false
     elseif overlay_pointer_captured(ui.overlays)
         return false
     end
@@ -347,9 +348,9 @@ function end_disabled!(ui::UIContext)::Nothing
     return nothing
 end
 
-@inline function _push_input_clip!(ui::UIContext, r::Rect)::Nothing
+@inline function _push_input_clip!(ui::UIContext, r::Rect, root::Bool = false)::Nothing
     d = Int(ui.input_clip_depth)
-    eff = d > 0 ? _intersect_rect((@inbounds ui.input_clip_stack[d]), r) : r
+    eff = !root && d > 0 ? _intersect_rect((@inbounds ui.input_clip_stack[d]), r) : r
     nd = d + 1
     if nd > length(ui.input_clip_stack)
         resize!(ui.input_clip_stack, max(nd, length(ui.input_clip_stack) * 2))
@@ -452,6 +453,12 @@ overlays (`0 B/frame`). Call [`end_overlays!`](@ref) after any custom base-layer
 function end_base!(ui::UIContext, list::DrawList)::Nothing
     _pop_parent!(ui.layout)
     f = ui.focus
+    q = ui.overlays
+    if q.popover_owner != WIDGET_ID_NONE && q.popover_frame != ui.frame_index
+        f.focused_id = q.popover_return
+        f.clicked_any_focusable = true
+        q.popover_owner = WIDGET_ID_NONE
+    end
     if ui.input.mouse_clicked && !f.clicked_any_focusable && f.requested_focus == WIDGET_ID_NONE
         f.focused_id = WIDGET_ID_NONE
     end
@@ -1783,10 +1790,45 @@ function end_modal!(ui::UIContext)::Nothing
     return nothing
 end
 
+# Root overlays live in logical viewport coordinates even inside a scroll area.
+function _anchored_popup(vp::Rect, anchor::Rect, width::Float32, height::Float32)
+    mx, my = min(4f0, vp.w * 0.25f0), min(4f0, vp.h * 0.25f0)
+    w = clamp(width, 0f0, vp.w - 2mx)
+    h = clamp(height, 0f0, vp.h - 2my)
+    x = clamp(anchor.x, vp.x + mx, vp.x + vp.w - mx - w)
+    bottom = vp.y + vp.h - my
+    below = anchor.y + anchor.h + 4f0
+    y = below + h <= bottom ? below : anchor.y - h - 4f0
+    return Rect(x, clamp(y, vp.y + my, bottom - h), w, h)
+end
+
+@inline function _over_dropdown(q::OverlayQueue, mp::Vec2)
+    @inbounds for i in 1:Int(q.prev_count)
+        item = q.prev_items[i]
+        item.kind == OVERLAY_DROPDOWN && hit_test(item.rect, mp) && return true
+    end
+    return false
+end
+
+function _dismiss_popover(ui::UIContext, prev::Rect, anchor::Rect)
+    q = ui.overlays
+    if ui.input.last_key == KEY_ESCAPE
+        q.menu_keys_captured && return false
+        q.dropdown_owner != WIDGET_ID_NONE && ui.frame_index - q.dropdown_frame == UInt32(1) && return false
+        ui.input.quit = false
+        return true
+    end
+    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
+    return ui.input.mouse_clicked && prev.w > 0f0 && !hit_test(prev, mp) &&
+           !hit_test(anchor, mp) && !_over_dropdown(q, mp)
+end
+
 """
     begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool; width = 240.0f0, height = 180.0f0, padding = Edges(10.0f0), gap = 6.0f0) -> Bool
 
-Open a `Z_POPUP` floating popover anchored near `anchor` and clamped to the viewport.
+Open a floating popover anchored near `anchor` and clamped to the viewport.
+Tab cycles through its controls. Closing restores the previously focused widget.
+Escape dismisses a child dropdown before the popover.
 Returns `true` while open (caller must call [`end_popover!`](@ref)), or `false` if closed or dismissed by outside click / `Escape` (`0 B`).
 """
 function begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool;
@@ -1794,26 +1836,27 @@ function begin_popover!(ui::UIContext, id::WidgetID, anchor::Rect, open::Bool;
                         padding::Edges = Edges(10.0f0), gap::Float32 = ui.tokens.space_sm)::Bool
     open || return false
     sid = _scoped_id(ui, id)
-    prev = widget_rect(ui, sid)
-    mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
-    outside = ui.input.mouse_clicked && prev.w > 0.0f0 && !hit_test(prev, mp) && !hit_test(anchor, mp)
-    esc = ui.input.last_key == KEY_ESCAPE
-    esc && (ui.input.quit = false)
-    (outside || esc) && return false
-
-    overlay_push_modal_capture!(ui.overlays, sid, ui.viewport)
+    q = ui.overlays
+    opening = q.popover_owner != sid
+    !opening && _dismiss_popover(ui, widget_rect(ui, sid), anchor) && return false
+    r = _anchored_popup(ui.viewport, anchor, width, height)
+    (r.w <= 0f0 || r.h <= 0f0) && return false
+    if opening
+        q.popover_return = ui.focus.focused_id
+        q.popover_owner = sid
+        ui.focus.focused_id = WIDGET_ID_NONE
+        ui.focus.focus_count = Int32(0)
+    end
+    q.popover_frame = ui.frame_index
+    overlay_push_modal_capture!(q, sid, ui.viewport)
+    q.modal_active = true
     ui.in_modal = true
-
-    vw = max(ui.viewport.w, width + 8.0f0)
-    vh = max(ui.viewport.h, height + 8.0f0)
-    px = clamp(anchor.x, 4.0f0, vw - width - 4.0f0)
-    below_y = anchor.y + anchor.h + 4.0f0
-    py = (below_y + height + 4.0f0 <= vh) ? below_y : clamp(anchor.y - height - 4.0f0, 4.0f0, vh - height - 4.0f0)
+    _push_input_clip!(ui, r, true)
 
     th = ui.theme
     idx = push_root_node!(ui.layout, _make_node(
         NODE_POPOVER; id = sid, gap = gap, padding = padding,
-        fixed_w = width, fixed_h = height, value = px, aux = py,
+        fixed_w = r.w, fixed_h = r.h, value = r.x, aux = r.y,
         radius = th.radius_md, color_bg = ui.tokens.surface_overlay,
         color_border = th.border_focus, color_text = th.text
     ))
@@ -1827,6 +1870,12 @@ end
 Close the open [`begin_popover!`](@ref) container (`0 B` allocation).
 """
 function end_popover!(ui::UIContext)::Nothing
+    f = ui.focus
+    if f.focused_id == WIDGET_ID_NONE && f.focus_count > 0
+        f.focused_id = @inbounds f.focus_order[1]
+    end
+    f.clicked_any_focusable = true
+    _pop_input_clip!(ui)
     _pop_parent!(ui.layout)
     ui.in_modal = false
     return nothing
