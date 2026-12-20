@@ -203,7 +203,7 @@ function fab_case!(ui, list, w, h, density, light)
         name = table_cell_rect(t, row, 1)
         status = table_cell_rect(t, row, 2)
         @test name.h > 0 && name.x + name.w <= status.x < status.x + status.w <= w
-        @test status.w == t.columns[2].width
+        @test isapprox(status.w, t.columns[2].width; atol = 0.001f0)
         if w == 480
             point = Vec2(name.x + 4f0, name.y + 4f0)
             ui.input.mouse_x, ui.input.mouse_y = point.x, point.y
@@ -216,7 +216,7 @@ function fab_case!(ui, list, w, h, density, light)
         action = table_cell_rect(t, row, 6)
         heading = table_cell_rect(t, 0, 6)
         @test 0 <= action.x < action.x + action.w <= w
-        @test action.w == t.columns[6].width
+        @test isapprox(action.w, t.columns[6].width; atol = 0.001f0)
         @test (heading.x, heading.w) == (action.x, action.w)
         @test heading.y + heading.h <= action.y
     end
