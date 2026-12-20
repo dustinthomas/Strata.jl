@@ -18,7 +18,7 @@ CurrentModule = Strata
 | `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` | Standard Julia `Pkg.test()` runner |
 | `./run.sh test` | Unit, `isbits`, layout, `code_typed` dispatch, Dependency Rule, Spec/Slice parity |
 | `./run.sh app` | Golden visual regression + headless CPU `0 B/frame` |
-| `./run.sh visual-matrix` | Run 160 responsive UI cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
+| `./run.sh visual-matrix` | Run 192 responsive UI cases. Add `--cpu-only` for CI or `--snapshots` for PNG exports. |
 | `./run.sh visual-check` | Render 13 CPU & OpenGL 3.3 Core PNG snapshots (9 CPU + 4 GL; `--cpu-only` writes the 9 CPU snapshots for headless CI) |
 | `./run.sh docs` | `Documenter.jl` (`checkdocs = :exports`, `doctest = true`, `warnonly = false`) |
 | `./run.sh crap` | Per-method CRAP score (`Core CRAP <= 30`) |
@@ -157,7 +157,7 @@ example, visual, trim and Core CRAP checks.
 ## Responsive visual matrix
 
 Run `./run.sh visual-matrix` after changing the dashboard, responsive controls,
-theme density or rasterizers. Each of five scenes covers 32 combinations.
+theme density or rasterizers. Each of six scenes covers 32 combinations.
 Relay checks responsive cards and actions. Meridian checks KPI placement,
 sparkline bounds and the chart-to-site-list transition. The equipment scene
 combines a constrained validation message, text input, filter popup and
@@ -166,7 +166,9 @@ message stays visible. Fab operations checks aligned header and body cells,
 pinned identifiers and reachable row actions after horizontal scrolling.
 
 The surface scene checks all nine roles in one or three columns.
-The 160 cases cover four logical windows
+The motion scene exercises staggered entry, adjacent dock targets, reversals,
+reduced motion and redraws stopping on the final frame.
+The 192 cases cover four logical windows
 (480×800, 1440×900, 1920×1080 and 2560×1440), all four UI densities and
 both light and dark themes. CPU scale rotates through 1×, 1.25×, 1.5× and
 2× so each width and density sees each scale. This is pairwise coverage.

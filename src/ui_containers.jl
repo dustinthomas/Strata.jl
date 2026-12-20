@@ -1481,7 +1481,7 @@ function _scroll_handle_interaction!(ui::UIContext, sid::WidgetID, prev::Rect,
         else
             dragging = false
         end
-    elseif smooth
+    elseif smooth && !ui.store.motion.reduced
         diff = target_y - scroll_y
         if abs(diff) > 0.5f0
             step = clamp(ui.dt * 14.0f0, 0.05f0, 1.0f0)
@@ -2089,8 +2089,17 @@ is currently on top of the container stack.
     return nothing
 end
 
+"""Get the current context's [`MotionSettings`](@ref)."""
+@inline motion_settings(ui::UIContext) = ui.store.motion
+
+"""Apply [`MotionSettings`](@ref) to subsequent widgets and transitions in this context."""
+@inline function set_motion!(ui::UIContext, settings::MotionSettings)::Nothing
+    ui.store.motion = settings
+    return nothing
+end
+
 """
-    ui_transition!(ui, state, target, duration, curve = EASE_SMOOTHSTEP)
+    ui_transition!(ui, state, target, duration, curve = EASE_SMOOTHSTEP; delay = 0f0)
 
 Advance caller-owned state once during a UI frame using `ui.dt` and request
 redraw until it settles. Keep the returned state for the next frame.
@@ -2100,9 +2109,12 @@ app.level = ui_transition!(ui, app.level, level, 0.18f0, EASE_OUT_CUBIC)
 ui_progress!(ui, app.level.value)
 ```
 """
-@inline function ui_transition!(ui::UIContext, state::ScalarTransition, target::Float32,
-                                duration::Float32, curve::EasingCurve = EASE_SMOOTHSTEP)::ScalarTransition
-    next = step_transition(state, target, ui.dt, duration, curve)
-    next.value != next.target && (ui.animating = true)
+@inline function ui_transition!(ui::UIContext, state::Union{ScalarTransition,MotionTransition},
+                                target::Union{Float32,MotionValue}, duration::Float32,
+                                curve::Union{EasingCurve,CubicBezier} = EASE_SMOOTHSTEP;
+                                delay::Float32 = 0f0)
+    next = step_transition(state, target, ui.dt, motion_settings(ui).reduced ? 0f0 : duration, curve; delay)
+    # An overshooting curve can cross the target before the leg ends.
+    next.start != next.target && (ui.animating = true)
     return next
 end

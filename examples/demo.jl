@@ -361,6 +361,10 @@ function _trim_probe_glass_frame!(fb::Framebuffer, list::DrawList, ui::UIContext
         end_container!(ui)
     end_container!(ui)
     end_frame!(ui, list)
+    pose = ui_transition!(ui, MotionTransition(MotionValue(ui.theme.surface)),
+                          MotionValue(ui.theme.accent; scale = 1.2f0), motion_settings(ui).dock,
+                          CubicBezier(0.24f0, 1.48f0, 0.48f0, 1f0))
+    draw!(list, motion_rect(Rect(8f0, 8f0, 12f0, 12f0), pose.value), Fill(motion_color(pose.value)))
     execute!(fb, list, ui.atlas)
     return nothing
 end

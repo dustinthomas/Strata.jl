@@ -872,6 +872,24 @@ end
     DragPayload(false, false, UInt16(0), WIDGET_ID_NONE, Int32(0), 0.0f0, 0.0f0)
 
 """
+    MotionSettings(; reduced = false, press = 0.08f0, hover = 0.15f0, menu = 0.18f0,
+                   card = 0.24f0, dock = 0.30f0, page = 0.35f0)
+
+Suggested durations in seconds for custom transitions. Pass the settings to
+[`set_motion!`](@ref) on a UI context. Reduced motion skips transitions,
+widget hover and press interpolation, smooth scrolling and spinner rotation.
+"""
+Base.@kwdef struct MotionSettings
+    reduced::Bool = false
+    press::Float32 = 0.08f0
+    hover::Float32 = 0.15f0
+    menu::Float32 = 0.18f0
+    card::Float32 = 0.24f0
+    dock::Float32 = 0.30f0
+    page::Float32 = 0.35f0
+end
+
+"""
     WidgetStateStore(cap::Int = 512)
 
 Open-addressing hash table mapping [`WidgetID`](@ref) to [`WidgetEntry`](@ref) across frames
@@ -889,6 +907,7 @@ mutable struct WidgetStateStore
     entries::Vector{WidgetEntry}
     capacity::Int32
     count::Int32
+    motion::MotionSettings
 end
 
 function WidgetStateStore(cap::Int = 512)
@@ -901,7 +920,7 @@ function WidgetStateStore(cap::Int = 512)
     @inbounds for i in 1:p2
         entries[i] = empty
     end
-    return WidgetStateStore(entries, Int32(p2), Int32(0))
+    return WidgetStateStore(entries, Int32(p2), Int32(0), MotionSettings())
 end
 
 """
@@ -982,7 +1001,7 @@ function state_step_anim!(store::WidgetStateStore, id::WidgetID, hov::Bool, act:
     slot <= Int32(0) && return (hov ? 1.0f0 : 0.0f0, act ? 1.0f0 : 0.0f0, false)
     @inbounds begin
         e = store.entries[slot]
-        step = clamp(dt * speed, 0.01f0, 1.0f0)
+        step = store.motion.reduced ? 1f0 : clamp(dt * speed, 0.01f0, 1.0f0)
         th = hov ? 1.0f0 : 0.0f0
         ta = act ? 1.0f0 : 0.0f0
         nh = abs(th - e.hover_t) <= 0.01f0 ? th : (e.hover_t + (th - e.hover_t) * step)
@@ -1726,7 +1745,7 @@ end
 
 Caller-owned, allocation-free transition state. Store the result of each
 [`step_transition`](@ref) and draw `state.value`. The transition has settled when
-`state.value == state.target`. Start with a finite value.
+`state.start == state.target`. Start with a finite value.
 """
 struct ScalarTransition
     start::Float32
@@ -1747,27 +1766,138 @@ end
 end
 
 """
-    step_transition(state, target, dt, duration, curve = EASE_SMOOTHSTEP)
+    CubicBezier(x1, y1, x2, y2)
 
-Advance a [`ScalarTransition`](@ref) by `dt` seconds. Choose `EASE_LINEAR`,
-`EASE_SMOOTHSTEP` or `EASE_OUT_CUBIC`. A changed target starts from the current
-displayed value. The duration is the total time for this leg, in seconds.
-Nonpositive or nonfinite durations snap to the target. Invalid time deltas
-contribute no time and nonfinite targets are ignored.
+Timing curve with endpoints (0, 0) and (1, 1). The two time coordinates
+must lie in [0, 1]. Vertical coordinates may overshoot. Use Float32 values.
+"""
+struct CubicBezier
+    x1::Float32
+    y1::Float32
+    x2::Float32
+    y2::Float32
+    function CubicBezier(x1::Float32, y1::Float32, x2::Float32, y2::Float32)
+        0f0 <= x1 <= 1f0 && 0f0 <= x2 <= 1f0 && isfinite(y1) && isfinite(y2) ||
+            throw(ArgumentError("expected finite controls and time coordinates in [0, 1]"))
+        new(x1, y1, x2, y2)
+    end
+end
+
+@inline function _bezier_axis(u, a, b)
+    v = 1.0 - u
+    return 3.0 * u * v * (v * a + u * b) + u^3
+end
+
+function _ease(t::Float32, c::CubicBezier)::Float32
+    (t <= 0f0 || t >= 1f0) && return t
+    # Solve x(u) = t first. Bisection also handles stationary tangents.
+    lo, hi = 0.0, 1.0
+    for _ in 1:26
+        u = (lo + hi) * 0.5
+        x = _bezier_axis(u, c.x1, c.x2)
+        if x < t
+            lo = u
+        elseif x > t
+            hi = u
+        else
+            return Float32(_bezier_axis(u, c.y1, c.y2))
+        end
+    end
+    return Float32(_bezier_axis((lo + hi) * 0.5, c.y1, c.y2))
+end
+
+"""
+    MotionValue(color; offset = Vec2(0f0, 0f0), scale = 1f0, opacity = 1f0)
+
+A visual pose with a logical offset, centered scale, opacity and RGBA tint.
+Use [`motion_rect`](@ref) and [`motion_color`](@ref) to draw it.
+"""
+struct MotionValue
+    color::ColorRGBA
+    offset::Vec2
+    scale::Float32
+    opacity::Float32
+end
+
+function MotionValue(color::ColorRGBA; offset::Vec2 = Vec2(0f0, 0f0),
+                     scale::Float32 = 1f0, opacity::Float32 = 1f0)
+    isfinite(offset.x) && isfinite(offset.y) && isfinite(scale) && isfinite(opacity) ||
+        throw(ArgumentError("expected finite motion values"))
+    return MotionValue(color, offset, max(0f0, scale), clamp(opacity, 0f0, 1f0))
+end
+
+"""Transform a drawing rectangle around its center. Keep the original rectangle for input."""
+@inline function motion_rect(r::Rect, v::MotionValue)::Rect
+    w, h = r.w * v.scale, r.h * v.scale
+    return Rect(r.x + (r.w - w) * 0.5f0 + v.offset.x,
+                r.y + (r.h - h) * 0.5f0 + v.offset.y, w, h)
+end
+
+"""Apply the current opacity to a pose's existing color alpha."""
+@inline motion_color(v::MotionValue) = with_alpha(v.color, round(UInt8, color_a(v.color) * v.opacity))
+
+"""
+    MotionTransition(value::MotionValue)
+
+Caller-owned transition coordinating offset, scale, opacity and color on one
+clock. Keep the result of [`step_transition`](@ref) or [`ui_transition!`](@ref).
+"""
+struct MotionTransition
+    start::MotionValue
+    value::MotionValue
+    target::MotionValue
+    elapsed::Float32
+end
+MotionTransition(v::MotionValue) = MotionTransition(v, v, v, 0f0)
+
+"""Delay in seconds for one-based entrance index `i` at the given interval."""
+@inline stagger_delay(i::Int, interval::Float32 = 0.04f0) =
+    i <= 1 || !isfinite(interval) ? 0f0 : (i - 1) * max(interval, 0f0)
+
+@inline function _motion_mix(a::Float32, b::Float32, t::Float32)
+    value = muladd(Float64(b) - Float64(a), Float64(t), Float64(a))
+    return Float32(clamp(value, -floatmax(Float32), floatmax(Float32)))
+end
+
+@inline function _motion_mix(a::MotionValue, b::MotionValue, t::Float32)
+    offset = Vec2(_motion_mix(a.offset.x, b.offset.x, t), _motion_mix(a.offset.y, b.offset.y, t))
+    return MotionValue(_lerp_rgba(a.color, b.color, t), offset,
+                       max(0f0, _motion_mix(a.scale, b.scale, t)),
+                       clamp(_motion_mix(a.opacity, b.opacity, t), 0f0, 1f0))
+end
+
+@inline function _advance_transition(state::T, target, dt, duration, curve, delay)::T where T
+    changed = target != state.target
+    start = changed ? state.value : state.start
+    if start == target || !(isfinite(duration) && duration > 0f0)
+        return T(target)
+    end
+    wait = isfinite(delay) ? max(0f0, delay) : 0f0
+    elapsed = (changed ? -wait : state.elapsed) + (isfinite(dt) && dt > 0f0 ? dt : 0f0)
+    elapsed >= duration && return T(target)
+    value = elapsed <= 0f0 ? start : _motion_mix(start, target, _ease(elapsed / duration, curve))
+    return T(start, value, target, elapsed)
+end
+
+"""
+    step_transition(state, target, dt, duration, curve = EASE_SMOOTHSTEP; delay = 0f0)
+
+Advance a [`ScalarTransition`](@ref) or [`MotionTransition`](@ref) in seconds.
+A changed target starts from the displayed value. Delay applies once per
+new target. Choose a built-in curve or a [`CubicBezier`](@ref). Nonpositive
+or nonfinite durations snap to the target. Invalid time deltas contribute no
+time and nonfinite scalar targets are ignored.
 """
 @inline function step_transition(state::ScalarTransition, target::Float32,
                                  dt::Float32, duration::Float32,
-                                 curve::EasingCurve = EASE_SMOOTHSTEP)::ScalarTransition
-    isfinite(target) || (target = state.target)
-    if target == state.value || !(isfinite(duration) && duration > 0.0f0)
-        return ScalarTransition(target)
-    end
-    changed = target != state.target
-    start = changed ? state.value : state.start
-    elapsed = (changed ? 0.0f0 : state.elapsed) + (isfinite(dt) && dt > 0.0f0 ? dt : 0.0f0)
-    elapsed >= duration && return ScalarTransition(target)
-    t = _ease(elapsed / duration, curve)
-    # Interpolate in wider precision so opposing finite endpoints cannot overflow.
-    value = Float32(muladd(Float64(target) - Float64(start), Float64(t), Float64(start)))
-    return ScalarTransition(start, value, target, elapsed)
+                                 curve::Union{EasingCurve,CubicBezier} = EASE_SMOOTHSTEP;
+                                 delay::Float32 = 0f0)::ScalarTransition
+    return _advance_transition(state, isfinite(target) ? target : state.target, dt, duration, curve, delay)
+end
+
+@inline function step_transition(state::MotionTransition, target::MotionValue,
+                                 dt::Float32, duration::Float32,
+                                 curve::Union{EasingCurve,CubicBezier} = EASE_SMOOTHSTEP;
+                                 delay::Float32 = 0f0)::MotionTransition
+    return _advance_transition(state, target, dt, duration, curve, delay)
 end

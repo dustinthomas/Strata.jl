@@ -7,6 +7,8 @@ include(joinpath(@__DIR__, "..", "examples", "meridian", "dashboard.jl"))
 
 include(joinpath(@__DIR__, "..", "examples", "fab", "tables.jl"))
 
+include(joinpath(@__DIR__, "..", "examples", "motion", "dock.jl"))
+
 const MATRIX_WINDOWS = ((480, 800, 1), (1440, 900, 2), (1920, 1080, 3), (2560, 1440, 4))
 const MATRIX_DENSITIES = (DENSITY_COMPACT, DENSITY_STANDARD, DENSITY_COMFORTABLE, DENSITY_TOUCH)
 const MATRIX_SCALES = (1f0, 1.25f0, 1.5f0, 2f0)
@@ -287,11 +289,49 @@ function surfaces_case!(ui, list, w, h, density)
     return cols
 end
 
+function motion_case!(ui, list, w, h, density)
+    app = MotionDock()
+    set_density!(ui, density)
+    pitch = dock_pitch(ui, w)
+    for _ in 1:32
+        dock_frame!(list, app, ui, w, h, 0.016f0)
+    end
+    @test !ui_needs_redraw(ui)
+    ui.input.mouse_y = h * 0.5f0
+    # Rapid reversals, including the shared edge between adjacent slots.
+    for i in (2, 3, 2, 3, 4, 3)
+        slot = dock_slot(w, h, i, pitch)
+        ui.input.mouse_x = slot.x
+        before = app.poses[i].value
+        @test dock_frame!(list, app, ui, w, h, 0f0) == i
+        @test app.poses[i].value == before
+        @test (@allocated dock_frame!(list, app, ui, w, h, 0.016f0)) == 0
+        @test ui_needs_redraw(ui)
+    end
+    for _ in 1:20
+        dock_frame!(list, app, ui, w, h, 0.016f0)
+    end
+    @test !ui_needs_redraw(ui)
+    @test count(p -> p.value.scale > 1f0, app.poses) == 1
+    @test app.poses[3].value.scale == 1.32f0
+    ui.input.last_key = KEY_SPACE
+    ui.input.mouse_x = dock_slot(w, h, 4, pitch).x + 5f0
+    @test dock_frame!(list, app, ui, w, h, 0.016f0) == 4
+    @test !ui_needs_redraw(ui) && app.poses[3].value.scale == 1f0
+    ui.input.mouse_x = w * 0.5f0
+    dock_frame!(list, app, ui, w, h, 0.016f0)
+    ui.input.last_key = 0
+    @test ui_needs_redraw(ui)
+    return length(DOCK_TOOLS)
+end
+
 function matrix_case(scene, atlas, gl, w, h, cols, density, scale, light, out, report)
     ui = UIContext(atlas, InputState(); theme = light ? light_theme() : default_theme())
     list = DrawList(32768)
     wf, hf = Float32(w), Float32(h)
-    cols = if scene == "relay"
+    cols = if scene == "motion"
+        motion_case!(ui, list, wf, hf, density)
+    elseif scene == "relay"
         relay_case!(ui, list, wf, hf, cols, density)
     elseif scene == "surfaces"
         surfaces_case!(ui, list, wf, hf, density)
@@ -334,7 +374,7 @@ function run_visual_matrix(; cpu_only = false, snapshots = false)
                 gl = cpu_only ? nothing : gl_create_backend("UI matrix", w, h, atlas; hidden = true, vsync = false)
                 try
                     for (col, density) in enumerate(MATRIX_DENSITIES), light in (false, true),
-                        scene in ("relay", "meridian", "equipment", "fab", "surfaces")
+                        scene in ("relay", "meridian", "equipment", "fab", "surfaces", "motion")
                         scale = MATRIX_SCALES[mod1(row + col - 1, 4)]
                         @testset "$scene / $w × $h / $density / light=$light / $scale" begin
                             matrix_case(scene, atlas, gl, w, h, cols, density, scale, light,

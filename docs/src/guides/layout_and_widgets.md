@@ -589,6 +589,52 @@ end_overlays!(ui, list)
 
 ---
 
+## Coordinated motion
+
+Run `julia --project=. examples/motion.jl` to try the dock. Sweep the pointer
+between adjacent tools, click to select one and press Space to toggle reduced
+motion. Each tool keeps its original hit area while its icon lifts and grows.
+
+Create one [`MotionTransition`](@ref) per moving item at startup. Store it in
+application state across frames. A [`MotionValue`](@ref) carries the drawing
+offset in logical pixels, centered scale, opacity and tint.
+
+```julia
+# At startup
+pose = MotionTransition(MotionValue(theme.surface))
+curve = CubicBezier(0.24f0, 1.48f0, 0.48f0, 1f0)
+
+# Once per frame after begin_frame!
+hover = hit_test(slot, Vec2(ui.input.mouse_x, ui.input.mouse_y))
+target = hover ? MotionValue(ui.theme.accent; scale = 1.2f0, offset = Vec2(0f0, -8f0)) :
+                 MotionValue(ui.theme.surface)
+pose = ui_transition!(ui, pose, target, motion_settings(ui).dock, curve)
+r = motion_rect(slot, pose.value)
+draw!(list, RoundedRect(r.x, r.y, r.w, r.h, 12f0), Fill(motion_color(pose.value)))
+```
+
+When a target changes, the next leg begins at the current displayed pose.
+[`CubicBezier`](@ref) takes two control points. The first and third arguments
+are time coordinates between zero and one. The vertical coordinates can
+produce overshoot. Opacity and color stay bounded. Scale stays nonnegative.
+For a single number, use [`ScalarTransition`](@ref) with the same timing API.
+
+[`MotionSettings`](@ref) provides durations in seconds for press, hover, menu,
+card, dock and page transitions. Pass `delay = stagger_delay(i, 0.04f0)` to
+[`ui_transition!`](@ref) to start each successive item 40 ms later. Apply a
+delay only to entrances if hover feedback should start immediately.
+
+Set `set_motion!(ui, MotionSettings(; reduced = true))` before building the
+frame to skip delays and snap transitions to their targets. The setting also
+disables hover and press interpolation, smooth scrolling and spinner rotation
+for that context. It leaves input timing and tooltip dwell timers alone.
+
+Interactive frames should use [`ui_transition!`](@ref) so the idle loop
+redraws through delays and overshoot, then stops. For deterministic sampling
+without a UI context, use [`step_transition`](@ref) with an explicit time delta.
+A settled transition has `state.start == state.target`. An overshooting curve
+can reach the target value before it settles.
+
 ## 6. Glass Panels
 
 **Concept:** Render frosted-glass containers with [`begin_glass_panel!`](@ref) / [`end_container!`](@ref), leaf backgrounds inside [`begin_zstack!`](@ref) with [`ui_glass_panel!`](@ref), or low-level rectangles with [`draw_glass!`](@ref). Derive theme-matched defaults via [`glass_style`](@ref) or customize [`GlassStyle`](@ref) directly (`0 B/frame`). See the [Glassmorphism](@ref guide_glassmorphism) guide for the full backend support matrix and low-level primitives.
