@@ -1373,3 +1373,54 @@ end
         assert_zero_dynamic_dispatch(ui_transition!, (UIContext, ScalarTransition, Float32, Float32, EasingCurve))
     end
 end
+
+@testset "Coordinated motion and reduced motion" begin
+    @test all(isbitstype, (CubicBezier, MotionValue, MotionTransition, MotionSettings))
+    @test_throws ArgumentError CubicBezier(-0.1f0, 0f0, 1f0, 1f0)
+    @test_throws ArgumentError CubicBezier(0f0, NaN32, 1f0, 1f0)
+    @test_throws ArgumentError MotionValue(rgba(0,0,0); scale = Inf32)
+    linear = CubicBezier(0.1f0, 0.1f0, 0.6f0, 0.6f0)
+    @test step_transition(ScalarTransition(0f0), 1f0, 0.3f0, 1f0, linear).value ≈ 0.3f0
+    a = MotionValue(rgba(0,0,0,128); opacity = 0f0)
+    b = MotionValue(rgba(100,200,50,128); scale = 2f0, offset = Vec2(8f0,-4f0))
+    start = MotionTransition(a)
+    @test stagger_delay(1) == stagger_delay(0) == 0f0
+    @test stagger_delay(4, 0.125f0) == 0.375f0
+    wait = step_transition(start, b, 0.125f0, 1f0; delay = 0.25f0)
+    @test wait.value == a && wait.elapsed == -0.125f0
+    mid = step_transition(wait, b, 0.625f0, 1f0, EASE_LINEAR; delay = 0.25f0)
+    @test mid.value.opacity == 0.5f0 && mid.value.scale == 1.5f0
+    @test motion_rect(Rect(0f0,0f0,20f0,20f0), mid.value) == Rect(-1f0,-7f0,30f0,30f0)
+    @test motion_color(mid.value) == rgba(50,100,25,64)
+    back = step_transition(mid, a, 0f0, 1f0)
+    @test back.start == back.value == mid.value
+    @test step_transition(back, a, 1f0, 1f0) == start
+    @test step_transition(wait, a, 0f0, 1f0) == start
+    curve = CubicBezier(0.25f0, 1f0, 0.75f0, 4f0/3f0)
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    ui.dt = 0.5f0
+    cross = ui_transition!(ui, ScalarTransition(0f0), 1f0, 1f0, curve)
+    @test cross.value == 1f0 && ui_needs_redraw(ui)
+    ui.animating = false
+    ui.dt = 0.25f0
+    over = ui_transition!(ui, cross, 1f0, 1f0, curve)
+    @test over.value > 1f0 && ui_needs_redraw(ui)
+    ui.animating = false
+    @test ui_transition!(ui, over, 1f0, 1f0, curve) == ScalarTransition(1f0)
+    @test !ui_needs_redraw(ui)
+    pose = step_transition(start, b, 0.75f0, 1f0, curve)
+    @test pose.value.scale > 2f0 && pose.value.color == b.color && pose.value.opacity == 1f0
+    set_motion!(ui, MotionSettings(; reduced = true))
+    @test ui_transition!(ui, mid, a, 1f0, curve; delay = 2f0) == start
+    @test ui_transition!(ui, over, 0f0, 1f0) == ScalarTransition(0f0)
+    @test Strata.state_step_anim!(ui.store, widget_id("instant"), true, true, 0f0, ui.frame_index) == (1f0,1f0,false)
+    begin_frame!(ui, Rect(0f0,0f0,100f0,60f0), 0.016f0)
+    ui_spinner!(ui)
+    end_frame!(ui, DrawList(64))
+    @test !ui_needs_redraw(ui)
+    @test !motion_settings(UIContext(empty_sdf_atlas(), InputState())).reduced
+    if @isdefined(assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(step_transition, (MotionTransition, MotionValue, Float32, Float32, CubicBezier))
+        assert_zero_dynamic_dispatch(ui_transition!, (UIContext, MotionTransition, MotionValue, Float32, CubicBezier))
+    end
+end

@@ -2364,14 +2364,15 @@ end
 """
     ui_spinner!(ui::UIContext; size = 20.0f0, color = ui.theme.accent)
 
-Emit a rotating 12-segment loading spinner (`NODE_SPINNER`) and mark `ui.animating = true` (`0 B/frame`).
+Emit a rotating 12-segment loading spinner (`NODE_SPINNER`) and request redraw unless motion is reduced (`0 B/frame`).
 """
 function ui_spinner!(ui::UIContext; size::Float32 = 20.0f0, color::ColorRGBA = ui.theme.accent)::Nothing
-    ui.animating = true
+    reduced = motion_settings(ui).reduced
+    reduced || (ui.animating = true)
     sz = max(size, 12.0f0)
     push_node!(ui.layout, _make_node(
         NODE_SPINNER; min_w = sz + 4.0f0, min_h = sz + 4.0f0, fixed_w = sz + 4.0f0, fixed_h = sz + 4.0f0,
-        font_size = sz, value = _spinner_time_f32(ui.time_s), color_bg = color
+        font_size = sz, value = reduced ? 0f0 : _spinner_time_f32(ui.time_s), color_bg = color
     ))
     return nothing
 end
