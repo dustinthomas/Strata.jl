@@ -13,7 +13,7 @@ CurrentModule = Strata
 
 Explore a synthetic seabed in [Pelagic](@ref demo_pelagic) or test cooling controls in [Flux](@ref demo_flux). Try [Orbital Studio](@ref demo_orbital_studio) to explore animated controls, glass panels and vector paths. All three demos run in your browser with WebGL 2.
 
-[Try Meridian in your browser](@ref demo_meridian) to compare solar production with a forecast. The [gallery walkthrough](gallery/meridian.md) shows how the dashboard adapts its layout and themes.
+[Try Meridian in your browser](@ref demo_meridian) to compare solar production with a forecast. The [gallery walkthrough](gallery/meridian.md) shows how the dashboard adapts its layout and themes. Open the [desktop inspection form](@ref meridian_inspection) to record an observation and try inline validation.
 
 ## Architecture at a Glance
 

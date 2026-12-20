@@ -238,3 +238,43 @@ end
     render!(list, app, ui, 480f0, metrics)
     @test app.site == 3 && app.day == 2 && app.dark && !app.forecast
 end
+
+module InspectionExample
+include(joinpath(@__DIR__, "..", "examples", "meridian_inspection.jl"))
+end
+
+@testset "Meridian solar site inspection" begin
+    app = InspectionExample.Inspection()
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(4096)
+    metrics = AppMetrics()
+    frame!(list, app, ui, metrics) = InspectionExample.draw_inspection!(list, app, ui, 680f0, 680f0, metrics)
+    function submit_inspection!()
+        r = widget_rect(ui, widget_id("submit"))
+        ui.input.mouse_x = r.x + r.w / 2
+        ui.input.mouse_y = r.y + r.h / 2
+        ui.input.mouse_clicked = true
+        frame!(list, app, ui, metrics)
+        reset_frame_input!(ui.input)
+        frame!(list, app, ui, metrics)
+    end
+    frame!(list, app, ui, metrics)
+    @test app.sites[app.site] == "Mesa East"
+    @test !app.checked
+    submit_inspection!()
+    @test app.checked && is_focused(ui, widget_id("name"))
+    @test (@allocated frame!(list, app, ui, metrics)) == 0
+    ui.input.text_buf[1] = UInt8('A')
+    ui.input.text_len = Int32(1)
+    frame!(list, app, ui, metrics)
+    reset_frame_input!(ui.input)
+    @test app.name.len == 1
+    submit_inspection!()
+    @test is_focused(ui, widget_id("notes"))
+    notes = widget_rect(ui, widget_id("notes"))
+    @test 0f0 < notes.y < notes.y + notes.h <= 680f0
+    code_buffer_set!(app.notes, "Below forecast at noon.")
+    submit_inspection!()
+    @test ui.layout.first_invalid == 0
+    @test (@allocated frame!(list, app, ui, metrics)) == 0
+end

@@ -170,6 +170,10 @@ function generate_gallery_pages!(;
         println(p_io, "[&larr; Back to Showcase Gallery](index.md)")
         println(p_io)
         println(p_io, desc)
+        if haskey(entry, "companion")
+            println(p_io)
+            println(p_io, entry["companion"])
+        end
         if haskey(entry, "live")
             live = _html_escape(_asset_rel(String(entry["live"]), page_asset_prefix))
             println(p_io)
