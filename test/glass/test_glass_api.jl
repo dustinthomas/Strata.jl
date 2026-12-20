@@ -428,3 +428,52 @@ end
         assert_zero_dynamic_dispatch(_GA._emit_glass_panel!, (DrawList, LayoutBuffer, LayoutNode, Theme))
     end
 end
+
+function _surface_frame!(ui, list)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, 320f0, 640f0), 0.016f0)
+    begin_vstack!(ui)
+    for role in instances(SurfaceRole)
+        ui_glass_panel!(ui, surface_style(ui, role); height = 48f0)
+    end
+    end_container!(ui)
+    end_frame!(ui, list)
+end
+
+@testset "Semantic surface hierarchy" begin
+    @test isbitstype(SurfaceRole)
+    for th in (dark_theme(), light_theme())
+        ui = UIContext(empty_sdf_atlas(), InputState(); theme = th)
+        list = DrawList(512)
+        for role in instances(SurfaceRole)
+            style = surface_style(ui, role)
+            @test style == surface_style(th, role; tokens = ui.tokens)
+            @test (style.blur_radius > 0f0) == (role == SURFACE_FLOATING_NAV)
+            @test style.glow_blur == 0f0
+        end
+        @test surface_style(ui, SURFACE_BACKGROUND).border_width == 0f0
+        @test surface_style(ui, SURFACE_INSET).tint == th.bg
+        @test surface_style(ui, SURFACE_TOOLBAR).tint == th.surface_alt
+        @test surface_style(ui, SURFACE_SELECTED).border_hi == th.accent
+        @test surface_style(ui, SURFACE_SELECTED).tint != surface_style(ui, SURFACE_CARD).tint
+        @test 0f0 == surface_style(ui, SURFACE_CARD).shadow_blur <
+              surface_style(ui, SURFACE_INTERACTIVE).shadow_blur <
+              surface_style(ui, SURFACE_POPUP).shadow_blur <
+              surface_style(ui, SURFACE_MODAL).shadow_blur
+        tk = with_tokens(ui.tokens; surface_overlay = th.success)
+        @test surface_style(th, SURFACE_MODAL; tokens = tk).tint == th.success
+        st = surface_style(ui, SURFACE_MODAL; tint = th.bg, border = th.warning,
+                           border_width = 2f0, elevation = ELEV_NONE, radius = 4f0,
+                           blur_radius = 6f0, glow_color = th.accent, glow_blur = 5f0,
+                           fallback_alpha = 0xab)
+        @test st.tint == th.bg && st.border_hi == st.border_lo == th.warning
+        @test (st.border_width, st.shadow_blur, st.radius) == (2f0, 0f0, 4f0)
+        @test (st.blur_radius, st.glow_color, st.glow_blur, st.fallback_alpha) == (6f0, th.accent, 5f0, 0xab)
+        _surface_frame!(ui, list)
+        @test (@allocated _surface_frame!(ui, list)) == 0
+    end
+    if isdefined(Main, :assert_zero_dynamic_dispatch)
+        assert_zero_dynamic_dispatch(surface_style, (UIContext, SurfaceRole))
+        assert_zero_dynamic_dispatch(surface_style, (Theme, SurfaceRole))
+    end
+end

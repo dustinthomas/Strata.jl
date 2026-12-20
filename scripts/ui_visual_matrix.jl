@@ -224,12 +224,58 @@ function fab_case!(ui, list, w, h, density, light)
     return length(app.lots.columns)
 end
 
+const MATRIX_SURFACES = (
+    (SURFACE_BACKGROUND, "Background"), (SURFACE_CARD, "Content card"),
+    (SURFACE_INSET, "Inset"), (SURFACE_TOOLBAR, "Toolbar"),
+    (SURFACE_INTERACTIVE, "Interactive card"), (SURFACE_SELECTED, "Selected card"),
+    (SURFACE_POPUP, "Popup"), (SURFACE_MODAL, "Modal"),
+    (SURFACE_FLOATING_NAV, "Floating navigation"),
+)
+
+function surfaces_frame!(ui, list, w, h, density, cols)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+    set_density!(ui, density)
+    begin_vstack!(ui; padding = Edges(20f0), gap = 16f0)
+    for first in 1:cols:length(MATRIX_SURFACES)
+        begin_hstack!(ui; gap = 16f0, height = cols == 1 ? 66f0 : 160f0)
+        for i in first:first+cols-1
+            role, label = MATRIX_SURFACES[i]
+            begin_glass_panel!(ui, surface_style(ui, role); weight = 1f0, id = widget_id(i))
+            ui_label!(ui, label; bold = true)
+            end_container!(ui)
+        end
+        end_container!(ui)
+    end
+    end_container!(ui)
+    end_frame!(ui, list)
+end
+
+function surfaces_case!(ui, list, w, h, density)
+    cols = w < 800f0 ? 1 : 3
+    surfaces_frame!(ui, list, w, h, density, cols)
+    @test (@allocated surfaces_frame!(ui, list, w, h, density, cols)) == 0
+    for i in eachindex(MATRIX_SURFACES)
+        r = widget_rect(ui, widget_id(i))
+        @test 0 <= r.x < r.x + r.w <= w
+        @test 0 <= r.y < r.y + r.h <= h
+        @test r.w >= 240 && r.h >= 60
+        if i > cols
+            prev = widget_rect(ui, widget_id(i - cols))
+            @test prev.y + prev.h < r.y
+        end
+    end
+    return cols
+end
+
 function matrix_case(scene, atlas, gl, w, h, cols, density, scale, light, out, report)
     ui = UIContext(atlas, InputState(); theme = light ? light_theme() : default_theme())
     list = DrawList(32768)
     wf, hf = Float32(w), Float32(h)
     cols = if scene == "relay"
         relay_case!(ui, list, wf, hf, cols, density)
+    elseif scene == "surfaces"
+        surfaces_case!(ui, list, wf, hf, density)
     elseif scene == "fab"
         fab_case!(ui, list, wf, hf, density, light)
     elseif scene == "meridian"
@@ -269,7 +315,7 @@ function run_visual_matrix(; cpu_only = false, snapshots = false)
                 gl = cpu_only ? nothing : gl_create_backend("UI matrix", w, h, atlas; hidden = true, vsync = false)
                 try
                     for (col, density) in enumerate(MATRIX_DENSITIES), light in (false, true),
-                        scene in ("relay", "meridian", "equipment", "fab")
+                        scene in ("relay", "meridian", "equipment", "fab", "surfaces")
                         scale = MATRIX_SCALES[mod1(row + col - 1, 4)]
                         @testset "$scene / $w × $h / $density / light=$light / $scale" begin
                             matrix_case(scene, atlas, gl, w, h, cols, density, scale, light,
