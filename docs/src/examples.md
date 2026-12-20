@@ -4,9 +4,13 @@ CurrentModule = Strata
 
 # Examples Gallery
 
-Strata includes **11 complete reference applications** under `examples/`, each compiling cleanly under `juliac --experimental --trim=safe` and running at `0 B/frame` steady-state allocations, plus the `0 B/frame` **Periodic Table Element Viewer** (`./run.sh element-viewer`).
+The [Showcase Gallery](@ref showcase_gallery) pairs recordings with the Julia functions that draw each scene. All 14 recordings and their posters render at 1.5× the logical window size.
 
-> **Video + Synced Code:** Explore interactive recordings paired with their exact source functions in the **[Showcase Gallery](@ref showcase_gallery)**, starting with the featured **Periodic Table Element Viewer**.
+## Try different display sizes
+
+Run `./run.sh gallery --width=1000 --height=680`, then expand the window. Widget Gallery, Platform Showcase, Studio Inspector, Process HMI, Particle Life, Starship Console, RGA, Vacuum Monitor, Vacuum Tools and the shared-memory workbench use compact controls below 1120 logical pixels wide or 720 high. At 1800 × 1080 or larger they use comfortable spacing. In between they use standard spacing. To enlarge text independently, try `./run.sh gallery --ui-scale=1.25`.
+
+[Meridian](@ref demo_meridian) stacks its chart and site list in narrow windows. [Flux](@ref demo_flux), [Pelagic](@ref demo_pelagic), [Orbital Studio](@ref demo_orbital_studio) and [Element Viewer](@ref demo_element_viewer) keep their instrument layouts together. Open a demo in its own tab for more room. On a high-density screen the browser uses extra pixels to draw the same controls.
 
 ---
 

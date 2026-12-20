@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata Vacuum & Thermal P&ID Process Controller Workstation HMI (M5 + M6).
 # Demonstrates Milestone 5 & 6 capabilities end-to-end at 0 B/frame & juliac --trim=safe:
 #   - Plot v3: StripBuffer (full run history, 0 clipping), Min-Max Decimation, Dual-Y,
@@ -588,7 +590,7 @@ function build_hmi_frame!(list::DrawList, app::ProcessHMIAppState, ui::UIContext
                           metrics::AppMetrics)::Nothing
     reset!(list)
     step_toasts!(app.toasts, ui.dt > 0.0f0 ? ui.dt : 0.016f0)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
 
     snap, _, changed = acquire_latest!(app.bridge)

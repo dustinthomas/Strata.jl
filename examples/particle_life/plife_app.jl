@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata ParticleLife 2D Interactive Simulation (Flagship Showcase)
 # Uniform spatial grid cell-lists, 6-species attraction/repulsion matrix,
 # preallocated fading trail ring buffer, cosmic glow rendering, and 0 B/frame.
@@ -694,7 +696,7 @@ end
 function build_plife_frame!(list::DrawList, app::PLifeAppState, ui::UIContext, w::Float32, h::Float32,
                             metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
 
     snap, _, changed = acquire_latest!(app.bridge)

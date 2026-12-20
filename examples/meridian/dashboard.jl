@@ -118,9 +118,9 @@ function meridian_period!(ui, app, w)
     end_container!(ui)
 end
 
-function meridian_metrics!(ui, app, gap)
+function meridian_metrics!(ui, app, gap, side)
     data = app.data[app.site, app.day]
-    begin_responsive_grid!(ui; min_column_width = 196f0, max_columns = 4, gap)
+    begin_responsive_grid!(ui; min_column_width = 196f0, max_columns = side ? 4 : 2, gap)
     for k in 1:4
         begin_card!(ui; id = widget_id(k, widget_id("metric")), padding = Edges(16f0), gap = 9f0, elevation = ELEV_NONE)
         begin_hstack!(ui; gap = 8f0, align = ALIGN_CENTER)
@@ -147,7 +147,7 @@ function meridian_sites!(ui, app, side, panel_h)
         begin_hstack!(ui; align = ALIGN_CENTER, gap = 6f0)
         if ui_button!(ui, widget_id(s, widget_id("site")), SITES[s]; min_w = 0f0, weight = 1f0,
                       text_align = TEXT_START, font_size = 16f0,
-                      variant = app.site == s ? VARIANT_SUBTLE : VARIANT_GHOST)
+                      variant = VARIANT_GHOST, selected = app.site == s)
             app.site = s
             Strata.ui_request_frame!(ui)
         end
@@ -262,7 +262,7 @@ function build_meridian!(list::DrawList, app::Meridian, ui::UIContext,
     ui_separator!(ui)
     begin_scroll!(ui, widget_id("body"); padding = Edges(6f0), gap)
     meridian_period!(ui, app, w)
-    meridian_metrics!(ui, app, gap)
+    meridian_metrics!(ui, app, gap, side)
     side && begin_hstack!(ui; gap)
     meridian_graph!(ui, app, side, panel_h)
     meridian_sites!(ui, app, side, panel_h)

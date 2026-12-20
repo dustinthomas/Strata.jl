@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata Studio / Inspector — Phase B Flagship Desktop Showcase (M7-S5 + M8-S5)
 # Demonstrates Milestones 7 & 8 together at 0 B/frame & juliac --trim=safe:
 #   - Binary Split-Tree `DockSpace` (tabs, drag-to-dock, divider resize, close/reopen, Pop-Out/Re-Dock)
@@ -728,7 +730,7 @@ function build_studio_frame!(list::DrawList, app::StudioInspectorAppState, ui::U
     reset!(list)
     step_toasts!(app.toasts, ui.dt > 0.0f0 ? ui.dt : 0.016f0)
     base_th = _studio_with_radius(_studio_preset_theme(app.combo_sel, app.light_mode), app.radius_px)
-    set_theme!(ui, base_th)
+    demo_theme!(ui, base_th, w, h)
     th = ui.theme
 
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
@@ -799,7 +801,7 @@ function build_studio_detached_pane_frame!(list::DrawList, app::StudioInspectorA
                                            w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     base_th = _studio_with_radius(_studio_preset_theme(app.combo_sel, app.light_mode), app.radius_px)
-    set_theme!(ui, base_th)
+    demo_theme!(ui, base_th, w, h)
     th = ui.theme
     pi = dock_find_pane(app.dock, pane_id)
     title = pi > Int32(0) ? (@inbounds app.dock.pane_titles[pi]) : "Detached Pane"

@@ -4,8 +4,8 @@
 using TOML
 
 const GALLERY_ID_RE = r"^[a-z0-9][a-z0-9_-]*$"
-const GALLERY_MIN_WIDTH = 1280
-const GALLERY_MIN_HEIGHT = 720
+const GALLERY_MIN_WIDTH = 1920
+const GALLERY_MIN_HEIGHT = 1080
 
 function _valid_square_sar(sar::AbstractString)::Bool
     s = strip(String(sar))

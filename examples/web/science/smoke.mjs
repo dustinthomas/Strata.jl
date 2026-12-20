@@ -24,6 +24,15 @@ async function check(name) {
     assert.equal(commands.texCount, 1);
     return ex.version(app);
   }
+  for (const [w,h,dpr] of [[660,410,1],[1056,656,1.25],[1320,820,1.5],[1980,1230,2]]) {
+    const dw = Math.round(w*dpr), dh = Math.round(h*dpr);
+    assert.equal(ex.web_resize(app,w,h,dpr), (dw << 16) | dh);
+    const n = ex.frame(app,0,-1,-1,0,0);
+    const f = validateSgcb(new Uint8Array(ex.memory.buffer,0,n));
+    assert.deepEqual([f.viewportW,f.viewportH,f.drawableW,f.drawableH], [1320,820,dw,dh]);
+  }
+  assert.equal(ex.web_resize(app,0,820,1),0);
+  assert.equal(ex.web_resize(app,1320,820,NaN),0);
   const initial = frame();
   if (name === 'pelagic') {
     assert.equal(ex.texture(app), 600 * 288);

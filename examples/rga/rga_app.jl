@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata RGA Spectrum Analyzer & Leak-Check Workspace
 # Upgraded for Milestone 2 (M2-S5):
 #   - Core ui_plot! (Log10/Linear Y, wheel/box zoom, right-drag / Shift+drag pan, double-click reset, hover)
@@ -541,7 +543,7 @@ end
 function build_rga_frame!(list::DrawList, app::RGAAppState, ui::UIContext, w::Float32, h::Float32,
                           metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
     _handle_rga_drop!(app, ui.input)
     if !app.dir_focused && !app.show_help_modal && ui.input.last_key == KEY_R

@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Pure-Julia Vacuum Units & Gauge Range Utility (M3-S5)
 # Zero external dependencies, 0 B/frame steady-state rendering, --trim=safe.
 
@@ -295,7 +297,7 @@ end
 function build_vtools_frame!(list::DrawList, app::VToolsAppState, ui::UIContext, w::Float32, h::Float32,
                              metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
 
     in_id = widget_id("vtools_in")

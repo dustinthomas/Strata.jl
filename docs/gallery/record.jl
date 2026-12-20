@@ -457,7 +457,7 @@ function record_pelagic!(atlas::SDFFontAtlas)::Nothing
             _GalPelagic.advance!(app, ui.input, dt, 1320f0, 820f0)
             _GalPelagic.render!(list, app, ui, 1320f0, 820f0, metrics)
         end,
-        tl; atlas = atlas, scale = 1f0, poster_frame = 56, crf = 20,
+        tl; atlas = atlas, scale = GAL_HIDPI_SCALE, poster_frame = 56, crf = 20,
     )
     return nothing
 end
@@ -478,7 +478,7 @@ function record_flux!(atlas::SDFFontAtlas)::Nothing
             _GalFlux.advance!(app, ui.input, dt, 1320f0, 820f0)
             _GalFlux.render!(list, app, ui, 1320f0, 820f0, metrics)
         end,
-        tl; atlas = atlas, scale = 1f0, poster_frame = 95, crf = 21,
+        tl; atlas = atlas, scale = GAL_HIDPI_SCALE, poster_frame = 95, crf = 21,
     )
     return nothing
 end
@@ -497,7 +497,7 @@ function record_orbital_studio!(atlas::SDFFontAtlas)::Nothing
             _GalOrbitalStudio.step_studio!(app, ui.input, dt, 1680f0, 1020f0)
             _GalOrbitalStudio.build_studio_frame!(list, app, ui, 1680f0, 1020f0, metrics)
         end,
-        tl; atlas = atlas, scale = 1f0, poster_frame = 30, crf = 21,
+        tl; atlas = atlas, scale = GAL_HIDPI_SCALE, poster_frame = 30, crf = 21,
     )
     return nothing
 end
@@ -520,7 +520,7 @@ function record_fab!()::Nothing
         joinpath(GALLERY_ASSET_DIR, "fab.mp4"),
         1440, 900, GAL_FPS, 224,
         (list, ui, fi, dt) -> _GalFab.build_fab!(list, app, ui, 1440f0, 900f0, metrics),
-        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = 1f0, poster_frame = 32,
+        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = GAL_HIDPI_SCALE, poster_frame = 32,
     )
     @assert app.equipment.rows[1].expanded
     @assert app.equipment.state.selected_row == 3 && app.lots.state.selected_row == 2
@@ -541,7 +541,7 @@ function record_meridian!()::Nothing
         joinpath(GALLERY_ASSET_DIR, "meridian.mp4"),
         1440, 900, GAL_FPS, 228,
         (list, ui, fi, dt) -> _GalMeridian.build_meridian!(list, app, ui, 1440f0, 900f0, metrics),
-        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = 1f0, poster_frame = 32,
+        tl; atlas = Strata._load_app_atlas(AppConfig()), scale = GAL_HIDPI_SCALE, poster_frame = 32,
     )
     @assert app.site == 3 && app.day == 4 && app.dark
     return nothing

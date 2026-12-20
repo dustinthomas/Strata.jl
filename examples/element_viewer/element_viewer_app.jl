@@ -201,7 +201,7 @@ const EV_PANEL       = rgba(16, 26, 40)
 const EV_EDGE        = rgba(43, 60, 82)
 const EV_INK         = rgba(238, 244, 250)
 const EV_MUTED       = rgba(158, 178, 198)
-const EV_QUIET       = rgba(112, 134, 158)
+const EV_QUIET       = rgba(135, 156, 180)
 const EV_HEAT        = rgba(255, 173, 107)
 
 const EV_PHASE_COLORS = (
@@ -843,7 +843,7 @@ function build_element_viewer_frame!(list::DrawList, st::ElementViewerState, ui:
     _ev_line!(c, 22.0f0, 18.0f0, 38.0f0, 13.0f0, EV_HEAT, 2.0f0)
     _ev_line!(c, 22.0f0, 23.0f0, 35.0f0, 19.0f0, EV_HEAT, 2.0f0)
     _ev_line!(c, 22.0f0, 28.0f0, 32.0f0, 25.0f0, EV_HEAT, 2.0f0)
-    _ev_text!(c, 46.0f0, 13.0f0, "STRATA  /  ELEMENT VIEWER", 10.5f0, EV_HEAT; mono = true)
+    _ev_text!(c, 46.0f0, 13.0f0, "STRATA  /  ELEMENT VIEWER", 12f0, EV_HEAT; mono = true)
     _ev_text!(c, 20.0f0, 27.0f0, "Periodic Table", 30.0f0, EV_INK; bold = true)
     _ev_text!(c, 260.0f0, 42.0f0, "Heat all 118 elements and watch their particles change motion.", 12.0f0, EV_MUTED)
     _ev_button!(c, EV_PAUSE_BTN, st.paused ? "Resume Motion" : "Pause Motion"; active = st.paused)
@@ -851,7 +851,7 @@ function build_element_viewer_frame!(list::DrawList, st::ElementViewerState, ui:
     _ev_render_controls!(c, st)
     _ev_render_table!(c, st)
     _ev_render_detail!(c, st)
-    _ev_text!(c, 22.0f0, 876.0f0, "Phase estimates at 1 atm (Saha ionization >= 10% shown as Plasma). Particle motion is illustrative.", 10.5f0, EV_MUTED)
+    _ev_text!(c, 22.0f0, 876.0f0, "Phase estimates at 1 atm (Saha ionization >= 10% shown as Plasma). Particle motion is illustrative.", 12f0, EV_MUTED)
     return nothing
 end
 

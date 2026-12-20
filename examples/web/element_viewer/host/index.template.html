@@ -1,9 +1,9 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Strata — Periodic Table Element Viewer (Julia -> WasmGC)</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strata — Periodic Table Element Viewer (Julia -> WasmGC)</title>
 <style>
 html,body{margin:0;background:#0b111b;height:100%;overflow:hidden;font:12px monospace;color:#7f8fb0}
-/* Keep the table at its design size on large screens. DPR controls the bitmap. */
-canvas{position:fixed;inset:0;margin:auto;display:block;width:min(100vw,1440px);height:min(100vh,900px);object-fit:contain;outline:none;background:#0b111b}
+/* Fit the full table before allocating the CPU and GL bitmaps. */
+canvas{position:fixed;inset:0;margin:auto;display:block;width:min(100vw,160dvh,1920px);height:auto;aspect-ratio:8/5;object-fit:contain;outline:none;background:#0b111b}
 #g{z-index:2;pointer-events:none;visibility:hidden}
 #ime{position:fixed;left:0;top:0;width:2px;height:16px;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;color:transparent;background:transparent;caret-color:transparent;z-index:4;pointer-events:none;font:16px sans-serif;white-space:nowrap}
 #hud{position:fixed;left:6px;bottom:4px;opacity:.75;pointer-events:none}
