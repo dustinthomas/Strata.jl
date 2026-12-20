@@ -219,3 +219,79 @@ function draw!(list::DrawList, r::RoundedRect, paint::PanelPaint; fill_body::Boo
     end
     return nothing
 end
+
+@enum SurfaceRole::UInt8 begin
+    SURFACE_BACKGROUND
+    SURFACE_CARD
+    SURFACE_INSET
+    SURFACE_TOOLBAR
+    SURFACE_INTERACTIVE
+    SURFACE_POPUP
+    SURFACE_MODAL
+    SURFACE_FLOATING_NAV
+    SURFACE_SELECTED
+end
+
+"""
+    SurfaceRole
+
+Visual roles for [`surface_style`](@ref). Roles describe paint only. Use the
+corresponding widgets and overlay APIs for interaction, focus and dismissal.
+"""
+SurfaceRole, SURFACE_BACKGROUND, SURFACE_CARD, SURFACE_INSET, SURFACE_TOOLBAR,
+SURFACE_INTERACTIVE, SURFACE_POPUP, SURFACE_MODAL, SURFACE_FLOATING_NAV, SURFACE_SELECTED
+
+@inline function _surface_defaults(th::Theme, tk::ThemeTokens, role::SurfaceRole)
+    if role == SURFACE_BACKGROUND
+        return (th.bg, 0f0, ELEV_NONE, 0f0)
+    elseif role == SURFACE_INSET
+        return (th.bg, th.radius_sm, ELEV_NONE, 0f0)
+    elseif role == SURFACE_TOOLBAR
+        return (th.surface_alt, th.radius_sm, ELEV_NONE, 0f0)
+    elseif role == SURFACE_INTERACTIVE
+        return (tk.surface_elevated, th.radius_md, ELEV_SM, 0f0)
+    elseif role == SURFACE_POPUP
+        return (tk.surface_overlay, th.radius_md, ELEV_MD, 0f0)
+    elseif role == SURFACE_MODAL
+        return (tk.surface_overlay, tk.radius_lg, ELEV_LG, 0f0)
+    elseif role == SURFACE_FLOATING_NAV
+        return (with_alpha(tk.surface_overlay, 0xd0), tk.radius_lg, ELEV_MD, 16f0)
+    elseif role == SURFACE_SELECTED
+        return (_panel_body(th, tk, true).start, th.radius_md, ELEV_NONE, 0f0)
+    end
+    return (th.surface, th.radius_md, ELEV_NONE, 0f0)
+end
+
+@inline function _surface_style(th::Theme, tk::ThemeTokens, role::SurfaceRole, defaults;
+        tint::ColorRGBA = defaults[1], radius::Float32 = defaults[2],
+        elevation::ElevationLevel = defaults[3], blur_radius::Float32 = defaults[4],
+        border::ColorRGBA = role == SURFACE_SELECTED ? th.accent : th.border,
+        border_width::Float32 = role == SURFACE_BACKGROUND ? 0f0 : th.border_width,
+        glow_color::ColorRGBA = tk.glow_color, glow_blur::Float32 = 0f0,
+        fallback_alpha::UInt8 = 0xe8)::GlassStyle
+    shadow, blur, offset = elevation_shadow(tk, elevation)
+    return GlassStyle(; tint, radius, blur_radius, border_width, border_hi = border,
+                      border_lo = border, shadow_color = shadow, shadow_blur = blur,
+                      shadow_dy = offset, glow_color, glow_blur, fallback_alpha)
+end
+
+"""
+    surface_style(ui::UIContext, role::SurfaceRole; ...) -> GlassStyle
+    surface_style(theme::Theme, role::SurfaceRole; tokens=theme_tokens(theme), ...) -> GlassStyle
+
+Resolve a surface for [`begin_glass_panel!`](@ref), [`ui_glass_panel!`](@ref)
+or [`draw_glass!`](@ref). The context overload uses its current theme and tokens.
+Override `tint`, `radius`, `border`, `border_width`, `elevation`, `blur_radius`,
+`glow_color`, `glow_blur` or `fallback_alpha` independently. Use Float32 lengths.
+
+Only floating navigation requests backdrop blur by default. CPU renderers use
+the fallback opacity for blurred surfaces. Glow is off until given a positive
+blur length. A selected card uses an accent outline independently of focus.
+"""
+@inline function surface_style(th::Theme, role::SurfaceRole;
+                               tokens::ThemeTokens = theme_tokens(th), kwargs...)::GlassStyle
+    return _surface_style(th, tokens, role, _surface_defaults(th, tokens, role); kwargs...)
+end
+
+@inline surface_style(ui::UIContext, role::SurfaceRole; kwargs...) =
+    surface_style(ui.theme, role; tokens = ui.tokens, kwargs...)

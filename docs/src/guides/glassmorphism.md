@@ -6,6 +6,42 @@ CurrentModule = Strata
 
 Strata provides real-time frosted-glass surfaces on **OpenGL 3.3 Core** (Dual Kawase backdrop blur, analytic Gaussian-CDF SDF drop shadow and outer glow, two-stop linear gradient fills, diagonal specular hairline strokes, and rounded-rectangle SDF clipping) with deterministic **CPU / Tiled CPU** fallback, `0 B/frame` steady-state allocations, `isbits` types, and `juliac --experimental --trim=safe` safety ([ADR-0015](https://github.com/dustinthomas/Strata.jl/blob/master/docs/adr/0015-glassmorphism-primitives.md)).
 
+## Choose a surface by role
+
+Use [`surface_style`](@ref) to share a visual hierarchy between layout panels
+and custom DrawList components. Pass the UI context to respect local tokens,
+or pass a theme when drawing outside the layout engine.
+
+```julia
+begin_glass_panel!(ui, surface_style(ui, SURFACE_CARD))
+    ui_label!(ui, "Active lots")
+    begin_glass_panel!(ui, surface_style(ui, SURFACE_SELECTED))
+        ui_label!(ui, "Lot 042")
+    end_container!(ui)
+end_container!(ui)
+
+nav = surface_style(ui, SURFACE_FLOATING_NAV; radius = 18f0, fallback_alpha = 0xf0)
+draw_glass!(list, nav_rect, nav)
+```
+
+| Role | Default appearance |
+| --- | --- |
+| `SURFACE_BACKGROUND` | Page tint, square corners and no border |
+| `SURFACE_CARD` | Standard content with a border and no shadow |
+| `SURFACE_INSET` | Page tint inside a small rounded border |
+| `SURFACE_TOOLBAR` | Alternate surface with small corners |
+| `SURFACE_INTERACTIVE` | Small shadow for an actionable card |
+| `SURFACE_SELECTED` | Accent tint and outline, independent of keyboard focus |
+| `SURFACE_POPUP` | Overlay tint with a medium shadow |
+| `SURFACE_MODAL` | Large corners and the strongest shadow |
+| `SURFACE_FLOATING_NAV` | Translucent overlay with medium shadow and backdrop blur |
+
+Roles control paint only. Keep input handling on the widget and use the
+overlay APIs for focus and dismissal. Set `glow_blur = ui.tokens.glow_blur`
+to opt into the theme glow. Use `blur_radius = 0f0` to disable backdrop blur.
+For blurred panels, check readability on both OpenGL and CPU. CPU and tiled
+CPU use a tint with `fallback_alpha` in place of the blurred backdrop.
+
 ## Selected controls and opaque views
 
 Use [`PanelPaint`](@ref) for a custom control surface when you want layered
