@@ -64,6 +64,18 @@ width = 1440
 height = 900
 
 [[scenes]]
+id = "fab"
+title = "Fab operations • Equipment Status and Active Lots"
+description = "Inspect equipment by bay and compare wafer counts, status and progress across active lots. Collapse a group or open an action menu without changing the selection."
+companion = "[Build a rich virtualized table](@ref rich_tables) or run `./run.sh fab` to try this desktop example."
+source = "examples/fab/tables.jl"
+functions = ["fab_columns", "fab_rows", "FabApp", "fab_panel!", "fab_menu!", "build_fab!"]
+video = "docs/src/assets/gallery/fab.mp4"
+poster = "docs/src/assets/gallery/fab.webp"
+width = 1440
+height = 900
+
+[[scenes]]
 id = "interactive-widgets"
 title = "Interactive Widgets & Controls"
 description = "Immediate-mode buttons, dwell tooltips, checkboxes, toggles, radio groups, sliders, rotary knobs, and floating popovers running at 0 B/frame."

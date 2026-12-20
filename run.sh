@@ -30,6 +30,8 @@ Subcommands:
   demo [args...]  Launch interactive demo (uses build/strata_demo if built)
   gallery [args]  Launch the interactive Widget & M11–M12 Gallery (uses build/strata_gallery if built)
   gallery-trim    Build juliac --trim=safe standalone Widget Gallery binary and smoke-check it
+  fab [args]      Launch Equipment Status and Active Lots (--dark for dark mode)
+  fab-trim        Verify standalone virtual tables on CPU, tiled CPU and GL
   meridian [args] Launch the responsive solar production showcase
   meridian-trim   Build and verify the standalone Meridian UI on CPU, tiled CPU and GL
   showcase [args] Launch the Complete Platform Showcase (M1–M13, uses build/strata_showcase if built)
@@ -340,6 +342,20 @@ case "$cmd" in
         else
             exec julia --startup-file=no --project=. examples/widget_gallery.jl --backend=gl --idle-wait "$@"
         fi
+        ;;
+    fab)
+        shift
+        if [[ -x "./build/strata_fab" ]]; then
+            exec ./build/strata_fab "$@"
+        fi
+        exec julia --startup-file=no --project=. examples/fab.jl "$@"
+        ;;
+    fab-trim)
+        julia --startup-file=no --project=. scripts/build_fab_trimmed.jl
+        for backend in cpu tiled gl; do
+            check_zero_alloc_headless "trimmed Fab operations $backend" \
+                ./build/strata_fab --headless --backend="$backend" --frames=20
+        done
         ;;
     meridian)
         shift

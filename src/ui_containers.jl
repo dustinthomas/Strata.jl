@@ -1399,13 +1399,14 @@ end
 
 function _scroll_handle_interaction!(ui::UIContext, sid::WidgetID, prev::Rect,
                                      content_h::Float32, scroll_y::Float32, target_y::Float32,
-                                     drag_off::Float32, flags::UInt32, smooth::Bool)::Tuple{Float32, Float32, Float32, UInt32, Bool, Bool}
+                                     drag_off::Float32, flags::UInt32, smooth::Bool,
+                                     wheel::Float32 = ui.input.wheel_y)::Tuple{Float32, Float32, Float32, UInt32, Bool, Bool}
     mp = Vec2(ui.input.mouse_x, ui.input.mouse_y)
     max_scroll = max(content_h - prev.h, 0.0f0)
     hov_view = _hit_visible(ui, prev, mp)
     target_y = clamp(target_y, 0.0f0, max_scroll)
-    if hov_view && ui.input.wheel_y != 0.0f0
-        target_y = clamp(target_y - ui.input.wheel_y * 36.0f0, 0.0f0, max_scroll)
+    if hov_view && wheel != 0.0f0
+        target_y = clamp(target_y - wheel * 36.0f0, 0.0f0, max_scroll)
     end
 
     track_x = prev.x + prev.w - 14.0f0
