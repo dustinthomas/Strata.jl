@@ -32,6 +32,7 @@ makedocs(
             "Showcase Gallery" => "gallery/index.md",
             "Live Meridian (WebAssembly)" => "demos/meridian/index.md",
             "Meridian site inspection (desktop)" => "demos/meridian/inspection.md",
+            "Comparison: Strata vs. Other UI Frameworks" => "comparison.md",
             "Live Pelagic (WebAssembly)" => "demos/pelagic/index.md",
             "Live Flux (WebAssembly)" => "demos/flux/index.md",
             "Live Orbital Studio (WebAssembly)" => "demos/orbital_studio/index.md",
