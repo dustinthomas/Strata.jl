@@ -42,6 +42,24 @@ module _TestWidgetGallery
 end
 
 @testset "Showcase Gallery & ElementViewer" begin
+    @testset "Desktop demo density and zoom" begin
+        ui = UIContext(empty_sdf_atlas(), InputState())
+        theme = dark_theme()
+        ui.ui_scale = 1.25f0
+        for (w, h, density) in ((900f0, 800f0, DENSITY_COMPACT),
+                                (1920f0, 700f0, DENSITY_COMPACT),
+                                (1920f0, 1080f0, DENSITY_COMFORTABLE),
+                                (1280f0, 800f0, DENSITY_STANDARD))
+            for dpi in (1f0, 1.5f0, 2f0)
+                ui.input.dpi_scale = dpi
+                _TestWidgetGallery.demo_theme!(ui, theme, w, h)
+                @test ui.tokens.density == density
+                @test ui.theme.font_md == scale_theme(theme, 1.25f0).font_md
+                @test (@allocated _TestWidgetGallery.demo_theme!(ui, theme, w, h)) == 0
+            end
+        end
+    end
+
     @testset "ElementViewer physics, interaction & 0 B/frame" begin
         @test length(_TestElementViewer.ELEMENT_TABLE) == 118
         @test [e.number for e in _TestElementViewer.ELEMENT_TABLE] == Int32.(1:118)
@@ -332,9 +350,28 @@ end
         input.mouse_y = 50f0
         _TestOrbitalStudio.frame!(list, studio, ui, metrics)
         @test studio.view_drawn == 1
+        input.mouse_x, input.mouse_y = 192.5f0, 25f0
+        studio.view = 4
+        _TestOrbitalStudio.desktop_studio_frame!(list, studio, ui, 840f0, 510f0, metrics)
+        @test studio.view_drawn == 1
+        @test (input.mouse_x, input.mouse_y) == (192.5f0, 25f0)
+        @test (@allocated _TestOrbitalStudio.desktop_studio_frame!(list, studio, ui, 840f0, 510f0, metrics)) == 0
         site = joinpath(@__DIR__, "..", "docs", "src", "assets", "demos", "orbital_studio")
         @test read(joinpath(site, "studio.wasm"))[1:4] == UInt8[0, 97, 115, 109]
         @test filesize(joinpath(site, "atlas.bin.gz")) > 0
+    end
+
+    @testset "Meridian pairs metric cards at tablet widths" begin
+        ui = UIContext(Strata._load_app_atlas(AppConfig()), InputState())
+        app = _TestGalleryRecorder._GalMeridian.Meridian()
+        list, metrics = DrawList(65536), AppMetrics()
+        for w in (720f0, 820f0, 960f0, 980f0)
+            _TestGalleryRecorder._GalMeridian.build_meridian!(list, app, ui, w, 800f0, metrics)
+            cards = ntuple(i -> widget_rect(ui, widget_id(i, widget_id("metric"))), 4)
+            @test cards[1].y == cards[2].y
+            @test cards[3].y == cards[4].y
+            @test w < 980f0 ? cards[3].y > cards[1].y : cards[3].y == cards[1].y
+        end
     end
 
     @testset "Meridian web assets" begin

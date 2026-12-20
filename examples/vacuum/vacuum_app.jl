@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata Live Multi-Channel Vacuum Telemetry Monitor (M2-S5)
 # Demonstrates all Milestone 2 capabilities end-to-end:
 #   - Wait-free triple-buffered SnapshotBridge{VacuumSnapshot} (background producer -> 0 B/frame UI)
@@ -229,7 +231,7 @@ end
 function build_vacuum_frame!(list::DrawList, app::VacuumAppState, ui::UIContext, w::Float32, h::Float32,
                              metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
     snap, _, _ = acquire_latest!(app.bridge)
     _sync_vacuum_views!(app, snap)

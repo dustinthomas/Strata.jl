@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Complete Platform Showcase — Zero-Allocation (0 B/frame), --trim=safe Flagship Demo
 # Demonstrates Milestones 1–13 + SpriteQuad across 6 interactive tabs.
 
@@ -1127,7 +1129,7 @@ end
 function build_showcase_frame!(list::DrawList, app::ShowcaseAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, scale_theme(_sc_base_theme(app.theme_idx), app.ui_scale))
+    demo_theme!(ui, _sc_base_theme(app.theme_idx), w, h, app.ui_scale)
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
     app.live_running && Strata.ui_request_frame!(ui)
     _sc_apply_headless_menu_smoke!(app, ui, metrics)

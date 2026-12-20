@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Glassmorphism Sci-Fi Starship Console (Flagship Showcase)
 # Animated deep-space backdrop (parallax starfield, nebula wisps, orbiting ringed planet)
 # with frosted GlassStyle panels (Dual Kawase blur on GL, translucent tint fallback on CPU),
@@ -709,7 +711,7 @@ end
 function build_starship_frame!(list::DrawList, app::StarshipConsoleState, ui::UIContext,
                                w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, dark_theme())
+    demo_theme!(ui, dark_theme(), w, h)
 
     # 1. Animated space backdrop emitted BEFORE glass panels so OpenGL Dual Kawase blurs it
     _draw_space_backdrop!(list, app, w, h)

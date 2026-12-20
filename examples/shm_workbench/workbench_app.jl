@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Strata ShmWorkbench — Milestone 9 Flagship 2-Process Showcase (M9-S4)
 # Pairs a ~4 MiB `--trim=safe` 0 B/frame UI frontend with a stock-Julia worker
 # streaming 2D PDE Texture2D heatmaps, multi-series Float64 plots, KPIs, and logs.
@@ -291,7 +293,7 @@ function build_shm_workbench_frame!(list::DrawList, app::ShmWorkbenchAppState, u
                                     w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
     step_toasts!(app.toasts, ui.dt > 0.0f0 ? ui.dt : 0.016f0)
-    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    demo_theme!(ui, app.light_mode ? light_theme() : dark_theme(), w, h)
     th = ui.theme
     sc = shm_reader_scalars(app.host)
     worker_rss = length(sc) >= 7 ? Float32(@inbounds sc[7]) : 0.0f0

@@ -23,7 +23,7 @@ Strata's **Periodic Table Element Viewer** compiled from Julia `1.12` to **WebAs
 </div>
 ```
 
-The table fits smaller windows and stays centered at up to 1440 × 900 CSS pixels on larger displays. Use browser zoom to adjust its size.
+The table fits smaller windows and stays centered at up to 1920 × 1200 CSS pixels on larger displays. Both renderers follow the display density when you move between monitors.
 
 ## Controls
 

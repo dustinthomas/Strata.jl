@@ -16,6 +16,7 @@ const shaders = Object.fromEntries(['vert','frag','kawaseVert','kawaseFrag'].map
   name => [name, read(build, name + '.glsl').toString()]
 ));
 const executor = read(source, '../element_viewer/host/gl_exec.mjs').toString();
+const dpr = read(source, '../element_viewer/host/dpr.mjs').toString();
 const host = read(source, 'host.js').toString();
 const template = read(source, 'index.html').toString().replaceAll('PROJECT_TITLE', title);
 // Retain the font and Strata notices in both distributable pages.
@@ -23,7 +24,7 @@ const notices = ['NOTICE', 'LICENSE', 'assets/fonts/LICENSE'].map(
   name => read(source, '../../../' + name).toString()
 ).join('\n');
 const page = embedded => template.replace('/* BUNDLE */', () =>
-  ['/*\n' + notices.replace(/\s+$/gm, "") + '\n*/', executor, 'const shaders = ' + JSON.stringify(shaders) + ';',
+  ['/*\n' + notices.replace(/\s+$/gm, "") + '\n*/', executor, dpr, 'const shaders = ' + JSON.stringify(shaders) + ';',
    'const embedded = ' + JSON.stringify(embedded) + ';', host].join('\n'));
 mkdirSync(docs, {recursive:true});
 for (const [name, bytes] of Object.entries(files)) writeFileSync(new URL(name, docs), bytes);

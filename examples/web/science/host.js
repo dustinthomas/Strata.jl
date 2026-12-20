@@ -27,10 +27,14 @@ async function boot() {
   let x = -1, y = -1, down = 0, previous = 0;
   const actions = [];
   let version = -1;
+  installDpr({cv:canvas, size:{cssW:1320, cssH:820}, ex, st:app, invalidate() {
+    x = y = -1;
+    down = 0;
+    actions.length = 0;
+  }});
   function point(e) {
     const rect = canvas.getBoundingClientRect();
-    x = (e.clientX - rect.left) * canvas.width / rect.width;
-    y = (e.clientY - rect.top) * canvas.height / rect.height;
+    [x, y] = bitmapPoint(e.clientX, e.clientY, rect, 1320, 820);
   }
   canvas.onpointermove = e => { if (e.isPrimary) point(e); };
   canvas.onpointerdown = e => {

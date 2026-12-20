@@ -1,3 +1,5 @@
+include("../demo_theme.jl")
+
 # Interactive, zero-allocation (0 B/frame), --trim=safe Strata Widget & Milestone 11 Gallery.
 
 mutable struct ThemePlaygroundState
@@ -873,7 +875,7 @@ end
 function build_gallery_frame!(list::DrawList, app::GalleryAppState, ui::UIContext,
                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
     reset!(list)
-    set_theme!(ui, scale_theme(_gallery_base_theme(app.theme_idx), app.ui_scale))
+    demo_theme!(ui, _gallery_base_theme(app.theme_idx), w, h, app.ui_scale)
     begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
     _gallery_apply_headless_menu_smoke!(app, ui, metrics)
 

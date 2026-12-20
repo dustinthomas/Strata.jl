@@ -1,6 +1,6 @@
 # [Live Orbital Studio (WebAssembly)](@id demo_orbital_studio)
 
-Explore the drawing APIs in Strata 1.3 through four views of a simulated spacecraft dashboard. The Julia app runs in your browser using WebAssembly with garbage collection (WasmGC) and WebGL 2.
+Explore the drawing APIs in Strata through four views of a simulated spacecraft dashboard. The Julia app runs in your browser using WebAssembly with garbage collection (WasmGC) and WebGL 2.
 
 Select a tab or click the dashboard and press **1–4**. For a closer look at the text and motion controls, open the studio in a new tab.
 

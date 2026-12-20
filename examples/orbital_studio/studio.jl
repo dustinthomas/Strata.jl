@@ -570,7 +570,7 @@ function draw_topbar!(list::DrawList, app::StudioApp, ui::UIContext, g::Geom)::N
     draw_run_centered!(list, atlas, gx + gw * 0.5f0, gb, gpu, 12.0f0, C_CYAN; bold = true, tracking = 1.1f0)
     right = gx - 16.0f0
 
-    ver = "STRATA 1.3"
+    ver = "STRATA UI"
     vw = measure_text_width(atlas, ver, 12.0f0; bold = true, tracking = 1.6f0)
     vb = text_baseline_at_center(atlas, bar.y + bar.h * 0.5f0, 12.0f0; bold = true)
     draw_kicker!(list, atlas, right - vw, vb, ver, C_SOFT; size = 12.0f0, tracking = 1.6f0)
@@ -632,5 +632,26 @@ function build_studio_frame!(list::DrawList, app::StudioApp, ui::UIContext,
         draw_motion!(list, app, ui, g, dy)
     end
     end_overlays!(ui, list)
+    return nothing
+end
+
+# Desktop windows can be smaller than the four instrument panels. Lay them
+# out at their minimum size, then fit the commands before backend DPI scaling.
+function desktop_studio_frame!(list::DrawList, app::StudioApp, ui::UIContext,
+                               w::Float32, h::Float32, metrics::AppMetrics)::Nothing
+    s = min(1f0, w / 1680f0, h / 1020f0)
+    if s <= 0f0
+        reset!(list)
+        return nothing
+    end
+    x, y = ui.input.mouse_x, ui.input.mouse_y
+    ui.input.mouse_x, ui.input.mouse_y = x / s, y / s
+    build_studio_frame!(list, app, ui, w / s, h / s, metrics)
+    ui.input.mouse_x, ui.input.mouse_y = x, y
+    if s < 1f0
+        @inbounds for i in 1:Int(list.count)
+            list.commands[i] = Strata._scale_cmd(list.commands[i], s, s)
+        end
+    end
     return nothing
 end
