@@ -54,6 +54,7 @@ height = 1020
 id = "meridian"
 title = "Meridian • Solar production"
 description = "Compare simulated output from three solar sites with the forecast. Follow five-minute readings on the chart, select a site and a day, then switch to dark mode."
+companion = "Try the [solar site inspection form](@ref meridian_inspection) on desktop to explore inline validation, keyboard focus and the F9 performance panel."
 source = "examples/meridian/dashboard.jl"
 functions = ["meridian_theme", "meridian_header!", "meridian_period!", "meridian_metrics!", "meridian_sites!", "meridian_graph!", "meridian_week!", "meridian_curve!", "build_meridian!"]
 video = "docs/src/assets/gallery/meridian.mp4"

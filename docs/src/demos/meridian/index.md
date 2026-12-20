@@ -16,3 +16,9 @@ How well did the forecast predict peak power? Compare a week of simulated five-m
 3. Select a different density or use the sun and moon button to change themes. Resize the standalone window to see the cards reflow.
 
 The browser runs the Julia dashboard using WebAssembly garbage collection and WebGL 2. If your browser lacks either feature, [watch the recording and read the source](../../gallery/meridian.md). To run the desktop app from a checkout, use `./run.sh meridian`.
+
+## Inspect a site on desktop
+
+Open the [Meridian site inspection form](@ref meridian_inspection) to record
+observations for the same three sites. Try validation on a short window and
+press **F9** to see the native performance panel.

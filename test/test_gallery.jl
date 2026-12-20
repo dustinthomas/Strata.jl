@@ -408,6 +408,7 @@ end
                 expected_prefix = pretty ? "../../" : "../"
                 meridian = read(joinpath(tmp_out, "meridian.md"), String)
                 @test occursin("$(expected_prefix)assets/gallery/meridian.mp4", meridian)
+                @test occursin("(@ref meridian_inspection)", meridian)
                 @test occursin("function meridian_theme(", meridian)
                 @test occursin("function build_meridian!(", meridian)
                 for name in ("pelagic", "flux", "orbital_studio", "meridian")
