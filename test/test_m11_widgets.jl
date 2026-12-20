@@ -419,7 +419,7 @@ end
         ]
         ref_solo_icon_btn_hovered_focused = [
             (Strata.CMD_FILL_ROUNDED_RECT, 0.0f0, 0.0f0, 44.0f0, 30.0f0, 0.0f0, 0.0f0, 6.0f0, ColorRGBA(0xfa254d90), 0x00, 0x00, 0x00),
-            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 44.0f0, 30.0f0, 6.0f0, 0.0f0, 2.0f0, ColorRGBA(0xdc93c5fd), 0x00, 0x00, 0x00),
+            (Strata.CMD_STROKE_ROUNDED_RECT, 0.0f0, 0.0f0, 44.0f0, 30.0f0, 6.0f0, 0.0f0, 2.4f0, ColorRGBA(0xdc93c5fd), 0x00, 0x00, 0x00),
             (Strata.CMD_STROKE_CIRCLE, 20.08f0, 13.08f0, 6.0f0, 0.0f0, 0.0f0, 0.0f0, 2.4f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
             (Strata.CMD_STROKE_LINE, 24.400002f0, 17.400002f0, 30.16f0, 23.16f0, 0.0f0, 0.0f0, 2.4f0, ColorRGBA(0xfff8fafc), 0x00, 0x00, 0x00),
         ]
@@ -805,7 +805,8 @@ end
         @test cmds_fv3[iv3].p4 ≈ rad_fg && cmds_fv3[iv3].aux ≈ fbw && cmds_fv3[iv3].color == fcol
         @test cmds_fv3[iv3 + 1].kind == Strata.CMD_RESET_CLIP
 
-        # 3) Focused ui_icon_button! inside a gap-0 group (focus ring width 2.0f0)
+        # 3) Focused ui_icon_button! inside a gap-0 group with a custom focus width
+        set_tokens!(ui_fg, with_tokens(ui_fg.tokens; focus_ring_width = 3.25f0))
         function render_focused_ibgroup!()
             reset!(list_fg)
             begin_frame!(ui_fg, vp, 0.016f0)
@@ -829,7 +830,7 @@ end
         @test cmds_fib1[iib1 - 1].kind == Strata.CMD_SET_CLIP
         @test cmds_fib1[iib1 - 1].p0 == rib_f1.x && cmds_fib1[iib1 - 1].p1 == rib_f1.y && cmds_fib1[iib1 - 1].p2 == rib_f1.w && cmds_fib1[iib1 - 1].p3 == rib_f1.h
         @test cmds_fib1[iib1].p0 == rib_f1.x && cmds_fib1[iib1].p1 == rib_f1.y && cmds_fib1[iib1].p2 == rib_f1.w + rad_fg && cmds_fib1[iib1].p3 == rib_f1.h
-        @test cmds_fib1[iib1].p4 ≈ rad_fg && cmds_fib1[iib1].aux == 2.0f0 && cmds_fib1[iib1].color == fcol
+        @test cmds_fib1[iib1].p4 ≈ rad_fg && cmds_fib1[iib1].aux == 3.25f0 && cmds_fib1[iib1].color == fcol
         @test cmds_fib1[iib1 + 1].kind == Strata.CMD_RESET_CLIP
 
         request_focus!(ui_fg, widget_id("fibg_2"))
@@ -840,7 +841,7 @@ end
         @test cmds_fib2[iib2 - 1].kind != Strata.CMD_SET_CLIP
         @test cmds_fib2[iib2 + 1].kind != Strata.CMD_RESET_CLIP
         @test cmds_fib2[iib2].p0 == rib_f2.x && cmds_fib2[iib2].p1 == rib_f2.y && cmds_fib2[iib2].p2 == rib_f2.w && cmds_fib2[iib2].p3 == rib_f2.h
-        @test cmds_fib2[iib2].p4 == 0.0f0 && cmds_fib2[iib2].aux == 2.0f0 && cmds_fib2[iib2].color == fcol
+        @test cmds_fib2[iib2].p4 == 0.0f0 && cmds_fib2[iib2].aux == 3.25f0 && cmds_fib2[iib2].color == fcol
 
         request_focus!(ui_fg, widget_id("fibg_3"))
         render_focused_ibgroup!()
@@ -850,9 +851,10 @@ end
         @test cmds_fib3[iib3 - 1].kind == Strata.CMD_SET_CLIP
         @test cmds_fib3[iib3 - 1].p0 == rib_f3.x && cmds_fib3[iib3 - 1].p1 == rib_f3.y && cmds_fib3[iib3 - 1].p2 == rib_f3.w && cmds_fib3[iib3 - 1].p3 == rib_f3.h
         @test cmds_fib3[iib3].p0 == rib_f3.x - rad_fg && cmds_fib3[iib3].p1 == rib_f3.y && cmds_fib3[iib3].p2 == rib_f3.w + rad_fg && cmds_fib3[iib3].p3 == rib_f3.h
-        @test cmds_fib3[iib3].p4 ≈ rad_fg && cmds_fib3[iib3].aux == 2.0f0 && cmds_fib3[iib3].color == fcol
+        @test cmds_fib3[iib3].p4 ≈ rad_fg && cmds_fib3[iib3].aux == 3.25f0 && cmds_fib3[iib3].color == fcol
         @test cmds_fib3[iib3 + 1].kind == Strata.CMD_RESET_CLIP
 
+        set_tokens!(ui_fg, with_tokens(ui_fg.tokens; focus_ring_width = fbw))
         # 4) Focused ui_chip! inside a gap-0 group (pill radius min(r.w, r.h) * 0.5f0)
         function render_focused_chipgroup!()
             reset!(list_fg)
