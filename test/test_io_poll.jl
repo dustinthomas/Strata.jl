@@ -602,6 +602,17 @@ using Strata
         @test Strata._fill_sockaddr_un!(buf, "/tmp/a.sock\0", :linux) == UInt32(0)
         @test Strata._fill_sockaddr_un!(buf, "/tmp/a.sock", :windows) == UInt32(0)
         @test Strata._fill_sockaddr_un!(zeros(UInt8, 16), "/tmp/a.sock", :linux) == UInt32(0)
+
+        # Full 64-bit uv_stat_t (dev, ino) extraction (no 32-bit truncation)
+        sbuf = zeros(UInt8, 64)
+        fake_dev = UInt64(0x0000_0005_1234_5678)
+        fake_ino = UInt64(0x0000_0009_abcd_ef01)
+        GC.@preserve sbuf begin
+            unsafe_store!(Ptr{UInt64}(pointer(sbuf) + Strata._UV_STAT_DEV_OFF), fake_dev)
+            unsafe_store!(Ptr{UInt64}(pointer(sbuf) + Strata._UV_STAT_INO_OFF), fake_ino)
+        end
+        @test Strata._uv_stat_dev_ino(sbuf) == (true, fake_dev, fake_ino)
+        @test Strata._uv_stat_dev_ino(zeros(UInt8, 55)) == (false, UInt64(0), UInt64(0))
     end
 
     @testset "AF_UNIX Listen, Accept, Connect, Peer UID, Partial Read, Unlink & 0 B Poll" begin
@@ -619,6 +630,18 @@ using Strata
                 @test srv.kind == IO_UNIX
                 @test io_local_port(srv) == UInt16(0)
                 @test ispath(sock_path)
+                @test srv.unix_listen_owned
+                # Verify recorded (dev, ino) match full 64-bit uv_stat_t offsets and Base.lstat
+                st_sock = lstat(sock_path)
+                raw_sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
+                raw_sbuf = zeros(UInt8, raw_sz)
+                @test GC.@preserve raw_sbuf ccall(:jl_lstat, Cint, (Cstring, Ptr{UInt8}), sock_path, pointer(raw_sbuf)) == Cint(0)
+                raw_dev, raw_ino = GC.@preserve raw_sbuf (
+                    unsafe_load(Ptr{UInt64}(pointer(raw_sbuf) + Strata._UV_STAT_DEV_OFF)),
+                    unsafe_load(Ptr{UInt64}(pointer(raw_sbuf) + Strata._UV_STAT_INO_OFF)),
+                )
+                @test srv.unix_listen_dev == raw_dev == UInt64(st_sock.device)
+                @test srv.unix_listen_ino == raw_ino == UInt64(st_sock.inode)
 
                 # Existing path must fail bind() without deleting the live socket
                 srv2 = IOPollEndpoint()

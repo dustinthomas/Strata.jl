@@ -31,6 +31,11 @@ const _UNIX_MAX_PATH_MACOS  = 103
 const _WIN_PIPE_MAX_LEN     = 256
 const _S_IFMT               = UInt32(0xf000)
 const _S_IFSOCK             = UInt32(0xc000)
+# Julia 1.12 uv_stat_t layout (include/julia/uv.h): uint64_t st_dev at 0, st_ino at 48.
+# Do NOT use jl_stat_dev/jl_stat_ino (they return 32-bit unsigned int and truncate).
+const _UV_STAT_DEV_OFF      = 0
+const _UV_STAT_INO_OFF      = 48
+const _UV_STAT_MIN_BYTES    = 56
 const _SOCK_STREAM   = Cint(1)
 const _SOCK_DGRAM    = Cint(2)
 const _O_RDWR        = Cint(2)
@@ -132,18 +137,34 @@ end
     return Libc.errno()
 end
 
+function _uv_stat_dev_ino(statbuf::Vector{UInt8})::Tuple{Bool, UInt64, UInt64}
+    length(statbuf) < _UV_STAT_MIN_BYTES && return (false, UInt64(0), UInt64(0))
+    return GC.@preserve statbuf begin
+        p = pointer(statbuf)
+        dev = unsafe_load(Ptr{UInt64}(p + _UV_STAT_DEV_OFF))
+        ino = unsafe_load(Ptr{UInt64}(p + _UV_STAT_INO_OFF))
+        (true, dev, ino)
+    end
+end
+
 function _unix_lstat_sock(path::String)::Tuple{Bool, UInt64, UInt64}
     Sys.iswindows() && return (false, UInt64(0), UInt64(0))
     sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
-    sz <= 0 && return (false, UInt64(0), UInt64(0))
+    sz < _UV_STAT_MIN_BYTES && return (false, UInt64(0), UInt64(0))
     statbuf = zeros(UInt8, sz)
     rc = GC.@preserve statbuf ccall(:jl_lstat, Cint, (Cstring, Ptr{UInt8}), path, pointer(statbuf))
     rc == Cint(0) || return (false, UInt64(0), UInt64(0))
     mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
     (mode & _S_IFMT) == _S_IFSOCK || return (false, UInt64(0), UInt64(0))
-    dev = GC.@preserve statbuf ccall(:jl_stat_dev, UInt64, (Ptr{UInt8},), pointer(statbuf))
-    ino = GC.@preserve statbuf ccall(:jl_stat_ino, UInt64, (Ptr{UInt8},), pointer(statbuf))
-    return (true, dev, ino)
+    return _uv_stat_dev_ino(statbuf)
+end
+
+function _unix_unlink_if_owned!(path::String, expected_dev::UInt64, expected_ino::UInt64)::Nothing
+    ok, dev, ino = _unix_lstat_sock(path)
+    if ok && dev == expected_dev && ino == expected_ino
+        ccall(:unlink, Cint, (Cstring,), path)
+    end
+    return nothing
 end
 
 """
@@ -170,10 +191,7 @@ function io_close!(ep::IOPollEndpoint)::Nothing
         end
         ep.fd = Int32(-1)
         if ep.unix_listen_owned && !isempty(ep.unix_listen_path)
-            ok, dev, ino = _unix_lstat_sock(ep.unix_listen_path)
-            if ok && dev == ep.unix_listen_dev && ino == ep.unix_listen_ino
-                ccall(:unlink, Cint, (Cstring,), ep.unix_listen_path)
-            end
+            _unix_unlink_if_owned!(ep.unix_listen_path, ep.unix_listen_dev, ep.unix_listen_ino)
         end
     end
     ep.unix_listen_path = ""
@@ -551,12 +569,12 @@ function io_listen_unix!(ep::IOPollEndpoint, path::String; backlog::Int32 = Int3
         ccall(:close, Cint, (Cint,), fd)
         return false
     end
+    ok, dev, ino = _unix_lstat_sock(path)
     if !_set_nonblock!(fd) || ccall(:listen, Cint, (Cint, Cint), fd, Cint(backlog)) != Cint(0)
-        ccall(:unlink, Cint, (Cstring,), path)
+        ok && _unix_unlink_if_owned!(path, dev, ino)
         ccall(:close, Cint, (Cint,), fd)
         return false
     end
-    ok, dev, ino = _unix_lstat_sock(path)
     ep.fd = Int32(fd)
     ep.kind = IO_UNIX
     ep.connected = true
@@ -903,6 +921,11 @@ end
     io_poll_writable(ep::IOPollEndpoint) -> Bool
 
 Return `true` if `ep` is ready for non-blocking writes (`0 B` allocation).
+
+On Windows named pipes (`IO_UNIX`), Win32 does not provide a non-blocking outbound-space
+poll; this checks only that the pipe handle is still connected (via `PeekNamedPipe`).
+Callers should handle `0`-byte non-blocking returns from [`io_write`](@ref) when the
+outbound pipe buffer is full.
 """
 function io_poll_writable(ep::IOPollEndpoint)::Bool
     io_is_open(ep) || return false
@@ -1038,6 +1061,9 @@ function io_send_tcp(ep::IOPollEndpoint, data::Vector{UInt8}, offset::Int, len::
     return w
 end
 
+# On Win32 PIPE_NOWAIT pipes, a full outbound buffer causes WriteFile to return TRUE with
+# bytes_written == 0 (mapped here to 0, matching POSIX EAGAIN). A closed peer pipe causes
+# WriteFile to return FALSE (ERROR_NO_DATA / ERROR_BROKEN_PIPE), mapped to -1.
 function _win_serial_write(ep::IOPollEndpoint, ptr::Ptr{UInt8}, n::Int)::Int
     ep.addr_len_buf[1] = UInt32(0)
     ok = GC.@preserve ep ccall(
