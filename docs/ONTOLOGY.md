@@ -153,7 +153,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | `StripBuffer`, `MinMaxDecimator`, `PlotLinkGroup`, `MeasurementCursor (C1/C2)` | Core (`src/ui_plots.jl`, `src/ui_widgets.jl`) | Full-history ring buffer, 100k-pt min-max pixel-bucket decimation (`0 B/frame`), Dual-Y (`y_axis = 0x01`), synced X-zoom/pan/hover, and draggable `C1`/`C2` cursors (`Δx`, `Δy`, `1/Δx` Hz). |
 | `MenuBar`, `StatusBar`, `Accordion`, `ToastQueue`, `shortcut_pressed` | Core (`src/ui_chrome.jl`, `src/ui_overlays.jl`) | Workstation chrome (`begin_menu_bar!`, `begin_menu!`, `begin_status_bar!`, `begin_section!`, `Z_POPUP` toasts, `shortcut_pressed`) at `0 B/frame`. |
-| `SettingsStore`, `IOPollEndpoint` | Shell (`src/settings.jl`, `src/io_poll.jl`) | Trim-safe INI/KV persistence (`fopen`/`fread`/`fwrite`) and non-blocking POSIX `poll()` TCP/UDP/Serial hardware I/O (`0 B` steady-state polling inside `step_fn`). |
+| `SettingsStore`, `IOPollEndpoint` | Shell (`src/settings.jl`, `src/io_poll.jl`) | Trim-safe INI/KV persistence (`fopen`/`fread`/`fwrite`) and non-blocking POSIX `poll()` / Win32 TCP/UDP/`AF_UNIX`/named-pipe/Serial hardware I/O (`0 B` steady-state polling inside `step_fn`). |
 
 ---
 

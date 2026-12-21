@@ -1,6 +1,7 @@
 # Trim-Safe Non-Blocking Cross-Platform Hardware I/O Adapter (Platform Shell).
 # Supports Linux/macOS POSIX poll() + Windows Winsock2 (ws2_32.dll) WSAPoll(),
-# TCP (client/listener/accept/non-blocking connect), UDP, and Linux Serial (termios).
+# TCP (client/listener/accept/non-blocking connect), UDP, Unix domain stream sockets (AF_UNIX),
+# Windows named pipes (\\.\pipe\...), and Linux/macOS/Windows Serial (termios / Win32).
 # Zero external deps, zero Julia Tasks, 0 B steady-state polling inside step_fn.
 
 @enum IOTransportKind::UInt8 begin
@@ -8,6 +9,7 @@
     IO_TCP    = 0x01
     IO_UDP    = 0x02
     IO_SERIAL = 0x03
+    IO_UNIX   = 0x04
 end
 """
     IOTransportKind
@@ -15,12 +17,25 @@ end
     IO_TCP
     IO_UDP
     IO_SERIAL
+    IO_UNIX
 
 Transport kind (`UInt8` enum) for [`IOPollEndpoint`](@ref).
 """
-IOTransportKind, IO_NONE, IO_TCP, IO_UDP, IO_SERIAL
+IOTransportKind, IO_NONE, IO_TCP, IO_UDP, IO_SERIAL, IO_UNIX
 
-const _AF_INET       = Cint(2)
+const _AF_UNIX              = Cint(1)
+const _AF_INET              = Cint(2)
+const _SOCKADDR_UN_BUF_LEN  = 112
+const _UNIX_MAX_PATH_LINUX  = 107
+const _UNIX_MAX_PATH_MACOS  = 103
+const _WIN_PIPE_MAX_LEN     = 256
+const _S_IFMT               = UInt32(0xf000)
+const _S_IFSOCK             = UInt32(0xc000)
+# Julia 1.12 uv_stat_t layout (include/julia/uv.h): uint64_t st_dev at 0, st_ino at 48.
+# Do NOT use jl_stat_dev/jl_stat_ino (they return 32-bit unsigned int and truncate).
+const _UV_STAT_DEV_OFF      = 0
+const _UV_STAT_INO_OFF      = 48
+const _UV_STAT_MIN_BYTES    = 56
 const _SOCK_STREAM   = Cint(1)
 const _SOCK_DGRAM    = Cint(2)
 const _O_RDWR        = Cint(2)
@@ -53,8 +68,9 @@ const _WSA_DATA   = zeros(UInt8, 512)
 """
     IOPollEndpoint(; rx_capacity::Int = 4096)
 
-Trim-safe non-blocking TCP, UDP, and Linux Serial (`termios`) endpoint polled via
-POSIX `poll()` or Windows Winsock2 `WSAPoll()` (`0 B` steady-state polling).
+Trim-safe non-blocking TCP, UDP, Unix domain stream socket (`AF_UNIX`), Windows named-pipe
+(`\\\\.\\pipe\\...`), and Serial (`termios` / Win32) endpoint polled via POSIX `poll()` or
+Windows Winsock2 `WSAPoll()` / `PeekNamedPipe` (`0 B` steady-state polling).
 
 # Stable fields
 
@@ -80,6 +96,10 @@ mutable struct IOPollEndpoint
     connected::Bool
     connecting::Bool
     win_serial_is_pipe::Bool
+    unix_listen_path::String
+    unix_listen_dev::UInt64
+    unix_listen_ino::UInt64
+    unix_listen_owned::Bool
 end
 
 function IOPollEndpoint(; rx_capacity::Int = 4096)
@@ -87,8 +107,9 @@ function IOPollEndpoint(; rx_capacity::Int = 4096)
     return IOPollEndpoint(
         Int32(-1), _INVALID_WSOCK, IO_NONE,
         zeros(UInt8, cap), Int32(0),
-        zeros(UInt8, 16), zeros(UInt8, 16), UInt32[UInt32(16)], zeros(UInt8, 64),
-        Int64(0), Int64(0), Int64(0), false, false, false
+        zeros(UInt8, 16), zeros(UInt8, _SOCKADDR_UN_BUF_LEN), UInt32[UInt32(16)], zeros(UInt8, 64),
+        Int64(0), Int64(0), Int64(0), false, false, false,
+        "", UInt64(0), UInt64(0), false
     )
 end
 
@@ -116,15 +137,47 @@ end
     return Libc.errno()
 end
 
+function _uv_stat_dev_ino(statbuf::Vector{UInt8})::Tuple{Bool, UInt64, UInt64}
+    length(statbuf) < _UV_STAT_MIN_BYTES && return (false, UInt64(0), UInt64(0))
+    return GC.@preserve statbuf begin
+        p = pointer(statbuf)
+        dev = unsafe_load(Ptr{UInt64}(p + _UV_STAT_DEV_OFF))
+        ino = unsafe_load(Ptr{UInt64}(p + _UV_STAT_INO_OFF))
+        (true, dev, ino)
+    end
+end
+
+function _unix_lstat_sock(path::String)::Tuple{Bool, UInt64, UInt64}
+    Sys.iswindows() && return (false, UInt64(0), UInt64(0))
+    sz = Int(ccall(:jl_sizeof_stat, Cint, ()))
+    sz < _UV_STAT_MIN_BYTES && return (false, UInt64(0), UInt64(0))
+    statbuf = zeros(UInt8, sz)
+    rc = GC.@preserve statbuf ccall(:jl_lstat, Cint, (Cstring, Ptr{UInt8}), path, pointer(statbuf))
+    rc == Cint(0) || return (false, UInt64(0), UInt64(0))
+    mode = GC.@preserve statbuf ccall(:jl_stat_mode, UInt32, (Ptr{UInt8},), pointer(statbuf))
+    (mode & _S_IFMT) == _S_IFSOCK || return (false, UInt64(0), UInt64(0))
+    return _uv_stat_dev_ino(statbuf)
+end
+
+function _unix_unlink_if_owned!(path::String, expected_dev::UInt64, expected_ino::UInt64)::Nothing
+    ok, dev, ino = _unix_lstat_sock(path)
+    if ok && dev == expected_dev && ino == expected_ino
+        ccall(:unlink, Cint, (Cstring,), path)
+    end
+    return nothing
+end
+
 """
     io_close!(ep::IOPollEndpoint)
 
-Close the OS socket or serial descriptor owned by `ep` and reset its state.
+Close the OS socket, named pipe, or serial descriptor owned by `ep` and reset its state.
+For an owned `AF_UNIX` listener socket, unlinks the socket path only if it still refers to
+the same `(dev, ino)` socket inode created by [`io_listen_unix!`](@ref).
 """
 function io_close!(ep::IOPollEndpoint)::Nothing
     if Sys.iswindows()
         if ep.wsock_handle != _INVALID_WSOCK
-            if ep.kind == IO_SERIAL
+            if ep.kind == IO_SERIAL || ep.kind == IO_UNIX
                 ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), Ptr{Cvoid}(ep.wsock_handle))
             else
                 ccall((:closesocket, LIBWS2), Cint, (UInt64,), ep.wsock_handle)
@@ -137,7 +190,14 @@ function io_close!(ep::IOPollEndpoint)::Nothing
             ccall(:close, Cint, (Cint,), Cint(ep.fd))
         end
         ep.fd = Int32(-1)
+        if ep.unix_listen_owned && !isempty(ep.unix_listen_path)
+            _unix_unlink_if_owned!(ep.unix_listen_path, ep.unix_listen_dev, ep.unix_listen_ino)
+        end
     end
+    ep.unix_listen_path = ""
+    ep.unix_listen_dev = UInt64(0)
+    ep.unix_listen_ino = UInt64(0)
+    ep.unix_listen_owned = false
     ep.kind = IO_NONE
     ep.rx_len = Int32(0)
     ep.connected = false
@@ -178,6 +238,38 @@ function _fill_sockaddr_in!(addr_buf::Vector{UInt8}, host::String, port::UInt16)
     return true
 end
 
+function _fill_sockaddr_un!(addr_buf::Vector{UInt8}, path::String, os::Symbol = platform_os_symbol())::UInt32
+    os === :windows && return UInt32(0)
+    length(addr_buf) < _SOCKADDR_UN_BUF_LEN && return UInt32(0)
+    n = ncodeunits(path)
+    n == 0 && return UInt32(0)
+    # Reject Linux abstract namespace sockets (leading NUL) and any embedded/trailing NUL.
+    @inbounds codeunit(path, 1) == 0x00 && return UInt32(0)
+    max_len = os === :macos ? _UNIX_MAX_PATH_MACOS : _UNIX_MAX_PATH_LINUX
+    n > max_len && return UInt32(0)
+    @inbounds for i in 1:n
+        codeunit(path, i) == 0x00 && return UInt32(0)
+    end
+    @inbounds for i in 1:_SOCKADDR_UN_BUF_LEN
+        addr_buf[i] = 0x00
+    end
+    total_len = UInt32(2 + n + 1)
+    @inbounds begin
+        if os === :macos
+            addr_buf[1] = UInt8(total_len) # sun_len
+            addr_buf[2] = UInt8(1)         # AF_UNIX
+        else
+            addr_buf[1] = UInt8(1)         # AF_UNIX little-endian low byte
+            addr_buf[2] = UInt8(0)
+        end
+        for i in 1:n
+            addr_buf[2 + i] = codeunit(path, i)
+        end
+        addr_buf[3 + n] = 0x00
+    end
+    return total_len
+end
+
 function _poll_single(ep::IOPollEndpoint, events::Int16, timeout_ms::Int32)::Tuple{Int32, Int16}
     if Sys.iswindows()
         ep.wsock_handle == _INVALID_WSOCK && return (Int32(-1), Int16(0))
@@ -214,7 +306,7 @@ end
 Return the bound local TCP/UDP port of `ep` in host byte order (or `UInt16(0)` if unbound).
 """
 function io_local_port(ep::IOPollEndpoint)::UInt16
-    io_is_open(ep) || return UInt16(0)
+    (io_is_open(ep) && (ep.kind == IO_TCP || ep.kind == IO_UDP)) || return UInt16(0)
     ep.addr_len_buf[1] = UInt32(16)
     rc = if Sys.iswindows()
         GC.@preserve ep ccall((:getsockname, LIBWS2), Cint, (UInt64, Ptr{UInt8}, Ptr{UInt32}),
@@ -311,10 +403,11 @@ end
 """
     io_has_pending_accept(listener::IOPollEndpoint) -> Bool
 
-Return `true` if `listener` has an incoming TCP connection ready to [`io_accept_tcp!`](@ref) (`0 B` allocation).
+Return `true` if `listener` has an incoming TCP or `AF_UNIX` connection ready to
+[`io_accept_tcp!`](@ref) or [`io_accept_unix!`](@ref) (`0 B` allocation).
 """
 function io_has_pending_accept(listener::IOPollEndpoint)::Bool
-    (io_is_open(listener) && listener.kind == IO_TCP) || return false
+    (io_is_open(listener) && (listener.kind == IO_TCP || (!Sys.iswindows() && listener.kind == IO_UNIX))) || return false
     prc, rev = _poll_single(listener, PLATFORM_POLLIN, Int32(0))
     return prc > Int32(0) && (rev & PLATFORM_POLLIN) != Int16(0)
 end
@@ -443,6 +536,229 @@ function io_open_tcp!(ep::IOPollEndpoint, host::String, port::UInt16; timeout_ms
     prc, _ = _poll_single(ep, PLATFORM_POLLOUT, timeout_ms)
     prc <= Int32(0) && (io_close!(ep); return false)
     return io_poll_connect_tcp!(ep) == Int32(1)
+end
+
+"""
+    io_listen_unix!(ep::IOPollEndpoint, path::String; backlog = Int32(4)) -> Bool
+
+Open a non-blocking listening Unix domain stream socket (`AF_UNIX`) bound to `path`,
+returning `true` on success (always `false` on Windows).
+
+# Security & filesystem behavior
+
+- Prefer placing listener sockets inside a `0700` directory rather than calling `chmod 0600`
+  after `bind()`, which leaves a `umask` race window.
+- Does **not** blindly unlink an existing file at `path`; if a socket file already exists,
+  `bind()` fails and this returns `false`. Callers should remove known-stale socket files
+  themselves before calling `io_listen_unix!`.
+- On [`io_close!`](@ref), the owned listener unlinks `path` only if `lstat` confirms it is
+  still the same socket inode (`dev`, `ino`) created by this endpoint.
+- Rejects empty paths, Linux abstract namespace sockets (leading `\\0`), embedded NUL bytes,
+  and paths exceeding OS `sun_path` limits (`107` bytes on Linux, `103` bytes on macOS).
+"""
+function io_listen_unix!(ep::IOPollEndpoint, path::String; backlog::Int32 = Int32(4))::Bool
+    io_close!(ep)
+    Sys.iswindows() && return false
+    addr_len = _fill_sockaddr_un!(ep.addr_buf, path)
+    addr_len == UInt32(0) && return false
+    fd = ccall(:socket, Cint, (Cint, Cint, Cint), _AF_UNIX, _SOCK_STREAM, Cint(0))
+    fd < Cint(0) && return false
+    _set_nosigpipe!(fd)
+    rc = GC.@preserve ep ccall(:bind, Cint, (Cint, Ptr{UInt8}, UInt32), fd, pointer(ep.addr_buf), addr_len)
+    if rc != Cint(0)
+        ccall(:close, Cint, (Cint,), fd)
+        return false
+    end
+    ok, dev, ino = _unix_lstat_sock(path)
+    if !_set_nonblock!(fd) || ccall(:listen, Cint, (Cint, Cint), fd, Cint(backlog)) != Cint(0)
+        ok && _unix_unlink_if_owned!(path, dev, ino)
+        ccall(:close, Cint, (Cint,), fd)
+        return false
+    end
+    ep.fd = Int32(fd)
+    ep.kind = IO_UNIX
+    ep.connected = true
+    ep.connecting = false
+    ep.unix_listen_path = path
+    ep.unix_listen_dev = dev
+    ep.unix_listen_ino = ino
+    ep.unix_listen_owned = ok
+    return true
+end
+
+"""
+    io_accept_unix!(listener::IOPollEndpoint, client::IOPollEndpoint) -> Bool
+
+Accept a pending non-blocking `AF_UNIX` connection from `listener` into `client`,
+returning `true` on success (leaves an active `client` open when nothing is pending).
+"""
+function io_accept_unix!(listener::IOPollEndpoint, client::IOPollEndpoint)::Bool
+    (Sys.iswindows() || !io_is_open(listener) || listener.kind != IO_UNIX) && return false
+    client.addr_len_buf[1] = UInt32(_SOCKADDR_UN_BUF_LEN)
+    cfd = GC.@preserve client ccall(:accept, Cint, (Cint, Ptr{UInt8}, Ptr{UInt32}),
+                                    Cint(listener.fd), pointer(client.addr_buf), pointer(client.addr_len_buf))
+    cfd < Cint(0) && return false
+    _set_nosigpipe!(cfd)
+    if !_set_nonblock!(cfd)
+        ccall(:close, Cint, (Cint,), cfd)
+        return false
+    end
+    io_close!(client)
+    client.fd = Int32(cfd)
+    client.kind = IO_UNIX
+    client.connected = true
+    client.connecting = false
+    return true
+end
+
+"""
+    io_begin_connect_unix!(ep::IOPollEndpoint, path::String) -> Bool
+
+Initiate a non-blocking `AF_UNIX` stream connection to `path`. Poll completion with
+[`io_poll_connect_unix!`](@ref). Always returns `false` on Windows.
+"""
+function io_begin_connect_unix!(ep::IOPollEndpoint, path::String)::Bool
+    io_close!(ep)
+    Sys.iswindows() && return false
+    addr_len = _fill_sockaddr_un!(ep.addr_buf, path)
+    addr_len == UInt32(0) && return false
+    fd = ccall(:socket, Cint, (Cint, Cint, Cint), _AF_UNIX, _SOCK_STREAM, Cint(0))
+    fd < Cint(0) && return false
+    _set_nosigpipe!(fd)
+    if !_set_nonblock!(fd)
+        ccall(:close, Cint, (Cint,), fd)
+        return false
+    end
+    rc = GC.@preserve ep ccall(:connect, Cint, (Cint, Ptr{UInt8}, UInt32), fd, pointer(ep.addr_buf), addr_len)
+    if rc != Cint(0) && _sock_last_err() != PLATFORM_EINPROGRESS
+        ccall(:close, Cint, (Cint,), fd)
+        return false
+    end
+    ep.fd = Int32(fd)
+    ep.kind = IO_UNIX
+    ep.connected = (rc == Cint(0))
+    ep.connecting = (rc != Cint(0))
+    return true
+end
+
+"""
+    io_poll_connect_unix!(ep::IOPollEndpoint) -> Int32
+
+Check status of an in-flight [`io_begin_connect_unix!`](@ref): returns `Int32(1)` if connected,
+`Int32(0)` if still pending, or `Int32(-1)` on error.
+"""
+function io_poll_connect_unix!(ep::IOPollEndpoint)::Int32
+    (!Sys.iswindows() && io_is_open(ep) && ep.kind == IO_UNIX) || return Int32(-1)
+    return io_poll_connect_tcp!(ep)
+end
+
+function _win_valid_pipe_path(path::String)::Bool
+    n = ncodeunits(path)
+    (9 < n <= _WIN_PIPE_MAX_LEN) || return false
+    _platform_has_nul(path) && return false
+    @inbounds begin
+        codeunit(path, 1) == UInt8('\\') || return false
+        codeunit(path, 2) == UInt8('\\') || return false
+        codeunit(path, 3) == UInt8('.')  || return false
+        codeunit(path, 4) == UInt8('\\') || return false
+        _reg_ascii_eq(path, 5, 8, "PIPE") || return false
+        codeunit(path, 9) == UInt8('\\') || return false
+        for i in 10:n
+            codeunit(path, i) == UInt8('\\') && return false
+        end
+    end
+    return true
+end
+
+function _win_open_pipe!(ep::IOPollEndpoint, pipe_path::String)::Bool
+    io_close!(ep)
+    Sys.iswindows() || return false
+    _win_valid_pipe_path(pipe_path) || return false
+    wpath = _platform_utf8_to_utf16z(pipe_path)
+    (length(wpath) - 1) <= _WIN_PIPE_MAX_LEN || return false
+    h = GC.@preserve wpath ccall(
+        (:CreateFileW, "kernel32.dll"), Ptr{Cvoid},
+        (Ptr{UInt16}, UInt32, UInt32, Ptr{Cvoid}, UInt32, UInt32, Ptr{Cvoid}),
+        pointer(wpath), UInt32(0xc0000000), UInt32(0), C_NULL, UInt32(3), UInt32(0), C_NULL
+    )
+    h == Ptr{Cvoid}(-1) && return false
+    ftype = ccall((:GetFileType, "kernel32.dll"), UInt32, (Ptr{Cvoid},), h)
+    if ftype != UInt32(3) # FILE_TYPE_PIPE
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return false
+    end
+    ep.addr_len_buf[1] = _WIN_PIPE_READMODE_BYTE | _WIN_PIPE_NOWAIT
+    ok_pipe = GC.@preserve ep ccall(
+        (:SetNamedPipeHandleState, "kernel32.dll"), Cint,
+        (Ptr{Cvoid}, Ptr{UInt32}, Ptr{UInt32}, Ptr{UInt32}),
+        h, pointer(ep.addr_len_buf), C_NULL, C_NULL
+    ) != Cint(0)
+    if !ok_pipe
+        ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), h)
+        return false
+    end
+    ep.wsock_handle = UInt64(h)
+    ep.kind = IO_UNIX
+    ep.connected = true
+    ep.connecting = false
+    ep.win_serial_is_pipe = true
+    return true
+end
+
+"""
+    io_open_pipe!(ep::IOPollEndpoint, pipe_path::String) -> Bool
+
+Open a non-blocking Windows named-pipe client endpoint (`\\\\.\\pipe\\<name>`) via
+`CreateFileW` + `SetNamedPipeHandleState(PIPE_NOWAIT)`. Always returns `false` on non-Windows
+OSes or when `pipe_path` fails validation (prefix, length <= 256, no embedded NULs, no extra
+backslashes in the pipe name).
+"""
+function io_open_pipe!(ep::IOPollEndpoint, pipe_path::String)::Bool
+    return _win_open_pipe!(ep, pipe_path)
+end
+
+"""
+    io_open_unix!(ep::IOPollEndpoint, path::String; timeout_ms = Int32(500)) -> Bool
+
+Open a non-blocking `AF_UNIX` client connection to `path` (waiting up to `timeout_ms` for
+connect completion on Linux/macOS), or a Windows named-pipe client (`\\\\.\\pipe\\...`) on
+Windows. Returning `true` on success.
+"""
+function io_open_unix!(ep::IOPollEndpoint, path::String; timeout_ms::Int32 = Int32(500))::Bool
+    Sys.iswindows() && return _win_open_pipe!(ep, path)
+    io_begin_connect_unix!(ep, path) || return false
+    ep.connected && return true
+    prc, _ = _poll_single(ep, PLATFORM_POLLOUT, timeout_ms)
+    prc <= Int32(0) && (io_close!(ep); return false)
+    return io_poll_connect_unix!(ep) == Int32(1)
+end
+
+"""
+    io_peer_uid(ep::IOPollEndpoint) -> Int64
+
+Return the peer's effective UID for a connected `AF_UNIX` endpoint (`SO_PEERCRED` on Linux,
+`getpeereid` on macOS), or `Int64(-1)` on failure or unsupported platforms (`0 B` allocation).
+"""
+function io_peer_uid(ep::IOPollEndpoint)::Int64
+    (Sys.iswindows() || !io_is_open(ep) || ep.kind != IO_UNIX) && return Int64(-1)
+    if Sys.islinux()
+        ep.addr_len_buf[1] = UInt32(12) # sizeof(struct ucred) = 3 * 4 bytes
+        rc = GC.@preserve ep ccall(:getsockopt, Cint, (Cint, Cint, Cint, Ptr{UInt8}, Ptr{UInt32}),
+                                   Cint(ep.fd), PLATFORM_SOL_SOCKET, PLATFORM_SO_PEERCRED,
+                                   pointer(ep.termios_buf), pointer(ep.addr_len_buf))
+        (rc != Cint(0) || ep.addr_len_buf[1] < UInt32(8)) && return Int64(-1)
+        uid = GC.@preserve ep unsafe_load(Ptr{UInt32}(pointer(ep.termios_buf) + 4))
+        return Int64(uid)
+    elseif Sys.isapple()
+        rc = GC.@preserve ep ccall(:getpeereid, Cint, (Cint, Ptr{UInt32}, Ptr{UInt32}),
+                                   Cint(ep.fd), Ptr{UInt32}(pointer(ep.termios_buf)),
+                                   Ptr{UInt32}(pointer(ep.termios_buf) + 4))
+        rc != Cint(0) && return Int64(-1)
+        uid = GC.@preserve ep unsafe_load(Ptr{UInt32}(pointer(ep.termios_buf)))
+        return Int64(uid)
+    else
+        return Int64(-1)
+    end
 end
 
 function _legacy_baud_code(baud::Int32)::UInt32
@@ -605,9 +921,17 @@ end
     io_poll_writable(ep::IOPollEndpoint) -> Bool
 
 Return `true` if `ep` is ready for non-blocking writes (`0 B` allocation).
+
+On Windows named pipes (`IO_UNIX`), Win32 does not provide a non-blocking outbound-space
+poll; this checks only that the pipe handle is still connected (via `PeekNamedPipe`).
+Callers should handle `0`-byte non-blocking returns from [`io_write`](@ref) when the
+outbound pipe buffer is full.
 """
 function io_poll_writable(ep::IOPollEndpoint)::Bool
     io_is_open(ep) || return false
+    if Sys.iswindows() && ep.kind == IO_UNIX
+        return _win_serial_avail(ep) >= Int64(0)
+    end
     prc, rev = _poll_single(ep, PLATFORM_POLLOUT, Int32(0))
     return prc > Int32(0) && (rev & PLATFORM_POLLOUT) != Int16(0)
 end
@@ -689,7 +1013,7 @@ end
 Poll `ep` for readable bytes and read into `ep.rx_buf`, returning the byte count read (`0 B` allocation).
 """
 function io_poll_read!(ep::IOPollEndpoint; timeout_ms::Int32 = Int32(0))::Int
-    (Sys.iswindows() && ep.kind == IO_SERIAL) && return _win_serial_poll_read!(ep, timeout_ms)
+    (Sys.iswindows() && (ep.kind == IO_SERIAL || ep.kind == IO_UNIX)) && return _win_serial_poll_read!(ep, timeout_ms)
     io_is_open(ep) || return -1
     ep.rx_len = Int32(0)
     prc, rev = _poll_single(ep, PLATFORM_POLLIN, timeout_ms)
@@ -737,6 +1061,9 @@ function io_send_tcp(ep::IOPollEndpoint, data::Vector{UInt8}, offset::Int, len::
     return w
 end
 
+# On Win32 PIPE_NOWAIT pipes, a full outbound buffer causes WriteFile to return TRUE with
+# bytes_written == 0 (mapped here to 0, matching POSIX EAGAIN). A closed peer pipe causes
+# WriteFile to return FALSE (ERROR_NO_DATA / ERROR_BROKEN_PIPE), mapped to -1.
 function _win_serial_write(ep::IOPollEndpoint, ptr::Ptr{UInt8}, n::Int)::Int
     ep.addr_len_buf[1] = UInt32(0)
     ok = GC.@preserve ep ccall(
@@ -762,8 +1089,18 @@ function io_write(ep::IOPollEndpoint, data::Vector{UInt8}, len::Int = length(dat
     n = min(len, length(data))
     ep.kind == IO_TCP && return io_send_tcp(ep, data, 0, n)
     if Sys.iswindows()
-        ep.kind == IO_SERIAL || return 0
+        (ep.kind == IO_SERIAL || ep.kind == IO_UNIX) || return 0
         return GC.@preserve data _win_serial_write(ep, pointer(data), n)
+    end
+    if ep.kind == IO_UNIX
+        w = GC.@preserve data Int(ccall(:send, Cssize_t, (Cint, Ptr{UInt8}, Csize_t, Cint),
+                                        Cint(ep.fd), pointer(data), Csize_t(n), PLATFORM_MSG_NOSIGNAL))
+        if w < 0
+            err = _sock_last_err()
+            return (err == PLATFORM_EAGAIN || err == PLATFORM_EINTR) ? 0 : -1
+        end
+        ep.bytes_tx += Int64(w)
+        return w
     end
     w = GC.@preserve data Int(ccall(:write, Cssize_t, (Cint, Ptr{UInt8}, Csize_t),
                                     Cint(ep.fd), pointer(data), Csize_t(n)))
@@ -774,11 +1111,11 @@ end
 function io_write(ep::IOPollEndpoint, s::String)::Int
     (!io_is_open(ep) || isempty(s)) && return 0
     n = ncodeunits(s)
-    if Sys.iswindows() && ep.kind == IO_SERIAL
+    if Sys.iswindows() && (ep.kind == IO_SERIAL || ep.kind == IO_UNIX)
         return GC.@preserve s _win_serial_write(ep, pointer(s), n)
     end
     w = GC.@preserve ep s begin
-        if ep.kind == IO_TCP
+        if ep.kind == IO_TCP || (!Sys.iswindows() && ep.kind == IO_UNIX)
             if Sys.iswindows()
                 Int(ccall((:send, LIBWS2), Cint, (UInt64, Ptr{UInt8}, Cint, Cint), ep.wsock_handle, pointer(s), Cint(n), Cint(0)))
             else
