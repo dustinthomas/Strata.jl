@@ -21,6 +21,9 @@ ldd --version | head -n 1 || true
 julia --version
 echo "================================================================"
 
+echo "[Stage 0] Instantiating Julia project dependencies..."
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+
 echo "[Stage 1] Checking LIBSDL2, LIBFREETYPE & TrueType SDF font discovery..."
 julia --startup-file=no --project=. -e '
 using Libdl, Strata
