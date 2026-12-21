@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-20
+
+### Added
+- Build grouped virtual tables with variable row heights, pinned columns, status badges, progress bars and keyboard-accessible actions. Try `./run.sh fab` to explore Equipment Status and Active Lots. ([#195](https://github.com/dustinthomas/Strata.jl/pull/195))
+- Choose from nine theme-aware surface styles for layout panels and custom drawing with `surface_style`. ([#196](https://github.com/dustinthomas/Strata.jl/pull/196))
+- Edit multiline form notes with `ui_text_area!` and a persistent `CodeBuffer`. ([#191](https://github.com/dustinthomas/Strata.jl/pull/191))
+- Try the Meridian solar dashboard in the browser from the Showcase Gallery. ([#189](https://github.com/dustinthomas/Strata.jl/pull/189))
+- Inspect solar site production in the Meridian desktop example and follow the new walkthrough. ([#194](https://github.com/dustinthomas/Strata.jl/pull/194))
+- Run `./run.sh visual-matrix` to compare responsive application scenes across window sizes, densities and themes. The suite now covers 192 cases. ([#183](https://github.com/dustinthomas/Strata.jl/pull/183))
+- Compare Strata with Blazor WebAssembly, Dear ImGui, egui and Qt 6 in the documentation. ([#197](https://github.com/dustinthomas/Strata.jl/pull/197))
+
+### Changed
+- Desktop demos adapt control spacing to window size, all five browser demos support high-density displays, and the gallery has sharper recordings and posters. ([#204](https://github.com/dustinthomas/Strata.jl/pull/204))
+- Text and icon buttons share selected, invalid, disabled and loading states. Both show keyboard activation and use the theme’s focus ring width. ([#198](https://github.com/dustinthomas/Strata.jl/pull/198))
+- Closing a filter popover restores focus. Long dropdowns fit the viewport and support keyboard and wheel navigation. ([#199](https://github.com/dustinthomas/Strata.jl/pull/199))
+- Use cubic Bézier easing, staggered starts and interruptible transitions for position, scale, opacity and color. Run `julia --project=. examples/motion.jl` and press Space to compare reduced motion. ([#200](https://github.com/dustinthomas/Strata.jl/pull/200))
+- Press F9 in a native Strata window to toggle frame rate, resident memory and peak Julia allocations. ([#193](https://github.com/dustinthomas/Strata.jl/pull/193))
+- Reuse a `TextStyle` across labels, wrapped text, measurement and custom drawing. ([#184](https://github.com/dustinthomas/Strata.jl/pull/184))
+- Center bounded pages, reserve space for navigation and adapt padding and overflow with `begin_page!` and `page_geometry`. ([#185](https://github.com/dustinthomas/Strata.jl/pull/185))
+- Span columns with `begin_grid_cell!`, switch rows to columns with `begin_reflow!` and share grid geometry with custom drawing. ([#186](https://github.com/dustinthomas/Strata.jl/pull/186))
+- Navigate knobs, radio groups and both range slider thumbs by keyboard. Pointer clicks hide the keyboard focus ring. ([#188](https://github.com/dustinthomas/Strata.jl/pull/188))
+- Use Home and End to navigate dropdowns and Escape to restore the opening selection. Clicking an option keeps focus on the trigger. ([#190](https://github.com/dustinthomas/Strata.jl/pull/190))
+- Show inline field hints and errors and move focus to the first invalid field on submission. ([#192](https://github.com/dustinthomas/Strata.jl/pull/192))
+
 ## [1.5.0] - 2026-12-19
 
 ### Added
@@ -271,7 +295,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.5.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.2.0...v1.3.0
