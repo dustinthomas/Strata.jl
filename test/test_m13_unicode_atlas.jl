@@ -379,3 +379,41 @@ end
         gl_destroy!(gl)
     end
 end
+
+@testset "Optional Unicode fallback face" begin
+    fonts = joinpath(@__DIR__, "..", "assets", "fonts")
+    primary = joinpath(fonts, "DejaVuSansMono.ttf")
+    fallback = joinpath(fonts, "DejaVuSans.ttf")
+    # The bundled mono face lacks Hebrew alef. Both faces include é.
+    cp = UInt32('א')
+    plain = load_sdf_font(primary; mono_path = "", bold_path = "")
+    atlas = load_sdf_font(primary; mono_path = "", bold_path = "", fallback_path = fallback)
+    @test plain.loaded && atlas.loaded
+    @test ensure_glyph!(plain, cp) == glyph_metric(plain, UInt8('?'))
+    metric = ensure_glyph!(atlas, cp)
+    @test metric.valid && metric != glyph_metric(atlas, UInt8('?'))
+    @test (@allocated ensure_glyph!(atlas, cp)) == 0
+    @test ensure_glyph!(atlas, UInt32('é')).advance == ensure_glyph!(plain, UInt32('é')).advance
+    @test ensure_glyph!(atlas, UInt32(0x10ffff)) == glyph_metric(atlas, UInt8('?'))
+    smaller = load_sdf_font(primary; base_px = 20, mono_path = "", bold_path = "",
+                            fallback_path = fallback, use_cache = false)
+    @test ensure_glyph!(smaller, cp).advance < metric.advance
+    # Switching the regular face back to 40 px must also reset the fallback size.
+    ensure_glyph!(atlas, UInt32('ç'))
+    reference = load_sdf_font(fallback; mono_path = "", bold_path = "")
+    @test ensure_glyph!(atlas, UInt32('ב')).advance == ensure_glyph!(reference, UInt32('ב')).advance
+    meta, pixels = bake_atlas(primary, 40, "א"; mono_path = "", bold_path = "",
+                              fallback_path = fallback)
+    baked = load_atlas(meta, pixels)
+    @test isempty(baked.cache.fallback_path)
+    @test ensure_glyph!(baked, cp) == metric
+    function fallback_pixels(a)
+        fb = Framebuffer(96, 72)
+        list = DrawList(32)
+        draw_sdf_text!(list, a, 8f0, 8f0, "א", 40f0, rgba(255,255,255))
+        execute!(fb, list, a)
+        return fb.pixels
+    end
+    @test fallback_pixels(atlas) == fallback_pixels(reference) == fallback_pixels(baked)
+    @test fallback_pixels(plain) != fallback_pixels(atlas)
+end

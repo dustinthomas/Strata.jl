@@ -77,6 +77,7 @@ mutable struct DynamicGlyphCache
     dirty_w::Int32
     dirty_h::Int32
     face_paths::NTuple{3, String}
+    fallback_path::String
 end
 
 function _empty_dyn_cache()::DynamicGlyphCache
@@ -88,7 +89,7 @@ function _empty_dyn_cache()::DynamicGlyphCache
         zeros(UInt64, DYN_HASH_CAP), zeros(Int32, DYN_HASH_CAP), ms,
         Int32(0), Int32(2), Int32(2), Int32(0),
         UInt32(0), Int32(0), Int32(0), Int32(0), Int32(0),
-        ("", "", "")
+        ("", "", ""), ""
     )
 end
 
