@@ -459,3 +459,49 @@ end
     @test Core.eval(Main, :(Strata.@_ft_ccall(:FT_Init_FreeType, Cint, (Ref{Ptr{Cvoid}},), $ft_ref))) == Cint(0)
     ft_ref[] != C_NULL && Core.eval(Main, :(Strata.@_ft_ccall(:FT_Done_FreeType, Cint, (Ptr{Cvoid},), $(ft_ref[]))))
 end
+
+function _localized_dialog!(ui, list, st, text, labels, kind)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0,0f0,800f0,600f0), 0.016f0)
+    if kind == 1
+        ui_file_dialog!(ui, widget_id("files"), st; labels)
+    elseif kind == 2
+        ui_confirm_dialog!(ui, widget_id("confirm"), true, "Rapport", "Continuer ?"; labels)
+    else
+        ui_input_dialog!(ui, widget_id("name"), true, "Rapport", "Nom", text;
+                         labels, confirm_label = "Renommer")
+    end
+    end_frame!(ui, list)
+end
+
+@testset "Localized dialog labels and UTF-8 paths" begin
+    labels = DialogLabels(; confirm = "Valider", cancel = "Annuler", up = "Parent",
+                         open = "Ouvrir", save = "Enregistrer", select = "Sélectionner",
+                         directory = "Dossier...", filename = "Nom du fichier...")
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list = DrawList(2048)
+    st = FileDialogState()
+    text = TextBuffer("")
+    strings() = @view ui.layout.strings[1:ui.layout.str_count]
+    for (mode, action) in ((FILE_DIALOG_OPEN, labels.open), (FILE_DIALOG_SAVE, labels.save),
+                           (FILE_DIALOG_FOLDER, labels.select))
+        open_file_dialog!(st; mode, title = "Rapport")
+        _localized_dialog!(ui, list, st, text, labels, 1)
+        @test (@allocated _localized_dialog!(ui, list, st, text, labels, 1)) == 0
+        @test all(s -> s in strings(), (labels.directory, labels.cancel, labels.up, action))
+        @test (labels.filename in strings()) == (mode != FILE_DIALOG_FOLDER)
+        @test !("Cancel" in strings())
+    end
+    _localized_dialog!(ui, list, st, text, labels, 2)
+    @test labels.confirm in strings() && labels.cancel in strings()
+    _localized_dialog!(ui, list, st, text, labels, 3)
+    @test "Renommer" in strings() && labels.cancel in strings() && !(labels.confirm in strings())
+    for suffix in ("é", "水", "🌊")
+        prefix = repeat("a", length(st.filename_buf.bytes) - 1)
+        open_file_dialog!(st; default_name = prefix * suffix)
+        @test text_buffer_string(st.filename_buf) == prefix
+        exact = repeat("a", length(st.filename_buf.bytes) - ncodeunits(suffix)) * suffix
+        open_file_dialog!(st; default_name = exact * "b")
+        @test text_buffer_string(st.filename_buf) == exact
+    end
+end

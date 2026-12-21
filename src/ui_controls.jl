@@ -803,13 +803,36 @@ function _dialog_track_open!(ui::UIContext, sid::WidgetID, is_open::Bool)::Bool
 end
 
 """
-    ui_confirm_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, message::String; confirm_label = "OK", cancel_label = "Cancel", danger = false) -> Int32
+    DialogLabels(; confirm = "OK", cancel = "Cancel", up = "Up", open = "Open",
+                 save = "Save", select = "Select", directory = "Directory...",
+                 filename = "File name...")
+
+Reusable action labels and placeholders for [`ui_confirm_dialog!`](@ref),
+[`ui_input_dialog!`](@ref) and [`ui_file_dialog!`](@ref). Supply translated
+titles and prompts separately. Explicit `confirm_label` or `cancel_label`
+keywords take priority over this set.
+"""
+Base.@kwdef struct DialogLabels
+    confirm::String = "OK"
+    cancel::String = "Cancel"
+    up::String = "Up"
+    open::String = "Open"
+    save::String = "Save"
+    select::String = "Select"
+    directory::String = "Directory..."
+    filename::String = "File name..."
+end
+const _DEFAULT_DIALOG_LABELS = DialogLabels()
+
+"""
+    ui_confirm_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, message::String; labels = DialogLabels(), confirm_label = labels.confirm, cancel_label = labels.cancel, danger = false) -> Int32
 
 Render a modal confirmation dialog when `is_open` is `true`, returning `Int32(1)` if confirmed,
 `Int32(-1)` if cancelled/`Escape`, or `Int32(0)` while open (`0 B/frame`).
 """
 function ui_confirm_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, message::String;
-                            confirm_label::String = "OK", cancel_label::String = "Cancel",
+                            labels::DialogLabels = _DEFAULT_DIALOG_LABELS,
+                            confirm_label::String = labels.confirm, cancel_label::String = labels.cancel,
                             danger::Bool = false)::Int32
     sid = _scoped_id(ui, id)
     cancel_id = widget_id("dlg_cancel", id)
@@ -858,14 +881,14 @@ function ui_confirm_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::S
 end
 
 """
-    ui_input_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, prompt::String, buf::TextBuffer; confirm_label = "OK", cancel_label = "Cancel") -> Int32
+    ui_input_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, prompt::String, buf::TextBuffer; labels = DialogLabels(), confirm_label = labels.confirm, cancel_label = labels.cancel) -> Int32
 
 Render a modal single-line input dialog backed by `buf`, returning `Int32(1)` on OK/`Return`,
 `Int32(-1)` on Cancel/`Escape`, or `Int32(0)` while open (`0 B/frame`).
 """
 function ui_input_dialog!(ui::UIContext, id::WidgetID, is_open::Bool, title::String, prompt::String,
-                          buf::TextBuffer; confirm_label::String = "OK",
-                          cancel_label::String = "Cancel")::Int32
+                          buf::TextBuffer; labels::DialogLabels = _DEFAULT_DIALOG_LABELS,
+                          confirm_label::String = labels.confirm, cancel_label::String = labels.cancel)::Int32
     sid = _scoped_id(ui, id)
     in_id = widget_id("dlg_in", id)
     cancel_id = widget_id("dlg_icancel", id)

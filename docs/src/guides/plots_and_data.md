@@ -140,4 +140,26 @@ ui_file_dialog!(ui, widget_id("gfd_dlg"), fds; width = 560.0f0, height = 380.0f0
 ![File Dialog Modal](../assets/manual/guide_file_dialog.png)
 
 **Key Takeaways:**
-- `ui_file_dialog!` updates `fds.open` and stores the confirmed path in `fds.result_path`.
+- `ui_file_dialog!` updates `fds.is_open` and stores the confirmed path in `fds.result_path`.
+
+### Localize dialog controls
+
+Construct one [`DialogLabels`](@ref) per language and pass it to file, input
+and confirmation dialogs. The application supplies the title and prompt.
+Existing `confirm_label` and `cancel_label` arguments override individual
+actions. Switching label sets preserves widget IDs.
+
+```julia
+french = DialogLabels(; confirm = "Valider", cancel = "Annuler",
+                      up = "Parent", open = "Ouvrir", save = "Enregistrer",
+                      select = "Sélectionner", directory = "Dossier...",
+                      filename = "Nom du fichier...")
+open_file_dialog!(fds; title = "Ouvrir un rapport", start_dir = ".")
+
+# During a frame
+accepted, needs_scan = ui_file_dialog!(ui, widget_id("files"), fds; labels = french)
+```
+
+Use an atlas containing the translated glyphs. Check long labels at your
+target densities. The label set supplies strings only. It does not select
+fonts, shape text or change layout direction.
