@@ -571,4 +571,210 @@ using Strata
             end
         end
     end
+
+    @testset "sockaddr_un Packing & Path Validation" begin
+        buf = fill(UInt8(0xaa), 112)
+        p = "/tmp/strata.sock"
+        n_linux = Strata._fill_sockaddr_un!(buf, p, :linux)
+        @test n_linux == UInt32(2 + ncodeunits(p) + 1)
+        @test buf[1] == UInt8(1) && buf[2] == UInt8(0)
+        @test String(buf[3:(2 + ncodeunits(p))]) == p
+        @test buf[3 + ncodeunits(p)] == 0x00
+        @test all(==(0x00), buf[(4 + ncodeunits(p)):112])
+
+        n_mac = Strata._fill_sockaddr_un!(buf, p, :macos)
+        @test n_mac == UInt32(2 + ncodeunits(p) + 1)
+        @test buf[1] == UInt8(n_mac) && buf[2] == UInt8(1)
+        @test String(buf[3:(2 + ncodeunits(p))]) == p
+        @test buf[3 + ncodeunits(p)] == 0x00
+
+        # Exact boundary lengths
+        @test Strata._fill_sockaddr_un!(buf, "/" * repeat("a", 106), :linux) == UInt32(110)
+        @test Strata._fill_sockaddr_un!(buf, "/" * repeat("a", 107), :linux) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "/" * repeat("a", 102), :macos) == UInt32(106)
+        @test Strata._fill_sockaddr_un!(buf, "/" * repeat("a", 103), :macos) == UInt32(0)
+
+        # Rejections: empty, abstract (leading NUL), embedded/trailing NUL, windows, undersized buffer
+        @test Strata._fill_sockaddr_un!(buf, "", :linux) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "\0abstract", :linux) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "\0abstract", :macos) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "/tmp/a\0b.sock", :linux) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "/tmp/a.sock\0", :linux) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(buf, "/tmp/a.sock", :windows) == UInt32(0)
+        @test Strata._fill_sockaddr_un!(zeros(UInt8, 16), "/tmp/a.sock", :linux) == UInt32(0)
+    end
+
+    @testset "AF_UNIX Listen, Accept, Connect, Peer UID, Partial Read, Unlink & 0 B Poll" begin
+        if !Sys.iswindows()
+            dir = mktempdir(; prefix = "su_")
+            chmod(dir, 0o700)
+            sock_path = joinpath(dir, "test.sock")
+            srv = IOPollEndpoint()
+            cli = IOPollEndpoint(; rx_capacity = 256)
+            acc = IOPollEndpoint(; rx_capacity = 256)
+            try
+                @test IO_UNIX == IOTransportKind(0x04)
+                @test io_listen_unix!(srv, sock_path)
+                @test io_is_open(srv)
+                @test srv.kind == IO_UNIX
+                @test io_local_port(srv) == UInt16(0)
+                @test ispath(sock_path)
+
+                # Existing path must fail bind() without deleting the live socket
+                srv2 = IOPollEndpoint()
+                @test !io_listen_unix!(srv2, sock_path)
+                @test !io_is_open(srv2)
+                @test ispath(sock_path)
+
+                # Reject invalid paths cleanly
+                @test !io_listen_unix!(srv2, "")
+                @test !io_listen_unix!(srv2, "\0strata_abs")
+                @test !io_listen_unix!(srv2, joinpath(dir, "a\0b"))
+                @test !io_listen_unix!(srv2, "/" * repeat("x", 110))
+                @test !io_begin_connect_unix!(srv2, "")
+                @test !io_begin_connect_unix!(srv2, "\0strata_abs")
+                @test !io_begin_connect_unix!(srv2, joinpath(dir, "a\0b"))
+                @test !io_begin_connect_unix!(srv2, "/" * repeat("x", 110))
+
+                # Non-blocking begin connect + poll connect + accept
+                @test !io_has_pending_accept(srv)
+                @test io_begin_connect_unix!(cli, sock_path)
+                for _ in 1:50
+                    io_poll_connect_unix!(cli) == Int32(1) && break
+                    Libc.systemsleep(0.002)
+                end
+                @test io_poll_connect_unix!(cli) == Int32(1)
+                @test io_has_pending_accept(srv)
+                @test io_accept_unix!(srv, acc)
+                @test io_is_open(acc)
+                @test acc.kind == IO_UNIX
+                # Calling io_accept_unix! with nothing pending must NOT close active acc
+                @test !io_accept_unix!(srv, acc)
+                @test io_is_open(acc)
+
+                # Peer UID lookup & 0 B allocation
+                my_uid = Int64(Libc.getuid())
+                @test io_peer_uid(acc) == my_uid
+                @test io_peer_uid(cli) == my_uid
+                @test io_peer_uid(IOPollEndpoint()) == Int64(-1)
+                @test (@allocated io_peer_uid(acc)) == 0
+
+                # Idle poll allocates 0 B
+                @test io_poll_read!(acc; timeout_ms = Int32(0)) == 0
+                @test (@allocated io_poll_read!(acc; timeout_ms = Int32(0))) == 0
+                @test io_poll_writable(cli)
+
+                # Bidirectional round-trip + active 0 B read poll
+                @test io_write(cli, "HELLO_UNIX\n") == 11
+                n1 = io_poll_read!(acc; timeout_ms = Int32(200))
+                @test n1 == 11
+                @test String(acc.rx_buf[1:n1]) == "HELLO_UNIX\n"
+                @test io_write(cli, "PING\n") == 5
+                @test (@allocated io_poll_read!(acc; timeout_ms = Int32(200))) == 0
+
+                # Non-blocking partial reads (rx_capacity = 256, payload = 600 bytes)
+                big = UInt8[UInt8(mod(i, 251)) for i in 1:600]
+                @test io_write(acc, big, length(big)) == 600
+                got = UInt8[]
+                for _ in 1:20
+                    length(got) >= 600 && break
+                    nr = io_poll_read!(cli; timeout_ms = Int32(100))
+                    if nr > 0
+                        @test nr <= 256
+                        append!(got, cli.rx_buf[1:nr])
+                    end
+                end
+                @test got == big
+
+                # Client close must NOT unlink the listener socket file
+                io_close!(cli)
+                @test !io_is_open(cli)
+                @test ispath(sock_path)
+                @test io_poll_read!(acc; timeout_ms = Int32(200)) == -1
+                # Write after peer close must return -1 without SIGPIPE
+                @test io_write(acc, Vector{UInt8}(codeunits("AFTER_CLOSE"))) == -1
+                @test io_write(acc, "AFTER_CLOSE") == -1
+                io_close!(acc)
+
+                # Convenience io_open_unix! round-trip
+                cli2 = IOPollEndpoint()
+                @test io_open_unix!(cli2, sock_path; timeout_ms = Int32(500))
+                @test io_accept_unix!(srv, acc)
+                @test io_write(cli2, Vector{UInt8}(codeunits("OPEN_OK"))) == 7
+                n_open = io_poll_read!(acc; timeout_ms = Int32(200))
+                @test n_open == 7
+                @test String(acc.rx_buf[1:n_open]) == "OPEN_OK"
+                io_close!(cli2); io_close!(acc)
+
+                # Owned listener close unlinks socket file
+                io_close!(srv)
+                @test !ispath(sock_path)
+
+                # Replaced-inode guard: listener close must NOT unlink a replacement file
+                @test io_listen_unix!(srv, sock_path)
+                rm(sock_path)
+                write(sock_path, "replacement")
+                io_close!(srv)
+                @test ispath(sock_path)
+                @test read(sock_path, String) == "replacement"
+            finally
+                io_close!(cli); io_close!(acc); io_close!(srv)
+                rm(dir; recursive = true, force = true)
+            end
+        else
+            @info "AF_UNIX socket test skipped: requires non-Windows OS"
+            @test_skip !Sys.iswindows()
+        end
+    end
+
+    @testset "Windows Named-Pipe Validation Parity & Round-Trip" begin
+        @test Strata._win_valid_pipe_path("\\\\.\\pipe\\strata_hud")
+        @test Strata._win_valid_pipe_path("\\\\.\\PIPE\\strata-123")
+        @test Strata._win_valid_pipe_path("\\\\.\\Pipe\\a")
+        @test !Strata._win_valid_pipe_path("")
+        @test !Strata._win_valid_pipe_path("\\\\.\\pipe\\")
+        @test !Strata._win_valid_pipe_path("\\\\.\\mail\\foo")
+        @test !Strata._win_valid_pipe_path("\\\\server\\pipe\\foo")
+        @test !Strata._win_valid_pipe_path("/tmp/strata.sock")
+        @test !Strata._win_valid_pipe_path("\\\\.\\pipe\\a\\b")
+        @test !Strata._win_valid_pipe_path("\\\\.\\pipe\\a\0b")
+        @test !Strata._win_valid_pipe_path("\\\\.\\pipe\\" * repeat("x", 248))
+        @test Strata._win_valid_pipe_path("\\\\.\\pipe\\" * repeat("x", 247))
+
+        if Sys.iswindows()
+            pipe_path = "\\\\.\\pipe\\strata_io_unix_test_$(getpid())"
+            srv_pipe = ccall((:CreateNamedPipeA, "kernel32.dll"), Ptr{Cvoid},
+                             (Cstring, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, Ptr{Cvoid}),
+                             pipe_path, UInt32(3), UInt32(1), UInt32(1), UInt32(1024), UInt32(1024), UInt32(0), C_NULL)
+            @test srv_pipe != Ptr{Cvoid}(-1)
+            ep = IOPollEndpoint()
+            try
+                @test io_open_pipe!(ep, pipe_path)
+                @test io_is_open(ep)
+                @test ep.kind == IO_UNIX
+                @test io_poll_writable(ep)
+                @test io_poll_read!(ep; timeout_ms = Int32(0)) == 0
+                @test (@allocated io_poll_read!(ep; timeout_ms = Int32(0))) == 0
+                @test io_write(ep, "PIPE_OK\n") == 8
+                rbuf = zeros(UInt8, 32)
+                nread = UInt32[UInt32(0)]
+                ok_r = GC.@preserve rbuf nread ccall(
+                    (:ReadFile, "kernel32.dll"), Cint,
+                    (Ptr{Cvoid}, Ptr{UInt8}, UInt32, Ptr{UInt32}, Ptr{Cvoid}),
+                    srv_pipe, pointer(rbuf), UInt32(32), pointer(nread), C_NULL
+                )
+                @test ok_r != Cint(0) && nread[1] == UInt32(8)
+                @test String(rbuf[1:8]) == "PIPE_OK\n"
+            finally
+                io_close!(ep)
+                ccall((:CloseHandle, "kernel32.dll"), Cint, (Ptr{Cvoid},), srv_pipe)
+            end
+        else
+            ep = IOPollEndpoint()
+            @test !io_open_pipe!(ep, "\\\\.\\pipe\\strata_hud")
+            @test !io_is_open(ep)
+            @info "Windows named-pipe OS round-trip skipped: requires Windows"
+            @test_skip Sys.iswindows()
+        end
+    end
 end
