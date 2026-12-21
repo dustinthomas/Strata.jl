@@ -157,6 +157,11 @@ function equipment_case!(ui, list, w, h, density)
     end
     @test (@allocated equipment_frame!(ui, list, w, h, density, field, state, columns, rows)) == 0
     menu = widget_rect(ui, widget_id("menu"))
+    snapshot = AccessibilitySnapshot()
+    accessibility_snapshot!(snapshot, ui)
+    @test (@allocated accessibility_snapshot!(snapshot, ui)) == 0
+    @test snapshot[1].role == ROLE_DIALOG && snapshot[1].bounds == menu
+    @test snapshot[length(snapshot)].id == widget_id("active")
     item = widget_rect(ui, widget_id("active"))
     filter = widget_rect(ui, widget_id("filters"))
     input = widget_rect(ui, widget_id("identifier"))

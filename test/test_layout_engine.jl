@@ -675,3 +675,92 @@ end
     assert_zero_dynamic_dispatch(page_geometry, (Rect,))
     assert_zero_dynamic_dispatch(constrained_rect, (Rect, SizeLimits))
 end
+
+function _semantic_form!(ui, list, text, options, snapshot, invalid, modal)
+    reset!(list)
+    begin_frame!(ui, Rect(10f0, 20f0, 440f0, 640f0), 0.016f0)
+    begin_vstack!(ui)
+    push_id!(ui, "line")
+    begin_field!(ui, "Équipement")
+    ui_text_input!(ui, widget_id("id"), text; placeholder = "ID")
+    end_field!(ui; hint = "Exemple", error = invalid ? "Identifiant requis" : "")
+    begin_field!(ui, "État")
+    ui_dropdown!(ui, widget_id("state"), Int32(2), options)
+    end_field!(ui)
+    pop_id!(ui)
+    ui_checkbox!(ui, widget_id("check"), "Oui", true)
+    ui_toggle!(ui, widget_id("toggle"), "Actif", false)
+    ui_slider!(ui, widget_id("level"), "Niveau", 12f0, 0f0, 20f0)
+    ui_progress!(ui, 0.6f0)
+    begin_disabled!(ui)
+    ui_icon_button!(ui, widget_id("save"), ICON_SAVE)
+    end_disabled!(ui)
+    ui_button!(ui, widget_id("ok"), "OK")
+    end_container!(ui)
+    if modal
+        begin_modal!(ui, widget_id("dialog"), "Fermer")
+        ui_button!(ui, widget_id("cancel"), "Annuler")
+        end_modal!(ui)
+    end
+    end_frame!(ui, list)
+    accessibility_snapshot!(snapshot, ui; language = "fr-CA")
+end
+
+@testset "Visible accessibility semantics" begin
+    @test isbitstype(AccessibleNode)
+    ui = UIContext(empty_sdf_atlas(), InputState())
+    list, text = DrawList(2048), TextBuffer("private")
+    options = ["Arrêt", "En cours"]
+    s = AccessibilitySnapshot(1)
+    push_id!(ui, "line")
+    request_focus!(ui, widget_id("id"))
+    pop_id!(ui)
+    _semantic_form!(ui, list, text, options, s, true, false)
+    @test length(s) == 8 && s.language == "fr-CA"
+    @test s[1].role == ROLE_TEXTBOX && s[1].focused && s[1].invalid
+    @test accessible_name(s, 1) == "Équipement" && accessible_value(s, 1) == ""
+    @test accessible_description(s, 1) == "Identifiant requis"
+    @test s[1].id != widget_id("id")
+    @test s[2].role == ROLE_COMBOBOX && !s[2].expanded
+    @test accessible_name(s, 2) == "État" && accessible_value(s, 2) == options[2]
+    @test s[3].role == ROLE_CHECKBOX && s[3].checked
+    @test s[4].role == ROLE_SWITCH && !s[4].checked
+    @test s[5].role == ROLE_SLIDER && s[5].value == 12f0
+    @test s[6].role == ROLE_PROGRESS && s[6].value == 0.6f0
+    @test s[7].role == ROLE_BUTTON && s[7].disabled && isempty(accessible_name(s,7))
+    set_accessible_name!(s, 7, "Enregistrer")
+    @test accessible_name(s, 7) == "Enregistrer"
+    @test !s[8].disabled && accessible_name(s,8) == "OK"
+    ui.focus.show_ring = false
+    accessibility_snapshot!(s, ui)
+    @test s[1].focused && isempty(accessible_name(s,7))
+    @test (@allocated _semantic_form!(ui, list, text, options, s, false, false)) == 0
+    @test !s[1].invalid && accessible_description(s, 1) == "Exemple"
+    @test !request_focus!(ui, s[6]) && !request_focus!(ui, s[7])
+    @test request_focus!(ui, s[2]) && ui_needs_redraw(ui)
+    _semantic_form!(ui, list, text, options, s, false, false)
+    @test s[2].focused && !s[1].focused
+    ui.input.last_key = KEY_RETURN
+    _semantic_form!(ui, list, text, options, s, false, false)
+    @test s[2].expanded
+    ui.input.last_key = 0
+    _semantic_form!(ui, list, text, options, s, false, true)
+    @test length(s) == 2 && s[1].role == ROLE_DIALOG && accessible_name(s, 1) == "Fermer"
+    @test accessible_name(s, 2) == "Annuler"
+    @test_throws BoundsError accessible_name(s, 3)
+    @test_throws BoundsError set_accessible_name!(s, 0, "")
+    reset!(list)
+    begin_frame!(ui, Rect(0f0,0f0,320f0,240f0), 0.016f0)
+    begin_vstack!(ui)
+    begin_scroll!(ui, widget_id("scroll"); height = 60f0, weight = 0f0, padding = Edges(0f0), gap = 0f0)
+    for i in 1:4
+        ui_button!(ui, widget_id(i), "Row"; height = 40f0)
+    end
+    end_scroll!(ui)
+    end_container!(ui)
+    end_frame!(ui, list)
+    accessibility_snapshot!(s, ui)
+    @test length(s) == 2 && s[2].bounds.h < 40f0
+    @test s[2].bounds.y + s[2].bounds.h <= 60f0
+    assert_zero_dynamic_dispatch(accessibility_snapshot!, (AccessibilitySnapshot, UIContext))
+end

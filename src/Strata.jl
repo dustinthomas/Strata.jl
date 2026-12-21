@@ -116,6 +116,10 @@ export Vec2, dot2, len2,
        dock_serialize_layout, dock_deserialize_layout!,
        begin_dock_space!, begin_dock_pane!, end_dock_pane!, end_dock_space!,
        save_dock_layout!, load_dock_layout!,
+       AccessibleRole, ROLE_NONE, ROLE_BUTTON, ROLE_CHECKBOX, ROLE_SWITCH, ROLE_TEXTBOX,
+       ROLE_SLIDER, ROLE_COMBOBOX, ROLE_DIALOG, ROLE_PROGRESS, ROLE_TEXT,
+       AccessibleNode, AccessibilitySnapshot, accessibility_snapshot!, accessible_name,
+       accessible_description, accessible_value, set_accessible_name!,
        UIContext, resolve_layout!, emit_layout!,
        push_id!, pop_id!, widget_rect, is_focused, is_focus_visible, request_focus!, clear_focus!,
        begin_frame!, end_base!, end_overlays!, end_frame!,
@@ -244,6 +248,7 @@ include("ui_dock.jl")
 include("dev_state.jl")
 include("layout_engine.jl")
 include("ui_containers.jl")
+include("ui_accessibility.jl")
 include("ui_glass.jl")
 include("ui_widgets.jl")
 include("ui_table.jl")
