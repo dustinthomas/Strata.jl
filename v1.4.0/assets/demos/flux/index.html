@@ -1,0 +1,1197 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flux • Battery thermal lab</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin:0; background:#060b13; color:#dceafb; display:grid; place-items:center; height:100dvh; font:16px system-ui }
+  canvas { display:block; width:min(100vw, 160.9756dvh); height:auto; touch-action:none }
+  canvas:focus-visible { outline:2px solid #67e8f9; outline-offset:-2px }
+  #status { position:absolute; padding:1em; text-align:center }
+</style>
+<canvas width="1320" height="820" tabindex="0" aria-label="Flux • Battery thermal lab"></canvas>
+<div id="status" role="status">Loading Flux • Battery thermal lab…</div>
+<script type="module">
+/*
+Strata.jl
+Copyright 2026 Dustin Hess
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+   1. Definitions.
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+   END OF TERMS AND CONDITIONS
+   APPENDIX: How to apply the Apache License to your work.
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+   Copyright [yyyy] [name of copyright owner]
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+       http://www.apache.org/licenses/LICENSE-2.0
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
+Glyphs imported from Arev fonts are (c) Tavmjong Bah (see below)
+Bitstream Vera Fonts Copyright
+------------------------------
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
+a trademark of Bitstream, Inc.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license ("Fonts") and associated
+documentation files (the "Font Software"), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words "Bitstream" or the word
+"Vera".
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the "Bitstream
+Vera" names.
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org.
+Arev Fonts Copyright
+------------------------------
+Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license ("Fonts") and
+associated documentation files (the "Font Software"), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words "Tavmjong Bah" or the word "Arev".
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the
+"Tavmjong Bah Arev" names.
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.
+TeX Gyre DJV Math
+-----------------
+Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
+Math extensions done by B. Jackowski, P. Strzelczyk and P. Pianowski
+(on behalf of TeX users groups) are in public domain.
+Letters imported from Euler Fraktur from AMSfonts are (c) American
+Mathematical Society (see below).
+Bitstream Vera Fonts Copyright
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera
+is a trademark of Bitstream, Inc.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license (“Fonts”) and associated
+documentation
+files (the “Font Software”), to reproduce and distribute the Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute,
+and/or sell copies of the Font Software, and to permit persons  to whom
+the Font Software is furnished to do so, subject to the following
+conditions:
+The above copyright and trademark notices and this permission notice
+shall be
+included in all copies of one or more of the Font Software typefaces.
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional
+glyphs or characters may be added to the Fonts, only if the fonts are
+renamed
+to names not containing either the words “Bitstream” or the word “Vera”.
+This License becomes null and void to the extent applicable to Fonts or
+Font Software
+that has been modified and is distributed under the “Bitstream Vera”
+names.
+The Font Software may be sold as part of a larger software package but
+no copy
+of one or more of the Font Software typefaces may be sold by itself.
+THE FONT SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL,
+SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN
+ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR
+INABILITY TO USE
+THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+Except as contained in this notice, the names of GNOME, the GNOME
+Foundation,
+and Bitstream Inc., shall not be used in advertising or otherwise to promote
+the sale, use or other dealings in this Font Software without prior written
+authorization from the GNOME Foundation or Bitstream Inc., respectively.
+For further information, contact: fonts at gnome dot org.
+AMSFonts (v. 2.2) copyright
+The PostScript Type 1 implementation of the AMSFonts produced by and
+previously distributed by Blue Sky Research and Y&Y, Inc. are now freely
+available for general use. This has been accomplished through the
+cooperation
+of a consortium of scientific publishers with Blue Sky Research and Y&Y.
+Members of this consortium include:
+Elsevier Science IBM Corporation Society for Industrial and Applied
+Mathematics (SIAM) Springer-Verlag American Mathematical Society (AMS)
+In order to assure the authenticity of these fonts, copyright will be
+held by
+the American Mathematical Society. This is not meant to restrict in any way
+the legitimate use of the fonts, such as (but not limited to) electronic
+distribution of documents containing these fonts, inclusion of these fonts
+into other public domain or commercial font collections or computer
+applications, use of the outline data to create derivative fonts and/or
+faces, etc. However, the AMS does require that the AMS copyright notice be
+removed from any derivative versions of the fonts which have been altered in
+any way. In addition, to ensure the fidelity of TeX documents using Computer
+Modern fonts, Professor Donald Knuth, creator of the Computer Modern faces,
+has requested that any alterations which yield different font metrics be
+given a different name.
+$Id$
+*/
+// WebGL2 executor for an SGCB v1.0 command buffer.
+//
+// Renderer only: it uploads the atlas, image slots, and SDF param table, then
+// draws the batches. It does not lay out, measure text, or keep UI state.
+// Rects, SDF text, analytic shadows, and Dual Kawase backdrop blur use Strata's
+// ES 3.00 shaders. A batch whose blur_op is set blits the draw target into a
+// five-level pyramid, runs that op's down and up passes, and samples level 0.
+// An empty blit keeps uBackdropReady at 0, which is the shader's tint fallback.
+// The caller must reject the buffer with gpu_validate_buffer before these bytes
+// are handed over. This file still checks sizes and rejects a bad buffer before
+// any GL allocation or draw.
+
+const HEADER_BYTES = 128;
+const ATLAS_BYTES = 48;
+const TEXTURE_BYTES = 32;
+const BATCH_BYTES = 48;
+const VERTEX_BYTES = 24;
+const INDEX_BYTES = 4;
+const SDF_BYTES = 48;
+const BLUR_BYTES = 72;
+const EXT_BYTES = 16;
+const MAGIC = 0x42434753;
+const MAX_EDGE = 8192;
+const MAX_BYTES = 32 * 1024 * 1024;
+const SDF_TEX_W = 192;
+const SDF_TEX_H = 64;
+const SDF_ROW = 64;
+const BLUR_MAX_LEVELS = 4;
+
+function fail(why) {
+  throw new Error('sgcb: ' + why);
+}
+
+function u32(view, off) {
+  return view.getUint32(off, true);
+}
+function u16(view, off) {
+  return view.getUint16(off, true);
+}
+function i32(view, off) {
+  return view.getInt32(off, true);
+}
+function f32(view, off) {
+  return view.getFloat32(off, true);
+}
+
+function sectionOk(off, count, stride, total) {
+  if (count === 0) return off === 0 || (off >= HEADER_BYTES && (off & 7) === 0 && off <= total);
+  if (off < HEADER_BYTES || (off & 7) !== 0) return false;
+  const end = off + count * stride;
+  return end >= off && end <= total;
+}
+
+// Structural gate. Runs before any WebGL call. gpu_validate_buffer is still
+// required on the Julia side; this stops a swapped or truncated file from
+// reaching texImage or drawElements.
+export function validateSgcb(bytes) {
+  const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (src.byteLength < HEADER_BYTES || src.byteLength > MAX_BYTES) fail('length');
+  const view = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  if (u32(view, 0) !== MAGIC) fail('magic');
+  if (u16(view, 4) !== 1) fail('version');
+  const headerBytes = u32(view, 8);
+  const total = u32(view, 12);
+  if (headerBytes < HEADER_BYTES || headerBytes > total || total > src.byteLength) fail('span');
+  const viewportW = i32(view, 24);
+  const viewportH = i32(view, 28);
+  const drawableW = i32(view, 32);
+  const drawableH = i32(view, 36);
+  if (viewportW < 1 || viewportH < 1 || drawableW < 1 || drawableH < 1) fail('viewport');
+  if (viewportW > MAX_EDGE || viewportH > MAX_EDGE || drawableW > MAX_EDGE || drawableH > MAX_EDGE) {
+    fail('viewport cap');
+  }
+  const sx = f32(view, 40);
+  const sy = f32(view, 44);
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) fail('scale');
+
+  const vertexCount = u32(view, 48);
+  const verticesOff = u32(view, 52);
+  const indexCount = u32(view, 56);
+  const indicesOff = u32(view, 60);
+  const batchCount = u32(view, 64);
+  const batchesOff = u32(view, 68);
+  const sdfCount = u32(view, 72);
+  const sdfOff = u32(view, 76);
+  const blurCount = u32(view, 80);
+  const blurOff = u32(view, 84);
+  const texCount = u32(view, 88);
+  const texOff = u32(view, 92);
+  const atlasOff = u32(view, 96);
+  const extCount = u32(view, 100);
+  const extOff = u32(view, 104);
+  if (vertexCount > 2 * 1024 * 1024 || indexCount > 4 * 1024 * 1024 || batchCount > 65536) fail('count');
+  if (sdfCount > 4096 || blurCount > 256 || texCount > 64 || extCount > 64) fail('count');
+  if (!sectionOk(verticesOff, vertexCount, VERTEX_BYTES, total)) fail('vertices');
+  if (!sectionOk(indicesOff, indexCount, INDEX_BYTES, total)) fail('indices');
+  if (!sectionOk(batchesOff, batchCount, BATCH_BYTES, total)) fail('batches');
+  if (!sectionOk(sdfOff, sdfCount, SDF_BYTES, total)) fail('sdf');
+  if (!sectionOk(blurOff, blurCount, BLUR_BYTES, total)) fail('blur');
+  if (!sectionOk(texOff, texCount, TEXTURE_BYTES, total)) fail('textures');
+  if (!sectionOk(extOff, extCount, EXT_BYTES, total)) fail('extensions');
+  if (atlasOff !== 0 && !sectionOk(atlasOff, 1, ATLAS_BYTES, total)) fail('atlas');
+
+  let atlas = null;
+  if (atlasOff !== 0) {
+    const w = i32(view, atlasOff);
+    const h = i32(view, atlasOff + 4);
+    const byteLength = u32(view, atlasOff + 44);
+    if (w < 0 || h < 0 || w > MAX_EDGE || h > MAX_EDGE) fail('atlas size');
+    if (byteLength !== 0 && byteLength !== w * h) fail('atlas bytes');
+    atlas = { w, h, byteLength, flags: u32(view, atlasOff + 20) };
+  }
+
+  for (let i = 0; i < batchCount; i++) {
+    const o = batchesOff + i * BATCH_BYTES;
+    const indexOff = i32(view, o);
+    const indexN = i32(view, o + 4);
+    const rclip = i32(view, o + 24);
+    const slot = u16(view, o + 28);
+    const blurOp = view.getUint8(o + 30);
+    if (indexOff < 0 || indexN < 0) fail('batch range');
+    if (indexOff + indexN > indexCount) fail('batch range');
+    if (rclip < -1 || (rclip >= 0 && rclip >= sdfCount)) fail('rclip');
+    if (slot > texCount) fail('tex slot');
+    if (blurOp > blurCount) fail('blur op');
+  }
+
+  for (let i = 0; i < blurCount; i++) {
+    const op = readBlur(view, blurOff + i * BLUR_BYTES);
+    if (!blurRecordOk(op, drawableW, drawableH)) fail('blur record');
+  }
+
+  for (let i = 0; i < extCount; i++) {
+    const flags = u32(view, extOff + i * EXT_BYTES + 4);
+    if ((flags & 1) !== 0) fail('required extension');
+  }
+
+  return {
+    bytes: src,
+    view,
+    total,
+    clear: u32(view, 20),
+    viewportW,
+    viewportH,
+    drawableW,
+    drawableH,
+    vertexCount,
+    verticesOff,
+    indexCount,
+    indicesOff,
+    batchCount,
+    batchesOff,
+    sdfCount,
+    sdfOff,
+    blurCount,
+    blurOff,
+    atlas,
+    texCount,
+    texOff,
+  };
+}
+
+function compile(gl, type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh) || 'compile';
+    gl.deleteShader(sh);
+    fail(log);
+  }
+  return sh;
+}
+
+function link(gl, vertSrc, fragSrc) {
+  const vs = compile(gl, gl.VERTEX_SHADER, vertSrc);
+  const fs = compile(gl, gl.FRAGMENT_SHADER, fragSrc);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(prog) || 'link';
+    gl.deleteProgram(prog);
+    fail(log);
+  }
+  return prog;
+}
+
+function tex2d(gl, target) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, target);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, target);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+function solidTex(gl, internal, format, type, filter, pixel) {
+  const tex = tex2d(gl, filter);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, 1, 1, 0, format, type, pixel);
+  return tex;
+}
+
+// ARGB8888 little-endian bytes are B,G,R,A. WebGL2 has no GL_BGRA.
+function swizzleBgra(src, width, height) {
+  const n = width * height;
+  if (src.byteLength < n * 4) fail('texture pixels');
+  const out = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    out[o] = src[o + 2];
+    out[o + 1] = src[o + 1];
+    out[o + 2] = src[o];
+    out[o + 3] = src[o + 3];
+  }
+  return out;
+}
+
+function uploadAtlas(gl, frame, atlasBytes) {
+  gl.activeTexture(gl.TEXTURE0);
+  const tex = tex2d(gl, gl.LINEAR);
+  const rec = frame.atlas;
+  if (!rec || rec.byteLength === 0) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+    return tex;
+  }
+  if (!(atlasBytes instanceof Uint8Array) || atlasBytes.byteLength !== rec.byteLength) fail('atlas pixels');
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, rec.w, rec.h, 0, gl.RED, gl.UNSIGNED_BYTE, atlasBytes);
+  return tex;
+}
+
+function uploadImages(gl, frame, textures) {
+  const bySlot = new Map();
+  const list = textures || [];
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const slot = t.slot | 0;
+    if (slot < 1 || slot > frame.texCount) fail('texture slot');
+    if ((t.w | 0) < 1 || (t.h | 0) < 1 || (t.w | 0) > MAX_EDGE || (t.h | 0) > MAX_EDGE) fail('texture size');
+    const argb = t.argb instanceof Uint8Array ? t.argb : new Uint8Array(t.argb);
+    bySlot.set(slot, { w: t.w | 0, h: t.h | 0, rgba: swizzleBgra(argb, t.w | 0, t.h | 0) });
+  }
+  const ids = new Array(frame.texCount + 1);
+  gl.activeTexture(gl.TEXTURE1);
+  ids[0] = solidTex(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, new Uint8Array([255, 255, 255, 255]));
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  for (let slot = 1; slot <= frame.texCount; slot++) {
+    const recOff = frame.texOff + (slot - 1) * TEXTURE_BYTES;
+    const w = i32(frame.view, recOff + 20);
+    const h = i32(frame.view, recOff + 24);
+    const flags = u16(frame.view, recOff + 18);
+    const got = bySlot.get(slot);
+    let tex;
+    if ((flags & 4) !== 0 || w < 1 || h < 1 || !got) {
+      tex = solidTex(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, new Uint8Array([0, 0, 0, 0]));
+    } else {
+      if (got.w !== w || got.h !== h) fail('texture size');
+      tex = tex2d(gl, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, got.rgba);
+    }
+    ids[slot] = tex;
+  }
+  return ids;
+}
+
+function makeTargets(gl, w, h) {
+  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) | 0);
+  const resolve = gl.createFramebuffer();
+  const color = gl.createRenderbuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, resolve);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail('resolve fbo');
+
+  if (samples < 2) {
+    return { draw: resolve, resolve, samples: 1 };
+  }
+  const draw = gl.createFramebuffer();
+  const ms = gl.createRenderbuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, draw);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, ms);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, ms);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail('msaa fbo');
+  return { draw, resolve, samples };
+}
+
+function readTop(gl, fbo, w, h) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+  const raw = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+  const out = new Uint8Array(raw.length);
+  const stride = w * 4;
+  for (let y = 0; y < h; y++) {
+    out.set(raw.subarray((h - 1 - y) * stride, (h - y) * stride), y * stride);
+  }
+  return out;
+}
+
+function readBlur(view, off) {
+  return {
+    x0: f32(view, off),
+    y0: f32(view, off + 4),
+    x1: f32(view, off + 8),
+    y1: f32(view, off + 12),
+    radius: f32(view, off + 16),
+    offset: f32(view, off + 20),
+    levels: i32(view, off + 24),
+    passes: i32(view, off + 28),
+    margin: i32(view, off + 32),
+    reuse: i32(view, off + 36),
+    px0: i32(view, off + 40),
+    py0: i32(view, off + 44),
+    px1: i32(view, off + 48),
+    py1: i32(view, off + 52),
+    bx0: i32(view, off + 56),
+    by0: i32(view, off + 60),
+    bx1: i32(view, off + 64),
+    by1: i32(view, off + 68),
+  };
+}
+
+function blurRecordOk(op, dw, dh) {
+  const nums = [op.x0, op.y0, op.x1, op.y1, op.radius, op.offset];
+  for (let i = 0; i < nums.length; i++) {
+    if (!Number.isFinite(nums[i])) return false;
+  }
+  if (op.levels < 0 || op.levels > BLUR_MAX_LEVELS) return false;
+  if (op.passes !== op.levels * 2) return false;
+  if (op.margin < 0 || op.margin > MAX_EDGE) return false;
+  if (op.reuse < 0) return false;
+  if (op.offset < 0 || op.offset > 8) return false;
+  const xs = [op.px0, op.px1, op.bx0, op.bx1];
+  const ys = [op.py0, op.py1, op.by0, op.by1];
+  for (let i = 0; i < xs.length; i++) {
+    if (xs[i] < 0 || xs[i] > dw) return false;
+    if (ys[i] < 0 || ys[i] > dh) return false;
+  }
+  if (op.px0 > op.px1 || op.py0 > op.py1) return false;
+  if (op.bx0 > op.bx1 || op.by0 > op.by1) return false;
+  return true;
+}
+
+function addF32(a, b) {
+  return Math.fround(Math.fround(a) + Math.fround(b));
+}
+function mulF32(a, b) {
+  return Math.fround(Math.fround(a) * Math.fround(b));
+}
+function divF32(a, b) {
+  return Math.fround(Math.fround(a) / Math.fround(b));
+}
+function reachDown(offset, level) {
+  return Math.ceil(mulF32(addF32(offset, 3), 1 << level));
+}
+function reachUp(offset, level) {
+  return Math.ceil(mulF32(addF32(offset, 3), 1 << (level + 1)));
+}
+function clampInt(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+// Scissor of one pyramid level. Matches Strata _blur_level_box.
+function levelBox(px0, py0, px1, py1, margin, dw, dh, lw, lh) {
+  const bx0 = Math.max(px0 - margin, 0);
+  const by0 = Math.max(py0 - margin, 0);
+  const bx1 = Math.min(px1 + margin, dw);
+  const by1 = Math.min(py1 + margin, dh);
+  const sx = divF32(lw, Math.max(dw, 1));
+  const sy = divF32(lh, Math.max(dh, 1));
+  const x0 = clampInt(Math.floor(mulF32(bx0, sx)), 0, lw);
+  const y0 = clampInt(Math.floor(mulF32(by0, sy)), 0, lh);
+  const x1 = clampInt(Math.ceil(mulF32(bx1, sx)), x0, lw);
+  const y1 = clampInt(Math.ceil(mulF32(by1, sy)), y0, lh);
+  return [x0, y0, x1, y1];
+}
+
+function glassDims(dw, dh) {
+  const ws = [Math.max(dw | 0, 1)];
+  const hs = [Math.max(dh | 0, 1)];
+  for (let i = 0; i < BLUR_MAX_LEVELS; i++) {
+    ws.push(Math.max(Math.ceil(ws[i] / 2), 1));
+    hs.push(Math.max(Math.ceil(hs[i] / 2), 1));
+  }
+  return { ws, hs };
+}
+
+function makePyramid(gl, dw, dh) {
+  const dims = glassDims(dw, dh);
+  const levels = [];
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  for (let i = 0; i < dims.ws.length; i++) {
+    const w = dims.ws[i];
+    const h = dims.hs[i];
+    const tex = tex2d(gl, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail('kawase fbo');
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    levels.push({ tex, fbo, w, h });
+  }
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return levels;
+}
+
+function shaderOk(src, label) {
+  if (typeof src !== 'string' || src.length < 16) fail(label);
+  if (!src.startsWith('#version 300 es')) fail(label + ' version');
+}
+
+// Compile once. Sized targets wait for the first frame so a scroll reuses them.
+export function createSession(gl, assets) {
+  if (!gl) fail('webgl2');
+  if (!assets || assets.validated !== true) fail('not validated');
+  shaderOk(assets.vert, 'shader source');
+  shaderOk(assets.frag, 'shader source');
+  shaderOk(assets.kawaseVert, 'kawase shader');
+  shaderOk(assets.kawaseFrag, 'kawase shader');
+  const prog = link(gl, assets.vert, assets.frag);
+  const kawase = link(gl, assets.kawaseVert, assets.kawaseFrag);
+  const loc = (name) => gl.getUniformLocation(prog, name);
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  const ebo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, VERTEX_BYTES, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, VERTEX_BYTES, 8);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, VERTEX_BYTES, 16);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, VERTEX_BYTES, 20);
+  gl.bindVertexArray(null);
+  return {
+    gl,
+    assets,
+    prog,
+    kawase,
+    ku: {
+      src: gl.getUniformLocation(kawase, 'uSrc'),
+      half: gl.getUniformLocation(kawase, 'uHalfPixel'),
+      offset: gl.getUniformLocation(kawase, 'uOffset'),
+      dir: gl.getUniformLocation(kawase, 'uPassDir'),
+    },
+    uViewport: loc('uViewport'),
+    uReady: loc('uBackdropReady'),
+    uClip: loc('uRClipParam'),
+    vao,
+    vbo,
+    ebo,
+    kawaseVao: gl.createVertexArray(),
+    targets: null,
+    pyramid: null,
+    w: 0,
+    h: 0,
+    atlas: null,
+    sdf: null,
+    sdfFloats: new Float32Array(SDF_TEX_W * SDF_TEX_H * 4),
+    images: null,
+    imageCount: -1,
+    black: null,
+  };
+}
+
+function ensureTargets(session, w, h) {
+  if (session.targets && session.w === w && session.h === h) return;
+  const gl = session.gl;
+  session.targets = makeTargets(gl, w, h);
+  session.pyramid = makePyramid(gl, w, h);
+  session.w = w;
+  session.h = h;
+}
+
+function ensureFixedTextures(session, frame) {
+  const gl = session.gl;
+  if (!session.atlas) session.atlas = uploadAtlas(gl, frame, session.assets.atlas);
+  if (!session.sdf) {
+    gl.activeTexture(gl.TEXTURE2);
+    session.sdf = tex2d(gl, gl.NEAREST);
+  }
+  if (!session.black) {
+    gl.activeTexture(gl.TEXTURE3);
+    session.black = solidTex(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR, new Uint8Array([0, 0, 0, 255]));
+  }
+  if (session.imageCount !== frame.texCount) {
+    session.images = uploadImages(gl, frame, session.assets.textures);
+    session.imageCount = frame.texCount;
+  }
+}
+
+function uploadSdfInto(gl, tex, frame, floats) {
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  floats.fill(0);
+  const n = frame.sdfCount | 0;
+  if (n > 0) {
+    const src = new Uint8Array(frame.bytes.buffer, frame.bytes.byteOffset + frame.sdfOff, n * SDF_BYTES);
+    const packed = new Float32Array(src.buffer, src.byteOffset, n * 12);
+    const cols = SDF_ROW;
+    const rows = Math.min(Math.ceil(n / cols), SDF_TEX_H);
+    const width = n <= cols ? n * 3 : SDF_TEX_W;
+    for (let y = 0; y < rows; y++) {
+      const rowFloats = width * 4;
+      const from = y * rowFloats;
+      const dst = y * SDF_TEX_W * 4;
+      const ncopy = Math.min(rowFloats, packed.length - from);
+      if (ncopy > 0) floats.set(packed.subarray(from, from + ncopy), dst);
+    }
+  }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SDF_TEX_W, SDF_TEX_H, 0, gl.RGBA, gl.FLOAT, floats);
+}
+
+// One Dual Kawase op. Level 0 receives the blit. N down samples then N up
+// samples land back on level 0, which the main shader reads as uBackdrop.
+function runBlur(gl, session, op) {
+  const dw = session.w;
+  const dh = session.h;
+  if (op.px0 >= op.px1 || op.py0 >= op.py1) return false;
+  if (op.bx0 >= op.bx1 || op.by0 >= op.by1) return false;
+  const pool = session.pyramid;
+  gl.disable(gl.BLEND);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, session.targets.draw);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pool[0].fbo);
+  gl.blitFramebuffer(op.bx0, op.by0, op.bx1, op.by1, op.bx0, op.by0, op.bx1, op.by1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+  const n = Math.min(op.levels, BLUR_MAX_LEVELS);
+  if (n > 0) {
+    gl.useProgram(session.kawase);
+    gl.bindVertexArray(session.kawaseVao);
+    gl.uniform1i(session.ku.src, 3);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.enable(gl.SCISSOR_TEST);
+    let margin = op.margin;
+    const offset = op.offset;
+    for (let k = 0; k < n; k++) {
+      margin = Math.max(margin - reachDown(offset, k), 2);
+      const src = pool[k];
+      const dst = pool[k + 1];
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.w, dst.h);
+      const box = levelBox(op.px0, op.py0, op.px1, op.py1, margin, dw, dh, dst.w, dst.h);
+      const bw = box[2] - box[0];
+      const bh = box[3] - box[1];
+      if (bw > 0 && bh > 0) {
+        gl.scissor(box[0], box[1], bw, bh);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        gl.uniform2f(session.ku.half, divF32(1, src.w), divF32(1, src.h));
+        gl.uniform1f(session.ku.offset, offset);
+        gl.uniform1i(session.ku.dir, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    }
+    for (let k = n; k >= 1; k--) {
+      margin = Math.max(margin - reachUp(offset, k - 1), 2);
+      const src = pool[k];
+      const dst = pool[k - 1];
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.w, dst.h);
+      const box = levelBox(op.px0, op.py0, op.px1, op.py1, margin, dw, dh, dst.w, dst.h);
+      const bw = box[2] - box[0];
+      const bh = box[3] - box[1];
+      if (bw > 0 && bh > 0) {
+        gl.scissor(box[0], box[1], bw, bh);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        gl.uniform2f(session.ku.half, divF32(0.5, src.w), divF32(0.5, src.h));
+        gl.uniform1f(session.ku.offset, offset);
+        gl.uniform1i(session.ku.dir, 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    }
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, session.targets.draw);
+  gl.useProgram(session.prog);
+  gl.bindVertexArray(session.vao);
+  gl.viewport(0, 0, dw, dh);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, pool[0].tex);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, session.sdf);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, session.atlas);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.SCISSOR_TEST);
+  return true;
+}
+
+// Draw one validated frame on a session. readback copies the resolved image.
+// Without readback the call still gl.finish-es so a timer includes the GPU.
+export function drawSession(session, bytes, opts) {
+  const gl = session.gl;
+  const frame = validateSgcb(bytes);
+  const readback = !opts || opts.readback !== false;
+  ensureTargets(session, frame.drawableW, frame.drawableH);
+  ensureFixedTextures(session, frame);
+  const w = frame.drawableW;
+  const h = frame.drawableH;
+
+  gl.bindVertexArray(session.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, session.vbo);
+  if (frame.vertexCount > 0) {
+    gl.bufferData(gl.ARRAY_BUFFER, frame.bytes.subarray(frame.verticesOff, frame.verticesOff + frame.vertexCount * VERTEX_BYTES), gl.DYNAMIC_DRAW);
+  } else {
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(0), gl.DYNAMIC_DRAW);
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, session.ebo);
+  if (frame.indexCount > 0) {
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, frame.bytes.subarray(frame.indicesOff, frame.indicesOff + frame.indexCount * INDEX_BYTES), gl.DYNAMIC_DRAW);
+  } else {
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(0), gl.DYNAMIC_DRAW);
+  }
+  uploadSdfInto(gl, session.sdf, frame, session.sdfFloats);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, session.targets.draw);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const argb = frame.clear;
+  gl.clearColor(((argb >>> 16) & 255) / 255, ((argb >>> 8) & 255) / 255, (argb & 255) / 255, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  gl.useProgram(session.prog);
+  gl.uniform2f(session.uViewport, frame.viewportW, frame.viewportH);
+  gl.uniform1i(gl.getUniformLocation(session.prog, 'uAtlas'), 0);
+  gl.uniform1i(gl.getUniformLocation(session.prog, 'uImage'), 1);
+  gl.uniform1i(gl.getUniformLocation(session.prog, 'uSdfParams'), 2);
+  gl.uniform1i(gl.getUniformLocation(session.prog, 'uBackdrop'), 3);
+  gl.uniform1i(session.uReady, 0);
+  gl.uniform1i(session.uClip, -1);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, session.atlas);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, session.sdf);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, session.black);
+
+  let lastSlot = -1;
+  let lastClip = -2;
+  let skippedBlur = 0;
+  let blurBatches = 0;
+  const view = frame.view;
+  for (let i = 0; i < frame.batchCount; i++) {
+    const o = frame.batchesOff + i * BATCH_BYTES;
+    const indexOff = i32(view, o);
+    const indexN = i32(view, o + 4);
+    if (indexN <= 0) continue;
+    const flags = view.getUint8(o + 31);
+    const slot = u16(view, o + 28);
+    const blurOp = view.getUint8(o + 30);
+    const rclip = i32(view, o + 24);
+    if (slot !== lastSlot) {
+      gl.activeTexture(gl.TEXTURE1);
+      const img = slot === 0 ? (session.images[0] || session.images[1]) : session.images[slot];
+      if (img) gl.bindTexture(gl.TEXTURE_2D, img);
+      lastSlot = slot;
+    }
+    if (blurOp !== 0) {
+      const op = readBlur(view, frame.blurOff + (blurOp - 1) * BLUR_BYTES);
+      const ok = runBlur(gl, session, op);
+      gl.useProgram(session.prog);
+      gl.uniform1i(session.uReady, ok ? 1 : 0);
+      if (!ok) {
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, session.black);
+        skippedBlur += 1;
+      } else {
+        blurBatches += 1;
+      }
+    }
+    if (rclip !== lastClip) {
+      gl.uniform1i(session.uClip, rclip);
+      lastClip = rclip;
+    }
+    if ((flags & 1) !== 0) {
+      const cw = i32(view, o + 40);
+      const ch = i32(view, o + 44);
+      if (cw <= 0 || ch <= 0) continue;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(i32(view, o + 32), i32(view, o + 36), cw, ch);
+    } else {
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    gl.drawElements(gl.TRIANGLES, indexN, gl.UNSIGNED_INT, indexOff * INDEX_BYTES);
+  }
+  gl.useProgram(session.prog);
+  gl.uniform1i(session.uReady, 0);
+  gl.uniform1i(session.uClip, -1);
+  gl.disable(gl.SCISSOR_TEST);
+
+  if (session.targets.draw !== session.targets.resolve) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, session.targets.draw);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, session.targets.resolve);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  }
+  // The live host shows this frame. The SSIM and scroll timers leave it off
+  // so they still measure the offscreen draw only.
+  if (opts && opts.present === true) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, session.targets.resolve);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  if (!readback) gl.finish();
+  const rgba = readback ? readTop(gl, session.targets.resolve, w, h) : null;
+  const glErr = gl.getError();
+  if (glErr !== gl.NO_ERROR) fail('draw ' + glErr.toString(16));
+  return {
+    rgba,
+    width: w,
+    height: h,
+    samples: session.targets.samples,
+    skippedBlur,
+    blurBatches,
+  };
+}
+
+// One-shot draw. `assets.validated` must be true, which the Julia publisher
+// sets only after gpu_validate_buffer returns true.
+export function executeSgcb(gl, bytes, assets) {
+  const session = createSession(gl, assets);
+  return drawSession(session, bytes, { readback: true });
+}
+
+const shaders = {"vert":"#version 300 es\nprecision highp float;\nprecision highp int;\nlayout (location = 0) in vec2 aPos;\nlayout (location = 1) in vec2 aUV;\nlayout (location = 2) in vec4 aColor;\nlayout (location = 3) in float aMode;\n\nuniform vec2 uViewport;\n\nout vec2 vUV;\nout vec2 vPos;\nout vec4 vColor;\nflat out float vMode;\n\nvoid main() {\n    vec2 ndc = vec2((aPos.x / uViewport.x) * 2.0 - 1.0,\n                    1.0 - (aPos.y / uViewport.y) * 2.0);\n    gl_Position = vec4(ndc, 0.0, 1.0);\n    vUV = aUV;\n    vPos = aPos;\n    vColor = aColor.bgra;\n    vMode = aMode;\n}\n","frag":"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nin vec2 vUV;\nin vec2 vPos;\nin vec4 vColor;\nflat in float vMode;\n\nuniform sampler2D uAtlas;\nuniform sampler2D uImage;\nuniform sampler2D uSdfParams;\nuniform sampler2D uBackdrop;\nuniform int uBackdropReady;\nuniform int uRClipParam;\nout vec4 FragColor;\n\nuint pcgHash(uint v) {\n    uint state = v * 747796405u + 2891336453u;\n    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;\n    return (word >> 22u) ^ word;\n}\n\nfloat glassDither(uvec2 p) {\n    uint h = pcgHash(p.x + pcgHash(p.y));\n    return ((float(h >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5) * (1.0 / 255.0);\n}\n\nfloat erfcApprox(float x) {\n    float t = min(abs(x), 64.0);\n    float p = 1.0 + t * (0.278393 + t * (0.230389 + t * (0.000972 + t * 0.078108)));\n    float p2 = p * p;\n    float inv_p4 = 1.0 / (p2 * p2);\n    return x >= 0.0 ? inv_p4 : (2.0 - inv_p4);\n}\n\nvoid main() {\n    vec4 outColor;\n    if (vMode > 4103.5) {\n        int pidx = clamp(int(floor(vMode - 4104.0 + 0.5)), 0, 4095);\n        int tx = (pidx & 63) * 3;\n        int ty = pidx >> 6;\n        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);\n        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);\n        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);\n\n        vec2 bc = p0.xy;\n        vec2 bh = p0.zw;\n        float br = p1.x;\n        vec2 bq = abs(vPos - bc) - bh + br;\n        float bd = length(max(bq, vec2(0.0))) + min(max(bq.x, bq.y), 0.0) - br;\n        float bw = max(0.5 * fwidth(bd), 1e-4);\n        float bcov = 1.0 - smoothstep(-bw, bw, bd);\n\n        if (uBackdropReady == 0) {\n            outColor = vec4(vColor.rgb, p2.x * bcov);\n        } else {\n            vec2 bsize = max(vec2(textureSize(uBackdrop, 0)), vec2(1.0));\n            vec2 buv = clamp(gl_FragCoord.xy / bsize, vec2(0.0), vec2(1.0));\n            vec3 col = texture(uBackdrop, buv).rgb;\n            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));\n            col = mix(vec3(luma), col, p1.y);\n            col = mix(col, vColor.rgb, vColor.a);\n            if (p1.z > 0.0) {\n                uvec2 gpx = uvec2(floor(max(gl_FragCoord.xy, vec2(0.0))));\n                uint gh = pcgHash(gpx.x + pcgHash(gpx.y));\n                float gnoise = (float(gh >> 9u) + 0.5) * (1.0 / 8388608.0) - 0.5;\n                col += gnoise * p1.z;\n            }\n            outColor = vec4(clamp(col, 0.0, 1.0), bcov);\n        }\n    } else if (vMode > 7.5) {\n        int pidx = clamp(int(floor(vMode - 8.0 + 0.5)), 0, 4095);\n        int tx = (pidx & 63) * 3;\n        int ty = pidx >> 6;\n        vec4 p0 = texelFetch(uSdfParams, ivec2(tx, ty), 0);\n        vec4 p1 = texelFetch(uSdfParams, ivec2(tx + 1, ty), 0);\n        vec4 p2 = texelFetch(uSdfParams, ivec2(tx + 2, ty), 0);\n\n        vec2 caster_c = p0.xy;\n        vec2 caster_h = p0.zw;\n        float r = p1.x;\n        float sigma = max(p1.y, 1e-3);\n        float spread = p1.z;\n        int flags = int(floor(p1.w + 0.5));\n        vec2 offset = p2.xy;\n\n        vec2 sh_c = caster_c + offset;\n        vec2 sh_h = caster_h + vec2(spread);\n        float rs = clamp(r + spread, 0.0, max(min(sh_h.x, sh_h.y), 0.0));\n        vec2 q = abs(vPos - sh_c) - sh_h + rs;\n        float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rs;\n        float coverage = 0.5 * erfcApprox(d / (sigma * 1.41421356));\n\n        float knock = 1.0;\n        if ((flags & 1) != 0) {\n            vec2 q_c = abs(vPos - caster_c) - caster_h + r;\n            float d_caster = length(max(q_c, vec2(0.0))) + min(max(q_c.x, q_c.y), 0.0) - r;\n            float cov_caster = clamp(0.5 - d_caster, 0.0, 1.0);\n            knock = 1.0 - cov_caster;\n        }\n\n        float base_alpha = vColor.a * coverage * knock;\n        if (base_alpha <= 0.0) {\n            outColor = vec4(0.0);\n        } else {\n            uvec2 px = uvec2(floor(max(vPos, vec2(0.0))));\n            float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);\n            outColor = vec4(vColor.rgb, alpha);\n        }\n    } else if (vMode > 1.5) {\n        outColor = texture(uImage, vUV) * vColor;\n    } else if (vMode > 0.5) {\n        float d = texture(uAtlas, vUV).r;\n        // Half the screen-space derivative gives a ~1 px AA ramp around the\n        // 0.5 iso-line (full fwidth was ~2 px wide and read as blur).\n        float w = max(0.5 * fwidth(d), 0.01);\n        float alpha = smoothstep(0.5 - w, 0.5 + w, d);\n        outColor = vec4(vColor.rgb, vColor.a * alpha);\n    } else {\n        outColor = vColor;\n    }\n\n    if (uRClipParam >= 0) {\n        int ridx = clamp(uRClipParam, 0, 4095);\n        int rtx = (ridx & 63) * 3;\n        int rty = ridx >> 6;\n        vec4 rp0 = texelFetch(uSdfParams, ivec2(rtx, rty), 0);\n        vec4 rp1 = texelFetch(uSdfParams, ivec2(rtx + 1, rty), 0);\n        vec2 rc = rp0.xy;\n        vec2 rh = rp0.zw;\n        float rr = rp1.x;\n        vec2 rq = abs(vPos - rc) - rh + rr;\n        float rd = length(max(rq, vec2(0.0))) + min(max(rq.x, rq.y), 0.0) - rr;\n        float rw = max(0.5 * fwidth(rd), 1e-4);\n        float rcov = 1.0 - smoothstep(-rw, rw, rd);\n        outColor.a *= rcov;\n    }\n    if (outColor.a <= 0.0) {\n        discard;\n    }\n    FragColor = outColor;\n}\n","kawaseVert":"#version 300 es\nprecision highp float;\nprecision highp int;\nout vec2 vUV;\nvoid main() {\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0,\n                    (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n    vUV = pos * 0.5 + 0.5;\n}\n","kawaseFrag":"#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nin vec2 vUV;\nuniform sampler2D uSrc;\nuniform vec2 uHalfPixel;\nuniform float uOffset;\nuniform int uPassDir;\nout vec4 FragColor;\n\nvoid main() {\n    vec2 uv = vUV;\n    vec2 hp = uHalfPixel * uOffset;\n    vec4 sum;\n    if (uPassDir == 0) {\n        sum  = texture(uSrc, uv) * 4.0;\n        sum += texture(uSrc, uv - hp);\n        sum += texture(uSrc, uv + hp);\n        sum += texture(uSrc, uv + vec2(hp.x, -hp.y));\n        sum += texture(uSrc, uv - vec2(hp.x, -hp.y));\n        sum *= (1.0 / 8.0);\n    } else {\n        sum  = texture(uSrc, uv + vec2(-hp.x * 2.0, 0.0));\n        sum += texture(uSrc, uv + vec2(-hp.x, hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(0.0, hp.y * 2.0));\n        sum += texture(uSrc, uv + vec2(hp.x, hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(hp.x * 2.0, 0.0));\n        sum += texture(uSrc, uv + vec2(hp.x, -hp.y)) * 2.0;\n        sum += texture(uSrc, uv + vec2(0.0, -hp.y * 2.0));\n        sum += texture(uSrc, uv + vec2(-hp.x, -hp.y)) * 2.0;\n        sum *= (1.0 / 12.0);\n    }\n    FragColor = vec4(sum.rgb, 1.0);\n}\n"};
+const embedded = null;
+const canvas = document.querySelector('canvas');
+const message = document.querySelector('#status');
+
+async function load(name) {
+  if (embedded) return Uint8Array.from(atob(embedded[name]), c => c.charCodeAt(0));
+  const response = await fetch(name);
+  if (!response.ok) throw Error('Could not load ' + name);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function boot() {
+  const gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:false});
+  if (!gl) throw Error('WebGL 2 unavailable');
+  const [wasm, compressed] = await Promise.all([load('app.wasm'), load('atlas.bin.gz')]);
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  const {instance} = await WebAssembly.instantiate(wasm, {
+    dart: {stackTraceGetCurrent: () => null, print: () => {}, stringFromAsciiBytes: () => null}
+  });
+  const ex = instance.exports;
+  ex.reserve(bytes.length);
+  new Uint8Array(ex.memory.buffer).set(bytes);
+  const app = ex.start(bytes.length);
+  const size = ex.atlas_pixels(app);
+  const atlas = new Uint8Array(ex.memory.buffer, 0, size).slice();
+  const session = createSession(gl, {...shaders, atlas, validated:true});
+  let x = -1, y = -1, down = 0, previous = 0;
+  const actions = [];
+  let version = -1;
+  function point(e) {
+    const rect = canvas.getBoundingClientRect();
+    x = (e.clientX - rect.left) * canvas.width / rect.width;
+    y = (e.clientY - rect.top) * canvas.height / rect.height;
+  }
+  canvas.onpointermove = e => { if (e.isPrimary) point(e); };
+  canvas.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    canvas.focus({preventScroll:true});
+    canvas.setPointerCapture(e.pointerId);
+    point(e);
+    down = 1;
+    actions.push([x, y, 3, 0]);
+  };
+  canvas.onlostpointercapture = canvas.onpointercancel = canvas.onpointerup = e => {
+    if (e.isPrimary) down = 0;
+  };
+  canvas.onpointerleave = () => { if (!down) x = y = -1; };
+  window.onblur = () => { down = 0; actions.length = 0; };
+  window.onkeydown = e => {
+    const key = {' ':32,Escape:27,Enter:13,ArrowLeft:1073741904,ArrowRight:1073741903,
+      ArrowUp:1073741906,ArrowDown:1073741905,s:115,r:114,1:49,2:50,3:51}[e.key];
+    if (key && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      if (!e.repeat || e.key.startsWith('Arrow')) actions.push([x,y,down,key]);
+    }
+  };
+  canvas.onwebglcontextlost = e => { e.preventDefault(); message.hidden = false; message.textContent = 'Restoring graphics…'; };
+  canvas.onwebglcontextrestored = () => location.reload();
+  function tick(now) {
+    if (gl.isContextLost()) return;
+    try {
+      const dt = previous ? Math.min(.05, (now - previous) / 1000) : 0;
+      previous = now;
+      const n = actions.length ? ex.frame(app, dt, ...actions.shift()) : ex.frame(app, dt, x, y, down, 0);
+      if (n < 128) throw Error('Invalid Strata frame');
+      const commands = new Uint8Array(ex.memory.buffer, 0, n);
+      const current = ex.version(app);
+      if (current !== version) {
+        // The module reuses its command buffer for pixel transfer.
+        const saved = commands.slice();
+        const frame = validateSgcb(saved);
+        if (frame.texCount !== 1) throw Error('Expected one field');
+        const w = frame.view.getInt32(frame.texOff+20,true);
+        const h = frame.view.getInt32(frame.texOff+24,true);
+        if (ex.texture(app) !== w*h) throw Error('Invalid field dimensions');
+        const pixels = new Uint8Array(ex.memory.buffer,0,w*h*4);
+        if (version === -1) {
+          session.assets.textures = [{slot:1,w,h,argb:pixels}];
+        } else {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D,session.images[1]);
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,swizzleBgra(pixels,w,h));
+        }
+        drawSession(session,saved,{present:true,readback:false});
+        version = current;
+      } else {
+        drawSession(session,commands,{present:true,readback:false});
+      }
+      canvas.dataset.selected = ex.selected(app);
+      canvas.dataset.version = version;
+      message.hidden = true;
+      requestAnimationFrame(tick);
+    } catch (err) { problem(err); }
+  }
+  requestAnimationFrame(tick);
+}
+
+function problem(err) {
+  console.error(err);
+  message.hidden = false;
+  message.textContent = 'This demo requires WebGL 2 and WasmGC. ' + err.message;
+}
+boot().catch(problem);
+
+</script>
+</html>
