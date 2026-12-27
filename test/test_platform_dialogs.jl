@@ -1,6 +1,20 @@
 using Test
 using Strata
 
+@testset "JuliaC artifact lookup after relocation" begin
+    @test !Strata._TRIM_MAC_FREETYPE
+    mktempdir() do root
+        depots = [joinpath(root, "empty"), joinpath(root, "Moved App", "share", "julia")]
+        hash = repeat("a", 40)
+        lib = joinpath(last(depots), "artifacts", hash, "lib", "libbz2.dylib")
+        mkpath(dirname(lib))
+        touch(lib)
+        @test Strata._artifact_library(depots, hash, basename(lib)) == lib
+        @test_throws ErrorException Strata._artifact_library(depots, repeat("b", 40), basename(lib))
+        @test_throws ErrorException Strata._artifact_library(depots, hash, "libfreetype.6.dylib")
+    end
+end
+
 @testset "M8-S1: Cross-Platform Layer & Pure-Core File Dialog" begin
     @testset "Platform OS abstraction & command builders" begin
         @test !isempty(Strata.LIBSDL2)

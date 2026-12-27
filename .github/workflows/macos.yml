@@ -103,3 +103,17 @@ jobs:
           path: macos-trim.log
           retention-days: 7
           if-no-files-found: warn
+
+  macos-juliac-bundle:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.13'
+      - name: Trim and relocate downstream JuliaC bundle
+        run: |
+          julia -e 'using Pkg; Pkg.Apps.add("JuliaC")'
+          export PATH="$HOME/.julia/bin:$PATH"
+          ./scripts/check_macos_juliac.sh

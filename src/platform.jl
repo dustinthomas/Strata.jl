@@ -37,8 +37,29 @@ function _sdl_arm_dpi_scaling!(hidden::Bool)::Nothing
     return nothing
 end
 
+@static if _TRIM_MAC_FREETYPE
+    function _init_trim_freetype!()
+        # JuliaC sets up the relocated bundle depot before module initialization.
+        bz = _artifact_library(DEPOT_PATH, _BZ_HASH, "libbz2.dylib")
+        ft = _artifact_library(DEPOT_PATH, _FT_HASH, "libfreetype.6.dylib")
+        Base.Libc.Libdl.dlopen(bz)
+        Base.Libc.Libdl.dlopen(ft)
+        global _ft_dylib = ft
+        return nothing
+    end
+end
+
+function _artifact_library(depots::Vector{String}, hash::String, filename::String)::String
+    for depot in depots
+        path = joinpath(depot, "artifacts", hash, "lib", filename)
+        isfile(path) && return path
+    end
+    error("Missing JuliaC artifact " * hash * " for " * filename)
+end
+
 macro _ft_ccall(sym, rt, argtypes, args...)
-    lib = _LIB_SOURCE == "system" ? GlobalRef(@__MODULE__, :LIBFREETYPE) : :(($(@__MODULE__).FreeType2_jll).libfreetype)
+    lib = _LIB_SOURCE == "system" ? GlobalRef(@__MODULE__, :LIBFREETYPE) :
+          _TRIM_MAC_FREETYPE ? GlobalRef(@__MODULE__, :_ft_dylib) : :(($(@__MODULE__).FreeType2_jll).libfreetype)
     return :(ccall(($(esc(sym)), $lib), $(esc(rt)), $(esc(argtypes)), $(map(esc, args)...)))
 end
 

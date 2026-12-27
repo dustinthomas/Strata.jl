@@ -30,7 +30,36 @@ Strata compiles to standalone `~3–4 MiB` native binaries via Julia `1.12+` `ju
 
 ### Downstream JuliaC bundles on macOS
 
-Keep the default JLL preferences for desktop use. In a temporary copy of your app
+On macOS, add the following table to the application's `Project.toml` so
+JuliaC and AppBundler use the same compile-time preference. For a local
+build only, put `lib_source = "bundled"` under `[Strata]` in
+`LocalPreferences.toml` instead. Other platforms keep their default JLL path.
+
+```toml
+[preferences.Strata]
+lib_source = "bundled"
+```
+
+With Xcode Command Line Tools installed, build the instantiated app project.
+
+```bash
+juliac --output-exe my_app --bundle build --experimental --trim=safe .
+```
+
+JuliaC bundles SDL2, FreeType and Bzip2. During a trimmed macOS build,
+Strata records the FreeType and Bzip2 artifact hashes from the resolved JLL
+packages. At startup it opens Bzip2 before FreeType from the relocated depot.
+This avoids compiling the lazy Bzip2 initializer. SDL2 uses its normal JLL
+wrapper. Keep the entire bundle together and leave `JULIA_DEPOT_PATH` unset
+when checking relocation. No post-build staging hook is required.
+
+To test this path from the Strata checkout with `juliac` on your path, run
+`./scripts/check_macos_juliac.sh`. It builds a small app, moves the bundle
+and checks the library paths reported by the macOS dynamic loader.
+
+#### Optional system-library packaging
+
+For applications that explicitly need system mode, in a temporary copy of your app
 project, set `lib_source = "system"` under `[Strata]` in `LocalPreferences.toml`
 and compile with `juliac --output-exe my_app --bundle build --experimental --trim=safe .`.
 JuliaC stores artifacts under hashed directories. System mode loads SDL2 and
