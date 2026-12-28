@@ -249,6 +249,8 @@ function _ft_loaded_lib_path(pr::_FTProcs = _FT_NULL_PROCS)::String
         )
     elseif _LIB_SOURCE == "system"
         return LIBFREETYPE
+    elseif _TRIM_MAC_FREETYPE
+        return _ft_dylib
     else
         return FreeType2_jll.libfreetype
     end

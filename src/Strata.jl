@@ -29,13 +29,38 @@ module Strata
 
 const _STRATA_UUID = Base.UUID("7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01")
 const _LIB_SOURCE = let v = get(Base.get_preferences(_STRATA_UUID), "lib_source", "jll")
-    v == "system" ? "system" : "jll"
+    v == "system" ? "system" : (v == "bundled" && Sys.isapple() ? "bundled" : "jll")
 end
 Base.record_compiletime_preference(_STRATA_UUID, "lib_source")
 
 @static if _LIB_SOURCE != "system"
-    using FreeType2_jll: FreeType2_jll
     using SDL2_jll: SDL2_jll
+end
+
+# JuliaC can reuse incremental package caches, so the choice must be a
+# compile-time preference. Only macOS has a self-contained SDL2 wrapper.
+const _TRIM_MAC_FREETYPE = _LIB_SOURCE == "bundled"
+
+@static if _TRIM_MAC_FREETYPE
+    # Resolve the app's manifest at image build time. Only the hashes, never
+    # absolute paths from the build machine, are needed by the executable.
+    function _jll_artifact_hash(id::Base.PkgId, name::String)
+        toml = joinpath(dirname(dirname(Base.locate_package(id))), "Artifacts.toml")
+        Base.include_dependency(toml)
+        hash = SDL2_jll.Artifacts.artifact_hash(name, toml)
+        isnothing(hash) && error("No host artifact for " * name)
+        return string(hash)
+    end
+    const _FT_HASH, _BZ_HASH = let ft = Base.identify_package(@__MODULE__, "FreeType2_jll")
+        # These JLLs are deliberately not imported, so track resolver changes explicitly.
+        manifest = Base.project_file_manifest_path(Base.active_project())
+        isnothing(manifest) || Base.include_dependency(manifest)
+        bz = Base.identify_package(ft, "Bzip2_jll")
+        (_jll_artifact_hash(ft, "FreeType2"), _jll_artifact_hash(bz, "Bzip2"))
+    end
+    _ft_dylib::String = ""
+elseif _LIB_SOURCE == "jll"
+    using FreeType2_jll: FreeType2_jll
 end
 
 export Vec2, dot2, len2,
@@ -402,6 +427,9 @@ let
 end
 
 function __init__()
+    @static if _TRIM_MAC_FREETYPE
+        _init_trim_freetype!()
+    end
     _register_run_live_error_hint!()
     return nothing
 end

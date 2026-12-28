@@ -855,6 +855,14 @@ end
 
     @testset "CPU shadow & rounded-rect stroke bit-exact parity" begin
         fb = Framebuffer(160, 120)
+        # Reassociating half-extents and radius changes rounding at this pixel.
+        probe = Framebuffer(64, 64)
+        clear!(probe, rgba(4, 8, 34))
+        shadow = DropShadow(28.210468f0, 2.5537682f0, 48.9161f0, 28.52436f0,
+                            3.9376287f0, 19.890846f0, -2.9129906f0, -2f0, 2f0, true)
+        rasterize!(probe, shadow, Fill(rgba(21, 109, 210, 147)))
+        @test probe.pixels[8 * 64 + 24 + 1] == 0xff071b43
+
         # Reference shadow pixel check (knockout=true and knockout=false, fractional coords, clipped)
         for knockout in (true, false), spread in (0.0f0, 3.0f0, -2.0f0), (dx, dy) in ((0.0f0, 6.0f0), (-4.0f0, -3.0f0))
             clear!(fb, rgba(16, 24, 40))
