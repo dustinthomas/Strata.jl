@@ -764,3 +764,139 @@ end
     @test s[2].bounds.y + s[2].bounds.h <= 60f0
     assert_zero_dynamic_dispatch(accessibility_snapshot!, (AccessibilitySnapshot, UIContext))
 end
+
+
+@testset "Hot-Path Optimizations Regression Tests" begin
+    @testset "WidgetStateStore compact ids array invariants & 0-alloc probing" begin
+        store = WidgetStateStore(16)
+        ids = [widget_id("hp_widget_" * string(i)) for i in 1:40]
+        # Insert enough entries to trigger growth + compaction
+        for i in 1:20
+            slot = state_get_or_insert!(store, ids[i], UInt32(1))
+            @test slot > Int32(0)
+            @test store.ids[slot] == ids[i].raw
+            @test store.entries[slot].id.raw == ids[i].raw
+        end
+        # Same-frame re-query hits without mutating slot or allocating
+        s1 = state_get_or_insert!(store, ids[5], UInt32(1))
+        @test state_find_slot(store, ids[5]) == s1
+        alloc_find = @allocated state_find_slot(store, ids[5])
+        alloc_get = @allocated state_get_or_insert!(store, ids[5], UInt32(1))
+        @test alloc_find == 0
+        @test alloc_get == 0
+        # Advance frame so first 20 expire, insert 20 new entries to trigger compaction
+        for i in 21:40
+            slot = state_get_or_insert!(store, ids[i], UInt32(10))
+            @test slot > Int32(0)
+        end
+        # Verify parallel ids/entries invariant across entire table
+        @test length(store.ids) == Int(store.capacity)
+        @test length(store.entries) == Int(store.capacity)
+        for idx in 1:Int(store.capacity)
+            @test store.ids[idx] == store.entries[idx].id.raw
+        end
+        for i in 21:40
+            @test state_find_slot(store, ids[i]) > Int32(0)
+        end
+        for i in 1:20
+            @test state_find_slot(store, ids[i]) == Int32(0)
+        end
+    end
+
+    @testset "ASCII fast-path parity & 0-alloc in font_atlas" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        samples = [
+            "",
+            "Hello, Strata 1.7!",
+            "Pressure: 1.42e-7 Torr | 294.3 K",
+            "Chamber μ-Torr ΔP 25°C 100Ω",
+            "Tab\tNewline\nCtrl\x01End",
+        ]
+        for s in samples, mono in (false, true), bold in (false, true)
+            w_str = measure_text_width(atlas, s, 15.0f0; mono = mono, bold = bold)
+            bytes = Vector{UInt8}(codeunits(s))
+            w_bytes = measure_bytes_width(atlas, bytes, Int32(length(bytes)), 15.0f0; mono = mono, bold = bold)
+            @test w_str == w_bytes
+            # Warmup then verify 0 B allocation
+            measure_text_width(atlas, s, 15.0f0; mono = mono, bold = bold)
+            @test (@allocated measure_text_width(atlas, s, 15.0f0; mono = mono, bold = bold)) == 0
+            @test (@allocated measure_bytes_width(atlas, bytes, Int32(length(bytes)), 15.0f0; mono = mono, bold = bold)) == 0
+        end
+        dl = DrawList(256)
+        draw_sdf_text!(dl, atlas, 10.0f0, 20.0f0, "Nominal 98.4%", 14.0f0, rgba(255, 255, 255))
+        reset!(dl)
+        @test (@allocated draw_sdf_text!(dl, atlas, 10.0f0, 20.0f0, "Nominal 98.4%", 14.0f0, rgba(255, 255, 255))) == 0
+    end
+
+    @testset "GL batch merging & redundant CMD_SET_CLIP skip" begin
+        atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+        dl = DrawList(64)
+        mesh = Strata.MeshBuffer()
+        # Repeated identical set_clip! calls must coalesce into 1 batch
+        set_clip!(dl, 10.0f0, 20.0f0, 200.0f0, 100.0f0)
+        draw!(dl, Rect(12.0f0, 22.0f0, 40.0f0, 20.0f0), Fill(rgba(255, 0, 0)))
+        set_clip!(dl, 10.0f0, 20.0f0, 200.0f0, 100.0f0)
+        draw!(dl, Rect(60.0f0, 22.0f0, 40.0f0, 20.0f0), Fill(rgba(0, 255, 0)))
+        # Different clip must split into a second batch
+        set_clip!(dl, 50.0f0, 40.0f0, 100.0f0, 80.0f0)
+        draw!(dl, Rect(55.0f0, 45.0f0, 30.0f0, 20.0f0), Fill(rgba(0, 0, 255)))
+        reset_clip!(dl)
+        draw!(dl, Rect(0.0f0, 0.0f0, 10.0f0, 10.0f0), Fill(rgba(255, 255, 255)))
+        # Redundant reset_clip! must stay merged into the 3rd batch
+        reset_clip!(dl)
+        draw!(dl, Rect(20.0f0, 0.0f0, 10.0f0, 10.0f0), Fill(rgba(200, 200, 200)))
+        Strata.tessellate!(mesh, dl, atlas, Int32(320), Int32(240), 1.0f0, 1.0f0)
+        @test mesh.bcount == Int32(3)
+        @test mesh.batches[1].index_count == Int32(12)
+        @test mesh.batches[2].index_count == Int32(6)
+        @test mesh.batches[3].index_count == Int32(12)
+        @test (@allocated Strata.tessellate!(mesh, dl, atlas, Int32(320), Int32(240), 1.0f0, 1.0f0)) == 0
+    end
+
+    @testset "CPU shadow & rounded-rect stroke bit-exact parity" begin
+        fb = Framebuffer(160, 120)
+        # Reference shadow pixel check (knockout=true and knockout=false, fractional coords, clipped)
+        for knockout in (true, false), spread in (0.0f0, 3.0f0, -2.0f0), (dx, dy) in ((0.0f0, 6.0f0), (-4.0f0, -3.0f0))
+            clear!(fb, rgba(16, 24, 40))
+            sh = DropShadow(32.5f0, 24.5f0, 84.0f0, 60.0f0, 12.0f0, 14.0f0, spread, dx, dy, knockout)
+            col = rgba(0, 0, 0, 140)
+            rasterize!(fb, sh, Fill(col))
+            # Build exact reference framebuffer with original scalar formula
+            fb_ref = Framebuffer(160, 120)
+            clear!(fb_ref, rgba(16, 24, 40))
+            x, y, w, h = sh.x, sh.y, sh.w, sh.h
+            r = Strata._glass_mag(sh.radius)
+            b = Strata._glass_mag(sh.blur)
+            dx_u = Strata._unpack_i8_px(Strata._pack_i8_px(sh.dx))
+            dy_u = Strata._unpack_i8_px(Strata._pack_i8_px(sh.dy))
+            chx = w * 0.5f0; chy = h * 0.5f0
+            ccx = x + chx; ccy = y + chy
+            scx = ccx + dx_u; scy = ccy + dy_u
+            shx = chx + spread; shy = chy + spread
+            rs = clamp(r + spread, 0.0f0, min(shx, shy))
+            rc = clamp(r, 0.0f0, min(chx, chy))
+            sigma = max(b * 0.5f0, 1.0f-3)
+            pad = 3.0f0 * sigma + 1.0f0
+            rx0 = clamp(floor(Int, scx - shx - pad), 0, 160)
+            ry0 = clamp(floor(Int, scy - shy - pad), 0, 120)
+            rx1 = clamp(ceil(Int, scx + shx + pad), rx0, 160)
+            ry1 = clamp(ceil(Int, scy + shy + pad), ry0, 120)
+            fa = Float32(Strata.color_a(col))
+            for py_i in ry0:(ry1 - 1), px_i in rx0:(rx1 - 1)
+                px = Float32(px_i) + 0.5f0
+                py = Float32(py_i) + 0.5f0
+                knock = knockout ? Strata._shadow_knockout(px, py, ccx, ccy, chx, chy, rc) : 1.0f0
+                if knock > 0.0f0
+                    d = Strata._glass_rounded_box_sdf(px, py, scx, scy, shx, shy, rs)
+                    cov = Strata._shadow_coverage(d, sigma)
+                    eff_a = Strata._quant_u8(fa * cov * knock + Strata._glass_dither(px_i, py_i))
+                    if eff_a > 0x00000000
+                        idx = py_i * 160 + px_i + 1
+                        fb_ref.pixels[idx] = Strata.blend_argb(fb_ref.pixels[idx], col.argb, eff_a)
+                    end
+                end
+            end
+            @test fb.pixels == fb_ref.pixels
+        end
+    end
+end
