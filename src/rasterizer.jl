@@ -303,6 +303,12 @@ function rasterize!(fb::Framebuffer, r::RoundedRect, s::Stroke)::Nothing
     bx = r.w * 0.5f0 - rad
     by = r.h * 0.5f0 - rad
 
+    # Flat interior bands where dx <= 0 (top/bottom edges) or dy <= 0 (left/right edges)
+    in_x0 = clamp(unsafe_trunc(Int32, ceil(r.x + rad)), x0, x1)
+    in_x1 = clamp(unsafe_trunc(Int32, floor(r.x + r.w - rad)), in_x0, x1)
+    in_y0 = clamp(unsafe_trunc(Int32, ceil(r.y + rad)), y0, y1)
+    in_y1 = clamp(unsafe_trunc(Int32, floor(r.y + r.h - rad)), in_y0, y1)
+
     # Skip the completely hollow interior rectangle!
     hole_x0 = clamp(unsafe_trunc(Int32, ceil(r.x + pad + rad * 0.35f0)), x0, x1)
     hole_x1 = clamp(unsafe_trunc(Int32, floor(r.x + r.w - pad - rad * 0.35f0)), hole_x0, x1)
@@ -317,27 +323,89 @@ function rasterize!(fb::Framebuffer, r::RoundedRect, s::Stroke)::Nothing
         row_off = y * w
         py = Float32(y) + 0.5f0
         dy = abs(py - cy) - by
-        oy = max(dy, 0.0f0)
-        oy2 = oy * oy
-        in_hole_y = (y >= Int(hole_y0)) & (y < Int(hole_y1))
-        x = Int(x0)
-        x_end = Int(x1)
-        while x < x_end
-            if in_hole_y && x == Int(hole_x0) && hole_x0 < hole_x1
-                x = Int(hole_x1)
-                continue
+        if y >= Int(in_y0) && y < Int(in_y1)
+            if y >= Int(hole_y0) && y < Int(hole_y1) && hole_x0 < hole_x1
+                for x in Int(x0):(Int(hole_x0) - 1)
+                    px = Float32(x) + 0.5f0
+                    dx = abs(px - cx) - bx
+                    sd = max(dx, dy) - rad
+                    dist = abs(sd) - half_w
+                    if dist < 0.5f0
+                        eff_a = cov_alpha(a, 0.5f0 - dist)
+                        idx = row_off + x + 1
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
+                end
+                for x in Int(hole_x1):(Int(x1) - 1)
+                    px = Float32(x) + 0.5f0
+                    dx = abs(px - cx) - bx
+                    sd = max(dx, dy) - rad
+                    dist = abs(sd) - half_w
+                    if dist < 0.5f0
+                        eff_a = cov_alpha(a, 0.5f0 - dist)
+                        idx = row_off + x + 1
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
+                end
+            else
+                for x in Int(x0):(Int(x1) - 1)
+                    px = Float32(x) + 0.5f0
+                    dx = abs(px - cx) - bx
+                    sd = max(dx, dy) - rad
+                    dist = abs(sd) - half_w
+                    if dist < 0.5f0
+                        eff_a = cov_alpha(a, 0.5f0 - dist)
+                        idx = row_off + x + 1
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
+                end
             end
-            px = Float32(x) + 0.5f0
-            dx = abs(px - cx) - bx
-            ox = max(dx, 0.0f0)
-            sd = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
-            dist = abs(sd) - half_w
-            if dist < 0.5f0
-                eff_a = cov_alpha(a, 0.5f0 - dist)
-                idx = row_off + x + 1
-                pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+        else
+            oy = max(dy, 0.0f0)
+            oy2 = oy * oy
+            for x in Int(x0):(Int(in_x0) - 1)
+                px = Float32(x) + 0.5f0
+                dx = abs(px - cx) - bx
+                ox = max(dx, 0.0f0)
+                sd = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                dist = abs(sd) - half_w
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + x + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
             end
-            x += 1
+            if dy >= 0.0f0
+                dist_mid = abs(dy - rad) - half_w
+                if dist_mid < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist_mid)
+                    fill_span!(pixels, row_off, in_x0, in_x1, src, eff_a)
+                end
+            else
+                for x in Int(in_x0):(Int(in_x1) - 1)
+                    px = Float32(x) + 0.5f0
+                    dx = abs(px - cx) - bx
+                    sd = max(dx, dy) - rad
+                    dist = abs(sd) - half_w
+                    if dist < 0.5f0
+                        eff_a = cov_alpha(a, 0.5f0 - dist)
+                        idx = row_off + x + 1
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
+                end
+            end
+            for x in Int(in_x1):(Int(x1) - 1)
+                px = Float32(x) + 0.5f0
+                dx = abs(px - cx) - bx
+                ox = max(dx, 0.0f0)
+                sd = sqrt(ox * ox + oy2) + min(max(dx, dy), 0.0f0) - rad
+                dist = abs(sd) - half_w
+                if dist < 0.5f0
+                    eff_a = cov_alpha(a, 0.5f0 - dist)
+                    idx = row_off + x + 1
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
         end
     end
     return nothing
@@ -641,40 +709,53 @@ function rasterize!(fb::Framebuffer, g::SDFGlyph, s::Fill, atlas::SDFFontAtlas):
     src = s.color.argb
     pixels = fb.pixels
 
-    max_u = Float32(m.pw - Int32(1))
-    max_v = Float32(m.ph - Int32(1))
+    pw_m1 = Int(m.pw) - 1
+    ph_m1 = Int(m.ph) - 1
+    max_u = Float32(pw_m1)
+    max_v = Float32(ph_m1)
     px_base = Int(m.px)
     py_base = Int(m.py)
+    edge0_255 = edge0 * 255.0f0
+    edge1_255 = edge1 * 255.0f0
+    inv_span_255 = 1.0f0 / (edge1_255 - edge0_255)
+    opaque = (a == 0x000000ff)
+    x_bias = 0.5f0 - gx0
+    y_bias = 0.5f0 - gy0
 
     @inbounds for y in Int(y0):(Int(y1) - 1)
-        row_off = y * w
-        sv = clamp((Float32(y) + 0.5f0 - gy0) * inv_scale - 0.5f0, 0.0f0, max_v)
+        row_off = y * w + 1
+        sv = clamp((Float32(y) + y_bias) * inv_scale - 0.5f0, 0.0f0, max_v)
         iy0 = unsafe_trunc(Int, floor(sv))
-        iy1 = min(iy0 + 1, Int(m.ph) - 1)
+        iy1 = min(iy0 + 1, ph_m1)
         fy = sv - Float32(iy0)
-        arow0 = (py_base + iy0) * aw + px_base
-        arow1 = (py_base + iy1) * aw + px_base
+        arow0 = (py_base + iy0) * aw + px_base + 1
+        arow1 = (py_base + iy1) * aw + px_base + 1
 
         for x in Int(x0):(Int(x1) - 1)
-            su = clamp((Float32(x) + 0.5f0 - gx0) * inv_scale - 0.5f0, 0.0f0, max_u)
+            su = clamp((Float32(x) + x_bias) * inv_scale - 0.5f0, 0.0f0, max_u)
             ix0 = unsafe_trunc(Int, floor(su))
-            ix1 = min(ix0 + 1, Int(m.pw) - 1)
+            ix1 = min(ix0 + 1, pw_m1)
             fx = su - Float32(ix0)
 
-            s00 = Float32(apix[arow0 + ix0 + 1])
-            s10 = Float32(apix[arow0 + ix1 + 1])
-            s01 = Float32(apix[arow1 + ix0 + 1])
-            s11 = Float32(apix[arow1 + ix1 + 1])
+            s00 = Float32(apix[arow0 + ix0])
+            s10 = Float32(apix[arow0 + ix1])
+            s01 = Float32(apix[arow1 + ix0])
+            s11 = Float32(apix[arow1 + ix1])
             top = s00 + (s10 - s00) * fx
             bot = s01 + (s11 - s01) * fx
-            d = (top + (bot - top) * fy) * (1.0f0 / 255.0f0)
+            d255 = top + (bot - top) * fy
 
-            if d > edge0
-                cov = _smoothstep(edge0, edge1, d)
-                eff_a = cov_alpha(a, cov)
-                if eff_a > 0x00000000
-                    idx = row_off + x + 1
-                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+            if d255 > edge0_255
+                idx = row_off + x
+                if d255 >= edge1_255
+                    pixels[idx] = opaque ? src : blend_argb(pixels[idx], src, a)
+                else
+                    t = (d255 - edge0_255) * inv_span_255
+                    cov = t * t * (3.0f0 - 2.0f0 * t)
+                    eff_a = cov_alpha(a, cov)
+                    if eff_a > 0x00000000
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
                 end
             end
         end
@@ -1086,29 +1167,161 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
     src = color.argb
     fa = Float32(a)
 
-    @inbounds for py_i in Int(y0):(Int(y1) - 1)
-        row_off = py_i * fb_w
-        py = Float32(py_i) + 0.5f0
-        in_hole_y = has_hole && py_i >= Int(hole.y0) && py_i < Int(hole.y1)
-        px_i = Int(x0)
-        x_end = Int(x1)
-        while px_i < x_end
-            if in_hole_y && px_i == Int(hole.x0)
-                px_i = Int(hole.x1)
-                continue
+    s_bx = shx - rs
+    s_by = shy - rs
+    s_flat_x0 = _clamp_i32_ceil_inf(scx - s_bx, x0, x1)
+    s_flat_x1 = _clamp_i32_floor_inf(scx + s_bx, s_flat_x0, x1)
+    s_flat_y0 = _clamp_i32_ceil_inf(scy - s_by, y0, y1)
+    s_flat_y1 = _clamp_i32_floor_inf(scy + s_by, s_flat_y0, y1)
+    c_bx = chx - rc
+    c_by = chy - rc
+    caster_y_lo = y - 0.5f0
+    caster_y_hi = y + h + 0.5f0
+    caster_x_lo = x - 0.5f0
+    caster_x_hi = x + w + 0.5f0
+
+    # Left/right vertical flat strips where qy_s <= 0, qx_s >= 0, and knock == 1.0f0:
+    # d = qx_s - rs and fa * cov depend ONLY on px_i, so we compute _shadow_coverage
+    # once per column per 32-row L2-friendly chunk instead of once per pixel.
+    left_edge_x1 = _clamp_i32_floor_inf(scx - s_bx - 0.5f0, x0, x1)
+    right_edge_x0 = _clamp_i32_ceil_inf(scx + s_bx + 0.5f0, left_edge_x1, x1)
+    if knockout
+        left_edge_x1 = min(left_edge_x1, _clamp_i32_floor_inf(x, x0, x1))
+        right_edge_x0 = max(right_edge_x0, _clamp_i32_ceil_inf(x + w, left_edge_x1, x1))
+    end
+    if s_flat_y0 < s_flat_y1
+        y_start = Int(s_flat_y0)
+        y_stop = Int(s_flat_y1)
+        @inbounds for yc0 in y_start:32:(y_stop - 1)
+            yc1 = min(yc0 + 31, y_stop - 1)
+            for px_i in Int(x0):(Int(left_edge_x1) - 1)
+                px = Float32(px_i) + 0.5f0
+                qx_s = abs(px - scx) - s_bx
+                fa_cov = fa * _shadow_coverage(qx_s - rs, sigma)
+                if fa_cov > 0.0f0
+                    px_u = px_i % UInt32
+                    for py_i in yc0:yc1
+                        h_d = _pcg_hash(px_u + _pcg_hash(py_i % UInt32))
+                        dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                        eff_a = _quant_u8(fa_cov + dith)
+                        if eff_a > 0x00000000
+                            idx = py_i * fb_w + px_i + 1
+                            pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                        end
+                    end
+                end
             end
-            px = Float32(px_i) + 0.5f0
-            knock = knockout ? _shadow_knockout(px, py, ccx, ccy, chx, chy, rc) : 1.0f0
-            if knock > 0.0f0
-                d = _glass_rounded_box_sdf(px, py, scx, scy, shx, shy, rs)
+            for px_i in Int(right_edge_x0):(Int(x1) - 1)
+                px = Float32(px_i) + 0.5f0
+                qx_s = abs(px - scx) - s_bx
+                fa_cov = fa * _shadow_coverage(qx_s - rs, sigma)
+                if fa_cov > 0.0f0
+                    px_u = px_i % UInt32
+                    for py_i in yc0:yc1
+                        h_d = _pcg_hash(px_u + _pcg_hash(py_i % UInt32))
+                        dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                        eff_a = _quant_u8(fa_cov + dith)
+                        if eff_a > 0x00000000
+                            idx = py_i * fb_w + px_i + 1
+                            pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    @inbounds for py_i in Int(y0):(Int(y1) - 1)
+        row_off = py_i * fb_w + 1
+        py = Float32(py_i) + 0.5f0
+        py_hash = _pcg_hash(py_i % UInt32)
+        qy_s = abs(py - scy) - s_by
+        oy_s = max(qy_s, 0.0f0)
+        oy_s2 = oy_s * oy_s
+        no_knock_row = !knockout || (py <= caster_y_lo) || (py >= caster_y_hi)
+
+        if no_knock_row && qy_s >= 0.0f0
+            for px_i in Int(x0):(Int(s_flat_x0) - 1)
+                px = Float32(px_i) + 0.5f0
+                qx_s = abs(px - scx) - s_bx
+                ox_s = max(qx_s, 0.0f0)
+                d = sqrt(ox_s * ox_s + oy_s2) - rs
                 cov = _shadow_coverage(d, sigma)
-                eff_a = _quant_u8(fa * cov * knock + _glass_dither(px_i, py_i))
+                h_d = _pcg_hash((px_i % UInt32) + py_hash)
+                dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                eff_a = _quant_u8(fa * cov + dith)
                 if eff_a > 0x00000000
-                    idx = row_off + px_i + 1
+                    idx = row_off + px_i
                     pixels[idx] = blend_argb(pixels[idx], src, eff_a)
                 end
             end
-            px_i += 1
+            if s_flat_x0 < s_flat_x1
+                fa_cov = fa * _shadow_coverage(qy_s - rs, sigma)
+                if fa_cov > 0.0f0
+                    for px_i in Int(s_flat_x0):(Int(s_flat_x1) - 1)
+                        h_d = _pcg_hash((px_i % UInt32) + py_hash)
+                        dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                        eff_a = _quant_u8(fa_cov + dith)
+                        if eff_a > 0x00000000
+                            idx = row_off + px_i
+                            pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                        end
+                    end
+                end
+            end
+            for px_i in Int(s_flat_x1):(Int(x1) - 1)
+                px = Float32(px_i) + 0.5f0
+                qx_s = abs(px - scx) - s_bx
+                ox_s = max(qx_s, 0.0f0)
+                d = sqrt(ox_s * ox_s + oy_s2) - rs
+                cov = _shadow_coverage(d, sigma)
+                h_d = _pcg_hash((px_i % UInt32) + py_hash)
+                dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                eff_a = _quant_u8(fa * cov + dith)
+                if eff_a > 0x00000000
+                    idx = row_off + px_i
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+        else
+            in_hole_y = has_hole && py_i >= Int(hole.y0) && py_i < Int(hole.y1)
+            qy_c = abs(py - ccy) - c_by
+            oy_c = max(qy_c, 0.0f0)
+            oy_c2 = oy_c * oy_c
+            in_flat_y = (py_i >= Int(s_flat_y0)) && (py_i < Int(s_flat_y1))
+            px_i = in_flat_y ? Int(left_edge_x1) : Int(x0)
+            x_end = in_flat_y ? Int(right_edge_x0) : Int(x1)
+            while px_i < x_end
+                if in_hole_y && px_i == Int(hole.x0)
+                    px_i = Int(hole.x1)
+                    continue
+                end
+                px = Float32(px_i) + 0.5f0
+                if no_knock_row || px <= caster_x_lo || px >= caster_x_hi
+                    knock = 1.0f0
+                else
+                    qx_c = abs(px - ccx) - c_bx
+                    ox_c = max(qx_c, 0.0f0)
+                    d_caster = (ox_c == 0.0f0 && oy_c == 0.0f0) ? (max(qx_c, qy_c) - rc) :
+                               (sqrt(ox_c * ox_c + oy_c2) + min(max(qx_c, qy_c), 0.0f0) - rc)
+                    knock = 1.0f0 - clamp(0.5f0 - d_caster, 0.0f0, 1.0f0)
+                end
+                if knock > 0.0f0
+                    qx_s = abs(px - scx) - s_bx
+                    ox_s = max(qx_s, 0.0f0)
+                    d = (ox_s == 0.0f0 && oy_s == 0.0f0) ? (max(qx_s, qy_s) - rs) :
+                        (sqrt(ox_s * ox_s + oy_s2) + min(max(qx_s, qy_s), 0.0f0) - rs)
+                    cov = _shadow_coverage(d, sigma)
+                    h_d = _pcg_hash((px_i % UInt32) + py_hash)
+                    dith = (Float32(h_d >> UInt32(9)) + 0.5f0) * (1.0f0 / 8388608.0f0) - 0.5f0
+                    eff_a = _quant_u8(fa * cov * knock + dith)
+                    if eff_a > 0x00000000
+                        idx = row_off + px_i
+                        pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                    end
+                end
+                px_i += 1
+            end
         end
     end
     return nothing

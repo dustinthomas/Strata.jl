@@ -533,11 +533,26 @@ function measure_text_width(atlas::SDFFontAtlas, text::String, size_px::Float32;
     scale = size_px / atlas.base_px
     w = 0.0f0
     slot = _resolve_font_slot(atlas, mono, bold)
+    off = (slot == UInt8(FONT_MONO)) ? GLYPH_SLOT_STRIDE :
+          (slot == UInt8(FONT_BOLD)) ? (2 * GLYPH_SLOT_STRIDE) : 0
+    metrics = atlas.metrics
     i = 1
     @inbounds while i <= n
-        _, _, m, step = _step_utf8_glyph_str!(atlas, text, i, n, slot)
-        w += m.advance * scale
-        i += step
+        b0 = codeunit(text, i)
+        if b0 >= 0x20 && b0 <= 0x7e
+            idx = Int(b0) - 31
+            m = metrics[off + idx]
+            if off > 0 && !m.valid
+                m_reg = metrics[idx]
+                m_reg.valid && (m = m_reg)
+            end
+            w += m.advance * scale
+            i += 1
+        else
+            _, _, m, step = _step_utf8_glyph_str!(atlas, text, i, n, slot)
+            w += m.advance * scale
+            i += step
+        end
     end
     return w
 end
@@ -561,11 +576,26 @@ function measure_bytes_width(atlas::SDFFontAtlas, bytes::Vector{UInt8}, n::Int32
     scale = size_px / atlas.base_px
     w = 0.0f0
     slot = _resolve_font_slot(atlas, mono, bold)
+    off = (slot == UInt8(FONT_MONO)) ? GLYPH_SLOT_STRIDE :
+          (slot == UInt8(FONT_BOLD)) ? (2 * GLYPH_SLOT_STRIDE) : 0
+    metrics = atlas.metrics
     i = 1
     @inbounds while i <= cnt
-        _, _, m, step = _step_utf8_glyph_bytes!(atlas, bytes, i, cnt, slot)
-        w += m.advance * scale
-        i += step
+        b0 = bytes[i]
+        if b0 >= 0x20 && b0 <= 0x7e
+            idx = Int(b0) - 31
+            m = metrics[off + idx]
+            if off > 0 && !m.valid
+                m_reg = metrics[idx]
+                m_reg.valid && (m = m_reg)
+            end
+            w += m.advance * scale
+            i += 1
+        else
+            _, _, m, step = _step_utf8_glyph_bytes!(atlas, bytes, i, cnt, slot)
+            w += m.advance * scale
+            i += step
+        end
     end
     return w
 end
@@ -813,14 +843,32 @@ function draw_sdf_text!(list::DrawList, atlas::SDFFontAtlas, x::Float32, y::Floa
     style = Fill(color)
     n = ncodeunits(text)
     slot = _resolve_font_slot(atlas, mono, bold)
+    off = (slot == UInt8(FONT_MONO)) ? GLYPH_SLOT_STRIDE :
+          (slot == UInt8(FONT_BOLD)) ? (2 * GLYPH_SLOT_STRIDE) : 0
+    metrics = atlas.metrics
     i = 1
     @inbounds while i <= n
-        code, gslot, m, step = _step_utf8_glyph_str!(atlas, text, i, n, slot)
-        if m.valid
-            draw!(list, SDFGlyph(cx, baseline_y, size_px, code, gslot), style)
+        b0 = codeunit(text, i)
+        if b0 >= 0x20 && b0 <= 0x7e
+            idx = Int(b0) - 31
+            m = metrics[off + idx]
+            if off > 0 && !m.valid
+                m_reg = metrics[idx]
+                m_reg.valid && (m = m_reg)
+            end
+            if m.valid
+                draw!(list, SDFGlyph(cx, baseline_y, size_px, b0, slot), style)
+            end
+            cx += m.advance * scale
+            i += 1
+        else
+            code, gslot, m, step = _step_utf8_glyph_str!(atlas, text, i, n, slot)
+            if m.valid
+                draw!(list, SDFGlyph(cx, baseline_y, size_px, code, gslot), style)
+            end
+            cx += m.advance * scale
+            i += step
         end
-        cx += m.advance * scale
-        i += step
     end
     return cx
 end

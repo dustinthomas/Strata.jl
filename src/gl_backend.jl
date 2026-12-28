@@ -1181,27 +1181,34 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             y1 = y0 + Float32(gm.ph) * sc
             _tess_quad!(mesh, x0, y0, x1, y1, gm.u0, gm.v0, gm.u1, gm.v1, col, 1.0f0)
         elseif k == CMD_SET_CLIP
-            _flush_batch!(mesh)
             cx = clamp(unsafe_trunc(Int32, floor(cmd.p0)), Int32(0), fb_w)
             cy = clamp(unsafe_trunc(Int32, floor(cmd.p1)), Int32(0), fb_h)
             cw = clamp(unsafe_trunc(Int32, ceil(cmd.p2)), Int32(0), fb_w - cx)
             ch = clamp(unsafe_trunc(Int32, ceil(cmd.p3)), Int32(0), fb_h - cy)
             rect_clip = ClipRect(cx, cy, cx + cw, cy + ch)
-            mesh.cur_rect_clip = rect_clip
-            mesh.cur_has_rect_clip = true
             if mesh.cur_has_rclip
                 eff = _intersect_clip(rect_clip, mesh.cur_rclip_bbox)
-                mesh.cur_clip_x = eff.x0
-                mesh.cur_clip_y = max(fb_h - eff.y1, Int32(0))
-                mesh.cur_clip_w = eff.x1 - eff.x0
-                mesh.cur_clip_h = eff.y1 - eff.y0
+                new_cx = eff.x0
+                new_cy = max(fb_h - eff.y1, Int32(0))
+                new_cw = eff.x1 - eff.x0
+                new_ch = eff.y1 - eff.y0
             else
                 # OpenGL glScissor uses bottom-left origin!
-                mesh.cur_clip_x = cx
-                mesh.cur_clip_y = max(fb_h - (cy + ch), Int32(0))
-                mesh.cur_clip_w = cw
-                mesh.cur_clip_h = ch
+                new_cx = cx
+                new_cy = max(fb_h - (cy + ch), Int32(0))
+                new_cw = cw
+                new_ch = ch
             end
+            if !mesh.cur_has_clip || mesh.cur_clip_x != new_cx || mesh.cur_clip_y != new_cy ||
+               mesh.cur_clip_w != new_cw || mesh.cur_clip_h != new_ch
+                _flush_batch!(mesh)
+            end
+            mesh.cur_rect_clip = rect_clip
+            mesh.cur_has_rect_clip = true
+            mesh.cur_clip_x = new_cx
+            mesh.cur_clip_y = new_cy
+            mesh.cur_clip_w = new_cw
+            mesh.cur_clip_h = new_ch
             mesh.cur_has_clip = true
         elseif k == CMD_SET_ROUNDED_CLIP
             _set_rounded_clip_gl!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, fb_w, fb_h)
@@ -2100,6 +2107,11 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     sy = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
     last_img = UInt16(0)
     last_rclip = Int32(-1)
+    scissor_on = false
+    last_scx = Cint(0)
+    last_scy = Cint(0)
+    last_scw = Cint(-1)
+    last_sch = Cint(-1)
     @inbounds for i in 1:Int(m.bcount)
         bc = batches[i]
         if bc.tex_slot != UInt16(0) && bc.tex_slot != last_img && Int(bc.tex_slot) <= length(gl.img_gl_ids)
@@ -2130,6 +2142,12 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
                     bc.has_clip, scx, scy, scw, sch, true
                 )
                 blur_ok = _gl_run_backdrop_blur!(gl, op, sx, sy, st)
+                if blur_ok
+                    scissor_on = bc.has_clip
+                    if bc.has_clip
+                        last_scx = scx; last_scy = scy; last_scw = scw; last_sch = sch
+                    end
+                end
                 ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE3)
                 ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, blur_ok ? gl.glass_pool.texs[1] : UInt32(0))
                 ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
@@ -2146,14 +2164,21 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
             end
         end
         if bc.has_clip
-            ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+            if !scissor_on
+                ccall(p.glEnable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+                scissor_on = true
+            end
             cx = unsafe_trunc(Cint, floor(Float32(bc.clip_x) * sx))
             cy = unsafe_trunc(Cint, floor(Float32(bc.clip_y) * sy))
             cw = unsafe_trunc(Cint, ceil(Float32(bc.clip_w) * sx))
             ch = unsafe_trunc(Cint, ceil(Float32(bc.clip_h) * sy))
-            ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), cx, cy, cw, ch)
-        else
+            if cx != last_scx || cy != last_scy || cw != last_scw || ch != last_sch
+                ccall(p.glScissor, Cvoid, (Cint, Cint, Cint, Cint), cx, cy, cw, ch)
+                last_scx = cx; last_scy = cy; last_scw = cw; last_sch = ch
+            end
+        elseif scissor_on
             ccall(p.glDisable, Cvoid, (UInt32,), GL_SCISSOR_TEST)
+            scissor_on = false
         end
         byte_off = Ptr{Cvoid}(UInt(bc.index_offset) * UInt(sizeof(UInt32)))
         ccall(p.glDrawElements, Cvoid, (UInt32, Cint, UInt32, Ptr{Cvoid}),

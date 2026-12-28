@@ -904,6 +904,7 @@ None. Widget authors use [`state_get_or_insert!`](@ref) and the widget functions
 `entries`, `capacity`, and `count` are the hash table. Do not build a `WidgetStateStore` by field position.
 """
 mutable struct WidgetStateStore
+    ids::Vector{UInt64}
     entries::Vector{WidgetEntry}
     capacity::Int32
     count::Int32
@@ -915,12 +916,13 @@ function WidgetStateStore(cap::Int = 512)
     while p2 < cap
         p2 *= 2
     end
+    ids = zeros(UInt64, p2)
     entries = Vector{WidgetEntry}(undef, p2)
     empty = _empty_widget_entry()
     @inbounds for i in 1:p2
         entries[i] = empty
     end
-    return WidgetStateStore(entries, Int32(p2), Int32(0), MotionSettings())
+    return WidgetStateStore(ids, entries, Int32(p2), Int32(0), MotionSettings())
 end
 
 """
@@ -929,16 +931,17 @@ end
 Return the 1-based slot index of `id` in `store`, or `Int32(0)` if not present (`0 B` allocation).
 """
 function state_find_slot(store::WidgetStateStore, id::WidgetID)::Int32
-    id.raw == UInt64(0) && return Int32(0)
+    raw = id.raw
+    raw == UInt64(0) && return Int32(0)
     cap = Int(store.capacity)
     mask = UInt64(cap - 1)
-    idx = Int(id.raw & mask) + 1
-    entries = store.entries
+    idx = Int(raw & mask) + 1
+    ids = store.ids
     @inbounds for _ in 1:cap
-        e = entries[idx]
-        if e.id.raw == id.raw
+        k = ids[idx]
+        if k == raw
             return Int32(idx)
-        elseif e.id.raw == UInt64(0)
+        elseif k == UInt64(0)
             return Int32(0)
         end
         idx = (idx == cap) ? 1 : (idx + 1)
@@ -947,16 +950,18 @@ function state_find_slot(store::WidgetStateStore, id::WidgetID)::Int32
 end
 
 function _store_compact_or_grow!(store::WidgetStateStore, frame::UInt32)::Nothing
+    old_ids = store.ids
     old_entries = store.entries
     old_cap = Int(store.capacity)
     live = 0
     @inbounds for i in 1:old_cap
-        e = old_entries[i]
-        if e.id.raw != UInt64(0) && (frame - e.last_seen_frame) <= UInt32(2)
+        k = old_ids[i]
+        if k != UInt64(0) && (frame - old_entries[i].last_seen_frame) <= UInt32(2)
             live += 1
         end
     end
     new_cap = (live * 2 >= old_cap) ? (old_cap * 2) : old_cap
+    new_ids = zeros(UInt64, new_cap)
     new_entries = Vector{WidgetEntry}(undef, new_cap)
     empty = _empty_widget_entry()
     @inbounds for i in 1:new_cap
@@ -965,16 +970,21 @@ function _store_compact_or_grow!(store::WidgetStateStore, frame::UInt32)::Nothin
     mask = UInt64(new_cap - 1)
     inserted = Int32(0)
     @inbounds for i in 1:old_cap
-        e = old_entries[i]
-        if e.id.raw != UInt64(0) && (frame - e.last_seen_frame) <= UInt32(2)
-            idx = Int(e.id.raw & mask) + 1
-            while new_entries[idx].id.raw != UInt64(0)
-                idx = (idx == new_cap) ? 1 : (idx + 1)
+        k = old_ids[i]
+        if k != UInt64(0)
+            e = old_entries[i]
+            if (frame - e.last_seen_frame) <= UInt32(2)
+                idx = Int(k & mask) + 1
+                while new_ids[idx] != UInt64(0)
+                    idx = (idx == new_cap) ? 1 : (idx + 1)
+                end
+                new_ids[idx] = k
+                new_entries[idx] = e
+                inserted += Int32(1)
             end
-            new_entries[idx] = e
-            inserted += Int32(1)
         end
     end
+    store.ids = new_ids
     store.entries = new_entries
     store.capacity = Int32(new_cap)
     store.count = inserted
@@ -1022,24 +1032,30 @@ Look up `id` in `store` or insert a fresh [`WidgetEntry`](@ref) stamped with `fr
 returning its 1-based slot index (`0 B` steady-state allocation).
 """
 function state_get_or_insert!(store::WidgetStateStore, id::WidgetID, frame::UInt32)::Int32
-    id.raw == UInt64(0) && return Int32(0)
+    raw = id.raw
+    raw == UInt64(0) && return Int32(0)
     if (Int(store.count) + 1) * 4 >= Int(store.capacity) * 3
         _store_compact_or_grow!(store, frame)
     end
     cap = Int(store.capacity)
     mask = UInt64(cap - 1)
-    idx = Int(id.raw & mask) + 1
+    idx = Int(raw & mask) + 1
+    ids = store.ids
     entries = store.entries
     @inbounds for _ in 1:cap
-        e = entries[idx]
-        if e.id.raw == id.raw
-            entries[idx] = WidgetEntry(
-                e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
-                e.hover_t, e.active_t, e.flags, e.last_rect,
-                e.content_h, e.drag_offset
-            )
+        k = ids[idx]
+        if k == raw
+            e = entries[idx]
+            if e.last_seen_frame != frame
+                entries[idx] = WidgetEntry(
+                    e.id, frame, e.scroll_x, e.scroll_y, e.scroll_target_y, e.split_ratio,
+                    e.hover_t, e.active_t, e.flags, e.last_rect,
+                    e.content_h, e.drag_offset
+                )
+            end
             return Int32(idx)
-        elseif e.id.raw == UInt64(0)
+        elseif k == UInt64(0)
+            ids[idx] = raw
             entries[idx] = WidgetEntry(
                 id, frame, 0.0f0, 0.0f0, 0.0f0, 0.35f0,
                 0.0f0, 0.0f0, UInt32(0), Rect(0.0f0, 0.0f0, 0.0f0, 0.0f0),
