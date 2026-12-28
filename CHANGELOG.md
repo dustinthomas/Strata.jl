@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-28
+
+### Changed
+- Reduce CPU work when drawing rounded borders, shadows and text, speed up ASCII text measurement and widget lookups, and skip redundant OpenGL clipping changes. ([#210](https://github.com/dustinthomas/Strata.jl/pull/210))
+
+### Fixed
+- Preserve pixel rounding for CPU shadows drawn at fractional coordinates. ([#212](https://github.com/dustinthomas/Strata.jl/pull/212))
+- Avoid the Bzip2 initialization failure during macOS JuliaC safe trimming. Set `lib_source = "bundled"` under `[preferences.Strata]` in the app's `Project.toml` to load FreeType and Bzip2 from the relocated JuliaC bundle without a post-build copy step. ([#212](https://github.com/dustinthomas/Strata.jl/pull/212))
+- Install project dependencies before the first Linux distribution matrix check. ([#209](https://github.com/dustinthomas/Strata.jl/pull/209))
+
 ## [1.7.0] - 2026-12-21
 
 ### Added
@@ -305,7 +315,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.0...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.4.0...v1.5.0
