@@ -1167,14 +1167,14 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
     src = color.argb
     fa = Float32(a)
 
+    # Use the reduced extents for strip bounds only. Pixel distances must
+    # keep the Float32 operation order of _glass_rounded_box_sdf for dithering.
     s_bx = shx - rs
     s_by = shy - rs
     s_flat_x0 = _clamp_i32_ceil_inf(scx - s_bx, x0, x1)
     s_flat_x1 = _clamp_i32_floor_inf(scx + s_bx, s_flat_x0, x1)
     s_flat_y0 = _clamp_i32_ceil_inf(scy - s_by, y0, y1)
     s_flat_y1 = _clamp_i32_floor_inf(scy + s_by, s_flat_y0, y1)
-    c_bx = chx - rc
-    c_by = chy - rc
     caster_y_lo = y - 0.5f0
     caster_y_hi = y + h + 0.5f0
     caster_x_lo = x - 0.5f0
@@ -1196,7 +1196,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
             yc1 = min(yc0 + 31, y_stop - 1)
             for px_i in Int(x0):(Int(left_edge_x1) - 1)
                 px = Float32(px_i) + 0.5f0
-                qx_s = abs(px - scx) - s_bx
+                qx_s = abs(px - scx) - shx + rs
                 fa_cov = fa * _shadow_coverage(qx_s - rs, sigma)
                 if fa_cov > 0.0f0
                     px_u = px_i % UInt32
@@ -1213,7 +1213,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
             end
             for px_i in Int(right_edge_x0):(Int(x1) - 1)
                 px = Float32(px_i) + 0.5f0
-                qx_s = abs(px - scx) - s_bx
+                qx_s = abs(px - scx) - shx + rs
                 fa_cov = fa * _shadow_coverage(qx_s - rs, sigma)
                 if fa_cov > 0.0f0
                     px_u = px_i % UInt32
@@ -1235,7 +1235,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
         row_off = py_i * fb_w + 1
         py = Float32(py_i) + 0.5f0
         py_hash = _pcg_hash(py_i % UInt32)
-        qy_s = abs(py - scy) - s_by
+        qy_s = abs(py - scy) - shy + rs
         oy_s = max(qy_s, 0.0f0)
         oy_s2 = oy_s * oy_s
         no_knock_row = !knockout || (py <= caster_y_lo) || (py >= caster_y_hi)
@@ -1243,7 +1243,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
         if no_knock_row && qy_s >= 0.0f0
             for px_i in Int(x0):(Int(s_flat_x0) - 1)
                 px = Float32(px_i) + 0.5f0
-                qx_s = abs(px - scx) - s_bx
+                qx_s = abs(px - scx) - shx + rs
                 ox_s = max(qx_s, 0.0f0)
                 d = sqrt(ox_s * ox_s + oy_s2) - rs
                 cov = _shadow_coverage(d, sigma)
@@ -1271,7 +1271,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
             end
             for px_i in Int(s_flat_x1):(Int(x1) - 1)
                 px = Float32(px_i) + 0.5f0
-                qx_s = abs(px - scx) - s_bx
+                qx_s = abs(px - scx) - shx + rs
                 ox_s = max(qx_s, 0.0f0)
                 d = sqrt(ox_s * ox_s + oy_s2) - rs
                 cov = _shadow_coverage(d, sigma)
@@ -1285,7 +1285,7 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
             end
         else
             in_hole_y = has_hole && py_i >= Int(hole.y0) && py_i < Int(hole.y1)
-            qy_c = abs(py - ccy) - c_by
+            qy_c = abs(py - ccy) - chy + rc
             oy_c = max(qy_c, 0.0f0)
             oy_c2 = oy_c * oy_c
             in_flat_y = (py_i >= Int(s_flat_y0)) && (py_i < Int(s_flat_y1))
@@ -1300,14 +1300,14 @@ function _rasterize_shadow!(fb::Framebuffer, x::Float32, y::Float32, w::Float32,
                 if no_knock_row || px <= caster_x_lo || px >= caster_x_hi
                     knock = 1.0f0
                 else
-                    qx_c = abs(px - ccx) - c_bx
+                    qx_c = abs(px - ccx) - chx + rc
                     ox_c = max(qx_c, 0.0f0)
                     d_caster = (ox_c == 0.0f0 && oy_c == 0.0f0) ? (max(qx_c, qy_c) - rc) :
                                (sqrt(ox_c * ox_c + oy_c2) + min(max(qx_c, qy_c), 0.0f0) - rc)
                     knock = 1.0f0 - clamp(0.5f0 - d_caster, 0.0f0, 1.0f0)
                 end
                 if knock > 0.0f0
-                    qx_s = abs(px - scx) - s_bx
+                    qx_s = abs(px - scx) - shx + rs
                     ox_s = max(qx_s, 0.0f0)
                     d = (ox_s == 0.0f0 && oy_s == 0.0f0) ? (max(qx_s, qy_s) - rs) :
                         (sqrt(ox_s * ox_s + oy_s2) + min(max(qx_s, qy_s), 0.0f0) - rs)
