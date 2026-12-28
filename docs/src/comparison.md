@@ -44,6 +44,60 @@ Both apps implement the same Meridian solar production dashboard and were benchm
 
 **Workload.** A 12-card glassmorphism "Equipment Status" panel at 1440×960. It has a gradient backdrop with three translucent orbs, six clickable SEMI E10 status chips with live counts, a department dropdown, a search box, 12 cards with status and criticality pills, and live countdown timers. The Strata.jl and Qt versions are the apps from an earlier Strata-vs-Qt comparison. The Dear ImGui and egui versions were ported to match the same data, filters, timers and layout. Screenshots of all four are in `shots/`.
 
+The same workload was measured on two hosts, shown one after the other below, in the same way as the browser section above:
+- **`dustyolbones` (bare-metal headline, Dec 28, 2026):** AMD Ryzen 9 5950X (16c/32t), 62 GiB RAM, NVIDIA GeForce RTX 3090 (driver 620.85.02, OpenGL 3.3), Omarchy (`Linux 7.3.6-17-omarchy x86_64`), Julia 1.12.7, Strata `1.7.x` `master` `0c454da`. Real GPU rendering.
+- **`grok-bot-vm` (software-OpenGL VM data point, Dec 19, 2026):** 8 vCPU Intel Xeon (KVM), no GPU, Mesa `llvmpipe`, Strata `1.5.0` `ea48e4d`.
+
+#### Bare-metal headline: `dustyolbones` (Dec 28, 2026, Strata `1.7.x` `0c454da`)
+
+**Host.** Bare-metal `dustyolbones`: AMD Ryzen 9 5950X (16c/32t), 62 GiB RAM, NVIDIA GeForce RTX 3090/PCIe/SSE2, NVIDIA driver 620.85.02 (OpenGL 3.3.0), Omarchy (`Linux 7.3.6-17-omarchy x86_64`), Julia 1.12.7. Unlike the VM below, every OpenGL path renders on a real GPU.
+
+**Display and vsync setup.** The desktop session is Wayland (Hyprland). The SDL apps (Strata GL, Strata CPU, Dear ImGui) ran through Xwayland with `SDL_VIDEODRIVER=x11`, and Qt ran through Xwayland with `QT_QPA_PLATFORM=xcb`, so Qt was not capped at the 59.95 Hz Wayland refresh. An earlier pass with Qt on its default `wayland;xcb` platform measured a 16.651 ms Qt median, which is that refresh cap. egui ran uncapped on its default Wayland backend. Vsync is off everywhere (`__GL_SYNC_TO_VBLANK=0`; the GL probe reported `swap_interval=0`).
+
+**Versions.**
+
+| Framework | Version / build |
+|---|---|
+| Strata.jl | `master` `0c454da` (`1.7.x`, after the 1.7.0 release and PR #210), `Project.toml` version 1.7.0, `juliac --experimental --trim=safe`, `lib_source = "system"` |
+| Qt 6 QML | Qt 6.12.1 (Arch `qt6-base`/`qt6-declarative` 6.12.1-1), Release |
+| Dear ImGui | 1.93.2 WIP (`4ae4a14`), SDL2 + OpenGL3 backend |
+| egui | egui/eframe 0.33.3, glow backend, `vsync: false` (rustc 1.100.1) |
+| Flutter | Not measured |
+
+**Protocol.** The same as the VM run: TTFF is the median of 15 runs after 2 warm-ups; frame time is the median of 5 runs of 120 frames each, using frames 3–120; peak RSS is the median of 3 runs of 120 frames. Three full passes were run, and pass 3 is reported.
+
+| Metric | Strata.jl GL (`--trim=safe`) | Strata.jl CPU (`--trim=safe`) | Dear ImGui (C++) | egui (Rust) | Qt 6 QML |
+|---|---:|---:|---:|---:|---:|
+| TTFF, process wall (ms) | 198.25 | **51.92** | 183.32 | 115.48 | 304.36 |
+| TTFF, from `main()` (ms) | 143.40 | **23.06** | 137.45 | 83.06 ¹ | 210.39 |
+| Frame time median (ms) | 0.305 | 14.225 | **0.213** | 0.299 | 5.552 |
+| Frame time p95 (ms) | 0.933 | 15.019 | 1.099 | **0.905** | 5.986 |
+| Peak RSS, 120 frames (MiB) | 153.30 | **58.01** | 97.24 | 123.18 | 182.70 |
+| Steady-state Julia allocations | **0 B/frame** | **0 B/frame** | not measured | not measured | not measured |
+
+¹ egui's in-process TTFF stops at the end of the first `update()`, before painting and presenting, as in the VM run.
+
+**Strata CPU across versions (same host, same protocol).**
+
+| Strata build (`--trim=safe`) | CPU frame median (ms) | CPU frame p95 (ms) | CPU TTFF, process wall (ms) | CPU peak RSS (MiB) | GL frame median (ms) |
+|---|---:|---:|---:|---:|---:|
+| `v1.5.0` (`0de1a98`) | 22.531 | 23.569 | 65.18 | 57.66 | 0.316 |
+| `v1.7.0` (`d659066`) | 22.181 | 22.535 | 64.76 | 57.14 | 0.328 |
+| `master` `0c454da` (`1.7.x`) | **14.225** | **15.019** | **51.92** | 58.01 | 0.305 |
+
+After the hot-path optimizations in PR #210, `master` `0c454da` renders the CPU frame **1.58× faster than `v1.5.0`** and **1.56× faster than `v1.7.0`**, which puts pure software rendering of this 1440×960 panel comfortably above 60 FPS. Strata GL frame time is essentially unchanged across the three builds (0.305–0.328 ms).
+
+What the bare-metal numbers show:
+
+- **Frame time:** on a real GPU, Strata GL (0.305 ms median) is effectively tied with egui (0.299 ms) and beats Dear ImGui on p95 (0.933 ms vs. 1.099 ms), while Dear ImGui has the lowest median (0.213 ms). Strata GL is **18.2× faster than Qt 6 QML** (5.552 ms), even though Strata's 12 cards use real Dual Kawase backdrop blur and the ImGui and egui ports draw translucent tinted cards without backdrop blur. The Dual Kawase blur that cost Strata GL on software OpenGL costs fractions of a millisecond on the RTX 3090.
+- **Startup:** the Strata CPU backend still starts fastest (51.92 ms process wall, 23.06 ms from `main()`). egui (115.48 ms) starts faster than Dear ImGui (183.32 ms) and Strata GL (198.25 ms). Qt is slowest (304.36 ms).
+- **Memory:** the Strata CPU backend uses the least memory (58.01 MiB). Strata GL (153.30 MiB) is above Dear ImGui (97.24 MiB) and egui (123.18 MiB) and below Qt (182.70 MiB).
+- **Allocations:** Strata reports 0 B of Julia allocation per steady frame on both backends.
+
+**Caveats.** Other Julia jobs were active on `dustyolbones` during the run. To work around the Arch font layout, the Dear ImGui and egui harnesses loaded DejaVu Sans (regular and bold) from scratch copies under `/tmp/strata-desktop-bench/fonts/dejavu/`, while Strata and Qt used the host's default system fonts (Strata's Linux font search picks Adwaita Sans first; the fontconfig `sans-serif` default is Liberation Sans). Binary and bundle sizes were not re-measured on this host; the size tables below are from the VM run.
+
+#### Software-OpenGL VM data point: `grok-bot-vm` (Dec 19, 2026, Strata `1.5.0`)
+
 **Host.** Shared Linux VM (`grok-bot-vm`): 8 vCPU Intel Xeon (KVM), Debian 13, Julia 1.12.7. **There is no GPU.** Every OpenGL path renders through Mesa `llvmpipe` (software OpenGL 4.5, Mesa 25.0.7) on one Xvfb display. Frame times therefore measure CPU rasterization cost, not GPU performance. The box is shared, so background load adds noise. Two full passes were run, and pass 2 is reported. An earlier, discarded pass 2 attempt overlapped a stray CPU-bound process. Its Strata GL median was 41.5 ms, with two runs near 22 ms.
 
 **Versions.**
@@ -80,7 +134,7 @@ What the numbers show:
 - **Memory:** the Strata CPU backend uses the least memory (57 MiB). Strata GL (184 MiB) sits between Dear ImGui/egui (about 122 MiB) and Qt (251 MiB). `llvmpipe` accounts for a large share of RSS in every GL app.
 - **Allocations:** Strata reports 0 B of Julia allocation per steady frame on both backends, in every run. The other frameworks' per-frame allocations were not instrumented.
 
-#### Binary and bundle size
+#### Binary and bundle size (`grok-bot-vm`, Strata `1.5.0`)
 
 "Must ship" means every shared object the process actually loads, plus the executable. It excludes base-system libraries that any Linux desktop already has: glibc, X11/xcb, and the GL/Mesa driver stack. The same rule is applied to every app, using `LD_DEBUG=files`. Qt also counts the non-library files of each loaded QML module.
 
@@ -133,16 +187,17 @@ Strata apps are ordinary Julia programs. UI code can call Julia numerical and da
 ## Where each competitor is ahead
 
 - **Blazor WASM:** massive .NET ecosystem, enterprise tooling, hiring pool, and standard HTML/CSS/DOM interoperability across all browsers.
-- **Dear ImGui:** smaller desktop must-ship footprint (16.9 MiB vs 184.9 MiB on the dev install), faster GL frames on this workload, and a very widely used C++ ecosystem for tools and games.
-- **egui:** fastest desktop frames measured here (9.29 ms median), smallest desktop must-ship footprint (13.4 MiB, `tar.xz` 3.6 MiB), Rust's compile-time memory safety, and a first-class web target.
+- **Dear ImGui:** smaller desktop must-ship footprint (16.9 MiB vs 184.9 MiB on the dev install), the lowest bare-metal GL frame median on this workload (0.213 ms vs. Strata GL's 0.305 ms on `dustyolbones`; also faster on the `llvmpipe` VM), and a very widely used C++ ecosystem for tools and games.
+- **egui:** on bare metal (`dustyolbones`) effectively tied with Strata GL on frame time (0.299 ms median and 0.905 ms p95, vs. Strata GL's 0.305 ms and 0.933 ms) and faster to start than Strata GL; fastest desktop frames on the `llvmpipe` VM (9.29 ms median). Smallest desktop must-ship footprint (13.4 MiB, `tar.xz` 3.6 MiB), Rust's compile-time memory safety, and a first-class web target.
 - **Qt 6:** smallest executable (0.20 MiB), and a mature platform with accessibility, input methods, internationalization, designers and long-term support. Its QML model suits large retained UI teams.
 - **Flutter:** mobile and web reach from one Dart codebase, plus a large widget and package ecosystem. Not measured here.
-- **Strata.jl:** wins on memory ceiling (2.25 MiB flat WASM linear memory vs. Blazor's 46–55 MiB; 57 MiB CPU desktop RSS), determinism (0 B/frame steady-state allocations), fast browser TTI (145 ms bare-metal vs. Blazor's 455 ms) and CPU-backend startup (67 ms), fewest lines for the equipment panel (179), and one Julia codebase for both UI and numerical logic across desktop and WasmGC.
+- **Strata.jl:** wins on memory ceiling (2.25 MiB flat WASM linear memory vs. Blazor's 46–55 MiB; 58 MiB CPU desktop RSS on bare metal), determinism (0 B/frame steady-state allocations), fast browser TTI (145 ms bare-metal vs. Blazor's 455 ms) and CPU-backend startup (52 ms bare-metal), bare-metal GL frames tied with egui (0.305 ms vs. 0.299 ms) and 18.2× faster than Qt 6 QML (5.552 ms), fewest lines for the equipment panel (179), and one Julia codebase for both UI and numerical logic across desktop and WasmGC.
 
 ## Reproducing
 
 Sources, scripts and raw JSON (on the benchmark machines):
 
 - Desktop (`grok-bot-vm`): `strata_app/`, `imgui_app/`, `egui_app/`, `/workspace/qt-vs-strata-bench/qt_app`, `scripts/bench_runtime.py`, `scripts/footprint_cmp.py`, `scripts/bundles.py`, `scripts/sizes.py`, `results.json`
+- Desktop bare-metal (`dustyolbones`): `/tmp/strata-desktop-bench/`, containing `strata-comparison-matrix/` (`strata_app/`, `imgui_app/`, `egui_app/`), `qt-vs-strata-bench/qt_app`, `bench_runtime.py`, the pass results `results-pass1-x11.json`, `results-pass2-x11.json` and `results-pass3-x11.json` (pass 3 reported), `results-qt-xcb.json`, and the earlier-version runs `results-v1.5.0.json` and `results-v1.7.0.json` (built from `Strata-v1.5.0/` and `Strata-v1.7.0/`)
 - Blazor WASM vs. Strata WASM (bare-metal `dustyolbones`): `/workspace/blazor-meridian-benchmark-dustyolbones/blazor-results.json`
 - Blazor WASM vs. Strata WASM (VM `grok-bot-vm-380052420`): `/workspace/blazor-meridian-benchmark/blazor-results.json`
