@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-31
+
+### Added
+- `begin_scroll!` now accepts `bordered = false` to render scroll containers without an outer border or background. ([#220](https://github.com/dustinthomas/Strata.jl/pull/220), fixes [#215](https://github.com/dustinthomas/Strata.jl/issues/215))
+- Added `subtle` and `border` keyword arguments to `ui_badge!` for low-alpha tinted status pills with contrast-adjusted text in dense dark/light dashboards. ([#221](https://github.com/dustinthomas/Strata.jl/pull/221), fixes [#216](https://github.com/dustinthomas/Strata.jl/issues/216))
+
+### Changed
+- Added pixel-hinted FreeType R8 glyph cache for small UI sizes (<=18 px) on CPU and GL backends and native Wayland HiDPI logical-vs-physical scaling. ([#219](https://github.com/dustinthomas/Strata.jl/pull/219), fixes [#217](https://github.com/dustinthomas/Strata.jl/issues/217))
+
+### Fixed
+- Fixed `ui_chip!` truncating short labels with an ellipsis when unconstrained. ([#218](https://github.com/dustinthomas/Strata.jl/pull/218), fixes [#214](https://github.com/dustinthomas/Strata.jl/issues/214))
+
 ## [1.7.1] - 2026-12-28
 
 ### Changed
@@ -315,7 +327,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engineer Dev Mode, Visual UI Builder & Live Attach (`Milestone 10`):** In-app `F12` Dev Mode overlay, `dev_knob!` / `dev_command!`, `DesignScene` visual builder (`SGUI1` format, live `0 B/frame` Julia codegen, `dev_slot!`), and authenticated loopback TCP `DevServer` / `DevClient`.
 - **8 Standalone `--trim=safe` Apps & Quality Gates:** `demo`, `rga`, `vacuum`, `vtools`, `plife`, `hmi`, `studio`, and `shm-lab`, verified with `@allocated == 0`, `code_typed` static dispatch, Clean Architecture Dependency Rule, golden visual regression, and `Core CRAP <= 30`.
 
-[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.1...HEAD
+[unreleased]: https://github.com/dustinthomas/Strata.jl/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/dustinthomas/Strata.jl/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/dustinthomas/Strata.jl/compare/v1.5.0...v1.6.0
