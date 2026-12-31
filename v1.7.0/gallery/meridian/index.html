@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Meridian • Solar production · Strata.jl</title><meta name="title" content="Meridian • Solar production · Strata.jl"/><meta property="og:title" content="Meridian • Solar production · Strata.jl"/><meta property="twitter:title" content="Meridian • Solar production · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/meridian/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/meridian/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/meridian/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../../demos/meridian/">Live Meridian (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/meridian/inspection/">Meridian site inspection (desktop)</a></li><li><a class="tocitem" href="../../comparison/">Comparison: Strata vs. Other UI Frameworks</a></li><li><a class="tocitem" href="../../demos/pelagic/">Live Pelagic (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/flux/">Live Flux (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/orbital_studio/">Live Orbital Studio (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/element_viewer/">Live Element Viewer (WebAssembly)</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../pelagic/">Pelagic • Sonar survey</a></li><li><a class="tocitem" href="../flux/">Flux • Battery thermal lab</a></li><li><a class="tocitem" href="../orbital-studio/">Orbital Studio</a></li><li class="is-active"><a class="tocitem" href>Meridian • Solar production</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/meridian/dashboard.jl"><span>Synced Source: <code>examples/meridian/dashboard.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../fab/">Fab operations • Equipment Status and Active Lots</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/theming_and_styles/">Theming &amp; Design Tokens</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/wasm/">Compiling to WebAssembly</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Meridian • Solar production</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Meridian • Solar production</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/meridian.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Meridian-•-Solar-production"><a class="docs-heading-anchor" href="#Meridian-•-Solar-production">Meridian • Solar production</a><a id="Meridian-•-Solar-production-1"></a><a class="docs-heading-anchor-permalink" href="#Meridian-•-Solar-production" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Compare simulated output from three solar sites with the forecast. Follow five-minute readings on the chart, select a site and a day, then switch to dark mode.</p><p>Try the <a href="../../demos/meridian/inspection/#meridian_inspection">solar site inspection form</a> on desktop to explore inline validation, keyboard focus and the F9 performance panel.</p><a class="sg-gallery-cta" href="../../assets/demos/meridian/index.html">Run live demo &rarr;</a><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="2160" height="1350" style="aspect-ratio: 2160 / 1350;" poster="../../assets/gallery/meridian.webp">
+  <source src="../../assets/gallery/meridian.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/meridian/dashboard.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/meridian/dashboard.jl">Synced Source: <code>examples/meridian/dashboard.jl</code></a><a id="Synced-Source:-examples/meridian/dashboard.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/meridian/dashboard.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/meridian/dashboard.jl#L62-L286">View lines 62–286 on GitHub</a></p><pre><code class="language-julia hljs">function meridian_theme(dark)
+    base = dark ? dark_theme() : light_theme()
+    with_theme(base; bg = dark ? rgba(13, 26, 32) : rgba(242, 246, 245),
+        surface = dark ? rgba(21, 40, 48) : rgba(255, 255, 255),
+        surface_alt = dark ? rgba(34, 55, 64) : rgba(232, 240, 238),
+        border = dark ? rgba(46, 70, 78) : rgba(211, 224, 221),
+        text = dark ? rgba(233, 248, 247) : rgba(17, 48, 53),
+        text_muted = dark ? rgba(166, 190, 194) : rgba(77, 105, 110),
+        accent = dark ? rgba(65, 219, 187) : rgba(0, 115, 102),
+        accent_hover = dark ? rgba(100, 235, 211) : rgba(0, 94, 84),
+        accent_active = rgba(13, 131, 116), radius_sm = 7f0, radius_md = 11f0)
+end
+
+function meridian_header!(ui, app, w)
+    begin_hstack!(ui; align = ALIGN_CENTER, gap = 10f0)
+    ui_icon!(ui, ICON_SUN; size = 32f0, color = rgba(238, 157, 36))
+    w &gt;= 380f0 &amp;&amp; ui_label!(ui, &quot;Meridian&quot;; size_px = w &lt; 440f0 ? 18f0 : 25f0, bold = true)
+    w &gt;= 740f0 &amp;&amp; ui_badge!(ui, &quot;SIMULATION&quot;; variant = VARIANT_SUBTLE, size_px = 12f0)
+    ui_spacer!(ui; weight = 1f0)
+    w &gt;= 680f0 &amp;&amp; ui_label!(ui, &quot;Density&quot;; size_px = 15f0, color = ui.theme.text_muted)
+    selected = Int32(app.density) + Int32(1)
+    next = ui_dropdown!(ui, widget_id(&quot;density&quot;), selected, app.densities; width = 164f0)
+    if next != selected
+        app.density = UIDensity(next - Int32(1))
+        Strata.ui_request_frame!(ui)
+    end
+    if ui_icon_button!(ui, widget_id(&quot;theme&quot;), app.dark ? ICON_SUN : ICON_MOON; variant = VARIANT_OUTLINE)
+        app.dark = !app.dark
+        Strata.ui_request_frame!(ui)
+    end
+    end_container!(ui)
+end
+
+function meridian_period!(ui, app, w)
+    wide = w &gt;= 1240f0
+    begin_reflow!(ui; stack_below = 1140f0)
+    begin_vstack!(ui; gap = 3f0, weight = 1f0)
+    ui_label!(ui, &quot;Solar production&quot;; bold = true, size_px = w &lt; 600f0 ? 26f0 : 32f0)
+    begin_hstack!(ui; gap = 10f0)
+    ui_label!(ui, SITES[app.site]; color = ui.theme.text_muted, size_px = 16f0)
+    if !wide
+        ui_label!(ui, DATES[app.day]; color = ui.theme.accent, size_px = 16f0)
+    end
+    end_container!(ui)
+    end_container!(ui)
+    begin_hstack!(ui; gap = 5f0, align = ALIGN_CENTER)
+    for d in 1:7
+        short = !wide
+        label = short ? (&quot;08&quot;, &quot;09&quot;, &quot;10&quot;, &quot;11&quot;, &quot;12&quot;, &quot;13&quot;, &quot;14&quot;)[d] : DATES[d]
+        if ui_button!(ui, widget_id(d, widget_id(&quot;date&quot;)), label;
+                      variant = app.day == d ? VARIANT_PRIMARY : VARIANT_GHOST,
+                      font_size = short ? 14f0 : 15f0, min_w = 0f0, weight = short ? 1f0 : 0f0)
+            app.day = d
+        end
+    end
+    end_container!(ui)
+    end_container!(ui)
+end
+
+function meridian_metrics!(ui, app, gap, side)
+    data = app.data[app.site, app.day]
+    begin_responsive_grid!(ui; min_column_width = 196f0, max_columns = side ? 4 : 2, gap)
+    for k in 1:4
+        begin_card!(ui; id = widget_id(k, widget_id(&quot;metric&quot;)), padding = Edges(16f0), gap = 9f0, elevation = ELEV_NONE)
+        begin_hstack!(ui; gap = 8f0, align = ALIGN_CENTER)
+        ui_icon!(ui, KPI_ICONS[k]; size = 17f0, color = ui.theme.accent)
+        ui_label!(ui, KPI_NAMES[k]; color = ui.theme.text_muted, size_px = 15f0)
+        end_container!(ui)
+        begin_hstack!(ui; gap = 6f0, align = ALIGN_CENTER)
+        ui_label!(ui, data.labels[k]; size_px = 32f0, bold = true)
+        ui_label!(ui, KPI_UNITS[k]; size_px = 16f0, color = ui.theme.text_muted)
+        end_container!(ui)
+        ui_canvas!(ui, widget_id(k, widget_id(&quot;week&quot;)); width = 0f0, height = 30f0, weight = 0f0)
+        end_card!(ui)
+    end
+    end_container!(ui)
+end
+
+function meridian_sites!(ui, app, side, panel_h)
+    begin_card!(ui; width = side ? 326f0 : 0f0, height = panel_h, gap = 12f0,
+                padding = Edges(20f0), elevation = ELEV_NONE)
+    ui_label!(ui, &quot;Sites&quot;; size_px = 21f0, bold = true)
+    ui_label!(ui, &quot;Share of daily energy&quot;; size_px = 15f0, color = ui.theme.text_muted)
+    for s in 1:4
+        begin_vstack!(ui; gap = 6f0, weight = 1f0)
+        begin_hstack!(ui; align = ALIGN_CENTER, gap = 6f0)
+        if ui_button!(ui, widget_id(s, widget_id(&quot;site&quot;)), SITES[s]; min_w = 0f0, weight = 1f0,
+                      text_align = TEXT_START, font_size = 16f0,
+                      variant = VARIANT_GHOST, selected = app.site == s)
+            app.site = s
+            Strata.ui_request_frame!(ui)
+        end
+        ui_label!(ui, app.data[s, app.day].labels[1]; size_px = 16f0, mono = true)
+        ui_label!(ui, &quot;kWh&quot;; size_px = 14f0, color = ui.theme.text_muted)
+        end_container!(ui)
+        ui_progress!(ui, Float32(app.data[s, app.day].values[1] / app.data[1, app.day].values[1]); height = 6f0)
+        end_container!(ui)
+    end
+    if panel_h &gt; 410f0 + 4f0 * (density_metrics(ui).button_h - 36f0)
+        ui_separator!(ui)
+        ui_label!(ui, app.data[app.site, app.day].comparison; size_px = 16f0, bold = true)
+    end
+    end_card!(ui)
+end
+
+function meridian_graph!(ui, app, side, panel_h)
+    begin_card!(ui; weight = side ? 1f0 : 0f0, height = panel_h, padding = Edges(20f0),
+                gap = 12f0, elevation = ELEV_NONE)
+    begin_hstack!(ui; align = ALIGN_CENTER)
+    ui_label!(ui, &quot;Power&quot;; size_px = 21f0, bold = true, weight = 1f0)
+    app.forecast = ui_toggle!(ui, widget_id(&quot;forecast&quot;), &quot;Forecast&quot;, app.forecast)
+    end_container!(ui)
+    begin_hstack!(ui; gap = 10f0)
+    ui_label!(ui, &quot;Actual  /  kW&quot;; size_px = 15f0, color = ui.theme.accent)
+    app.forecast &amp;&amp; ui_label!(ui, &quot;Forecast  /  kW&quot;; size_px = 15f0, color = app.dark ? rgba(255, 190, 81) : rgba(166, 91, 4))
+    end_container!(ui)
+    ui_canvas!(ui, widget_id(&quot;power&quot;); width = 0f0, height = 200f0, weight = 1f0)
+    end_card!(ui)
+end
+
+function meridian_week!(list, app, th, k, r)
+    high = 1
+    for d in 1:7
+        high = max(high, app.data[app.site, d].values[k])
+    end
+    step = r.w / 7f0
+    for d in 1:7
+        h = r.h * app.data[app.site, d].values[k] / high
+        color = app.day == d ? th.accent : with_alpha(th.accent, 0x43)
+        draw!(list, RoundedRect(r.x + (d - 1) * step, r.y + r.h - h, step - 4f0, h, 3f0), Fill(color))
+    end
+end
+
+function meridian_curve!(list, app, ui, r)
+    th = ui.theme
+    data = app.data[app.site, app.day]
+    top = Float32(cld(CAPACITY[app.site], 100) * 100)
+    x0, y0 = r.x + 48f0, r.y + r.h - 34f0
+    width, height = r.w - 70f0, r.h - 48f0
+    width &gt; 0 &amp;&amp; height &gt; 0 || return
+    for i in 0:4
+        y = y0 - height * i / 4f0
+        draw!(list, Line(Vec2(x0, y), Vec2(x0 + width, y)), Stroke(th.border, 1f0))
+        draw_sdf_int!(list, ui.atlas, r.x, y - 8f0, Int32(top * i / 4f0), 14f0, th.text_muted)
+    end
+    for i in 1:8
+        width &lt; 400f0 &amp;&amp; iseven(i) &amp;&amp; continue
+        x = x0 + width * (i - 1) / 7f0
+        draw_sdf_text!(list, ui.atlas, x - 19f0, y0 + 11f0, AXIS_TIMES[i], 14f0, th.text_muted)
+    end
+    prev = prev_f = Vec2(x0, y0)
+    for i in 1:INTERVALS
+        x = x0 + width * i / INTERVALS
+        pt = Vec2(x, y0 - height * data.power[i+1] / top)
+        f = Vec2(x, y0 - height * data.forecast[i+1] / top)
+        a, b = Vec2(prev.x, y0), Vec2(x, y0)
+        tint = Fill(with_alpha(th.accent, 0x22))
+        draw!(list, Triangle(a, prev, pt), tint)
+        draw!(list, Triangle(a, pt, b), tint)
+        draw!(list, Line(prev, pt), Stroke(th.accent, 2.6f0))
+        if app.forecast &amp;&amp; i % 4 &lt; 2
+            draw!(list, Line(prev_f, f), Stroke(rgba(228, 149, 35), 2.2f0))
+        end
+        prev, prev_f = pt, f
+    end
+    mx, my = ui.input.mouse_x, ui.input.mouse_y
+    body = widget_rect(ui, widget_id(&quot;body&quot;))
+    if x0 &lt;= mx &lt;= x0 + width &amp;&amp; y0 - height &lt;= my &lt;= y0 &amp;&amp;
+       body.y &lt;= my &lt;= body.y + body.h &amp;&amp; !Strata.overlay_pointer_captured(ui.overlays)
+        i = clamp(round(Int, (mx - x0) * INTERVALS / width), 0, INTERVALS)
+        x = x0 + width * i / INTERVALS
+        val = data.power[i+1]
+        y = y0 - height * val / top
+        draw!(list, Line(Vec2(x, y0 - height), Vec2(x, y0)), Stroke(th.text_muted, 1f0))
+        draw!(list, Circle(x, y, 6f0), Fill(th.surface))
+        draw!(list, Circle(x, y, 4f0), Fill(th.accent))
+        tx = clamp(x - 74f0, r.x, r.x + r.w - 148f0)
+        ty = y &lt; r.y + 48f0 ? y + 12f0 : y - 46f0
+        draw!(list, RoundedRect(tx, ty, 148f0, 34f0, 7f0), Fill(th.text))
+        draw_sdf_text!(list, ui.atlas, tx + 10f0, ty + 8f0, app.times[i+1], 15f0, th.surface)
+        stop = draw_sdf_int!(list, ui.atlas, tx + 65f0, ty + 8f0, round(Int32, val), 15f0, th.surface)
+        draw_sdf_text!(list, ui.atlas, stop + 4f0, ty + 8f0, &quot;kW&quot;, 15f0, th.surface)
+    end
+end
+
+function build_meridian!(list::DrawList, app::Meridian, ui::UIContext,
+                         w::Float32, h::Float32, ::AppMetrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+    set_density!(ui, app.density)
+    set_theme!(ui, scale_theme(meridian_theme(app.dark), ui.ui_scale))
+    gap = 8f0 + density_metrics(ui).spacing
+    page = begin_page!(ui, widget_id(&quot;page&quot;); gap = 12f0,
+                       breakpoints = Breakpoints(980f0, 1600f0, 2240f0),
+                       padding = (Edges(14f0, 12f0), Edges(16f0, 32f0),
+                                  Edges(18f0, 48f0), Edges(20f0, 64f0)),
+                       limits = SizeLimits(; max_width = 1860f0))
+    side = page.breakpoint &gt;= BP_MEDIUM
+    panel_h = max(350f0 + 4f0 * (density_metrics(ui).button_h - 28f0), min(h - 440f0, 720f0))
+    meridian_header!(ui, app, w)
+    ui_separator!(ui)
+    begin_scroll!(ui, widget_id(&quot;body&quot;); padding = Edges(6f0), gap)
+    meridian_period!(ui, app, w)
+    meridian_metrics!(ui, app, gap, side)
+    side &amp;&amp; begin_hstack!(ui; gap)
+    meridian_graph!(ui, app, side, panel_h)
+    meridian_sites!(ui, app, side, panel_h)
+    side &amp;&amp; end_container!(ui)
+    ui_label!(ui, w &lt; 590f0 ? &quot;Simulated data   /   June 2026   /   5 min&quot; : &quot;Simulated solar data   /   June 2026   /   Local time   /   5 min intervals&quot;;
+              size_px = 14f0, color = ui.theme.text_muted)
+    end_scroll!(ui)
+    end_page!(ui)
+    end_base!(ui, list)
+    # Custom plots share the scrolled viewport, including partially visible cards.
+    body = widget_rect(ui, widget_id(&quot;body&quot;))
+    set_clip!(list, body.x, body.y, body.w, body.h)
+    for k in 1:4
+        r = widget_rect(ui, widget_id(k, widget_id(&quot;week&quot;)))
+        meridian_week!(list, app, ui.theme, k, r)
+    end
+    meridian_curve!(list, app, ui, widget_rect(ui, widget_id(&quot;power&quot;)))
+    reset_clip!(list)
+    end_overlays!(ui, list)
+    return nothing
+end</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../orbital-studio/">« Orbital Studio</a><a class="docs-footer-nextpage" href="../fab/">Fab operations • Equipment Status and Active Lots »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Monday 21 December 2026 17:29">Monday 21 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

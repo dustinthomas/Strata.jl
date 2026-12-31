@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Pelagic • Sonar survey · Strata.jl</title><meta name="title" content="Pelagic • Sonar survey · Strata.jl"/><meta property="og:title" content="Pelagic • Sonar survey · Strata.jl"/><meta property="twitter:title" content="Pelagic • Sonar survey · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/pelagic/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/pelagic/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/pelagic/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../../demos/pelagic/">Live Pelagic (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/flux/">Live Flux (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/element_viewer/">Live Element Viewer (WebAssembly)</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li class="is-active"><a class="tocitem" href>Pelagic • Sonar survey</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/pelagic/view.jl"><span>Synced Source: <code>examples/pelagic/view.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../flux/">Flux • Battery thermal lab</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/theming_and_styles/">Theming &amp; Design Tokens</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/wasm/">Compiling to WebAssembly</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Pelagic • Sonar survey</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Pelagic • Sonar survey</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/pelagic.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Pelagic-•-Sonar-survey"><a class="docs-heading-anchor" href="#Pelagic-•-Sonar-survey">Pelagic • Sonar survey</a><a id="Pelagic-•-Sonar-survey-1"></a><a class="docs-heading-anchor-permalink" href="#Pelagic-•-Sonar-survey" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Chart three synthetic seabeds. Use nested menus to change route, tune sonar and save survey stations.</p><a class="sg-gallery-cta" href="../../assets/demos/pelagic/index.html">Run live demo &rarr;</a><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="1320" height="820" style="aspect-ratio: 1320 / 820;" poster="../../assets/gallery/pelagic.webp">
+  <source src="../../assets/gallery/pelagic.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/pelagic/view.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/pelagic/view.jl">Synced Source: <code>examples/pelagic/view.jl</code></a><a id="Synced-Source:-examples/pelagic/view.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/pelagic/view.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/pelagic/view.jl#L35-L108">View lines 35–108 on GitHub</a></p><pre><code class="language-julia hljs">function chart!(v,a)
+    u,z = route_position(a.route,a.t)
+    x,y = 28+900u,126+432z
+    un,zn = route_position(a.route,a.t+0.001f0)
+    dx,dy = 900*(un-u),432*(zn-z)
+    norm = sqrt(dx*dx+dy*dy)
+    dx /= norm
+    dy /= norm
+    draw!(v.l,Rect(X(v,28),Y(v,126),900v.s,432v.s),a.texture)
+    set_clip!(v.l,X(v,28),Y(v,126),900v.s,432v.s)
+    if a.grid
+        for i in 1:9
+            ln(v,28+90i,126,28+90i,558,rgba(212,254,255,46))
+        end
+        for i in 1:4
+            ln(v,28,126+86.4f0*i,928,126+86.4f0*i,rgba(212,254,255,46))
+        end
+    end
+    if a.track
+        ox,oy = route_position(a.route,0f0)
+        for i in 1:240
+            nx,ny = route_position(a.route,i/240f0)
+            if i &lt;= a.t*240 || mod(i,4)&lt;2
+                ln(v,28+900ox,126+432oy,28+900nx,126+432ny,i&lt;=a.t*240 ? GOLD : rgba(231,248,254,198),2)
+            end
+            ox,oy = nx,ny
+        end
+    end
+    if a.beam
+        radius = 28f0+28f0*a.width
+        for k in 0:34
+            q = k/34f0
+            f = radius*q
+            ln(v,x-20dx*q-dy*f,y-20dy*q+dx*f,x-20dx*q+dy*f,y-20dy*q-dx*f,rgba(111,255,225,42),2)
+        end
+        for k in 0:2
+            phase = a.t*55f0*0.52f0+k/3f0
+            f = phase-floor(phase)
+            draw!(v.l,Circle(X(v,x),Y(v,y),radius*f*v.s),Stroke(rgba(210,255,234,round(Int,210*(1-f))),2v.s))
+        end
+    end
+    for i in 1:4
+        mark = a.marks[i]
+        if mark.area == a.selected
+            mx, my = 28+900mark.x, 126+432mark.y
+            dot(v,mx,my,11,BG)
+            txt(v,mx-5,my,(&quot;A&quot;,&quot;B&quot;,&quot;C&quot;,&quot;D&quot;)[i],14,GOLD,true)
+        end
+    end
+    vessel(v,x,y,dx,dy)
+    if a.pinned
+        x,y = 28+900a.x,126+432a.y
+        ln(v,28,y,928,y,rgba(255,255,255,150))
+        ln(v,x,126,x,558,rgba(255,255,255,150))
+        dot(v,x,y,8,BG);dot(v,x,y,5,GOLD)
+    end
+    reset_clip!(v.l)
+    box(v,44,142,182,33,rgba(5,16,31,205))
+    txt(v,58,159,&quot;01   /   DEPTH MAP&quot;,14,INK,true,true)
+    box(v,829,142,82,33,rgba(5,16,31,205))
+    ic(v,ICON_ARROW_UP,842,150,17,INK)
+    txt(v,869,159,&quot;N&quot;,15,INK,true)
+    box(v,44,506,323,36,rgba(5,16,31,221))
+    txt(v,56,524,&quot;10 m&quot;,13,INK)
+    for i in 0:99
+        box(v,104+2i,519,2.5f0,10,water(a.style,10+330i/99f0,1f0),0)
+    end
+    txt(v,311,524,&quot;340 m&quot;,13,INK)
+    box(v,753,506,158,36,rgba(5,16,31,221))
+    ln(v,767,526,857,526,INK,2)
+    ln(v,767,520,767,530,INK,2)
+    ln(v,857,520,857,530,INK,2)
+    txt(v,866,524,&quot;1 km&quot;,12,INK)
+end</code></pre><p>... <em>(lines 109–133 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/pelagic/view.jl#L134-L186">View lines 134–186 on GitHub</a></p><pre><code class="language-julia hljs">function profile(v,a,u,z)
+    card(v,28,578,1268,218)
+    txt(v,51,609,&quot;02   /   SEABED PROFILE&quot;,15,INK,true,true)
+    txt(v,330,609,&quot;West to east through the sounding&quot;,15,MUT)
+    txt(v,1060,609,&quot;PASS&quot;,13,MUT,true,true)
+    num(v,1121,609,100a.t,16,ICE,&quot;%&quot;)
+    box(v,1181,606,90,6,EDGE,3)
+    box(v,1181,606,90a.t,6,ICE,3)
+    for i in 0:3
+        y=641+42i
+        ln(v,100,y,1268,y,EDGE)
+        num(v,52,y,i*100,13,MUT,&quot;m&quot;)
+    end
+    oy=0f0
+    for i in 0:584
+        x=100+2i
+        d=depth(a.selected,i/584f0,z)
+        y=641+0.42f0*d
+        ln(v,x,y,x,784,with_alpha(water(a.style,d,1f0),0x82),2.1f0)
+        i&gt;0 &amp;&amp; ln(v,x-2,oy,x,y,ICE,2)
+        oy=y
+    end
+    x=100+1168u
+    y=641+0.42f0*depth(a.selected,u,z)
+    ln(v,x,635,x,784,GOLD,1.5f0)
+    dot(v,x,y,7,BG);dot(v,x,y,4,GOLD)
+end
+
+function render!(l::DrawList,a::Survey,ui::UIContext,w::Float32,h::Float32,metrics::AppMetrics)
+    reset!(l)
+    s=min(w/1320f0,h/820f0)
+    s&gt;0 || return nothing
+    ox=(w-1320s)/2;oy=(h-820s)/2
+    v=View(l,ui.atlas,s,ox,oy,(ui.input.mouse_x-ox)/s,(ui.input.mouse_y-oy)/s)
+    box(v,0,0,1320,820,BG,0)
+    was_open = ui.overlays.menu_bar_open_id != WIDGET_ID_NONE
+    begin_frame!(ui,Rect(ox,oy,1320s,820s),0.016f0)
+    begin_vstack!(ui; gap=0f0, weight=1f0)
+    menus!(ui,a)
+    ui_spacer!(ui; weight=1f0)
+    end_container!(ui)
+    end_base!(ui,l)
+    if !was_open &amp;&amp; ui.overlays.menu_bar_open_id == WIDGET_ID_NONE
+        interact!(v,a,ui.input)
+    end
+    header(v,a)
+    chart!(v,a)
+    u,z = a.pinned ? (a.x,a.y) : route_position(a.route,a.t)
+    station(v,a,u,z)
+    profile(v,a,u,z)
+    end_overlays!(ui,l)
+    return nothing
+end</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../element-viewer/">« Periodic Table Element Viewer</a><a class="docs-footer-nextpage" href="../flux/">Flux • Battery thermal lab »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 16:00">Friday 18 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

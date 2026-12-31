@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Vacuum &amp; Thermal Process HMI · Strata.jl</title><meta name="title" content="Vacuum &amp; Thermal Process HMI · Strata.jl"/><meta property="og:title" content="Vacuum &amp; Thermal Process HMI · Strata.jl"/><meta property="twitter:title" content="Vacuum &amp; Thermal Process HMI · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/process-hmi/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/process-hmi/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/process-hmi/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li class="is-active"><a class="tocitem" href>Vacuum &amp; Thermal Process HMI</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/process_hmi/hmi_app.jl"><span>Synced Source: <code>examples/process_hmi/hmi_app.jl</code></span></a></li></ul></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Vacuum &amp; Thermal Process HMI</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Vacuum &amp; Thermal Process HMI</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/process-hmi.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Vacuum-and-Thermal-Process-HMI"><a class="docs-heading-anchor" href="#Vacuum-and-Thermal-Process-HMI">Vacuum &amp; Thermal Process HMI</a><a id="Vacuum-and-Thermal-Process-HMI-1"></a><a class="docs-heading-anchor-permalink" href="#Vacuum-and-Thermal-Process-HMI" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Industrial P&amp;ID schematic with interactive valves, rotary gauges, collapsible control sections, and dual-Y linked strip charts with C1/C2 cursors.</p><video autoplay loop muted playsinline controls preload="none" poster="../../assets/gallery/process_hmi.webp">
+  <source src="../../assets/gallery/process_hmi.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/process_hmi/hmi_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/process_hmi/hmi_app.jl">Synced Source: <code>examples/process_hmi/hmi_app.jl</code></a><a id="Synced-Source:-examples/process_hmi/hmi_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/process_hmi/hmi_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/process_hmi/hmi_app.jl#L109-L175">View lines 109–175 on GitHub</a></p><pre><code class="language-julia hljs">function step_hmi!(bridge::SnapshotBridge{HMISnapshot}, ctrl::HMIControl, dt::Float64)::Int64
+    s = ctrl.state
+    if Threads.atomic_xchg!(ctrl.reset_req, false)
+        _apply_hmi_reset!(s)
+    end
+    s.mode = clamp(ctrl.mode[], Int32(1), Int32(3))
+
+    r1 = Threads.atomic_xchg!(ctrl.v1_req, Int32(-1))
+    r2 = Threads.atomic_xchg!(ctrl.v2_req, Int32(-1))
+    r3 = Threads.atomic_xchg!(ctrl.v3_req, Int32(-1))
+
+    if !ctrl.paused[]
+        if s.mode == Int32(2) # AUTO
+            s.v3_vent = false
+            s.v2_foreline = true
+            s.v1_gate = s.foreline_torr &lt; 5.0
+        elseif s.mode == Int32(3) # VENT
+            s.v1_gate = false
+            s.v2_foreline = false
+            if s.turbo_krpm &lt;= 5.0
+                s.v3_vent = true
+            end
+        else # MANUAL
+            r2 &gt;= Int32(0) &amp;&amp; (s.v2_foreline = r2 == Int32(1))
+            if r1 &gt;= Int32(0) &amp;&amp; !s.v3_vent
+                s.v1_gate = r1 == Int32(1)
+            end
+            if r3 &gt;= Int32(0) &amp;&amp; !s.v1_gate &amp;&amp; s.turbo_krpm &lt;= 5.0
+                s.v3_vent = r3 == Int32(1)
+            end
+        end
+
+        if s.v2_foreline
+            s.foreline_torr = max(1.5e-3, s.foreline_torr * (1.0 - 2.5 * dt))
+            s.turbo_krpm = min(60.0, s.turbo_krpm + 28.0 * dt)
+        else
+            s.foreline_torr = min(760.0, s.foreline_torr + (760.0 - s.foreline_torr) * 0.15 * dt)
+            s.turbo_krpm = max(0.0, s.turbo_krpm - 18.0 * dt)
+        end
+
+        if s.v3_vent
+            s.chamber_torr = min(760.0, s.chamber_torr + (760.0 - s.chamber_torr) * 0.90 * dt + 2.5 * dt)
+        elseif s.v1_gate &amp;&amp; s.turbo_krpm &gt; 12.0
+            target_p = max(ctrl.vac_target_torr[], 1.0e-8)
+            s.chamber_torr = max(target_p, s.chamber_torr * (1.0 - 1.35 * dt))
+        elseif s.v1_gate
+            s.chamber_torr = max(s.foreline_torr, s.chamber_torr * (1.0 - 0.40 * dt))
+        end
+
+        sp_c = s.mode == Int32(3) ? 25.0 : ctrl.temp_setpoint_c[]
+        err_c = sp_c - s.temp_c
+        s.heater_pct = clamp(err_c * 1.6, 0.0, 100.0)
+        s.temp_c = clamp(s.temp_c + (s.heater_pct * 0.65 - (s.temp_c - 22.0) * 0.14) * dt, 20.0, 500.0)
+
+        s.vent_locked = s.v1_gate || s.turbo_krpm &gt; 5.0
+        s.gate_locked = s.v3_vent
+
+        s.t_sec += dt
+        strip_push!(s.temp_buf, s.t_sec, s.temp_c)
+        strip_push!(s.press_buf, s.t_sec, s.chamber_torr)
+        strip_push!(s.fore_buf, s.t_sec, s.foreline_torr)
+        strip_push!(s.heater_buf, s.t_sec, s.heater_pct)
+        s.step_count += Int64(1)
+    end
+
+    return _publish_hmi_snapshot!(bridge, s)
+end</code></pre><p>... <em>(lines 176–585 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/process_hmi/hmi_app.jl#L586-L746">View lines 586–746 on GitHub</a></p><pre><code class="language-julia hljs">function build_hmi_frame!(list::DrawList, app::ProcessHMIAppState, ui::UIContext, w::Float32, h::Float32,
+                          metrics::AppMetrics)::Nothing
+    reset!(list)
+    step_toasts!(app.toasts, ui.dt &gt; 0.0f0 ? ui.dt : 0.016f0)
+    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    th = ui.theme
+
+    snap, _, changed = acquire_latest!(app.bridge)
+    if changed
+        @inbounds app.series_therm[1] = strip_view(snap.temp_buf, rgba(251, 146, 60); y_axis = 0x00, label = &quot;Chamber °C&quot;)
+        @inbounds app.series_therm[2] = strip_view(snap.heater_buf, rgba(250, 204, 21); y_axis = 0x01, label = &quot;Heater %&quot;)
+        @inbounds app.series_vac[1] = strip_view(snap.press_buf, rgba(56, 189, 248); y_axis = 0x00, label = &quot;Chamber Torr&quot;)
+        @inbounds app.series_vac[2] = strip_view(snap.fore_buf, rgba(167, 139, 250); y_axis = 0x00, label = &quot;Foreline Torr&quot;)
+    end
+
+    pid_id = widget_id(&quot;hmi_pid&quot;)
+    plot_therm_id = widget_id(&quot;hmi_plot_therm&quot;)
+    plot_vac_id = widget_id(&quot;hmi_plot_vac&quot;)
+
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    app.sim_speed = dev_knob!(ui, &quot;Sim Speed&quot;, app.sim_speed; min_v = 0.1f0, max_v = 5.0f0)
+    app.heater_gain = dev_knob!(ui, &quot;Heater Gain&quot;, app.heater_gain; min_v = 0.2f0, max_v = 3.0f0)
+    begin_vstack!(ui; gap = 0.0f0, padding = Edges(0.0f0), weight = 1.0f0)
+
+    _hmi_handle_menu_and_shortcuts!(app, ui, metrics)
+
+    begin_vstack!(ui; gap = 8.0f0, padding = Edges(8.0f0), weight = 1.0f0)
+    # Compact Toolbar
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 32.0f0)
+    ui_icon!(ui, ICON_GAUGE; size = 18.0f0, color = th.accent_hover)
+    ui_label!(ui, &quot;Vacuum &amp; Thermal Process HMI&quot;; size_px = 17.0f0, color = th.text, bold = true)
+    ui_badge!(ui, app.ctrl.paused[] ? &quot;HOLD&quot; : &quot;LIVE&quot;; color = app.ctrl.paused[] ? th.warning : th.success)
+    ui_label!(ui, app.status_msg; size_px = 13.0f0, color = th.text_muted, weight = 1.0f0)
+    is_paused = app.ctrl.paused[]
+    if ui_icon_button!(ui, widget_id(&quot;hmi_play&quot;), is_paused ? ICON_PLAY : ICON_PAUSE, is_paused ? &quot;Run&quot; : &quot;Hold&quot;; height = 28.0f0)
+        app.ctrl.paused[] = !is_paused
+    end
+    if ui_icon_button!(ui, widget_id(&quot;hmi_rst&quot;), ICON_RESET, &quot;Reset&quot;; height = 28.0f0)
+        app.ctrl.reset_req[] = true
+        app.status_msg = &quot;Chamber reset to 760 Torr&quot;
+        push_toast!(app.toasts, app.status_msg; severity = TOAST_INFO)
+    end
+    if ui_icon_button!(ui, widget_id(&quot;hmi_th&quot;), app.light_mode ? ICON_MOON : ICON_SUN; height = 28.0f0)
+        app.light_mode = !app.light_mode
+    end
+    end_container!(ui)
+
+    begin_split!(ui, widget_id(&quot;hmi_split&quot;); vertical = false, default_ratio = 0.25f0, min_px = 270.0f0, weight = 1.0f0)
+
+    # Left Accordion Sidebar
+    begin_panel!(ui, &quot;Workstation Controls&quot;; weight = 1.0f0, padding = Edges(8.0f0), gap = 6.0f0)
+    if begin_section!(ui, widget_id(&quot;sec_sp&quot;), &quot;Controller &amp; Setpoints&quot;; default_open = true)
+        ui_label!(ui, &quot;Mode&quot;; size_px = 12.0f0, color = th.text_muted, bold = true)
+        new_m = ui_segmented!(ui, widget_id(&quot;hmi_mode&quot;), app.mode_labels, app.mode_sel; height = 28.0f0)
+        if new_m != app.mode_sel
+            app.mode_sel = new_m
+            app.ctrl.mode[] = new_m
+        end
+        ui_label!(ui, &quot;Thermal Setpoint (Enter)&quot;; size_px = 12.0f0, color = th.text_muted)
+        nt, ct = ui_spinbox!(ui, widget_id(&quot;hmi_tsp&quot;), app.temp_sb, app.temp_sp, 20.0, 480.0;
+                             step = 10.0, units = &quot;°C&quot;, scientific = false, live = false, width = 220.0f0)
+        if ct
+            app.temp_sp = nt
+            app.ctrl.temp_setpoint_c[] = nt
+            @inbounds app.markers_therm[1] = PlotMarker(0x01, nt; color = rgba(52, 211, 153), label = &quot;Setpoint&quot;)
+            app.status_msg = &quot;Temp setpoint updated&quot;
+            push_toast!(app.toasts, app.status_msg; severity = TOAST_SUCCESS)
+        end
+        ui_label!(ui, &quot;Target Pressure (Enter)&quot;; size_px = 12.0f0, color = th.text_muted)
+        nv, cv = ui_spinbox!(ui, widget_id(&quot;hmi_vsp&quot;), app.vac_sb, app.vac_sp, 1.0e-8, 760.0;
+                             step = 1.0e-6, units = &quot;Torr&quot;, scientific = true, live = false, width = 220.0f0)
+        if cv
+            app.vac_sp = nv
+            app.ctrl.vac_target_torr[] = nv
+            @inbounds app.markers_vac[1] = PlotMarker(0x01, nv; color = rgba(52, 211, 153), label = &quot;Target&quot;)
+            app.status_msg = &quot;Vacuum target updated&quot;
+            push_toast!(app.toasts, app.status_msg; severity = TOAST_SUCCESS)
+        end
+        end_section!(ui)
+    end
+
+    if begin_section!(ui, widget_id(&quot;sec_il&quot;), &quot;Interlock Annunciators&quot;; default_open = true)
+        ui_led!(ui, &quot;Chamber Vacuum&quot;, snap.chamber_torr &lt;= 1.0e-2 ? STATUS_OK : (snap.chamber_torr &lt; 50.0 ? STATUS_WARN : STATUS_OFF))
+        ui_led!(ui, &quot;Turbo Spool&quot;, snap.turbo_krpm &gt;= 20.0 ? STATUS_OK : (snap.turbo_krpm &gt; 1.0 ? STATUS_WARN : STATUS_OFF))
+        ui_led!(ui, &quot;Heater Active&quot;, snap.heater_pct &gt; 5.0 ? STATUS_WARN : STATUS_OFF)
+        ui_led!(ui, &quot;Vent Interlock&quot;, snap.vent_locked ? STATUS_LOCKED : STATUS_OK)
+        end_section!(ui)
+    end
+
+    if begin_section!(ui, widget_id(&quot;sec_io&quot;), &quot;Live Telemetry &amp; Cursors&quot;; default_open = false)
+        ui_led!(ui, app.udp_active ? &quot;UDP Stream Active&quot; : &quot;Internal Physics Sim&quot;, app.udp_active ? STATUS_OK : STATUS_WARN)
+        ui_metric!(ui, &quot;History Pts:&quot;, Float32(strip_length(snap.temp_buf)); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.accent_hover)
+        ui_metric!(ui, &quot;UDP Pkts:&quot;, Float32(app.udp_ep.packets_rx); is_int = true, size_px = 13.0f0, label_color = th.text_muted, value_color = th.success)
+        if ui_button!(ui, widget_id(&quot;hmi_cur_btn&quot;), app.plot_link.cursors_enabled ? &quot;Hide C1/C2&quot; : &quot;Show C1/C2&quot;; height = 26.0f0)
+            app.plot_link.cursors_enabled = !app.plot_link.cursors_enabled
+        end
+        end_section!(ui)
+    end
+    ui_spacer!(ui; weight = 1.0f0)
+    end_container!(ui)
+
+    # Right P&amp;ID Canvas + Gauges + Linked Dual-Y Stacked Strip Charts
+    split_second!(ui)
+    begin_vstack!(ui; gap = 6.0f0, weight = 1.0f0)
+    ui_canvas!(ui, pid_id; width = 420.0f0, height = 160.0f0, weight = 0.28f0)
+    begin_hstack!(ui; gap = 8.0f0, height = 114.0f0)
+    ui_gauge!(ui, widget_id(&quot;hmi_gt&quot;), snap.temp_c, app.g_temp; width = 140.0f0, height = 112.0f0, weight = 1.0f0)
+    ui_gauge!(ui, widget_id(&quot;hmi_gp&quot;), snap.turbo_krpm, app.g_turbo; width = 140.0f0, height = 112.0f0, weight = 1.0f0)
+    ui_gauge!(ui, widget_id(&quot;hmi_gh&quot;), snap.heater_pct, app.g_heater; width = 140.0f0, height = 112.0f0, weight = 1.0f0)
+    end_container!(ui)
+    if length(app.dev_slot_scene.nodes) &gt; 1
+        begin_panel!(ui, &quot;Live Dev Slot (Injected)&quot;; weight = 0.36f0, padding = Edges(6.0f0), gap = 4.0f0)
+        dev_slot!(ui, &quot;hmi_custom&quot;, app.dev_slot_scene)
+        end_container!(ui)
+    end
+    ui_plot!(ui, plot_therm_id, app.plot_state_therm, app.series_therm, app.cfg_therm;
+             width = 420.0f0, height = 160.0f0, weight = 0.36f0, link = app.plot_link)
+    ui_plot!(ui, plot_vac_id, app.plot_state_vac, app.series_vac, app.cfg_vac;
+             width = 420.0f0, height = 160.0f0, weight = 0.36f0, link = app.plot_link)
+    end_container!(ui)
+
+    end_split!(ui)
+    end_container!(ui)
+
+    # Status Bar
+    begin_status_bar!(ui)
+    mode_txt = snap.mode == Int32(1) ? &quot;MODE: MANUAL&quot; : (snap.mode == Int32(2) ? &quot;MODE: AUTO&quot; : &quot;MODE: VENT&quot;)
+    ui_status_item!(ui, mode_txt; color = th.accent_hover)
+    ui_status_item!(ui, app.udp_active ? &quot;IO: UDP&quot; : &quot;IO: SIM&quot;; color = app.udp_active ? th.success : th.text_muted)
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_metric!(ui, &quot;Steps:&quot;, Float32(snap.step_count); is_int = true, size_px = 13.5f0, label_color = th.text_muted, value_color = th.accent_hover)
+    end_status_bar!(ui)
+
+    end_container!(ui)
+
+    if begin_context_menu!(ui, widget_id(&quot;hmi_ctx&quot;), plot_therm_id; width = 180.0f0)
+        if ui_menu_item!(ui, widget_id(&quot;hmi_ctx_rst&quot;), &quot;Reset Linked Zoom&quot;)
+            reset_plot_zoom!(app.plot_state_therm)
+            reset_plot_zoom!(app.plot_state_vac)
+            reset_plot_link!(app.plot_link)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;hmi_ctx_cur&quot;), &quot;Toggle C1/C2 Cursors&quot;)
+            app.plot_link.cursors_enabled = !app.plot_link.cursors_enabled
+        end
+        if ui_menu_item!(ui, widget_id(&quot;hmi_ctx_csv&quot;), &quot;Export CSV&quot;)
+            _hmi_do_export_csv!(app)
+        end
+        end_context_menu!(ui)
+    end
+
+    ui_toasts!(ui, app.toasts)
+    end_base!(ui, list)
+    pr, p_int = begin_canvas!(ui, list, pid_id)
+    _draw_and_handle_pid_canvas!(list, ui, app, pr, snap, p_int)
+    end_canvas!(ui, list)
+    end_overlays!(ui, list)
+    return nothing
+end
+
+build_hmi_frame!(list::DrawList, app::ProcessHMIAppState, ui::UIContext, w::Float32, h::Float32)::Nothing =
+    build_hmi_frame!(list, app, ui, w, h, app.default_metrics)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../theme-toggle/">« Live Themes &amp; UI Scaling</a><a class="docs-footer-nextpage" href="../../getting_started/">Getting Started »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 11 December 2026 00:29">Friday 11 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

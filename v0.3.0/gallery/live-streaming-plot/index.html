@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Live Streaming Plot &amp; Telemetry · Strata.jl</title><meta name="title" content="Live Streaming Plot &amp; Telemetry · Strata.jl"/><meta property="og:title" content="Live Streaming Plot &amp; Telemetry · Strata.jl"/><meta property="twitter:title" content="Live Streaming Plot &amp; Telemetry · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/live-streaming-plot/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/live-streaming-plot/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/live-streaming-plot/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li class="is-active"><a class="tocitem" href>Live Streaming Plot &amp; Telemetry</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/vacuum/vacuum_app.jl"><span>Synced Source: <code>examples/vacuum/vacuum_app.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Live Streaming Plot &amp; Telemetry</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Live Streaming Plot &amp; Telemetry</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/live-streaming-plot.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Live-Streaming-Plot-and-Telemetry"><a class="docs-heading-anchor" href="#Live-Streaming-Plot-and-Telemetry">Live Streaming Plot &amp; Telemetry</a><a id="Live-Streaming-Plot-and-Telemetry-1"></a><a class="docs-heading-anchor-permalink" href="#Live-Streaming-Plot-and-Telemetry" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Wait-free SnapshotBridge telemetry driving real-time Log10/Linear multi-series plots, gas burst injection, hover crosshairs, and alarm thresholds.</p><video autoplay loop muted playsinline controls preload="none" poster="../../assets/gallery/live_streaming_plot.webp">
+  <source src="../../assets/gallery/live_streaming_plot.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/vacuum/vacuum_app.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/vacuum/vacuum_app.jl">Synced Source: <code>examples/vacuum/vacuum_app.jl</code></a><a id="Synced-Source:-examples/vacuum/vacuum_app.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/vacuum/vacuum_app.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/vacuum/vacuum_app.jl#L58-L128">View lines 58–128 on GitHub</a></p><pre><code class="language-julia hljs">function step_vacuum_sample!(bridge::SnapshotBridge{VacuumSnapshot}, ctrl::VacuumControl, dt::Float64)::Int64
+    src = ctrl.prev
+    dst = writer_buffer(bridge)
+
+    n = Int(src.count)
+    if n &gt;= VACUUM_BUF_CAP
+        @inbounds for i in 1:(VACUUM_BUF_CAP - 1)
+            v_t = src.times[i + 1]
+            v_c = src.p_chamber[i + 1]
+            v_f = src.p_foreline[i + 1]
+            v_i = src.p_ig[i + 1]
+            src.times[i] = v_t; dst.times[i] = v_t
+            src.p_chamber[i] = v_c; dst.p_chamber[i] = v_c
+            src.p_foreline[i] = v_f; dst.p_foreline[i] = v_f
+            src.p_ig[i] = v_i; dst.p_ig[i] = v_i
+        end
+        write_idx = VACUUM_BUF_CAP
+        new_count = Int32(VACUUM_BUF_CAP)
+    else
+        @inbounds for i in 1:n
+            dst.times[i] = src.times[i]
+            dst.p_chamber[i] = src.p_chamber[i]
+            dst.p_foreline[i] = src.p_foreline[i]
+            dst.p_ig[i] = src.p_ig[i]
+        end
+        write_idx = n + 1
+        new_count = Int32(write_idx)
+    end
+
+    seq = src.sample_seq + Int64(1)
+    t_now = src.t_sec + dt
+    pump_on = ctrl.pump_active[]
+    burst = Threads.atomic_xchg!(ctrl.trigger_burst, false)
+
+    ripple = 1.0 + 0.05 * sin(t_now * 2.3) + 0.03 * cos(t_now * 5.7)
+    p_ch = src.chamber_torr
+    p_fl = src.foreline_torr
+    if pump_on
+        p_ch = max(2.2e-8, p_ch * 0.90 + 2.2e-8 * 0.10)
+        p_fl = max(1.8e-3, p_fl * 0.92 + 1.8e-3 * 0.08)
+    else
+        p_ch = min(1.0e-2, p_ch * 1.16 + 1.0e-6)
+        p_fl = min(2.0e-1, p_fl * 1.08 + 5.0e-4)
+    end
+    if burst
+        p_ch = min(5.0e-3, p_ch * 18.0 + 4.0e-5)
+    end
+    p_ch *= ripple
+    p_fl *= (1.0 + 0.02 * sin(t_now * 1.4))
+    p_ig = max(1.0e-9, p_ch * 0.88)
+
+    thresh_torr = 10.0 ^ ctrl.alarm_log10_thresh[]
+    alarm = p_ch &gt;= thresh_torr
+
+    @inbounds begin
+        src.times[write_idx] = t_now; dst.times[write_idx] = t_now
+        src.p_chamber[write_idx] = p_ch; dst.p_chamber[write_idx] = p_ch
+        src.p_foreline[write_idx] = p_fl; dst.p_foreline[write_idx] = p_fl
+        src.p_ig[write_idx] = p_ig; dst.p_ig[write_idx] = p_ig
+    end
+    src.count = new_count; dst.count = new_count
+    src.sample_seq = seq; dst.sample_seq = seq
+    src.t_sec = t_now; dst.t_sec = t_now
+    src.chamber_torr = p_ch; dst.chamber_torr = p_ch
+    src.foreline_torr = p_fl; dst.foreline_torr = p_fl
+    src.ig_torr = p_ig; dst.ig_torr = p_ig
+    src.valve_open = pump_on; dst.valve_open = pump_on
+    src.alarm_active = alarm; dst.alarm_active = alarm
+
+    return publish!(bridge)
+end</code></pre><p>... <em>(lines 129–205 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/vacuum/vacuum_app.jl#L206-L213">View lines 206–213 on GitHub</a></p><pre><code class="language-julia hljs">function step_vacuum_interactive!(app::VacuumAppState, dt::Float32)::Nothing
+    app.step_acc += clamp(dt, 0.0f0, 0.25f0)
+    while app.step_acc &gt;= 0.05f0
+        app.step_acc -= 0.05f0
+        step_vacuum_sample!(app.bridge, app.ctrl, 0.05)
+    end
+    return nothing
+end</code></pre><p>... <em>(lines 214–228 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/vacuum/vacuum_app.jl#L229-L379">View lines 229–379 on GitHub</a></p><pre><code class="language-julia hljs">function build_vacuum_frame!(list::DrawList, app::VacuumAppState, ui::UIContext, w::Float32, h::Float32,
+                             metrics::AppMetrics)::Nothing
+    reset!(list)
+    set_theme!(ui, app.light_mode ? light_theme() : dark_theme())
+    th = ui.theme
+    snap, _, _ = acquire_latest!(app.bridge)
+    _sync_vacuum_views!(app, snap)
+
+    if snap.alarm_active != app.prev_alarm
+        app.prev_alarm = snap.alarm_active
+        push_log_line!(app.log_buf, snap.alarm_active ?
+            &quot;[ALARM] Chamber pressure above threshold&quot; :
+            &quot;[OK] Chamber pressure returned normal&quot;)
+    end
+    if snap.valve_open != app.prev_valve
+        app.prev_valve = snap.valve_open
+        push_log_line!(app.log_buf, snap.valve_open ?
+            &quot;[VALVE] Foreline pump enabled&quot; :
+            &quot;[VALVE] Chamber venting&quot;)
+    end
+
+    if !app.show_alarm_modal &amp;&amp; ui.input.last_key == KEY_R
+        reset_plot_zoom!(app.plot_state)
+    end
+
+    plot_id = widget_id(&quot;vac_plot&quot;)
+    begin_frame!(ui, Rect(0.0f0, 0.0f0, w, h), 0.016f0)
+    begin_vstack!(ui; gap = 10.0f0, padding = Edges(10.0f0), weight = 1.0f0)
+
+    # Top Toolbar
+    begin_hstack!(ui; gap = 8.0f0, align = ALIGN_CENTER, height = 34.0f0)
+    ui_label!(ui, &quot;Vacuum Telemetry Monitor&quot;; size_px = 18.0f0, color = th.text)
+    ui_label!(ui, snap.alarm_active ? &quot;ALARM&quot; : &quot;NOMINAL&quot;; size_px = 14.0f0,
+              color = snap.alarm_active ? th.danger : th.success, bold = true)
+    ui_spacer!(ui; weight = 1.0f0)
+    if app.plot_state.is_zoomed
+        rz_id = widget_id(&quot;vac_reset_zoom&quot;)
+        if ui_button!(ui, rz_id, &quot;Reset Zoom&quot;; min_w = 96.0f0, height = 30.0f0)
+            reset_plot_zoom!(app.plot_state)
+        end
+        ui_tooltip!(ui, rz_id, &quot;Reset plot zoom (R)&quot;)
+    end
+    th_id = widget_id(&quot;vac_theme_btn&quot;)
+    if ui_button!(ui, th_id, app.light_mode ? &quot;Dark&quot; : &quot;Light&quot;; min_w = 64.0f0, height = 30.0f0,
+                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
+        app.light_mode = !app.light_mode
+    end
+    ui_tooltip!(ui, th_id, &quot;Toggle Light / Dark theme&quot;)
+    alm_id = widget_id(&quot;vac_alarm_cfg&quot;)
+    if ui_button!(ui, alm_id, &quot;Alarm&quot;; min_w = 72.0f0, height = 30.0f0,
+                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
+        app.show_alarm_modal = true
+    end
+    ui_tooltip!(ui, alm_id, &quot;Configure chamber alarm threshold&quot;)
+    ui_metric!(ui, &quot;Samples:&quot;, Float32(snap.sample_seq); is_int = true, size_px = 12.5f0, label_color = th.text_muted, value_color = th.accent_hover)
+    ui_app_metrics!(ui, metrics; size_px = 12.5f0)
+    end_container!(ui)
+
+    # Main SplitPane: Controls | Plot + Event Log
+    begin_split!(ui, widget_id(&quot;vac_split&quot;); vertical = false, default_ratio = 0.24f0, min_px = 260.0f0, weight = 1.0f0)
+    begin_panel!(ui, &quot;Vacuum Controls&quot;; weight = 1.0f0, padding = Edges(10.0f0), gap = 8.0f0)
+
+    pump_lbl = app.ctrl.pump_active[] ? &quot;Stop Pump (Vent)&quot; : &quot;Start Pump&quot;
+    if ui_button!(ui, widget_id(&quot;vac_pump_btn&quot;), pump_lbl; min_w = 160.0f0, height = 32.0f0,
+                  bg = app.ctrl.pump_active[] ? th.accent : th.danger)
+        app.ctrl.pump_active[] = !app.ctrl.pump_active[]
+    end
+    if ui_button!(ui, widget_id(&quot;vac_burst_btn&quot;), &quot;Inject Gas Burst&quot;; min_w = 160.0f0, height = 32.0f0,
+                  bg = th.surface_alt, bg_hover = th.surface, bg_active = th.border)
+        app.ctrl.trigger_burst[] = true
+        push_log_line!(app.log_buf, &quot;[EVENT] Manual gas burst injected&quot;)
+    end
+
+    new_logy = ui_toggle!(ui, widget_id(&quot;vac_logy&quot;), &quot;Log10 Y scale&quot;, app.log_y; height = 26.0f0)
+    if new_logy != app.log_y
+        app.log_y = new_logy
+        app.plot_config = _make_vacuum_plot_config(app.log_y, app.plot_kind_tab, app.plot_markers)
+        reset_plot_zoom!(app.plot_state)
+    end
+
+    ui_label!(ui, &quot;Plot Style&quot;; size_px = 12.0f0, color = th.text_muted)
+    new_tab = ui_tab_bar!(ui, widget_id(&quot;vac_kind_tabs&quot;), app.plot_kind_tab, app.tab_labels; height = 32.0f0)
+    if new_tab != app.plot_kind_tab
+        app.plot_kind_tab = new_tab
+        app.plot_config = _make_vacuum_plot_config(app.log_y, app.plot_kind_tab, app.plot_markers)
+    end
+
+    ui_label!(ui, &quot;Channels&quot;; size_px = 12.0f0, color = th.text_muted)
+    app.show_chamber  = ui_checkbox!(ui, widget_id(&quot;vac_chk_ch&quot;), &quot;Chamber (Torr)&quot;, app.show_chamber; height = 24.0f0)
+    app.show_foreline = ui_checkbox!(ui, widget_id(&quot;vac_chk_fl&quot;), &quot;Foreline (Torr)&quot;, app.show_foreline; height = 24.0f0)
+    app.show_ig       = ui_checkbox!(ui, widget_id(&quot;vac_chk_ig&quot;), &quot;Ion Gauge (Torr)&quot;, app.show_ig; height = 24.0f0)
+
+    log_p = snap.chamber_torr &gt; 0.0 ? Float32(log10(snap.chamber_torr)) : -9.0f0
+    ui_metric!(ui, &quot;log10(P_ch):&quot;, log_p; is_int = false, size_px = 14.0f0, label_color = th.text_muted, value_color = snap.alarm_active ? th.danger : th.success)
+    ui_metric!(ui, &quot;Thresh(log10):&quot;, app.alarm_thresh_slider; is_int = false, size_px = 14.0f0, label_color = th.text_muted, value_color = th.warning)
+
+    ui_spacer!(ui; weight = 1.0f0)
+    ui_label!(ui, &quot;Right-Click Plot = Menu | Drag = Zoom&quot;; size_px = 11.0f0, color = th.text_muted)
+    end_container!(ui)
+
+    split_second!(ui)
+    ui_plot!(ui, plot_id, app.plot_state, app.series_views, app.plot_config;
+             width = 400.0f0, height = 280.0f0, weight = 1.0f0)
+    ui_label!(ui, &quot;Telemetry Event Log&quot;; size_px = 13.0f0, color = th.accent_hover)
+    ui_text_area!(ui, widget_id(&quot;vac_log&quot;), app.log_buf; height = 160.0f0, font_size = 12.0f0, mono = true)
+    end_split!(ui)
+
+    end_container!(ui)
+
+    if begin_context_menu!(ui, widget_id(&quot;vac_plot_ctx&quot;), plot_id; width = 168.0f0)
+        if ui_menu_item!(ui, widget_id(&quot;vac_ctx_reset&quot;), &quot;Reset Zoom&quot;)
+            reset_plot_zoom!(app.plot_state)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;vac_ctx_csv&quot;), &quot;Export CSV&quot;)
+            ok = export_plot_csv(&quot;vacuum_export.csv&quot;, app.series_views)
+            push_log_line!(app.log_buf, ok ? &quot;[SYS] Exported vacuum_export.csv&quot; : &quot;[ERR] CSV export failed&quot;)
+        end
+        if ui_menu_item!(ui, widget_id(&quot;vac_ctx_png&quot;), &quot;Export PNG&quot;)
+            p = joinpath(platform_temp_dir(), &quot;vacuum_plot.png&quot;)
+            ok = export_plot_png!(p, app.series_views, app.plot_cfg, app.plot_state, ui.atlas; theme = th)
+            push_log_line!(app.log_buf, ok ? &quot;[SYS] Exported vacuum_plot.png&quot; : &quot;[ERR] PNG export failed&quot;)
+        end
+        end_context_menu!(ui)
+    end
+
+    if app.show_alarm_modal
+        close_req = begin_modal!(ui, widget_id(&quot;vac_alarm_modal&quot;), &quot;Alarm Configuration&quot;; width = 440.0f0, height = 230.0f0)
+        ui_label!(ui, &quot;Set Chamber Pressure Alarm Threshold (log10 Torr):&quot;; size_px = 13.0f0, color = th.text)
+        new_thresh = ui_slider!(ui, widget_id(&quot;vac_thresh_slider&quot;), &quot;log10(Torr)&quot;,
+                                app.alarm_thresh_slider, -9.0f0, -3.0f0; width = 380.0f0)
+        if new_thresh != app.alarm_thresh_slider
+            app.alarm_thresh_slider = new_thresh
+            app.ctrl.alarm_log10_thresh[] = Float64(new_thresh)
+            @inbounds app.plot_markers[1] = PlotMarker(0x01, 10.0 ^ Float64(new_thresh); color = rgba(248, 113, 113), label = &quot;Alarm&quot;)
+        end
+        app.log_buf.follow_tail = ui_checkbox!(ui, widget_id(&quot;vac_follow_tail&quot;), &quot;Auto-scroll event log&quot;, app.log_buf.follow_tail)
+        ui_spacer!(ui; weight = 1.0f0)
+        begin_hstack!(ui; gap = 8.0f0)
+        ui_spacer!(ui; weight = 1.0f0)
+        done_btn = ui_button!(ui, widget_id(&quot;vac_modal_done&quot;), &quot;Done&quot;; min_w = 90.0f0, height = 32.0f0)
+        end_container!(ui)
+        end_modal!(ui)
+        (close_req || done_btn) &amp;&amp; (app.show_alarm_modal = false)
+    end
+
+    end_frame!(ui, list)
+    return nothing
+end
+
+build_vacuum_frame!(list::DrawList, app::VacuumAppState, ui::UIContext, w::Float32, h::Float32)::Nothing =
+    build_vacuum_frame!(list, app, ui, w, h, app.default_metrics)</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../interactive-widgets/">« Interactive Widgets &amp; Controls</a><a class="docs-footer-nextpage" href="../docking-tabs/">DockSpace &amp; Tab Switching »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 11 December 2026 00:29">Friday 11 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Fab operations • Equipment Status and Active Lots · Strata.jl</title><meta name="title" content="Fab operations • Equipment Status and Active Lots · Strata.jl"/><meta property="og:title" content="Fab operations • Equipment Status and Active Lots · Strata.jl"/><meta property="twitter:title" content="Fab operations • Equipment Status and Active Lots · Strata.jl"/><meta name="description" content="Documentation for Strata.jl."/><meta property="og:description" content="Documentation for Strata.jl."/><meta property="twitter:description" content="Documentation for Strata.jl."/><meta property="og:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/fab/"/><meta property="twitter:url" content="https://dustinthomas.github.io/Strata.jl/stable/gallery/fab/"/><link rel="canonical" href="https://dustinthomas.github.io/Strata.jl/stable/gallery/fab/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script><link href="../../assets/custom.css" rel="stylesheet" type="text/css"/><script src="../../assets/custom.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><a class="docs-logo" href="../../"><img src="../../assets/logo.svg" alt="Strata.jl logo"/></a><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Strata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Gallery</span><ul><li><a class="tocitem" href="../">Showcase Gallery</a></li><li><a class="tocitem" href="../../demos/meridian/">Live Meridian (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/meridian/inspection/">Meridian site inspection (desktop)</a></li><li><a class="tocitem" href="../../comparison/">Comparison: Strata vs. Other UI Frameworks</a></li><li><a class="tocitem" href="../../demos/pelagic/">Live Pelagic (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/flux/">Live Flux (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/orbital_studio/">Live Orbital Studio (WebAssembly)</a></li><li><a class="tocitem" href="../../demos/element_viewer/">Live Element Viewer (WebAssembly)</a></li><li><a class="tocitem" href="../element-viewer/">Periodic Table Element Viewer</a></li><li><a class="tocitem" href="../pelagic/">Pelagic • Sonar survey</a></li><li><a class="tocitem" href="../flux/">Flux • Battery thermal lab</a></li><li><a class="tocitem" href="../orbital-studio/">Orbital Studio</a></li><li><a class="tocitem" href="../meridian/">Meridian • Solar production</a></li><li class="is-active"><a class="tocitem" href>Fab operations • Equipment Status and Active Lots</a><ul class="internal"><li><a class="tocitem" href="#Synced-Source:-examples/fab/tables.jl"><span>Synced Source: <code>examples/fab/tables.jl</code></span></a></li></ul></li><li><a class="tocitem" href="../interactive-widgets/">Interactive Widgets &amp; Controls</a></li><li><a class="tocitem" href="../live-streaming-plot/">Live Streaming Plot &amp; Telemetry</a></li><li><a class="tocitem" href="../docking-tabs/">DockSpace &amp; Tab Switching</a></li><li><a class="tocitem" href="../sortable-table/">Sortable Table &amp; Regime Plots</a></li><li><a class="tocitem" href="../theme-toggle/">Live Themes &amp; UI Scaling</a></li><li><a class="tocitem" href="../process-hmi/">Vacuum &amp; Thermal Process HMI</a></li><li><a class="tocitem" href="../particle-life/">Particle Life 2D Simulation</a></li><li><a class="tocitem" href="../starship-console/">Glassmorphism Starship Console</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../guides/live_editing/">Live Editing from the REPL</a></li><li><a class="tocitem" href="../../windows_setup/">Windows Setup</a></li><li><a class="tocitem" href="../../windows_demos/">Windows Standalone Demos</a></li><li><a class="tocitem" href="../../guides/layout_and_widgets/">Layout &amp; Widgets</a></li><li><a class="tocitem" href="../../guides/theming_and_styles/">Theming &amp; Design Tokens</a></li><li><a class="tocitem" href="../../guides/glassmorphism/">Glassmorphism</a></li><li><a class="tocitem" href="../../guides/gpu_command_export/">GPU Command Export</a></li><li><a class="tocitem" href="../../guides/layer_cache/">CPU Raster Layer Cache</a></li><li><a class="tocitem" href="../../guides/plots_and_data/">Plots, Heatmaps &amp; Data UI</a></li><li><a class="tocitem" href="../../guides/docking_and_multiwindow/">Docking &amp; Multi-Window</a></li><li><a class="tocitem" href="../../guides/aot_and_shm_bridge/">Native AOT &amp; ShmBridge</a></li><li><a class="tocitem" href="../../guides/wasm/">Compiling to WebAssembly</a></li><li><a class="tocitem" href="../../guides/dev_mode_and_studio/">Engineer Dev Mode &amp; Studio</a></li><li><a class="tocitem" href="../../examples/">Bundled Examples</a></li><li><a class="tocitem" href="../../reference/">Feature Catalog</a></li></ul></li><li><span class="tocitem">Developer Guide</span><ul><li><a class="tocitem" href="../../dev/architecture/">Architecture &amp; Internals</a></li><li><a class="tocitem" href="../../dev/invariants_and_testing/">Invariants &amp; Testing</a></li><li><a class="tocitem" href="../../dev/ui_guardrails/">UI &amp; Layout Guardrails</a></li><li><a class="tocitem" href="../../dev/contributing_with_agents/">Contributing with AI Agents</a></li><li><a class="tocitem" href="../../dev/extending/">Extending Strata</a></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../../api/primitives_and_drawlist/">Primitives &amp; DrawList</a></li><li><a class="tocitem" href="../../api/fonts_and_rendering/">Fonts &amp; Rendering Backends</a></li><li><a class="tocitem" href="../../api/layout_and_state/">Layout &amp; State</a></li><li><a class="tocitem" href="../../api/widgets_and_controls/">Widgets, Controls &amp; Chrome</a></li><li><a class="tocitem" href="../../api/plots_and_data/">Plots, Heatmaps &amp; Desktop UI</a></li><li><a class="tocitem" href="../../api/desktop_docking_and_windows/">Docking, Platform &amp; Windows</a></li><li><a class="tocitem" href="../../api/app_shell_io_and_settings/">App Shell, I/O &amp; Settings</a></li><li><a class="tocitem" href="../../api/shm_bridge/">Shared-Memory Bridge</a></li><li><a class="tocitem" href="../../api/dev_mode_and_designer/">Dev Mode &amp; Visual Designer</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Gallery</a></li><li class="is-active"><a href>Fab operations • Equipment Status and Active Lots</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Fab operations • Equipment Status and Active Lots</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/dustinthomas/Strata.jl/blob/master/docs/src/gallery/fab.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Fab-operations-•-Equipment-Status-and-Active-Lots"><a class="docs-heading-anchor" href="#Fab-operations-•-Equipment-Status-and-Active-Lots">Fab operations • Equipment Status and Active Lots</a><a id="Fab-operations-•-Equipment-Status-and-Active-Lots-1"></a><a class="docs-heading-anchor-permalink" href="#Fab-operations-•-Equipment-Status-and-Active-Lots" title="Permalink"></a></h1><p><a href="../">&amp;larr; Back to Showcase Gallery</a></p><p>Inspect equipment by bay and compare wafer counts, status and progress across active lots. Collapse a group or open an action menu without changing the selection.</p><p><a href="../../guides/layout_and_widgets/#rich_tables">Build a rich virtualized table</a> or run <code>./run.sh fab</code> to try this desktop example.</p><video autoplay loop muted playsinline controls preload="none" class="sg-gallery-video" width="2160" height="1350" style="aspect-ratio: 2160 / 1350;" poster="../../assets/gallery/fab.webp">
+  <source src="../../assets/gallery/fab.mp4" type="video/mp4" />
+</video><h2 id="Synced-Source:-examples/fab/tables.jl"><a class="docs-heading-anchor" href="#Synced-Source:-examples/fab/tables.jl">Synced Source: <code>examples/fab/tables.jl</code></a><a id="Synced-Source:-examples/fab/tables.jl-1"></a><a class="docs-heading-anchor-permalink" href="#Synced-Source:-examples/fab/tables.jl" title="Permalink"></a></h2><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/fab/tables.jl#L10-L47">View lines 10–47 on GitHub</a></p><pre><code class="language-julia hljs">function fab_columns(equipment)
+    [TableColumn(equipment ? &quot;Equipment&quot; : &quot;Lot ID&quot;; width = 178f0, weight = 1f0, sortable = false),
+     TableColumn(&quot;Status&quot;; width = 152f0, sortable = false),
+     TableColumn(equipment ? &quot;Current lot&quot; : &quot;Step&quot;; width = 132f0, weight = 0.5f0, sortable = false),
+     TableColumn(&quot;Wafers&quot;; width = 104f0, mono = true, align = ALIGN_END, sortable = false),
+     TableColumn(equipment ? &quot;Utilization&quot; : &quot;Completion&quot;; width = 132f0, weight = 1f0, mono = true, sortable = false),
+     TableColumn(&quot;Actions&quot;; width = 112f0, align = ALIGN_CENTER, sortable = false)]
+end
+
+function fab_rows(equipment, dark)
+    green = dark ? rgba(99, 226, 186) : rgba(0, 112, 87)
+    amber = dark ? rgba(255, 191, 105) : rgba(155, 82, 6)
+    blue = dark ? rgba(141, 188, 255) : rgba(36, 88, 178)
+    colors = (green, equipment ? green : blue, amber, green, blue, green)
+    rows = TableRow[]
+    for bay in 1:4
+        equipment &amp;&amp; push!(rows, table_group((&quot;Bay A   /   North&quot;, &quot;Bay B   /   East&quot;,
+                                               &quot;Bay C   /   South&quot;, &quot;Bay D   /   West&quot;)[bay]))
+        for i in 1:6
+            n = (bay - 1) * 6 + i
+            lot = string(&quot;LT-&quot;, 4820 + n)
+            name = equipment ? FAB_NAMES[i] : lot
+            sub = equipment ? string(&quot;EQ-&quot;, 100 + n) : string(&quot;Route &quot;, 30 + bay)
+            icon = equipment ? FAB_ICONS[i] : ICON_NONE
+            status = equipment ? FAB_STATUS[i] : FAB_LOTS[i]
+            rate = equipment ? FAB_RATES[i] : FAB_RATES[7-i]
+            push!(rows, TableRow([
+                TableCell(name; icon, secondary = sub),
+                TableCell(status; badge = true, color = colors[i]),
+                TableCell(equipment ? lot : FAB_STEPS[i]),
+                TableCell(string(25 * mod1(n, 5))),
+                TableCell(string(rate, &quot;%&quot;); progress = rate / 100f0, color = equipment ? green : blue),
+                TableCell(&quot;View&quot;; icon = ICON_MORE, action = FAB_MENU)
+            ]))
+        end
+    end
+    return rows
+end</code></pre><p>... <em>(lines 48–57 omitted)</em></p><p><a href="https://github.com/dustinthomas/Strata.jl/blob/master/examples/fab/tables.jl#L58-L128">View lines 58–128 on GitHub</a></p><pre><code class="language-julia hljs">function FabApp(dark = false, density = DENSITY_STANDARD)
+    tools = RichTable(fab_columns(true), fab_rows(true, dark); sticky_columns = 1)
+    lots = RichTable(fab_columns(false), fab_rows(false, dark); sticky_columns = 1)
+    return FabApp(tools, lots, dark, density, false, 0)
+end
+
+function fab_panel!(ui, app, equipment, w, h)
+    t = equipment ? app.equipment : app.lots
+    id = widget_id(equipment ? &quot;tools&quot; : &quot;lots&quot;)
+    begin_card!(ui; padding = Edges(12f0), gap = 10f0, elevation = ELEV_NONE, weight = 1f0)
+    begin_hstack!(ui; gap = 10f0, align = ALIGN_CENTER)
+    ui_icon!(ui, equipment ? ICON_SETTINGS : ICON_LAYERS; size = 21f0, color = ui.theme.accent)
+    ui_label!(ui, equipment ? &quot;Equipment Status&quot; : &quot;Active Lots&quot;; bold = true, size_px = 21f0)
+    ui_spacer!(ui; weight = 1f0)
+    w &gt;= 560f0 &amp;&amp; ui_label!(ui, equipment ? &quot;24 tools   /   4 bays&quot; : &quot;24 lots&quot;; color = ui.theme.text_muted, size_px = 15f0)
+    end_container!(ui)
+    event = ui_table!(ui, id, t; height = h * 0.5f0, weight = 1f0)
+    if event.action == FAB_MENU
+        app.equipment_menu = equipment
+        app.menu_row = event.row
+    end
+    end_card!(ui)
+end
+
+function fab_menu!(ui, app)
+    app.menu_row == 0 &amp;&amp; return
+    t = app.equipment_menu ? app.equipment : app.lots
+    rect = table_cell_rect(t, app.menu_row, 6)
+    if rect.w &lt;= 0f0 || rect.h &lt;= 0f0 || !begin_popover!(ui, widget_id(&quot;details&quot;), rect, true; width = 244f0, height = 180f0)
+        app.menu_row = 0
+        return
+    end
+    cells = t.rows[app.menu_row].cells
+    ui_label!(ui, cells[1].text; bold = true)
+    ui_label!(ui, cells[1].secondary; color = ui.theme.text_muted)
+    if ui_button!(ui, widget_id(&quot;select&quot;), &quot;Select record&quot;)
+        table_select_row!(t.state, app.menu_row)
+        app.menu_row = 0
+    end
+    if ui_button!(ui, widget_id(&quot;close&quot;), &quot;Close&quot;; variant = VARIANT_SECONDARY)
+        app.menu_row = 0
+    end
+    end_popover!(ui)
+end
+
+function build_fab!(list, app, ui, w, h, metrics)
+    reset!(list)
+    begin_frame!(ui, Rect(0f0, 0f0, w, h), 0.016f0)
+    set_density!(ui, app.density)
+    base = app.dark ? dark_theme() : light_theme()
+    theme = with_theme(base; bg = app.dark ? rgba(14, 24, 38) : rgba(240, 244, 250),
+                       accent = app.dark ? rgba(137, 185, 255) : rgba(33, 88, 191))
+    set_theme!(ui, scale_theme(theme, ui.ui_scale))
+    begin_page!(ui, widget_id(&quot;fab-page&quot;); gap = 14f0, padding = Edges(w &lt; 600f0 ? 10f0 : 24f0),
+                limits = SizeLimits(; max_width = 1540f0))
+    begin_hstack!(ui; gap = 12f0, align = ALIGN_CENTER)
+    ui_icon!(ui, ICON_GRID; size = 27f0, color = ui.theme.accent)
+    ui_label!(ui, &quot;Fab operations&quot;; size_px = 26f0, bold = true)
+    ui_spacer!(ui; weight = 1f0)
+    if w &gt; 640f0
+        ui_label!(ui, &quot;Line 03&quot;; size_px = 16f0, color = ui.theme.text_muted)
+        ui_badge!(ui, &quot;Simulation&quot;; variant = VARIANT_SUBTLE)
+    end
+    end_container!(ui)
+    fab_panel!(ui, app, true, w, h)
+    fab_panel!(ui, app, false, w, h)
+    end_page!(ui)
+    fab_menu!(ui, app)
+    end_frame!(ui, list)
+    return nothing
+end</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../meridian/">« Meridian • Solar production</a><a class="docs-footer-nextpage" href="../interactive-widgets/">Interactive Widgets &amp; Controls »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Monday 21 December 2026 17:29">Monday 21 December 2026</span>. Using Julia version 1.12.7.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
