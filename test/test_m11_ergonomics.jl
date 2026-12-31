@@ -1424,3 +1424,171 @@ end
         assert_zero_dynamic_dispatch(ui_transition!, (UIContext, MotionTransition, MotionValue, Float32, CubicBezier))
     end
 end
+
+@testset "Subtle Tinted Badges (#216)" begin
+    sb_atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
+    sb_list_a = DrawList(1024)
+    sb_list_b = DrawList(1024)
+
+    function _render_one_badge!(u::UIContext, l::DrawList, f::Function)
+        reset!(l)
+        begin_frame!(u, Rect(0.0f0, 0.0f0, 320.0f0, 120.0f0), 0.016f0)
+        f(u)
+        end_frame!(u, l)
+        return nothing
+    end
+
+    # 1. Default identity: default args match subtle = false
+    u_a = UIContext(sb_atlas, InputState())
+    u_b = UIContext(sb_atlas, InputState())
+    for (lbl, kw_fn) in (
+        ("OK",     (u, s) -> ui_badge!(u, "OK"; subtle = s)),
+        ("LIVE",   (u, s) -> ui_badge!(u, "LIVE"; color = u.theme.success, subtle = s)),
+        ("Subtle", (u, s) -> ui_badge!(u, "Subtle"; variant = VARIANT_SUBTLE, subtle = s)),
+    )
+        if lbl == "OK"
+            _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "OK"))
+        elseif lbl == "LIVE"
+            _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "LIVE"; color = u.theme.success))
+        else
+            _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "Subtle"; variant = VARIANT_SUBTLE))
+        end
+        _render_one_badge!(u_b, sb_list_b, u -> kw_fn(u, false))
+        @test sb_list_a.count == sb_list_b.count
+        @test sb_list_a.commands[1:sb_list_a.count] == sb_list_b.commands[1:sb_list_b.count]
+    end
+
+    # 2. Subtle alpha, hairline border, border=false, explicit text_color, VARIANT_GHOST fallback
+    function _find_cmd(l::DrawList, kind::Strata.CmdKind)
+        @inbounds for i in 1:Int(l.count)
+            c = l.commands[i]
+            c.kind == kind && return c
+        end
+        return nothing
+    end
+
+    th = dark_theme()
+    set_theme!(u_a, th)
+    _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "PROD"; color = th.success, subtle = true))
+    fill_cmd = _find_cmd(sb_list_a, Strata.CMD_FILL_ROUNDED_RECT)
+    stroke_cmd = _find_cmd(sb_list_a, Strata.CMD_STROKE_ROUNDED_RECT)
+    @test fill_cmd !== nothing
+    @test stroke_cmd !== nothing
+    @test color_a(fill_cmd.color) == 0x28
+    @test color_r(fill_cmd.color) == color_r(th.success)
+    @test color_g(fill_cmd.color) == color_g(th.success)
+    @test color_b(fill_cmd.color) == color_b(th.success)
+    @test color_a(stroke_cmd.color) == 0x4d
+    @test color_r(stroke_cmd.color) == color_r(th.success)
+    @test color_g(stroke_cmd.color) == color_g(th.success)
+    @test color_b(stroke_cmd.color) == color_b(th.success)
+
+    _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "PROD"; color = th.success, subtle = true, border = false))
+    @test _find_cmd(sb_list_a, Strata.CMD_FILL_ROUNDED_RECT) !== nothing
+    @test _find_cmd(sb_list_a, Strata.CMD_STROKE_ROUNDED_RECT) === nothing
+
+    custom_tc = rgba(255, 128, 0)
+    _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "CUST"; color = th.success, subtle = true, text_color = custom_tc))
+    glyph_cmd = _find_cmd(sb_list_a, Strata.CMD_SDF_GLYPH)
+    @test glyph_cmd !== nothing
+    @test glyph_cmd.color == custom_tc
+
+    _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "GHOST"; variant = VARIANT_GHOST, subtle = true))
+    ghost_fill = _find_cmd(sb_list_a, Strata.CMD_FILL_ROUNDED_RECT)
+    @test ghost_fill !== nothing
+    @test color_a(ghost_fill.color) == 0x28
+    @test color_r(ghost_fill.color) == color_r(th.text_muted)
+    @test color_g(ghost_fill.color) == color_g(th.text_muted)
+    @test color_b(ghost_fill.color) == color_b(th.text_muted)
+
+    # 3. All 5 semantic status colors & WCAG contrast across all 4 themes
+    for theme in (dark_theme(), light_theme(), compact_theme(), high_contrast_theme())
+        set_theme!(u_a, theme)
+        statuses = (
+            (:success, theme.success),
+            (:accent, theme.accent),
+            (:warning, theme.warning),
+            (:danger, theme.danger),
+            (:neutral, theme.text_muted),
+        )
+        for (tag, hue) in statuses
+            _render_one_badge!(u_a, sb_list_a, u -> ui_badge!(u, "STAT"; color = hue, subtle = true))
+            fc = _find_cmd(sb_list_a, Strata.CMD_FILL_ROUNDED_RECT)
+            gc = _find_cmd(sb_list_a, Strata.CMD_SDF_GLYPH)
+            @test fc !== nothing && gc !== nothing
+            eff_bg = Strata._lerp_rgba(with_alpha(theme.surface, 0xff), with_alpha(hue, 0xff), Float32(color_a(fc.color)) / 255.0f0)
+            ratio = wcag_contrast_ratio(eff_bg, gc.color)
+            @test ratio >= 4.5f0
+            if tag == :success
+                @test color_g(gc.color) > color_r(gc.color) && color_g(gc.color) >= color_b(gc.color)
+            elseif tag == :accent
+                @test color_b(gc.color) > color_r(gc.color) && color_b(gc.color) > color_g(gc.color)
+            elseif tag == :warning
+                @test color_r(gc.color) >= color_g(gc.color) && color_g(gc.color) > color_b(gc.color)
+            elseif tag == :danger
+                @test color_r(gc.color) > color_g(gc.color) && color_r(gc.color) > color_b(gc.color)
+            end
+        end
+    end
+
+    # 4. CPU rendering regression & disabled scope
+    function _render_badge_fb(theme::Theme, subtle::Bool, border::Bool, disabled::Bool = false)
+        fb = Framebuffer(160, 48)
+        clear!(fb, with_alpha(theme.surface, 0xff))
+        u = UIContext(sb_atlas, InputState())
+        set_theme!(u, theme)
+        l = DrawList(1024)
+        begin_frame!(u, Rect(0.0f0, 0.0f0, 160.0f0, 48.0f0), 0.016f0)
+        begin_vstack!(u; padding = Edges(6.0f0))
+        disabled && begin_disabled!(u, true)
+        ui_badge!(u, "STATUS"; color = theme.success, subtle = subtle, border = border)
+        disabled && end_disabled!(u)
+        end_container!(u)
+        end_frame!(u, l)
+        execute!(fb, l, sb_atlas)
+        return fb
+    end
+
+    for theme in (dark_theme(), light_theme())
+        surf_px = with_alpha(theme.surface, 0xff).argb
+        fb_solid = _render_badge_fb(theme, false, true)
+        fb_subtle = _render_badge_fb(theme, true, true)
+        fb_nobdr = _render_badge_fb(theme, true, false)
+        fb_dis = _render_badge_fb(theme, true, true, true)
+        # Sample an interior pill pixel near left padding (avoiding glyphs and border)
+        sample_idx = 16 * Int(fb_solid.width) + 10 + 1
+        px_solid = fb_solid.pixels[sample_idx]
+        px_subtle = fb_subtle.pixels[sample_idx]
+        px_nobdr = fb_nobdr.pixels[sample_idx]
+        @test px_subtle != surf_px
+        @test px_subtle != px_solid
+        @test px_nobdr != surf_px
+        @test fb_dis.pixels != fb_subtle.pixels
+        # Subtle pill stays closer in green channel to surface than full-saturation solid pill
+        dist_subtle = abs(Int(color_g(ColorRGBA(px_subtle))) - Int(color_g(theme.surface)))
+        dist_solid = abs(Int(color_g(ColorRGBA(px_solid))) - Int(color_g(theme.surface)))
+        @test dist_subtle < dist_solid
+    end
+
+    # 5. Zero steady-state allocations for all 5 semantic subtle badges (icons, bordered, borderless)
+    u_alloc = UIContext(sb_atlas, InputState())
+    l_alloc = DrawList(4096)
+    function _subtle_frame!(u::UIContext, l::DrawList)
+        reset!(l)
+        begin_frame!(u, Rect(0.0f0, 0.0f0, 800.0f0, 200.0f0), 0.016f0)
+        begin_hstack!(u; gap = 6.0f0, align = ALIGN_START)
+        t = u.theme
+        ui_badge!(u, "PROD"; color = t.success, subtle = true, icon = ICON_CHECK)
+        ui_badge!(u, "STBY"; color = t.accent, subtle = true, icon = ICON_INFO)
+        ui_badge!(u, "ENG";  color = t.warning, subtle = true, border = false)
+        ui_badge!(u, "ALRT"; color = t.danger, subtle = true, icon = ICON_WARNING)
+        ui_badge!(u, "DOWN"; color = t.text_muted, subtle = true, border = false)
+        end_container!(u)
+        end_frame!(u, l)
+        return nothing
+    end
+    _subtle_frame!(u_alloc, l_alloc)
+    _subtle_frame!(u_alloc, l_alloc)
+    @test (@allocated _subtle_frame!(u_alloc, l_alloc)) == 0
+    @test l_alloc.count > Int32(0)
+end
