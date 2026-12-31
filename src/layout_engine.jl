@@ -2807,9 +2807,10 @@ end
 @inline function _content_clip(n::LayoutNode, th::Theme)
     if n.kind == NODE_SCROLL
         sb_gutter = n.value > n.rect.h + 1.0f0 ? 14.0f0 : 0.0f0
-        return Rect(n.rect.x + 1.0f0, n.rect.y + 1.0f0,
-                    max(n.rect.w - sb_gutter - 2.0f0, 0.0f0),
-                    max(n.rect.h - 2.0f0, 0.0f0))
+        inset = (n.flags & NODE_FLAG_HAS_BORDER) != 0x00 ? 1.0f0 : 0.0f0
+        return Rect(n.rect.x + inset, n.rect.y + inset,
+                    max(n.rect.w - sb_gutter - 2.0f0 * inset, 0.0f0),
+                    max(n.rect.h - 2.0f0 * inset, 0.0f0))
     else
         return Rect(n.rect.x + 1.0f0, n.rect.y + th.panel_header_h,
                     max(n.rect.w - 2.0f0, 0.0f0),
@@ -2820,9 +2821,11 @@ end
 @inline function _emit_node_enter!(list::DrawList, n::LayoutNode, buf::LayoutBuffer, ui::UIContext, ni::Int32 = Int32(0))::Nothing
     if n.kind == NODE_SCROLL
         n.id.raw != UInt64(0) && state_update_content_h!(ui.store, n.id, n.value, ui.frame_index)
-        rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
-        draw!(list, rr, Fill(n.color_bg))
-        draw!(list, rr, Stroke(n.color_border, 1.0f0))
+        if (n.flags & NODE_FLAG_HAS_BORDER) != 0x00
+            rr = RoundedRect(n.rect.x, n.rect.y, n.rect.w, n.rect.h, n.radius)
+            draw!(list, rr, Fill(n.color_bg))
+            draw!(list, rr, Stroke(n.color_border, 1.0f0))
+        end
         _push_clip!(list, buf, _content_clip(n, ui.theme))
         eff_clip = @inbounds buf.clip_stack[buf.clip_depth]
         sx = n.tb_idx > Int32(0) ? n.font_size : 0.0f0

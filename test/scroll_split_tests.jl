@@ -184,8 +184,158 @@
         @test widget_rect(ui, pv2).y > widget_rect(ui, pv1).y + widget_rect(ui, pv1).h
     end
 
+    @testset "Borderless ScrollArea (bordered = false)" begin
+        bg_col = rgba(24, 30, 42)
+        bg_px = bg_col.argb | 0xff000000
+
+        for th in (dark_theme(), light_theme())
+            input = InputState()
+            ui = UIContext(atlas, input; theme = th)
+            list_def = DrawList(1024)
+            list_bl = DrawList(1024)
+            fb_def = Framebuffer(800, 600)
+            fb_bl = Framebuffer(800, 600)
+            sc_def = widget_id("sc_def")
+            sc_bl = widget_id("sc_bl")
+
+            # Frame with default (bordered = true)
+            begin_frame!(ui, vp, 0.016f0)
+            begin_vstack!(ui; padding = Edges(20.0f0), weight = 1.0f0)
+            begin_scroll!(ui, sc_def; height = 120.0f0, width = 260.0f0, weight = 0.0f0, gap = 8.0f0)
+            ui_spacer!(ui; weight = 0.0f0, min_px = 40.0f0)
+            end_scroll!(ui)
+            end_container!(ui)
+            end_frame!(ui, list_def)
+
+            # Frame with bordered = false
+            begin_frame!(ui, vp, 0.016f0)
+            begin_vstack!(ui; padding = Edges(20.0f0), weight = 1.0f0)
+            begin_scroll!(ui, sc_bl; height = 120.0f0, width = 260.0f0, weight = 0.0f0, gap = 8.0f0, bordered = false)
+            ui_spacer!(ui; weight = 0.0f0, min_px = 40.0f0)
+            end_scroll!(ui)
+            end_container!(ui)
+            end_frame!(ui, list_bl)
+
+            # Default emits outer Fill + Stroke RoundedRect; borderless omits both
+            @test list_def.count - list_bl.count == 2
+
+            clear!(fb_def, bg_col)
+            execute!(fb_def, list_def, atlas)
+            clear!(fb_bl, bg_col)
+            execute!(fb_bl, list_bl, atlas)
+
+            sc_r = widget_rect(ui, sc_bl)
+            bx = Int(floor(sc_r.x + 20.0f0))
+            top_y = Int(floor(sc_r.y))
+            mid_y = Int(floor(sc_r.y + 60.0f0))
+            @test fb_def.pixels[top_y * 800 + bx + 1] != bg_px
+            @test fb_def.pixels[mid_y * 800 + bx + 1] != bg_px
+            @test fb_bl.pixels[top_y * 800 + bx + 1] == bg_px
+            @test fb_bl.pixels[mid_y * 800 + bx + 1] == bg_px
+        end
+
+        # Clipping, wheel scroll, scrollbar rendering, thumb drag, and edge alignment
+        input = InputState()
+        ui = UIContext(atlas, input)
+        list = DrawList(1024)
+        fb = Framebuffer(800, 600)
+        sc_id = widget_id("sc_borderless")
+        btn_top_id = widget_id("bl_btn_top")
+        btn_bot_id = widget_id("bl_btn_bot")
+
+        function run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)::Bool
+            begin_frame!(ui, vp, 0.016f0)
+            begin_vstack!(ui; padding = Edges(20.0f0), weight = 1.0f0)
+            begin_scroll!(ui, sc_id; height = 120.0f0, width = 260.0f0, weight = 0.0f0, gap = 8.0f0, bordered = false)
+            ui_button!(ui, btn_top_id, "TopBtn"; height = 40.0f0)
+            ui_spacer!(ui; weight = 0.0f0, min_px = 180.0f0)
+            c_bot = ui_button!(ui, btn_bot_id, "BotBtn"; height = 40.0f0)
+            end_scroll!(ui)
+            end_container!(ui)
+            end_frame!(ui, list)
+            return c_bot
+        end
+
+        reset!(list); run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+        sc_r = widget_rect(ui, sc_id)
+        bot_r = widget_rect(ui, btn_bot_id)
+        @test sc_r.h ≈ 120.0f0
+        @test bot_r.y > sc_r.y + sc_r.h
+
+        # Clicking clipped BotBtn must not fire
+        input.mouse_x = bot_r.x + 10.0f0
+        input.mouse_y = bot_r.y + 10.0f0
+        input.mouse_clicked = true
+        input.mouse_down = true
+        reset!(list); c_bot = run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+        @test !c_bot
+
+        # Framebuffer pixels outside scroll rect and along borderless frame remain bg_px,
+        # while scrollbar gutter renders the scrollbar thumb/track
+        clear!(fb, bg_col)
+        execute!(fb, list, atlas)
+        outside_y = min(599, Int(floor(sc_r.y + sc_r.h + 25.0f0)))
+        outside_x = Int(floor(sc_r.x + 40.0f0))
+        @test fb.pixels[outside_y * 800 + outside_x + 1] == bg_px
+        border_x = Int(floor(sc_r.x))
+        border_y = Int(floor(sc_r.y + 40.0f0))
+        @test fb.pixels[border_y * 800 + border_x + 1] == bg_px
+        sb_x = Int(floor(sc_r.x + sc_r.w - 7.0f0))
+        sb_y = Int(floor(sc_r.y + 20.0f0))
+        @test fb.pixels[sb_y * 800 + sb_x + 1] != bg_px
+
+        # Wheel scroll down and clamp back to 0
+        input.mouse_clicked = false
+        input.mouse_down = false
+        input.mouse_x = sc_r.x + 40.0f0
+        input.mouse_y = sc_r.y + 40.0f0
+        input.wheel_y = -5.0f0
+        reset!(list); run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+        @test ui.store.entries[state_find_slot(ui.store, sc_id)].scroll_y > 0.0f0
+
+        input.wheel_y = 50.0f0
+        reset!(list); run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+        @test ui.store.entries[state_find_slot(ui.store, sc_id)].scroll_y == 0.0f0
+
+        # Scrollbar thumb drag moves scroll_y
+        input.wheel_y = 0.0f0
+        input.mouse_x = sc_r.x + sc_r.w - 6.0f0
+        input.mouse_y = sc_r.y + sc_r.h - 20.0f0
+        input.mouse_clicked = true
+        input.mouse_down = true
+        reset!(list); run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+        @test ui.store.entries[state_find_slot(ui.store, sc_id)].scroll_y > 0.0f0
+        input.mouse_clicked = false
+        input.mouse_down = false
+        reset!(list); run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)
+
+        # Zero steady-state allocations
+        reset!(list)
+        @test (@allocated run_borderless_scroll!(ui, list, vp, sc_id, btn_top_id, btn_bot_id)) == 0
+
+        # Top-edge child is not clipped by a 1px border inset when bordered = false
+        edge_id = widget_id("sc_edge")
+        edge_col = rgba(230, 80, 90)
+        list_edge = DrawList(256)
+        fb_edge = Framebuffer(800, 600)
+        begin_frame!(ui, vp, 0.016f0)
+        begin_vstack!(ui; padding = Edges(20.0f0), weight = 1.0f0)
+        begin_scroll!(ui, edge_id; height = 100.0f0, width = 200.0f0, weight = 0.0f0,
+                      padding = Edges(0.0f0), gap = 0.0f0, bordered = false)
+        ui_rect!(ui, edge_col; height = 20.0f0, radius = 0.0f0)
+        end_scroll!(ui)
+        end_container!(ui)
+        end_frame!(ui, list_edge)
+        edge_r = widget_rect(ui, edge_id)
+        clear!(fb_edge, bg_col)
+        execute!(fb_edge, list_edge, atlas)
+        @test fb_edge.pixels[Int(floor(edge_r.y)) * 800 + Int(floor(edge_r.x)) + 1] == (edge_col.argb | 0xff000000)
+    end
+
     @testset "Zero dynamic dispatch on ScrollArea & SplitPane" begin
+        begin_scroll_borderless!(u, id) = begin_scroll!(u, id; bordered = false)
         assert_zero_dynamic_dispatch(begin_scroll!, (UIContext, WidgetID))
+        assert_zero_dynamic_dispatch(begin_scroll_borderless!, (UIContext, WidgetID))
         assert_zero_dynamic_dispatch(scroll_visible_range, (UIContext, WidgetID, Int, Float32))
         assert_zero_dynamic_dispatch(begin_split!, (UIContext, WidgetID))
         assert_zero_dynamic_dispatch(end_frame!, (UIContext, DrawList))

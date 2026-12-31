@@ -1544,24 +1544,26 @@ function _scroll_handle_horiz(ui::UIContext, sid::WidgetID, prev::Rect,
 end
 
 """
-    begin_scroll!(ui::UIContext, id::WidgetID; height = 0.0f0, width = 0.0f0, weight = 1.0f0, gap = 4.0f0, padding = Edges(6.0f0), content_height = 0.0f0, content_width = 0.0f0, horizontal = false)
+    begin_scroll!(ui::UIContext, id::WidgetID; height = 0.0f0, width = 0.0f0, weight = 1.0f0, gap = ui.tokens.space_xs, padding = Edges(ui.tokens.space_sm), content_height = 0.0f0, content_width = 0.0f0, horizontal = false, smooth = false, bordered = true)
 
 Open a clipped 1D/2D scroll container backed by retained scroll state in `ui.store`.
+Pass `bordered = false` to omit the outer frame fill and border while preserving clipping,
+wheel/drag scrolling, and scrollbar rendering/hit-testing.
 Must be closed with [`end_scroll!`](@ref).
 """
 function begin_scroll!(ui::UIContext, id::WidgetID; height::Float32 = 0.0f0, width::Float32 = 0.0f0,
                        weight::Float32 = 1.0f0, gap::Float32 = ui.tokens.space_xs,
                        padding::Edges = Edges(ui.tokens.space_sm), content_height::Float32 = 0.0f0,
                        content_width::Float32 = 0.0f0, horizontal::Bool = false,
-                       smooth::Bool = false)::Nothing
-    _begin_scroll!(ui, id, nothing; height, width, weight, gap, padding, content_height, content_width, horizontal, smooth)
+                       smooth::Bool = false, bordered::Bool = true)::Nothing
+    _begin_scroll!(ui, id, nothing; height, width, weight, gap, padding, content_height, content_width, horizontal, smooth, bordered)
 end
 
 function _begin_scroll!(ui::UIContext, id::WidgetID, viewport::Union{Nothing,Rect}; height::Float32 = 0.0f0, width::Float32 = 0.0f0,
                        weight::Float32 = 1.0f0, gap::Float32 = ui.tokens.space_xs,
                        padding::Edges = Edges(ui.tokens.space_sm), content_height::Float32 = 0.0f0,
                        content_width::Float32 = 0.0f0, horizontal::Bool = false,
-                       smooth::Bool = false)::Nothing
+                       smooth::Bool = false, bordered::Bool = true)::Nothing
     sid = _scoped_id(ui, id)
     slot = state_get_or_insert!(ui.store, sid, ui.frame_index)
     e = @inbounds ui.store.entries[slot]
@@ -1578,14 +1580,17 @@ function _begin_scroll!(ui::UIContext, id::WidgetID, viewport::Union{Nothing,Rec
     end
     state_update_scroll!(ui.store, sid, scroll_x, scroll_y, drag_off, new_flags, ui.frame_index; target_y = target_y)
 
-    nflags = (hov_sb ? NODE_FLAG_HOVERED : 0x00) | (dragging ? NODE_FLAG_PRESSED : 0x00)
+    nflags = (hov_sb ? NODE_FLAG_HOVERED : 0x00) |
+             (dragging ? NODE_FLAG_PRESSED : 0x00) |
+             (bordered ? NODE_FLAG_HAS_BORDER : 0x00)
     th = ui.theme
     cw_i = horizontal ? Int32(max(round(content_width), 0.0f0)) : Int32(0)
     idx = push_node!(ui.layout, _make_node(
         NODE_SCROLL; flags = nflags, id = sid, gap = gap, padding = padding,
         weight = weight, fixed_w = width, fixed_h = height, tb_idx = cw_i,
         font_size = scroll_x, value = content_height, aux = scroll_y, radius = th.radius_sm,
-        color_bg = with_alpha(th.surface_alt, 0x90), color_border = th.border
+        color_bg = bordered ? with_alpha(th.surface_alt, 0x90) : ColorRGBA(0x00000000),
+        color_border = bordered ? th.border : ColorRGBA(0x00000000)
     ))
     _push_parent!(ui.layout, idx)
     clip_r = (e.last_rect.w > 0.0f0 && e.last_rect.h > 0.0f0) ? e.last_rect : ui.viewport
