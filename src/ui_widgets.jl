@@ -1932,28 +1932,81 @@ end
 
 @inline _resolve_badge_colors(th::Theme, v::ControlVariant) = _resolve_badge_colors(th, theme_tokens(th), v)
 
+const _BADGE_SUBTLE_BG_ALPHA = 0x28
+const _BADGE_SUBTLE_BORDER_ALPHA = 0x4d
+
+@inline _subtle_badge_hue(th::Theme, c::ColorRGBA)::ColorRGBA =
+    c == ColorRGBA(0x00000000) ? th.text_muted : with_alpha(c, 0xff)
+
+@inline function _subtle_badge_text(th::Theme, hue::ColorRGBA, bg::ColorRGBA)::ColorRGBA
+    base = with_alpha(hue, 0xff)
+    eff_bg = _lerp_rgba(with_alpha(th.surface, 0xff), base, Float32(color_a(bg)) / 255.0f0)
+    l_bg = _srgb_relative_luminance(eff_bg)
+    _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(base)) >= 4.5f0 && return base
+    pole = l_bg < 0.5f0 ? _CONTRAST_WHITE : rgba(0, 0, 0)
+    lo = 0.0f0
+    hi = 1.0f0
+    best = pole
+    for _ in 1:7
+        mid = (lo + hi) * 0.5f0
+        cand = _lerp_rgba(base, pole, mid)
+        if _wcag_contrast_ratio(l_bg, _srgb_relative_luminance(cand)) >= 4.5f0
+            best = cand
+            hi = mid
+        else
+            lo = mid
+        end
+    end
+    return best
+end
+
+@inline function _resolve_badge_text_color(th::Theme, tk::ThemeTokens, v::ControlVariant,
+                                           color::ColorRGBA, subtle::Bool)::ColorRGBA
+    if subtle
+        hue = _subtle_badge_hue(th, color)
+        bg = with_alpha(hue, _BADGE_SUBTLE_BG_ALPHA)
+        return _subtle_badge_text(th, hue, bg)
+    end
+    fb = _resolve_badge_colors(th, tk, v)[3]
+    return color_a(color) >= 0x80 ? _contrast_on(color, fb) : fb
+end
+
 """
-    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, color = ..., text_color = ..., size_px = ..., text_align = TEXT_CENTER)
+    ui_badge!(ui::UIContext, text::String; id = WIDGET_ID_NONE, variant = VARIANT_PRIMARY, size = SIZE_SM, icon = ICON_NONE, subtle = false, border = true, color = ..., text_color = ..., size_px = ..., text_align = TEXT_CENTER)
 
 Emit a compact rounded status pill auto-sized to `text` (`0 B/frame`).
+
+When `subtle = true`, renders a low-alpha tinted background (~16% alpha of the status hue),
+an optional hairline border (~30% alpha when `border = true`), and contrast-adjusted
+status-colored text tuned for readability on both dark and light surfaces.
+Set `border = false` to omit the pill border stroke.
 """
 function ui_badge!(ui::UIContext, text::String;
                    id::WidgetID = WIDGET_ID_NONE,
                    variant::ControlVariant = VARIANT_PRIMARY,
                    size::ControlSize = SIZE_SM,
                    icon::IconKind = ICON_NONE,
+                   subtle::Bool = false,
+                   border::Bool = true,
                    color::ColorRGBA = _resolve_badge_colors(ui.theme, ui.tokens, variant)[1],
-                   text_color::ColorRGBA = color_a(color) >= 0x80 ? _contrast_on(color, _resolve_badge_colors(ui.theme, ui.tokens, variant)[3]) : _resolve_badge_colors(ui.theme, ui.tokens, variant)[3],
+                   text_color::ColorRGBA = _resolve_badge_text_color(ui.theme, ui.tokens, variant, color, subtle),
                    size_px::Float32 = _resolve_badge_size_px(ui.theme, size),
                    text_align::TextAlign = TEXT_CENTER)::Nothing
-    bdr = _resolve_badge_colors(ui.theme, ui.tokens, variant)[2]
+    if subtle
+        hue = _subtle_badge_hue(ui.theme, color)
+        bg = with_alpha(hue, _BADGE_SUBTLE_BG_ALPHA)
+        bdr = border ? with_alpha(hue, _BADGE_SUBTLE_BORDER_ALPHA) : ColorRGBA(0x00000000)
+    else
+        bg = color
+        bdr = border ? _resolve_badge_colors(ui.theme, ui.tokens, variant)[2] : ColorRGBA(0x00000000)
+    end
     tidx = push_str!(ui.layout, text)
     push_node!(ui.layout, _make_node(
         NODE_BADGE; id = _opt_scoped_id(ui, id), align = ALIGN_START,
         text_align = _pack_text_align(text_align),
         min_h = size_px * 1.5f0, fixed_h = size_px * 1.5f0,
         text_idx = tidx, tb_idx = Int32(UInt8(icon)), font_size = size_px, radius = size_px * 0.75f0,
-        color_bg = color, color_border = bdr, color_text = text_color
+        color_bg = bg, color_border = bdr, color_text = text_color
     ))
     return nothing
 end
