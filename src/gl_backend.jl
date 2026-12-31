@@ -41,6 +41,7 @@ const GL_TEXTURE0            = UInt32(0x84c0)
 const GL_TEXTURE1            = UInt32(0x84c1)
 const GL_TEXTURE2            = UInt32(0x84c2)
 const GL_TEXTURE3            = UInt32(0x84c3)
+const GL_TEXTURE4            = UInt32(0x84c4)
 const GL_RED                 = UInt32(0x1903)
 const GL_RGBA                = UInt32(0x1908)
 const GL_R8                  = UInt32(0x8229)
@@ -610,14 +611,22 @@ function _tess_stroke_circle!(m::MeshBuffer, cx::Float32, cy::Float32, r::Float3
     return nothing
 end
 
-function _tess_fill_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32, rad::Float32, col::UInt32)::Nothing
+function _tess_fill_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32, rad::Float32, col::UInt32,
+                                  sx::Float32 = 0.0f0, sy::Float32 = 0.0f0)::Nothing
     (w <= 0.0f0 || h <= 0.0f0) && return nothing
+    if sx > 0.0f0 || sy > 0.0f0
+        x, w = _px_snap_axis(x, w, sx)
+        y, h = _px_snap_axis(y, h, sy)
+        (w <= 0.0f0 || h <= 0.0f0) && return nothing
+    end
     r = clamp(rad, 0.0f0, min(w * 0.5f0, h * 0.5f0))
     if r < 0.5f0
         _tess_quad!(m, x, y, x + w, y + h, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
         return nothing
     end
-    arc = clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
+    arc = (sx > 0.0f0 || sy > 0.0f0) ?
+          clamp(unsafe_trunc(Int, floor(r * max(sx, sy, 1.0f0) * 0.45f0)) + 4, 4, 24) :
+          clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
     n_ring = 4 * (arc + 1)
     _ensure_verts!(m, n_ring + 1)
     _ensure_indices!(m, n_ring * 3)
@@ -647,13 +656,23 @@ function _tess_fill_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Floa
 end
 
 function _tess_stroke_rounded_rect!(m::MeshBuffer, x::Float32, y::Float32, w::Float32, h::Float32,
-                                    rad::Float32, width::Float32, col::UInt32)::Nothing
+                                    rad::Float32, width::Float32, col::UInt32,
+                                    sx::Float32 = 0.0f0, sy::Float32 = 0.0f0)::Nothing
     (w <= 0.0f0 || h <= 0.0f0 || width <= 0.0f0) && return nothing
+    if sx > 0.0f0 || sy > 0.0f0
+        x, w = _px_snap_axis(x, w, sx)
+        y, h = _px_snap_axis(y, h, sy)
+        (w <= 0.0f0 || h <= 0.0f0) && return nothing
+        s_stroke = (sx > 0.0f0 && sy > 0.0f0) ? min(sx, sy) : max(sx, sy)
+        width = _px_snap_width(width, s_stroke)
+    end
     r = clamp(rad, 0.0f0, min(w * 0.5f0, h * 0.5f0))
     hw = width * 0.5f0
     r_in = max(r - hw, 0.0f0)
     r_out = r + hw
-    arc = clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
+    arc = (sx > 0.0f0 || sy > 0.0f0) ?
+          clamp(unsafe_trunc(Int, floor(r * max(sx, sy, 1.0f0) * 0.45f0)) + 4, 4, 24) :
+          clamp(unsafe_trunc(Int, floor(r * 0.45f0)) + 4, 4, 12)
     n_ring = 4 * (arc + 1)
     _ensure_verts!(m, n_ring * 2)
     _ensure_indices!(m, n_ring * 6)
@@ -1083,7 +1102,7 @@ end
 end
 
 function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas, fb_w::Int32, fb_h::Int32,
-                           sx::Float32, sy::Float32)::Nothing
+                           sx::Float32, sy::Float32, use_r8::Bool = true)::Nothing
     reset_mesh!(mesh)
     n = Int(list.count)
     cmds = list.commands
@@ -1141,10 +1160,10 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             end
         elseif k == CMD_FILL_ROUNDED_RECT
             color_a(cmd.color) == 0x00000000 && continue
-            _tess_fill_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+            _tess_fill_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col, sx, sy)
         elseif k == CMD_STROKE_ROUNDED_RECT
             color_a(cmd.color) == 0x00000000 && continue
-            _tess_stroke_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux, col)
+            _tess_stroke_rounded_rect!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.p4, cmd.aux, col, sx, sy)
         elseif k == CMD_FILL_CIRCLE
             color_a(cmd.color) == 0x00000000 && continue
             _tess_fill_circle!(mesh, cmd.p0, cmd.p1, cmd.p2, col)
@@ -1153,7 +1172,21 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             _tess_stroke_circle!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.aux, col)
         elseif k == CMD_STROKE_LINE
             color_a(cmd.color) == 0x00000000 && continue
-            _tess_line!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+            if (sx > 0.0f0 || sy > 0.0f0) && cmd.aux > 0.0f0 && (cmd.p0 == cmd.p2 || cmd.p1 == cmd.p3)
+                if cmd.p0 == cmd.p2
+                    w_px = _px_snap_width(cmd.aux, sx)
+                    x_lo = sx > 0.0f0 ? _px_snap(cmd.p0 - w_px * 0.5f0, sx) : (cmd.p0 - w_px * 0.5f0)
+                    y_lo, y_hi = _px_snap_span(min(cmd.p1, cmd.p3), max(cmd.p1, cmd.p3), sy)
+                    _tess_quad!(mesh, x_lo, y_lo, x_lo + w_px, y_hi, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                else
+                    w_px = _px_snap_width(cmd.aux, sy)
+                    y_lo = sy > 0.0f0 ? _px_snap(cmd.p1 - w_px * 0.5f0, sy) : (cmd.p1 - w_px * 0.5f0)
+                    x_lo, x_hi = _px_snap_span(min(cmd.p0, cmd.p2), max(cmd.p0, cmd.p2), sx)
+                    _tess_quad!(mesh, x_lo, y_lo, x_hi, y_lo + w_px, 0.0f0, 0.0f0, 0.0f0, 0.0f0, col, 0.0f0)
+                end
+            else
+                _tess_line!(mesh, cmd.p0, cmd.p1, cmd.p2, cmd.p3, cmd.aux, col)
+            end
         elseif k == CMD_FILL_TRIANGLE
             color_a(cmd.color) == 0x00000000 && continue
             _ensure_verts!(mesh, 3)
@@ -1172,6 +1205,24 @@ function _tessellate_impl!(mesh::MeshBuffer, list::DrawList, atlas::SDFFontAtlas
             _tess_bitmap_glyph!(mesh, cmd.p0, cmd.p1, cmd.aux, cmd.extra, col)
         elseif k == CMD_SDF_GLYPH
             (color_a(cmd.color) == 0x00000000 || !atlas.loaded) && continue
+            if use_r8 && sx > 0.0f0 && sy > 0.0f0 && abs(sx - sy) <= 0.02f0
+                px = _r8_target_px(cmd.aux * 0.5f0 * (sx + sy))
+                if px > Int32(0)
+                    rm = _r8_glyph_metric!(atlas, cmd.extra, cmd._pad1, px, true)
+                    if rm.valid
+                        pen_px = round(cmd.p0 * sx)
+                        pen_py = round(cmd.p1 * sy)
+                        x0 = (pen_px + rm.bearing_x) / sx
+                        y0 = (pen_py - rm.bearing_y) / sy
+                        x1 = (pen_px + rm.bearing_x + Float32(rm.pw)) / sx
+                        y1 = (pen_py - rm.bearing_y + Float32(rm.ph)) / sy
+                        _tess_quad!(mesh, x0, y0, x1, y1, rm.u0, rm.v0, rm.u1, rm.v1, col, 3.0f0)
+                        continue
+                    elseif _r8_cache_lookup(atlas.cache.r8, cmd.extra, cmd._pad1, px) > Int32(0)
+                        continue
+                    end
+                end
+            end
             gm = glyph_metric(atlas, cmd.extra, cmd._pad1)
             !gm.valid && continue
             sc = cmd.aux / atlas.base_px
@@ -1438,6 +1489,138 @@ end
 
 const _NULL_GL_PROCS = GLProcs(ntuple(_ -> C_NULL, fieldcount(GLProcs))...)
 
+mutable struct _GLR8ExtTable
+    keys::Vector{UInt}
+    r8_tex::Vector{UInt32}
+    u_r8_atlas::Vector{Cint}
+    version::Vector{UInt32}
+    w::Vector{Int32}
+    h::Vector{Int32}
+    count::Int
+end
+
+const _GL_R8_EXT = _GLR8ExtTable(
+    zeros(UInt, _SIDE_TABLE_INIT_CAP),
+    zeros(UInt32, _SIDE_TABLE_INIT_CAP),
+    fill(Cint(-1), _SIDE_TABLE_INIT_CAP),
+    zeros(UInt32, _SIDE_TABLE_INIT_CAP),
+    zeros(Int32, _SIDE_TABLE_INIT_CAP),
+    zeros(Int32, _SIDE_TABLE_INIT_CAP),
+    0,
+)
+
+@inline function _gl_r8_find(k::UInt)::Int
+    t = _GL_R8_EXT
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        tk == UInt(0) && return 0
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _gl_r8_grow!()::Nothing
+    t = _GL_R8_EXT
+    old_keys = t.keys
+    old_cap = length(old_keys)
+    new_cap = old_cap * 2
+    new_mask = new_cap - 1
+    new_keys = zeros(UInt, new_cap)
+    new_tex = zeros(UInt32, new_cap)
+    new_u = fill(Cint(-1), new_cap)
+    new_ver = zeros(UInt32, new_cap)
+    new_w = zeros(Int32, new_cap)
+    new_h = zeros(Int32, new_cap)
+    @inbounds for i in 1:old_cap
+        k = old_keys[i]
+        k == UInt(0) && continue
+        idx0 = Int(k & UInt(new_mask))
+        while new_keys[idx0 + 1] != UInt(0)
+            idx0 = (idx0 + 1) & new_mask
+        end
+        new_keys[idx0 + 1] = k
+        new_tex[idx0 + 1] = t.r8_tex[i]
+        new_u[idx0 + 1] = t.u_r8_atlas[i]
+        new_ver[idx0 + 1] = t.version[i]
+        new_w[idx0 + 1] = t.w[i]
+        new_h[idx0 + 1] = t.h[i]
+    end
+    t.keys = new_keys
+    t.r8_tex = new_tex
+    t.u_r8_atlas = new_u
+    t.version = new_ver
+    t.w = new_w
+    t.h = new_h
+    return nothing
+end
+
+function _gl_r8_slot!(k::UInt)::Int
+    t = _GL_R8_EXT
+    if t.count * 4 >= length(t.keys) * 3
+        _gl_r8_grow!()
+    end
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    idx0 = Int(k & UInt(mask))
+    @inbounds for _ in 1:cap
+        tk = keys[idx0 + 1]
+        tk == k && return idx0 + 1
+        if tk == UInt(0)
+            keys[idx0 + 1] = k
+            t.r8_tex[idx0 + 1] = UInt32(0)
+            t.u_r8_atlas[idx0 + 1] = Cint(-1)
+            t.version[idx0 + 1] = UInt32(0)
+            t.w[idx0 + 1] = Int32(0)
+            t.h[idx0 + 1] = Int32(0)
+            t.count += 1
+            return idx0 + 1
+        end
+        idx0 = (idx0 + 1) & mask
+    end
+    return 0
+end
+
+function _gl_r8_delete!(k::UInt)::Nothing
+    idx = _gl_r8_find(k)
+    idx == 0 && return nothing
+    t = _GL_R8_EXT
+    keys = t.keys
+    cap = length(keys)
+    mask = cap - 1
+    hole0 = idx - 1
+    curr0 = (hole0 + 1) & mask
+    @inbounds while true
+        tk = keys[curr0 + 1]
+        tk == UInt(0) && break
+        if _side_table_should_shift(hole0, curr0, tk, mask)
+            keys[hole0 + 1] = tk
+            t.r8_tex[hole0 + 1] = t.r8_tex[curr0 + 1]
+            t.u_r8_atlas[hole0 + 1] = t.u_r8_atlas[curr0 + 1]
+            t.version[hole0 + 1] = t.version[curr0 + 1]
+            t.w[hole0 + 1] = t.w[curr0 + 1]
+            t.h[hole0 + 1] = t.h[curr0 + 1]
+            hole0 = curr0
+        end
+        curr0 = (curr0 + 1) & mask
+    end
+    @inbounds begin
+        keys[hole0 + 1] = UInt(0)
+        t.r8_tex[hole0 + 1] = UInt32(0)
+        t.u_r8_atlas[hole0 + 1] = Cint(-1)
+        t.version[hole0 + 1] = UInt32(0)
+        t.w[hole0 + 1] = Int32(0)
+        t.h[hole0 + 1] = Int32(0)
+    end
+    t.count -= 1
+    return nothing
+end
+
 # CPU-mode sentinel. `window` and `context` are `C_NULL`, GL names are zero, and no SDL or
 # GL entry point runs. `gl_destroy!` always calls `SDL_Quit`, so skip it when `window` is `C_NULL`.
 function _gl_inactive(atlas::SDFFontAtlas)::GLBackend
@@ -1551,6 +1734,7 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
 
     u_vp = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uViewport")
     u_at = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uAtlas")
+    u_r8 = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uR8Atlas")
     u_im = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uImage")
     u_sdf = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uSdfParams")
     u_bd = ccall(procs.glGetUniformLocation, Cint, (UInt32, Cstring), prog, "uBackdrop")
@@ -1610,6 +1794,22 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
           GL_TEXTURE_2D, Cint(0), Cint(GL_RGBA32F), Cint(SDF_PARAM_TEX_W), Cint(SDF_PARAM_TEX_H),
           Cint(0), GL_RGBA, GL_FLOAT, C_NULL)
     ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
+
+    # Preallocate 1x1 zero R8 glyph cache texture on GL_TEXTURE4
+    r8_ref = Ref{UInt32}(0); ccall(procs.glGenTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), r8_ref)
+    r8_tex = r8_ref[]
+    ccall(procs.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE4)
+    ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, r8_tex)
+    ccall(procs.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(1))
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    ccall(procs.glTexParameteri, Cvoid, (UInt32, UInt32, Cint), GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    zero_px = Ref{UInt8}(0x00)
+    ccall(procs.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ref{UInt8}),
+          GL_TEXTURE_2D, Cint(0), Cint(GL_R8), Cint(1), Cint(1),
+          Cint(0), GL_RED, GL_UNSIGNED_BYTE, zero_px)
+    ccall(procs.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, UInt32(0))
     ccall(procs.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
 
     ccall(procs.glEnable, Cvoid, (UInt32,), GL_BLEND)
@@ -1619,13 +1819,22 @@ function gl_create_backend(title::String, width::Int, height::Int, atlas::SDFFon
     ccall(procs.glViewport, Cvoid, (Cint, Cint, Cint, Cint), Cint(0), Cint(0), Cint(dw), Cint(dh))
     sdl_start_text_input!()
 
-    return GLBackend(
+    gl = GLBackend(
         win, ctx, procs, prog, vao, vbo, ebo, tex, sdf_tex,
         u_vp, u_at, u_im, u_sdf, u_bd, u_bdr, u_rclip,
         UInt32[], Int32[], Int32[], UInt64[], UInt[],
         Int32(width), Int32(height), dw, dh, dpi, MeshBuffer(), atlas,
         atlas.cache.dirty_version, _EMPTY_GLASS_POOL, zeros(UInt8, 64)
     )
+    r8_slot = _gl_r8_slot!(_side_key(gl))
+    @inbounds begin
+        _GL_R8_EXT.r8_tex[r8_slot] = r8_tex
+        _GL_R8_EXT.u_r8_atlas[r8_slot] = u_r8
+        _GL_R8_EXT.version[r8_slot] = UInt32(0)
+        _GL_R8_EXT.w[r8_slot] = Int32(1)
+        _GL_R8_EXT.h[r8_slot] = Int32(1)
+    end
+    return gl
 end
 
 @inline function _gl_gen_fbo(p::GLProcs)::UInt32
@@ -1924,6 +2133,53 @@ function _gl_sync_font_atlas!(gl::GLBackend)::Nothing
     return nothing
 end
 
+function _gl_sync_r8_atlas!(gl::GLBackend)::Nothing
+    r8 = gl.atlas.cache.r8
+    isempty(r8.pixels) && return nothing
+    slot = _gl_r8_find(_side_key(gl))
+    slot == 0 && return nothing
+    t = _GL_R8_EXT
+    r8_tex = @inbounds t.r8_tex[slot]
+    r8_tex == UInt32(0) && return nothing
+    (@inbounds(t.version[slot]) == r8.dirty_version &&
+     @inbounds(t.w[slot]) == r8.width &&
+     @inbounds(t.h[slot]) == r8.height) && return nothing
+
+    p = gl.procs
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE4)
+    ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, r8_tex)
+    ccall(p.glPixelStorei, Cvoid, (UInt32, Cint), GL_UNPACK_ALIGNMENT, Cint(1))
+    rpix = r8.pixels
+    if @inbounds(t.w[slot]) != r8.width || @inbounds(t.h[slot]) != r8.height
+        GC.@preserve rpix begin
+            ccall(p.glTexImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+                  GL_TEXTURE_2D, Cint(0), Cint(GL_R8), Cint(r8.width), Cint(r8.height),
+                  Cint(0), GL_RED, GL_UNSIGNED_BYTE, pointer(rpix))
+        end
+        @inbounds begin
+            t.w[slot] = r8.width
+            t.h[slot] = r8.height
+        end
+    elseif r8.dirty_h > Int32(0) && r8.dirty_y >= Int32(0) && (r8.dirty_y + r8.dirty_h) <= r8.height
+        off = Int(r8.dirty_y) * Int(r8.width) + 1
+        GC.@preserve rpix begin
+            ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+                  GL_TEXTURE_2D, Cint(0), Cint(0), Cint(r8.dirty_y), Cint(r8.width), Cint(r8.dirty_h),
+                  GL_RED, GL_UNSIGNED_BYTE, pointer(rpix, off))
+        end
+    else
+        GC.@preserve rpix begin
+            ccall(p.glTexSubImage2D, Cvoid, (UInt32, Cint, Cint, Cint, Cint, Cint, UInt32, UInt32, Ptr{UInt8}),
+                  GL_TEXTURE_2D, Cint(0), Cint(0), Cint(0), Cint(r8.width), Cint(r8.height),
+                  GL_RED, GL_UNSIGNED_BYTE, pointer(rpix))
+        end
+    end
+    r8.dirty_x = Int32(0); r8.dirty_y = Int32(0); r8.dirty_w = Int32(0); r8.dirty_h = Int32(0)
+    @inbounds t.version[slot] = r8.dirty_version
+    ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE0)
+    return nothing
+end
+
 function _gl_sync_sdf_params!(gl::GLBackend)::Bool
     cnt = Int(gl.mesh.sdf_count)
     cnt <= 0 && return false
@@ -2058,6 +2314,7 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     snap_y = Float32(gl.drawable_height) / Float32(max(gl.height, Int32(1)))
     tessellate!(gl.mesh, list, gl.atlas, gl.width, gl.height, snap_x, snap_y)
     _gl_sync_font_atlas!(gl)
+    _gl_sync_r8_atlas!(gl)
     _gl_sync_textures!(gl, list)
 
     p = gl.procs
@@ -2080,6 +2337,16 @@ function execute!(gl::GLBackend, list::DrawList, clear_color::ColorRGBA = rgba(1
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_atlas, Cint(0))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_image, Cint(1))
     ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_sdf_params, Cint(2))
+    r8_slot = _gl_r8_find(_side_key(gl))
+    if r8_slot > 0
+        u_r8 = @inbounds _GL_R8_EXT.u_r8_atlas[r8_slot]
+        r8_tex = @inbounds _GL_R8_EXT.r8_tex[r8_slot]
+        u_r8 >= Cint(0) && ccall(p.glUniform1i, Cvoid, (Cint, Cint), u_r8, Cint(4))
+        if r8_tex != UInt32(0)
+            ccall(p.glActiveTexture, Cvoid, (UInt32,), GL_TEXTURE4)
+            ccall(p.glBindTexture, Cvoid, (UInt32, UInt32), GL_TEXTURE_2D, r8_tex)
+        end
+    end
     if has_blurs
         ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop, Cint(3))
         ccall(p.glUniform1i, Cvoid, (Cint, Cint), gl.u_backdrop_ready, Cint(0))
@@ -2338,6 +2605,15 @@ function gl_destroy!(gl::GLBackend)::Nothing
     if gl.sdf_tex != UInt32(0)
         t = Ref(gl.sdf_tex); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
         gl.sdf_tex = UInt32(0)
+    end
+    r8_k = _side_key(gl)
+    r8_slot = _gl_r8_find(r8_k)
+    if r8_slot > 0
+        r8_tex = @inbounds _GL_R8_EXT.r8_tex[r8_slot]
+        if r8_tex != UInt32(0)
+            t = Ref(r8_tex); ccall(p.glDeleteTextures, Cvoid, (Cint, Ref{UInt32}), Cint(1), t)
+        end
+        _gl_r8_delete!(r8_k)
     end
     if gl.ebo != UInt32(0)
         b = Ref(gl.ebo); ccall(p.glDeleteBuffers, Cvoid, (Cint, Ref{UInt32}), Cint(1), b)

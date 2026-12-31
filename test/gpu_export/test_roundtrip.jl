@@ -15,7 +15,7 @@ function _gr_assert_roundtrip_parity(list::DrawList, atlas::SDFFontAtlas,
     ref = MeshBuffer(32768, 98304, 128)
     sx = Float32(dw) / Float32(vw)
     sy = Float32(dh) / Float32(vh)
-    tessellate!(ref, list, atlas, vw, vh, snap_pixels ? sx : 0.0f0, snap_pixels ? sy : 0.0f0)
+    _GR._tessellate_impl!(ref, list, atlas, vw, vh, snap_pixels ? sx : 0.0f0, snap_pixels ? sy : 0.0f0, false)
 
     @test hdr.vertex_count == UInt32(ref.vcount)
     @test hdr.index_count == UInt32(ref.icount)

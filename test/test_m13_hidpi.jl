@@ -228,7 +228,7 @@ end
     atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
     if atlas.loaded
         glyphs = DrawList(8)
-        draw_sdf_text!(glyphs, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        draw_sdf_text!(glyphs, atlas, 12.3f0, 8.4f0, "H", 24.0f0, rgba(255, 255, 255))
         cmd = glyphs.commands[1]
         tessellate!(mesh, glyphs, atlas, W, H)
         ua = _xy(mesh, 1); uc = _xy(mesh, 3)
@@ -304,7 +304,7 @@ end
     atlas = load_sdf_font(default_system_font_path(); base_px = 40, atlas_size = 1024)
     if atlas.loaded
         g = DrawList(8)
-        draw_sdf_text!(g, atlas, 12.3f0, 8.4f0, "H", 14.0f0, rgba(255, 255, 255))
+        draw_sdf_text!(g, atlas, 12.3f0, 8.4f0, "H", 24.0f0, rgba(255, 255, 255))
         cmd = g.commands[1]
         tessellate!(mesh, g, atlas, W, H); ua = _xy(mesh, 1)
         for (sx, sy) in ((2.0f0, 1.0f0), (1.0f0, 4.0f0))
@@ -381,7 +381,8 @@ end
     @test edge_max <= 16
 
     # Small-text sharpness evaluation across 12-16 px logical @ 100%-200% (12-32 px physical) vs FreeType unhinted reference.
-    function _render_ft_unhinted(font_path::String, ch::Char, px_size::Int, W::Int, H::Int, ox::Int, by::Int)
+    function _render_ft_unhinted(font_path::String, ch::Char, px_size::Int, W::Int, H::Int, ox::Int, by::Int;
+                                 load_flags::Int32 = Strata.FT_LOAD_NO_BITMAP | Int32(2))
         buf = zeros(Float32, W * H)
         pr = Strata._FT_NULL_PROCS
         lib_ref = Ref{Ptr{Cvoid}}(C_NULL)
@@ -393,7 +394,7 @@ end
             Strata._ft_new_memory_face(pr, ft_lib, bytes, face_ref)
             face = face_ref[]
             Strata._ft_set_pixel_sizes(pr, face, px_size)
-            Strata._ft_load_char(pr, face, UInt32(ch), Strata.FT_LOAD_NO_BITMAP | Int32(2))
+            Strata._ft_load_char(pr, face, UInt32(ch), load_flags)
             slot = unsafe_load(Ptr{Ptr{Cvoid}}(face + Strata.FT_FACE_GLYPH_OFFSET))
             Strata._ft_render_glyph(pr, slot, Strata.FT_RENDER_MODE_NORMAL)
             bl = Int(unsafe_load(Ptr{Cint}(slot + Strata.FT_GLYPH_BITMAP_LEFT_OFFSET)))
@@ -449,7 +450,8 @@ end
         for sz in sizes
             cpu_r = 0.0; gl_r = 0.0; cpu_s = 0.0; gl_s = 0.0
             for ch in glyphs
-                ref = _render_ft_unhinted(fp, ch, sz, W, H, ox, by)
+                lf = sz <= Int(Strata.R8_MAX_PX) ? (Strata.FT_LOAD_NO_BITMAP | Strata.FT_LOAD_TARGET_LIGHT) : (Strata.FT_LOAD_NO_BITMAP | Int32(2))
+                ref = _render_ft_unhinted(fp, ch, sz, W, H, ox, by; load_flags = lf)
                 reset!(list)
                 draw!(list, SDFGlyph(Float32(ox), Float32(by), Float32(sz), UInt8(ch), UInt8(0)), Fill(fg))
 
@@ -605,6 +607,226 @@ end
     for (fn, argtypes) in (
         (execute!, (Framebuffer, DrawList, SDFFontAtlas, Float32, Float32)),
         (execute_tiled!, (Framebuffer, DrawList, SDFFontAtlas, TileWork, Float32, Float32)),
+    )
+        ci = code_typed(fn, argtypes)[1][1]
+        has_dyn = any(stmt -> Meta.isexpr(stmt, :call) && stmt.args[1] == GlobalRef(Core, :_apply_iterate), ci.code)
+        @test !has_dyn
+    end
+end
+
+@testset "Issue #217: Pixel-hinted FreeType R8 glyph cache (<= 18 px)" begin
+    # 1. Pure Core threshold boundary checks (<= 18 px physical -> R8, > 18 px -> SDF).
+    @test Strata._r8_target_px(0.0f0) == Int32(0)
+    @test Strata._r8_target_px(0.5f0) == Int32(0)
+    @test Strata._r8_target_px(-4.0f0) == Int32(0)
+    @test Strata._r8_target_px(NaN32) == Int32(0)
+    @test Strata._r8_target_px(Inf32) == Int32(0)
+    @test Strata._r8_target_px(1.0f0) == Int32(1)
+    @test Strata._r8_target_px(11.0f0) == Int32(11)
+    @test Strata._r8_target_px(14.4f0) == Int32(14)
+    @test Strata._r8_target_px(14.6f0) == Int32(15)
+    @test Strata._r8_target_px(18.0f0) == Int32(18)
+    @test Strata._r8_target_px(18.01f0) == Int32(0)
+    @test Strata._r8_target_px(19.0f0) == Int32(0)
+    @test Strata._r8_target_px(24.0f0) == Int32(0)
+
+    # 2. Baked load_atlas without FreeType has empty face_paths and falls back cleanly.
+    fp = normpath(joinpath(@__DIR__, "..", "assets", "fonts", "DejaVuSans.ttf"))
+    mp = normpath(joinpath(@__DIR__, "..", "assets", "fonts", "DejaVuSansMono.ttf"))
+    meta, pix = bake_atlas(fp, 32, ""; atlas_size = 1024, mono_path = mp, bold_path = fp)
+    baked = load_atlas(meta, pix)
+    @test baked.loaded
+    @test isempty(baked.cache.r8.pixels)
+    @test !Strata._r8_glyph_metric!(baked, UInt8('H'), UInt8(0), Int32(14), true).valid
+    fb_b = Framebuffer(64, 32)
+    bl = DrawList(8)
+    draw_sdf_text!(bl, baked, 4.0f0, 4.0f0, "Hi", 14.0f0, rgba(255, 255, 255))
+    clear!(fb_b, rgba(0, 0, 0))
+    execute!(fb_b, bl, baked)
+    @test any(p -> (p & 0xff) > 0, fb_b.pixels)
+    @test isempty(baked.cache.r8.pixels)
+
+    # 3. Live atlas: R8 cache hit/miss, 0 B/frame, CPU/Tiled parity, GL mode 3.0 vs SDF mode 1.0.
+    atlas = load_sdf_font(fp; mono_path = mp, bold_path = fp, use_cache = false)
+    @test atlas.loaded
+    @test isempty(atlas.cache.r8.pixels)
+
+    # Dynamic UTF-8 glyph R8 caching
+    cp_dyn = UInt32(0x00e9) # 'é'
+    dm = ensure_glyph!(atlas, cp_dyn, UInt8(0))
+    @test dm.valid
+    didx = Strata._dyn_cache_lookup(atlas.cache, cp_dyn, UInt8(0))
+    @test didx > Int32(0)
+    dc, ds = Strata._encode_dyn_code(didx)
+    dcp, dslot, dok = Strata._r8_decode_code_slot(atlas, dc, ds)
+    @test dok && dcp == cp_dyn && dslot == UInt8(0)
+    rdm = Strata._r8_glyph_metric!(atlas, dc, ds, Int32(14), true)
+    @test rdm.valid
+    @test !isempty(atlas.cache.r8.pixels)
+    @test atlas.cache.r8.count >= Int32(1)
+    # Second lookup hits cache with 0 allocations
+    Strata._r8_glyph_metric!(atlas, dc, ds, Int32(14), true)
+    @test (@allocated Strata._r8_glyph_metric!(atlas, dc, ds, Int32(14), true)) == 0
+
+    # Space glyph caches as invalid so it doesn't re-page every frame
+    sp_before = atlas.cache.r8.count
+    rm_sp = Strata._r8_glyph_metric!(atlas, UInt8(' '), UInt8(0), Int32(14), true)
+    @test !rm_sp.valid
+    @test atlas.cache.r8.count == sp_before + Int32(1)
+    @test Strata._r8_cache_lookup(atlas.cache.r8, UInt8(' '), UInt8(0), Int32(14)) > Int32(0)
+    @test (@allocated Strata._r8_glyph_metric!(atlas, UInt8(' '), UInt8(0), Int32(14), true)) == 0
+
+    W = 240; H = 64
+    fb_c = Framebuffer(W, H); fb_t = Framebuffer(W, H)
+    work = TileWork(fb_t; ntiles = 4)
+    mesh = MeshBuffer(1024, 4096, 16)
+    list = DrawList(128)
+    bg = rgba(0, 0, 0); fg = rgba(255, 255, 255)
+    gl = gl_create_backend("R8 #217", W, H, atlas; vsync = false, hidden = true)
+    try
+        gl_pix = Vector{UInt32}(undef, W * H)
+        for sz in (11.0f0, 12.0f0, 14.0f0, 16.0f0, 18.0f0)
+            reset!(list)
+            draw_sdf_text!(list, atlas, 6.0f0, 8.0f0, "Haeigmnrsw 01358 café", sz, fg)
+            # CPU + Tiled parity & 0 B/frame
+            clear!(fb_c, bg); clear!(fb_t, bg)
+            execute!(fb_c, list, atlas)
+            execute_tiled!(fb_t, list, atlas, work)
+            @test fb_c.pixels == fb_t.pixels
+            @test any(p -> (p & 0xff) >= 240, fb_c.pixels)
+            @test (@allocated execute!(fb_c, list, atlas)) == 0
+            if Threads.nthreads() == 1
+                @test (@allocated execute_tiled!(fb_t, list, atlas, work)) == 0
+            end
+
+            # GL tessellation selects R8 mode (3.0f0) at 1.0x
+            tessellate!(mesh, list, atlas, Int32(W), Int32(H), 1.0f0, 1.0f0)
+            @test mesh.vcount > Int32(0)
+            @test all(i -> mesh.vertices[i].mode == 3.0f0, 1:Int(mesh.vcount))
+
+            # GL render produces solid crisp stems and allocates 0 B/frame after warmup
+            execute!(gl, list, bg)
+            gl_finish!(gl)
+            @test gl_read_framebuffer!(gl, gl_pix)
+            @test count(p -> (p & 0xff) >= 240, gl_pix) > 0
+            @test (@allocated execute!(gl, list, bg)) == 0
+        end
+
+        # Boundary: > 18 px physical (19 px, 24 px) uses SDF mode (1.0f0)
+        for sz in (19.0f0, 24.0f0)
+            reset!(list)
+            draw_sdf_text!(list, atlas, 6.0f0, 8.0f0, "Hello", sz, fg)
+            tessellate!(mesh, list, atlas, Int32(W), Int32(H), 1.0f0, 1.0f0)
+            @test mesh.vcount > Int32(0)
+            @test all(i -> mesh.vertices[i].mode == 1.0f0, 1:Int(mesh.vcount))
+        end
+
+        # Physical scale threshold: 12 px @ 1.5x = 18 px (R8), 14 px @ 1.5x = 21 px (SDF)
+        reset!(list)
+        draw_sdf_text!(list, atlas, 6.0f0, 8.0f0, "Hi", 12.0f0, fg)
+        tessellate!(mesh, list, atlas, Int32(W), Int32(H), 1.5f0, 1.5f0)
+        @test mesh.vcount > Int32(0)
+        @test all(i -> mesh.vertices[i].mode == 3.0f0, 1:Int(mesh.vcount))
+
+        reset!(list)
+        draw_sdf_text!(list, atlas, 6.0f0, 8.0f0, "Hi", 14.0f0, fg)
+        tessellate!(mesh, list, atlas, Int32(W), Int32(H), 1.5f0, 1.5f0)
+        @test mesh.vcount > Int32(0)
+        @test all(i -> mesh.vertices[i].mode == 1.0f0, 1:Int(mesh.vcount))
+    finally
+        gl_destroy!(gl)
+    end
+end
+
+@testset "Issue #217: Native Wayland HiDPI hints & snapping" begin
+    # Pure OS/env guard
+    @test Strata._sdl_wants_wayland_hidpi(true, false, "wayland-0", "")
+    @test !Strata._sdl_wants_wayland_hidpi(true, true, "wayland-0", "")
+    @test !Strata._sdl_wants_wayland_hidpi(true, false, "", "")
+    @test !Strata._sdl_wants_wayland_hidpi(true, false, "wayland-0", "x11")
+    @test !Strata._sdl_wants_wayland_hidpi(false, false, "wayland-0", "")
+    @test (@allocated Strata._sdl_wants_wayland_hidpi(true, false, "wayland-0", "")) == 0
+
+    body = string(code_lowered(Strata._sdl_linux_arm_wayland_hidpi!, ())[1])
+    @test occursin("SDL_SetHintWithPriority", body)
+    @test occursin("SDL_VIDEODRIVER", body)
+    @test occursin("wayland,x11", body)
+    @test occursin("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", body)
+
+    # Verify SDL_HINT_DEFAULT priority lets user env override both hints
+    gethint(n) = (p = Strata.@_sdl_ccall(:SDL_GetHint, Cstring, (Cstring,), n);
+                  p == C_NULL ? nothing : unsafe_string(p))
+    resethint(n) = Strata.@_sdl_ccall(:SDL_ResetHint, Cint, (Cstring,), n)
+    old_drv = get(ENV, "SDL_VIDEODRIVER", nothing)
+    old_scl = get(ENV, "SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", nothing)
+    try
+        delete!(ENV, "SDL_VIDEODRIVER")
+        delete!(ENV, "SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY")
+        resethint("SDL_VIDEODRIVER")
+        resethint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY")
+        Strata._sdl_linux_arm_wayland_hidpi!()
+        @test gethint("SDL_VIDEODRIVER") == "wayland,x11"
+        @test gethint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY") == "0"
+        resethint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY")
+        ENV["SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY"] = "1"
+        Strata._sdl_linux_arm_wayland_hidpi!()
+        @test gethint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY") == "1"
+    finally
+        old_drv === nothing ? delete!(ENV, "SDL_VIDEODRIVER") : (ENV["SDL_VIDEODRIVER"] = old_drv)
+        old_scl === nothing ? delete!(ENV, "SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY") : (ENV["SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY"] = old_scl)
+        resethint("SDL_VIDEODRIVER")
+        resethint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY")
+    end
+
+    # HiDPI hairline borders (CMD_STROKE_LINE) and rounded rects snap to physical pixels
+    W = Int32(200); H = Int32(120)
+    mesh = MeshBuffer(1024, 4096, 16)
+    empty_atlas = empty_sdf_atlas()
+    near(a, b) = isapprox(a, b; atol = 1.0f-4)
+
+    hline = DrawList(4)
+    draw!(hline, Line(Vec2(10.3f0, 20.4f0), Vec2(80.7f0, 20.4f0)), Stroke(rgba(255, 255, 255), 1.0f0))
+    vline = DrawList(4)
+    draw!(vline, Line(Vec2(30.3f0, 10.2f0), Vec2(30.3f0, 50.8f0)), Stroke(rgba(255, 255, 255), 1.0f0))
+    rrect = DrawList(4)
+    draw!(rrect, RoundedRect(10.3f0, 20.6f0, 60.4f0, 30.2f0, 8.0f0), Fill(rgba(40, 180, 110)))
+    srrect = DrawList(4)
+    draw!(srrect, RoundedRect(10.3f0, 20.6f0, 60.4f0, 30.2f0, 8.0f0), Stroke(rgba(200, 220, 240), 1.0f0))
+
+    for s in (1.0f0, 1.25f0, 1.5f0, 2.0f0)
+        tessellate!(mesh, hline, empty_atlas, W, H, s, s)
+        @test mesh.vcount == Int32(4)
+        y0 = mesh.vertices[1].y; y1 = mesh.vertices[3].y
+        @test near(y0 * s, round(y0 * s))
+        @test near((y1 - y0) * s, round(1.0f0 * s))
+
+        tessellate!(mesh, vline, empty_atlas, W, H, s, s)
+        @test mesh.vcount == Int32(4)
+        x0 = mesh.vertices[1].x; x1 = mesh.vertices[3].x
+        @test near(x0 * s, round(x0 * s))
+        @test near((x1 - x0) * s, round(1.0f0 * s))
+
+        tessellate!(mesh, rrect, empty_atlas, W, H, s, s)
+        @test mesh.vcount > Int32(4)
+        @test (@allocated tessellate!(mesh, rrect, empty_atlas, W, H, s, s)) == 0
+
+        tessellate!(mesh, srrect, empty_atlas, W, H, s, s)
+        @test mesh.vcount > Int32(4)
+        @test (@allocated tessellate!(mesh, srrect, empty_atlas, W, H, s, s)) == 0
+    end
+
+    # More tessellation segments on rounded corners at 2x than at 1x
+    tessellate!(mesh, rrect, empty_atlas, W, H, 1.0f0, 1.0f0)
+    v1 = mesh.vcount
+    tessellate!(mesh, rrect, empty_atlas, W, H, 2.0f0, 2.0f0)
+    @test mesh.vcount > v1
+
+    # Static dispatch audit on new R8 helpers
+    for (fn, argtypes) in (
+        (Strata._r8_target_px, (Float32,)),
+        (Strata._r8_cache_lookup, (Strata.R8GlyphCache, UInt8, UInt8, Int32)),
+        (Strata._r8_glyph_metric!, (SDFFontAtlas, UInt8, UInt8, Int32, Bool)),
+        (Strata._sdl_wants_wayland_hidpi, (Bool, Bool, String, String)),
     )
         ci = code_typed(fn, argtypes)[1][1]
         has_dyn = any(stmt -> Meta.isexpr(stmt, :call) && stmt.args[1] == GlobalRef(Core, :_apply_iterate), ci.code)

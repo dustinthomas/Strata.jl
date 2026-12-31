@@ -5,6 +5,7 @@
 
 const FT_LOAD_DEFAULT       = Int32(0)
 const FT_LOAD_NO_BITMAP     = Int32(8)
+const FT_LOAD_TARGET_LIGHT  = Int32(1) << 16
 const FT_PIXEL_MODE_GRAY    = UInt8(2)
 const FT_RENDER_MODE_NORMAL = UInt32(0)
 const FT_RENDER_MODE_SDF    = UInt32(5)
@@ -757,22 +758,27 @@ function _ft_pager_face(path::String, slot_idx::Int, base_px::Int32)::Ptr{Cvoid}
         _FT_PAGER.ft_lib = ft_lib
     end
     pr = _FT_PAGER.procs
-    if _FT_PAGER.paths[slot_idx] != path || _FT_PAGER.base_px[slot_idx] != base_px || _FT_PAGER.faces[slot_idx] == C_NULL
-        _ft_drop_pager_face!(pr, slot_idx)
-        bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
-        (code != READ_FILE_OK || isempty(bytes)) && return C_NULL
-        _FT_PAGER.face_bytes[slot_idx] = bytes
-        fref = Ref{Ptr{Cvoid}}(C_NULL)
-        err = _ft_new_memory_face(pr, _FT_PAGER.ft_lib, _FT_PAGER.face_bytes[slot_idx], fref)
-        if err != 0 || fref[] == C_NULL
-            _FT_PAGER.face_bytes[slot_idx] = UInt8[]
-            return C_NULL
+    if _FT_PAGER.paths[slot_idx] == path && _FT_PAGER.faces[slot_idx] != C_NULL
+        if _FT_PAGER.base_px[slot_idx] != base_px
+            _ft_set_pixel_sizes(pr, _FT_PAGER.faces[slot_idx], Int(base_px))
+            _FT_PAGER.base_px[slot_idx] = base_px
         end
-        _ft_set_pixel_sizes(pr, fref[], Int(base_px))
-        _FT_PAGER.faces[slot_idx] = fref[]
-        _FT_PAGER.paths[slot_idx] = path
-        _FT_PAGER.base_px[slot_idx] = base_px
+        return _FT_PAGER.faces[slot_idx]
     end
+    _ft_drop_pager_face!(pr, slot_idx)
+    bytes, code = read_regular_file(path, FONT_MAX_FILE_BYTES)
+    (code != READ_FILE_OK || isempty(bytes)) && return C_NULL
+    _FT_PAGER.face_bytes[slot_idx] = bytes
+    fref = Ref{Ptr{Cvoid}}(C_NULL)
+    err = _ft_new_memory_face(pr, _FT_PAGER.ft_lib, _FT_PAGER.face_bytes[slot_idx], fref)
+    if err != 0 || fref[] == C_NULL
+        _FT_PAGER.face_bytes[slot_idx] = UInt8[]
+        return C_NULL
+    end
+    _ft_set_pixel_sizes(pr, fref[], Int(base_px))
+    _FT_PAGER.faces[slot_idx] = fref[]
+    _FT_PAGER.paths[slot_idx] = path
+    _FT_PAGER.base_px[slot_idx] = base_px
     return _FT_PAGER.faces[slot_idx]
 end
 
@@ -886,6 +892,98 @@ function _page_dynamic_glyph!(atlas::SDFFontAtlas, cp::UInt32, slot::UInt8)::Int
     c.pen_y = new_y
     c.row_h = max(new_rh, rows)
     return _dyn_cache_insert!(c, cp, slot, m)
+end
+
+function _page_r8_glyph!(atlas::SDFFontAtlas, code::UInt8, slot::UInt8, px::Int32)::Int32
+    r8 = atlas.cache.r8
+    r8.count >= Int32(R8_GLYPH_CAP) && return Int32(0)
+    cp, fslot, ok = _r8_decode_code_slot(atlas, code, slot)
+    ok || return Int32(0)
+
+    sidx = Int(fslot & 0x03) + 1
+    face = _dynamic_face(atlas.cache, sidx, px, cp)
+    face == C_NULL && return Int32(0)
+    pr = _FT_PAGER.procs
+    _ft_load_char(pr, face, cp, FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_LIGHT) != 0 && return Int32(0)
+    gslot = unsafe_load(Ptr{Ptr{Cvoid}}(face + FT_FACE_GLYPH_OFFSET))
+    gslot == C_NULL && return Int32(0)
+    _ft_render_glyph(pr, gslot, FT_RENDER_MODE_NORMAL) != 0 && return Int32(0)
+
+    adv_px = Float32(unsafe_load(Ptr{Clong}(gslot + FT_GLYPH_ADVANCE_X_OFFSET))) * (1.0f0 / 64.0f0)
+    bleft = Float32(unsafe_load(Ptr{Cint}(gslot + FT_GLYPH_BITMAP_LEFT_OFFSET)))
+    btop = Float32(unsafe_load(Ptr{Cint}(gslot + FT_GLYPH_BITMAP_TOP_OFFSET)))
+    bm_ptr = gslot + FT_GLYPH_BITMAP_OFFSET
+    rows = Int32(unsafe_load(Ptr{Cuint}(bm_ptr + FT_BITMAP_ROWS_OFFSET)))
+    bw = Int32(unsafe_load(Ptr{Cuint}(bm_ptr + FT_BITMAP_WIDTH_OFFSET)))
+    pitch = Int32(unsafe_load(Ptr{Cint}(bm_ptr + FT_BITMAP_PITCH_OFFSET)))
+    pixel_mode = unsafe_load(Ptr{UInt8}(bm_ptr + FT_BITMAP_PIXEL_MODE_OFFSET))
+    buf = unsafe_load(Ptr{Ptr{UInt8}}(bm_ptr + FT_BITMAP_BUFFER_OFFSET))
+
+    if bw == Int32(0) || rows == Int32(0) || buf == C_NULL
+        m = GlyphMetric(0.0f0, 0.0f0, 0.0f0, 0.0f0, Int32(0), Int32(0), Int32(0), Int32(0),
+                        bleft, btop, adv_px, false, 0x00, 0x00, 0x00)
+        return _r8_cache_insert!(r8, code, slot, px, m)
+    end
+    _ft_bitmap_copy_valid(pixel_mode, bw, rows, pitch) || return Int32(0)
+
+    if isempty(r8.pixels)
+        r8.pixels = zeros(UInt8, Int(r8.width) * Int(r8.height))
+    end
+
+    pad = Int32(1)
+    if bw > r8.width - Int32(1) - pad || rows > r8.height - Int32(1) - pad
+        return Int32(0)
+    end
+    new_x = r8.pen_x
+    new_y = r8.pen_y
+    new_rh = r8.row_h
+    if new_x < Int32(0) || new_y < Int32(0) || new_rh < Int32(0) || new_x > r8.width || new_y > r8.height
+        return Int32(0)
+    end
+    if new_x + bw + pad > r8.width
+        new_x = Int32(1)
+        new_y += new_rh + pad
+        new_rh = Int32(0)
+    end
+    if new_x < Int32(0) || new_y < Int32(0) || new_x + bw + pad > r8.width || new_y + rows + pad > r8.height
+        return Int32(0)
+    end
+    max_dst = Int(new_y + rows - Int32(1)) * Int(r8.width) + Int(new_x + bw)
+    max_dst > length(r8.pixels) && return Int32(0)
+
+    abs_pitch = abs(pitch)
+    @inbounds for r in Int32(0):(rows - Int32(1))
+        src_row = pitch >= Int32(0) ? r : (rows - Int32(1) - r)
+        dst_off = Int(new_y + r) * Int(r8.width) + Int(new_x)
+        src_off = Int(src_row) * Int(abs_pitch)
+        for col_i in Int32(0):(bw - Int32(1))
+            r8.pixels[dst_off + Int(col_i) + 1] = unsafe_load(buf + src_off + Int(col_i))
+        end
+    end
+
+    inv_w = 1.0f0 / Float32(r8.width)
+    inv_h = 1.0f0 / Float32(r8.height)
+    m = GlyphMetric(
+        Float32(new_x) * inv_w, Float32(new_y) * inv_h,
+        Float32(new_x + bw) * inv_w, Float32(new_y + rows) * inv_h,
+        new_x, new_y, bw, rows, bleft, btop, adv_px, true, 0x00, 0x00, 0x00
+    )
+    if r8.dirty_h == Int32(0)
+        r8.dirty_x = Int32(0)
+        r8.dirty_y = new_y
+        r8.dirty_w = r8.width
+        r8.dirty_h = rows
+    else
+        y0 = min(r8.dirty_y, new_y)
+        y1 = max(r8.dirty_y + r8.dirty_h, new_y + rows)
+        r8.dirty_y = y0
+        r8.dirty_h = y1 - y0
+    end
+    r8.dirty_version += UInt32(1)
+    r8.pen_x = new_x + bw + pad
+    r8.pen_y = new_y
+    r8.row_h = max(new_rh, rows)
+    return _r8_cache_insert!(r8, code, slot, px, m)
 end
 
 """

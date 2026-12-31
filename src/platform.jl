@@ -24,15 +24,32 @@ end
 # Priority DEFAULT (0) keeps a user's SDL_WINDOWS_DPI_SCALING env var in charge.
 @inline _sdl_wants_dpi_scaling(windows::Bool, hidden::Bool)::Bool = windows && !hidden
 
+@inline function _sdl_wants_wayland_hidpi(linux::Bool, hidden::Bool,
+                                          wayland_display::String,
+                                          sdl_videodriver::String)::Bool
+    return linux && !hidden && !isempty(wayland_display) && isempty(sdl_videodriver)
+end
+
 function _sdl_win_arm_dpi_scaling!()::Nothing
     @_sdl_ccall(:SDL_SetHintWithPriority, Cint, (Cstring, Cstring, Cint),
                 "SDL_WINDOWS_DPI_SCALING", "1", Cint(0))
     return nothing
 end
 
+function _sdl_linux_arm_wayland_hidpi!()::Nothing
+    @_sdl_ccall(:SDL_SetHintWithPriority, Cint, (Cstring, Cstring, Cint),
+                "SDL_VIDEODRIVER", "wayland,x11", Cint(0))
+    @_sdl_ccall(:SDL_SetHintWithPriority, Cint, (Cstring, Cstring, Cint),
+                "SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", "0", Cint(0))
+    return nothing
+end
+
 function _sdl_arm_dpi_scaling!(hidden::Bool)::Nothing
     @static if Sys.iswindows()
         _sdl_wants_dpi_scaling(true, hidden) && _sdl_win_arm_dpi_scaling!()
+    elseif Sys.islinux()
+        _sdl_wants_wayland_hidpi(true, hidden, get(ENV, "WAYLAND_DISPLAY", ""), get(ENV, "SDL_VIDEODRIVER", "")) &&
+            _sdl_linux_arm_wayland_hidpi!()
     end
     return nothing
 end

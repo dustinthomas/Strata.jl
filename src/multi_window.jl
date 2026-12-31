@@ -533,6 +533,23 @@ end
 
 function _wm_present_list!(wm::WindowManager, w::ManagedWindow, clear_color::ColorRGBA)::Nothing
     if wm.headless || wm.backend != BACKEND_GL
+        if !wm.headless && w.sdl_ren != C_NULL
+            dw, dh, dpi = _sdl_query_output_size(w.sdl_ren, w.width, w.height)
+            if dw != w.drawable_width || dh != w.drawable_height
+                w.drawable_width = dw
+                w.drawable_height = dh
+                resize_framebuffer!(w.fb, Int(dw), Int(dh))
+                if w.sdl_tex != C_NULL
+                    @_sdl_ccall(:SDL_DestroyTexture, Cvoid, (Ptr{Cvoid},), w.sdl_tex)
+                end
+                w.sdl_tex = @_sdl_ccall(:SDL_CreateTexture, Ptr{Cvoid},
+                                  (Ptr{Cvoid}, UInt32, Cint, Cint, Cint),
+                                  w.sdl_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Cint(dw), Cint(dh))
+                wm_set_dpi_scale!(w, dpi)
+            elseif dpi != w.dpi_scale
+                wm_set_dpi_scale!(w, dpi)
+            end
+        end
         sx = Float32(w.fb.width) / Float32(max(w.width, Int32(1)))
         sy = Float32(w.fb.height) / Float32(max(w.height, Int32(1)))
         clear!(w.fb, clear_color)
@@ -556,6 +573,11 @@ function _wm_present_list!(wm::WindowManager, w::ManagedWindow, clear_color::Col
         gl = wm.gl
         _gl_is_live(gl) || return nothing
         gl_make_current!(gl, w.sdl_win, w.width, w.height)
+        if w.drawable_width != gl.drawable_width || w.drawable_height != gl.drawable_height || w.dpi_scale != gl.dpi_scale
+            w.drawable_width = gl.drawable_width
+            w.drawable_height = gl.drawable_height
+            wm_set_dpi_scale!(w, gl.dpi_scale)
+        end
         execute!(gl, w.list, clear_color)
         gl_swap_window!(w.sdl_win)
     end

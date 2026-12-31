@@ -8,6 +8,7 @@ in vec4 vColor;
 flat in float vMode;
 
 uniform sampler2D uAtlas;
+uniform sampler2D uR8Atlas;
 uniform sampler2D uImage;
 uniform sampler2D uSdfParams;
 uniform sampler2D uBackdrop;
@@ -108,6 +109,9 @@ void main() {
             float alpha = clamp(base_alpha + glassDither(px), 0.0, 1.0);
             outColor = vec4(vColor.rgb, alpha);
         }
+    } else if (vMode > 2.5) {
+        float alpha = texture(uR8Atlas, vUV).r;
+        outColor = vec4(vColor.rgb, vColor.a * alpha);
     } else if (vMode > 1.5) {
         outColor = texture(uImage, vUV) * vColor;
     } else if (vMode > 0.5) {
