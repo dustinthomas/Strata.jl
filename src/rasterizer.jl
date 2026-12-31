@@ -678,9 +678,68 @@ end
     return t * t * (3.0f0 - 2.0f0 * t)
 end
 
+function _rasterize_r8_glyph!(fb::Framebuffer, g::SDFGlyph, s::Fill, r8::R8GlyphCache, m::GlyphMetric)::Nothing
+    a = color_a(s.color)
+    (a == 0x00000000 || !m.valid || isempty(r8.pixels)) && return nothing
+    pen_x = unsafe_trunc(Int32, floor(g.x + 0.5f0))
+    pen_y = unsafe_trunc(Int32, floor(g.y + 0.5f0))
+    gx0 = pen_x + unsafe_trunc(Int32, floor(m.bearing_x + 0.5f0))
+    gy0 = pen_y - unsafe_trunc(Int32, floor(m.bearing_y + 0.5f0))
+    c = fb.clip
+    x0 = max(gx0, c.x0)
+    y0 = max(gy0, c.y0)
+    x1 = min(gx0 + m.pw, c.x1)
+    y1 = min(gy0 + m.ph, c.y1)
+    (x0 >= x1 || y0 >= y1) && return nothing
+
+    rw = Int(r8.width)
+    rpix = r8.pixels
+    w = Int(fb.width)
+    src = s.color.argb
+    pixels = fb.pixels
+    opaque = (a == 0x000000ff)
+    px_base = Int(m.px)
+    py_base = Int(m.py)
+    gx0_i = Int(gx0)
+    gy0_i = Int(gy0)
+
+    @inbounds for y in Int(y0):(Int(y1) - 1)
+        row_off = y * w + 1
+        rrow = (py_base + (y - gy0_i)) * rw + px_base + 1
+        for x in Int(x0):(Int(x1) - 1)
+            cov = UInt32(rpix[rrow + (x - gx0_i)])
+            cov == 0x00000000 && continue
+            idx = row_off + x
+            if cov == 0x000000ff
+                pixels[idx] = opaque ? src : blend_argb(pixels[idx], src, a)
+            else
+                eff_a = (a * cov + UInt32(127)) ÷ UInt32(255)
+                if eff_a > 0x00000000
+                    pixels[idx] = blend_argb(pixels[idx], src, eff_a)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
 function rasterize!(fb::Framebuffer, g::SDFGlyph, s::Fill, atlas::SDFFontAtlas)::Nothing
+    return _rasterize_sdf_glyph!(fb, g, s, atlas, true)
+end
+
+function _rasterize_sdf_glyph!(fb::Framebuffer, g::SDFGlyph, s::Fill, atlas::SDFFontAtlas, allow_page::Bool)::Nothing
     a = color_a(s.color)
     (a == 0x00000000 || !atlas.loaded || g.size_px <= 0.0f0) && return nothing
+    px = _r8_target_px(g.size_px)
+    if px > Int32(0)
+        rm = _r8_glyph_metric!(atlas, g.code, g.slot, px, allow_page)
+        if rm.valid
+            _rasterize_r8_glyph!(fb, g, s, atlas.cache.r8, rm)
+            return nothing
+        elseif _r8_cache_lookup(atlas.cache.r8, g.code, g.slot, px) > Int32(0)
+            return nothing
+        end
+    end
     m = glyph_metric(atlas, g.code, g.slot)
     !m.valid && return nothing
 
@@ -1453,7 +1512,8 @@ const _EMPTY_TEXTURES = Texture2D[]
 
 @inline function _dispatch_cmd!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
                                 textures::Vector{Texture2D} = _EMPTY_TEXTURES,
-                                tex_count::Int32 = Int32(0))::Nothing
+                                tex_count::Int32 = Int32(0),
+                                allow_page::Bool = true)::Nothing
     k = cmd.kind
     if k == CMD_FILL_RECT
         rasterize!(fb, Rect(cmd.p0, cmd.p1, cmd.p2, cmd.p3), Fill(cmd.color))
@@ -1476,7 +1536,7 @@ const _EMPTY_TEXTURES = Texture2D[]
     elseif k == CMD_GLYPH
         rasterize!(fb, Glyph(cmd.p0, cmd.p1, cmd.aux, cmd.extra), Fill(cmd.color))
     elseif k == CMD_SDF_GLYPH
-        rasterize!(fb, SDFGlyph(cmd.p0, cmd.p1, cmd.aux, cmd.extra, cmd._pad1), Fill(cmd.color), atlas)
+        _rasterize_sdf_glyph!(fb, SDFGlyph(cmd.p0, cmd.p1, cmd.aux, cmd.extra, cmd._pad1), Fill(cmd.color), atlas, allow_page)
     elseif k == CMD_IMAGE_QUAD
         slot = Int(cmd.extra) | (Int(cmd._pad1) << 8)
         if slot >= 1 && slot <= Int(tex_count)
@@ -1574,7 +1634,8 @@ end
 
 @inline function _dispatch_cmd_scaled!(fb::Framebuffer, cmd::DrawCommand, atlas::SDFFontAtlas,
                                        textures::Vector{Texture2D}, tex_count::Int32,
-                                       sx::Float32, sy::Float32)::Nothing
+                                       sx::Float32, sy::Float32,
+                                       allow_page::Bool = true)::Nothing
     if cmd.kind == CMD_DROP_SHADOW
         s = 0.5f0 * (sx + sy)
         _rasterize_shadow!(fb, cmd.p0 * sx, cmd.p1 * sy, cmd.p2 * sx, cmd.p3 * sy,
@@ -1583,7 +1644,7 @@ end
                            cmd.color, (cmd.extra & GLASS_FLAG_KNOCKOUT) != 0x00)
         return nothing
     end
-    return _dispatch_cmd!(fb, _scale_cmd(cmd, sx, sy), atlas, textures, tex_count)
+    return _dispatch_cmd!(fb, _scale_cmd(cmd, sx, sy), atlas, textures, tex_count, allow_page)
 end
 
 """

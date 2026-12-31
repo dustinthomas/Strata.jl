@@ -486,7 +486,7 @@ function gpu_export_frame!(buf::GpuExportBuffer, list::DrawList, atlas::SDFFontA
     sx = Float32(dw) / Float32(vw)
     sy = Float32(dh) / Float32(vh)
 
-    tessellate!(buf.mesh, list, atlas, vw, vh, snap_pixels ? sx : 0.0f0, snap_pixels ? sy : 0.0f0)
+    _tessellate_impl!(buf.mesh, list, atlas, vw, vh, snap_pixels ? sx : 0.0f0, snap_pixels ? sy : 0.0f0, false)
     m = buf.mesh
 
     n_verts = Int(m.vcount)

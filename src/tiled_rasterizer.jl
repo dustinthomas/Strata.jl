@@ -105,6 +105,17 @@ end
         if !atlas.loaded
             return (Int32(0), Int32(0))
         end
+        px = _r8_target_px(cmd.aux)
+        if px > Int32(0)
+            rm = _r8_glyph_metric!(atlas, cmd.extra, cmd._pad1, px, true)
+            if rm.valid
+                pen_y = unsafe_trunc(Int32, floor(cmd.p1 + 0.5f0))
+                gy0 = pen_y - unsafe_trunc(Int32, floor(rm.bearing_y + 0.5f0))
+                return (gy0, gy0 + rm.ph)
+            elseif _r8_cache_lookup(atlas.cache.r8, cmd.extra, cmd._pad1, px) > Int32(0)
+                return (Int32(0), Int32(0))
+            end
+        end
         m = glyph_metric(atlas, cmd.extra, cmd._pad1)
         !m.valid && return (Int32(0), Int32(0))
         sc = cmd.aux / atlas.base_px
@@ -180,7 +191,7 @@ function _rasterize_tile!(vfb::Framebuffer, cmds::Vector{DrawCommand},
                 continue
             end
             (vfb.clip.y0 >= vfb.clip.y1 || vfb.clip.x0 >= vfb.clip.x1) && continue
-            _dispatch_cmd!(vfb, cmd, atlas, textures, tex_count)
+            _dispatch_cmd!(vfb, cmd, atlas, textures, tex_count, false)
         end
     end
     return nothing
@@ -227,7 +238,7 @@ function _rasterize_tile_scaled!(vfb::Framebuffer, cmds::Vector{DrawCommand},
                 continue
             end
             (vfb.clip.y0 >= vfb.clip.y1 || vfb.clip.x0 >= vfb.clip.x1) && continue
-            _dispatch_cmd_scaled!(vfb, cmd, atlas, textures, tex_count, sx, sy)
+            _dispatch_cmd_scaled!(vfb, cmd, atlas, textures, tex_count, sx, sy, false)
         end
     end
     return nothing
