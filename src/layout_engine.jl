@@ -1161,7 +1161,8 @@ function _measure_ext_leaf(n::LayoutNode, buf::LayoutBuffer, atlas::SDFFontAtlas
         icon_w = n.tb_idx > Int32(0) ? (isz + 5.0f0) : 0.0f0
         closable = (n.flags & NODE_FLAG_OPEN) != 0x00
         close_w = closable ? (n.value + 6.0f0) : 0.0f0
-        return (max(n.min_w, pad_x * 2.0f0 + icon_w + tw + close_w), max(n.min_h, n.font_size * 1.5f0))
+        w = ceil(pad_x * 2.0f0 + icon_w + tw + close_w)
+        return (max(n.min_w, w), max(n.min_h, n.font_size * 1.5f0))
     else
         # NODE_RECT, NODE_SPACER, NODE_IMAGE, NODE_ICON
         return (n.min_w, n.min_h)
@@ -3096,7 +3097,8 @@ function _emit_chip!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::Stri
     group_w = icon_reserve + tw
     ta_h = _unpack_text_align_h(n.text_align)
     ta_v = _unpack_text_align_v(n.text_align)
-    gx = _text_align_x(content_x, content_w, min(group_w, content_w), ta_h)
+    dx = _text_align_x(0.0f0, content_w, min(group_w, content_w), ta_h)
+    gx = content_x + dx
     ty = _text_align_y(r.y, r.h, fs * 1.15f0, ta_v)
     tcol = _dim_disabled(n.color_text, dis)
 
@@ -3105,8 +3107,8 @@ function _emit_chip!(list::DrawList, buf::LayoutBuffer, n::LayoutNode, lbl::Stri
         draw_icon!(list, IconKind(UInt8(n.tb_idx)), gx, iy, isz, tcol)
     end
     tx = gx + icon_reserve
-    avail_tw = max(content_x + content_w - tx, 0.0f0)
-    if tw > avail_tw
+    avail_tw = max(content_w - dx - icon_reserve, 0.0f0)
+    if tw > avail_tw + 1.0f-3
         draw_sdf_text_ellipsis!(list, atlas, tx, ty, lbl, fs, tcol, avail_tw)
     else
         draw_sdf_text!(list, atlas, tx, ty, lbl, fs, tcol)

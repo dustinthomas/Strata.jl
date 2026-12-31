@@ -365,6 +365,112 @@ end
             render_chips!()
         end
         @test (@allocated render_chips!()) == 0
+
+        # Regression (#214): unconstrained chips must never clip short labels with ellipsis
+        @testset "Intrinsic width & no ellipsis (#214)" begin
+            reg_labels = ("All (8)", "Productive (3)", "Engineering (1)")
+            reg_sizes = (SIZE_XS, SIZE_SM, SIZE_MD, SIZE_LG)
+            reg_aligns = (TEXT_START, TEXT_CENTER, TEXT_END)
+
+            function _chip_glyph_stats(dl::DrawList)
+                sdf_cnt = 0
+                sdf_ell = 0
+                bmp_cnt = 0
+                bmp_dots = 0
+                @inbounds for k in 1:Int(dl.count)
+                    c = dl.commands[k]
+                    if c.kind == Strata.CMD_SDF_GLYPH
+                        sdf_cnt += 1
+                        c.extra == 0x97 && (sdf_ell += 1)
+                    elseif c.kind == Strata.CMD_GLYPH
+                        bmp_cnt += 1
+                        c.extra == UInt8('.') && (bmp_dots += 1)
+                    end
+                end
+                return (sdf_cnt, sdf_ell, bmp_cnt, bmp_dots)
+            end
+
+            function _check_unconstrained_chips(test_atlas::SDFFontAtlas)
+                reg_inp = InputState()
+                reg_ui = UIContext(test_atlas, reg_inp)
+                reg_list = DrawList(4096)
+                reg_vp = Rect(0.0f0, 0.0f0, 1200.0f0, 600.0f0)
+                cid = widget_id("chip_214_reg")
+                for sz in reg_sizes, ic in (ICON_NONE, ICON_FILTER), cl in (false, true), ta in reg_aligns
+                    for lbl in reg_labels
+                        # Non-zero left padding exercises Float32 r.x cancellation path
+                        reset!(reg_list)
+                        begin_frame!(reg_ui, reg_vp, 0.016f0)
+                        begin_hstack!(reg_ui; gap = 8.0f0, padding = Edges(0.0f0, 0.0f0, 0.0f0, 273.5f0))
+                        ui_chip!(reg_ui, cid, lbl; size = sz, icon = ic, closable = cl, text_align = ta)
+                        end_container!(reg_ui)
+                        end_frame!(reg_ui, reg_list)
+
+                        r = widget_rect(reg_ui, cid)
+                        _, fs, pad_x, close_sz = Strata._resolve_chip_metrics(reg_ui.theme, sz)
+                        tw = measure_text_width(test_atlas, lbl, fs)
+                        isz = ic != ICON_NONE ? clamp(fs * 0.85f0, 10.0f0, 18.0f0) : 0.0f0
+                        icon_w = ic != ICON_NONE ? (isz + 5.0f0) : 0.0f0
+                        close_w = cl ? (close_sz + 6.0f0) : 0.0f0
+                        @test r.x == 273.5f0
+                        @test r.w >= tw + pad_x * 2.0f0 + icon_w + close_w
+
+                        sc, se, bc, bd = _chip_glyph_stats(reg_list)
+                        expected_glyphs = count(ch -> !isspace(ch), lbl)
+                        if test_atlas.loaded
+                            @test se == 0
+                            @test sc == expected_glyphs
+                        else
+                            @test bd == 0
+                            @test bc == expected_glyphs
+                        end
+                    end
+                end
+
+                # Constrained parent still truncates with ellipsis
+                narrow_id = widget_id("chip_214_narrow")
+                reset!(reg_list)
+                begin_frame!(reg_ui, Rect(0.0f0, 0.0f0, 80.0f0, 400.0f0), 0.016f0)
+                begin_wrap!(reg_ui; gap = 6.0f0, row_gap = 6.0f0, width = 80.0f0)
+                ui_chip!(reg_ui, narrow_id, "Engineering (1)"; size = SIZE_MD, icon = ICON_FILTER, closable = true)
+                end_wrap!(reg_ui)
+                end_frame!(reg_ui, reg_list)
+                nr = widget_rect(reg_ui, narrow_id)
+                @test nr.w <= 80.0f0
+                sc, se, bc, bd = _chip_glyph_stats(reg_list)
+                if test_atlas.loaded
+                    @test se > 0
+                else
+                    @test bd == 3
+                end
+
+                # Steady-state 0 B/frame check for multi-chip row
+                id1 = widget_id("chip_214_a")
+                id2 = widget_id("chip_214_b")
+                id3 = widget_id("chip_214_c")
+                function render_reg_row!()
+                    reset!(reg_list)
+                    begin_frame!(reg_ui, reg_vp, 0.016f0)
+                    begin_hstack!(reg_ui; gap = 8.0f0, padding = Edges(0.0f0, 0.0f0, 0.0f0, 273.5f0))
+                    ui_chip!(reg_ui, id1, "All (8)"; size = SIZE_SM, icon = ICON_FILTER, closable = true)
+                    ui_chip!(reg_ui, id2, "Productive (3)"; size = SIZE_MD, closable = true)
+                    ui_chip!(reg_ui, id3, "Engineering (1)"; size = SIZE_LG, icon = ICON_FILTER)
+                    end_container!(reg_ui)
+                    end_frame!(reg_ui, reg_list)
+                    return nothing
+                end
+                for _ in 1:3
+                    render_reg_row!()
+                end
+                @test (@allocated render_reg_row!()) == 0
+            end
+
+            _check_unconstrained_chips(atlas)
+            ttf_atlas = Strata._load_app_atlas()
+            if ttf_atlas.loaded
+                _check_unconstrained_chips(ttf_atlas)
+            end
+        end
     end
 
     # 2. begin_button_group! / end_button_group!
